@@ -175,9 +175,9 @@ impl AppState {
         replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(started) = self.retry_bulk_download(&key, cx) {
-            return started;
-        }
+        // A caller has already chosen this destination. Retry actions must
+        // use retry_bulk_download before opening a picker, not intercept an
+        // independently confirmed save after the picker returns.
         self.start_download_inner(key, card, source, target, replace, false, cx)
     }
 
@@ -507,6 +507,90 @@ mod tests {
         };
         assert!(!disconnected.same_session(false, None));
         assert!(!disconnected.same_session(true, None));
+    }
+
+    #[gpui_kit::test]
+    fn a_confirmed_single_save_keeps_its_destination_after_a_batch_failure(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use teams_core::FileKind;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                AppState::new(
+                    store,
+                    crate::app_state::Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            })
+        });
+        let earlier = tempfile::tempdir().unwrap();
+        let chosen = tempfile::tempdir().unwrap();
+        let old_target = earlier.path().join("report.pdf");
+        let new_target = chosen.path().join("report.pdf");
+        let url = "https://example.invalid/report.pdf";
+        let key = DownloadKey::new("chat", "library", url);
+        let card = FileCard {
+            name: "report.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: url.into(),
+        };
+        let source = DownloadSource::Library(teams_core::LibraryFile {
+            drive_id: "drive".into(),
+            item_id: "item".into(),
+            name: card.name.clone(),
+            size: 3,
+            cached_url: None,
+        });
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                // The user selected a new destination while a separate batch
+                // attempt failed for the same key.
+                assert!(state.downloads.begin(&key, &card.name, "Library"));
+                state.downloads.finish(&key, Err("failed batch".into()));
+                state.download_requests.insert(
+                    key.clone(),
+                    DownloadRequest {
+                        card: card.clone(),
+                        source: source.clone(),
+                        bulk_retry: Some(BulkRetry {
+                            target: old_target.clone(),
+                            engine: None,
+                            demo: true,
+                        }),
+                    },
+                );
+                assert!(state.start_download(
+                    key.clone(),
+                    card,
+                    source,
+                    new_target.clone(),
+                    false,
+                    cx,
+                ));
+                assert!(state.download_request(&key).unwrap().bulk_retry.is_none());
+            });
+        });
+        cx.run_until_parked();
+        for _ in 0..DEMO_DOWNLOAD_STEPS {
+            cx.executor().advance_clock(DEMO_DOWNLOAD_STEP);
+            cx.run_until_parked();
+        }
+        cx.update(|cx| {
+            assert_eq!(
+                app.read(cx).downloads.state(&key),
+                Some(&downloads::DownloadState::Saved(new_target.clone()))
+            );
+        });
+        assert!(new_target.is_file());
+        assert!(!old_target.exists());
     }
 
     #[test]
