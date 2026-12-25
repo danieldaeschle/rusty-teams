@@ -797,13 +797,12 @@ impl CallLauncher {
     pub async fn move_series(
         &self,
         master_id: &str,
-        ical_uid: Option<&str>,
         shift: chrono::Duration,
     ) -> Result<(), String> {
         let session = self.ready_engine().await?.session();
         let calendar = chatsvc::Calendar::new(&session);
         let (graph_id, master) = calendar
-            .event_for_update(master_id, ical_uid)
+            .event_for_update(master_id, None)
             .await
             .map_err(|error| error.to_string())?;
         let patch = chatsvc::series_move_body(&master, shift)

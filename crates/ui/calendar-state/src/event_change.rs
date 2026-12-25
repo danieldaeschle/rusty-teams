@@ -216,7 +216,7 @@ impl CalendarState {
             self.set_event_times(id, *from + moved, *to + moved, cx);
         }
         let saved = app.update(cx, |app, cx| match master {
-            Some(master) => app.move_series(master, event.ical_uid.clone(), shift, cx),
+            Some(master) => app.move_series(master, shift, cx),
             None => app.move_meeting(event, start, cx),
         });
         cx.spawn(async move |this, cx| {

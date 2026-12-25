@@ -263,7 +263,6 @@ impl AppState {
     pub fn move_series(
         &mut self,
         master_id: String,
-        ical_uid: Option<String>,
         shift: chrono::Duration,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
@@ -276,7 +275,7 @@ impl AppState {
             "calls.meeting.err_edit_read_only",
             move |launcher| async move {
                 launcher
-                    .move_series(&master_id, ical_uid.as_deref(), shift)
+                    .move_series(&master_id, shift)
                     .await
                     .map(|()| None)
             },
