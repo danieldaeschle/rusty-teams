@@ -315,6 +315,8 @@ pub struct WaitForEventParams {
     pub timeout_seconds: Option<u64>,
     /// Cursor from the previous call's "next". Omit it to only see events from now on.
     pub since: Option<u64>,
+    /// Wait until a conversation with new messages or typing/sent activity has been quiet for this many seconds (max 50; 0 or omitted returns immediately). Returns the pending batch as soon as any eligible conversation is quiet; keep it less than timeout_seconds.
+    pub quiet_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1211,7 +1213,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). If quiet_seconds is set (max 50; 0 or omitted returns right away), waits until a strictly allowed conversation with new messages or typing/sent activity has been quiet for that many seconds (keep it less than timeout_seconds), returning the pending batch as soon as any eligible conversation is quiet so a busy chat does not starve a quiet one; other events return right away, and if timeout_seconds expires before quietness, returns empty events with the unchanged next cursor so no events are missed. Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
     )]
     async fn wait_for_event(
         &self,
@@ -1225,6 +1227,7 @@ impl TeamsTools {
                 .unwrap_or(DEFAULT_WAIT_SECONDS)
                 .clamp(1, MAX_WAIT_SECONDS),
         );
+        let quiet = Duration::from_secs(params.quiet_seconds.unwrap_or(0).min(MAX_WAIT_SECONDS));
         let progress_token = meta.get_progress_token();
         let deadline = tokio::time::Instant::now() + timeout;
         let mut cursor = params.since.or_else(|| Some(self.hub.last_seq()));
@@ -1237,8 +1240,15 @@ impl TeamsTools {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
             };
-            let (events, next) = self.hub.wait_events_for(cursor, interval, &writers).await;
-            if !events.is_empty() || !unseen.is_empty() || remaining <= PROGRESS_INTERVAL {
+            let (events, next) = self
+                .hub
+                .wait_events_quiet_for(cursor, interval, quiet, &writers)
+                .await;
+            if !events.is_empty()
+                || !unseen.is_empty()
+                || remaining <= PROGRESS_INTERVAL
+                || tokio::time::Instant::now() >= deadline
+            {
                 return Ok(render(json!({
                     "events": self.merge_outcomes(events, unseen, &writers),
                     "next": next,

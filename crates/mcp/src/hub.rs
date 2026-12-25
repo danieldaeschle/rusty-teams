@@ -501,6 +501,15 @@ impl EventKind {
             } => conversation_id,
         }
     }
+    /// Conversation activity events that wait for `quiet_seconds` before being returned.
+    pub(crate) fn defers_for_quiet(&self) -> bool {
+        matches!(
+            self,
+            EventKind::NewMessage { .. }
+                | EventKind::UserTyping { .. }
+                | EventKind::UserSent { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -511,6 +520,9 @@ pub struct Event {
     /// When the event was recorded, used by the MCP Events poll cursor.
     #[serde(skip)]
     pub at: DateTime<Utc>,
+    /// Monotonic time the hub recorded the event, used for `quiet_seconds` waits.
+    #[serde(skip)]
+    pub(crate) received_at: tokio::time::Instant,
     /// Opaque per-event identifier for MCP Events occurrences; never derived from the sequence.
     #[serde(skip)]
     pub id: String,
@@ -1837,7 +1849,8 @@ impl AgentHub {
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
-        self.wait_events_scoped(since, timeout, None).await
+        self.wait_events_scoped(since, timeout, Duration::ZERO, None)
+            .await
     }
 
     pub async fn wait_events_for(
@@ -1846,13 +1859,26 @@ impl AgentHub {
         timeout: Duration,
         writers: &[String],
     ) -> (Vec<Event>, u64) {
-        self.wait_events_scoped(since, timeout, Some(writers)).await
+        self.wait_events_scoped(since, timeout, Duration::ZERO, Some(writers))
+            .await
+    }
+
+    pub async fn wait_events_quiet_for(
+        &self,
+        since: Option<u64>,
+        timeout: Duration,
+        quiet: Duration,
+        writers: &[String],
+    ) -> (Vec<Event>, u64) {
+        self.wait_events_scoped(since, timeout, quiet, Some(writers))
+            .await
     }
 
     async fn wait_events_scoped(
         &self,
         since: Option<u64>,
         timeout: Duration,
+        quiet: Duration,
         writers: Option<&[String]>,
     ) -> (Vec<Event>, u64) {
         let deadline = tokio::time::Instant::now() + timeout;
@@ -1866,12 +1892,38 @@ impl AgentHub {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (events, next) = self.events_after(cursor, writers);
-            if !events.is_empty() {
+            let (events, next, quiet_base) =
+                self.events_for_wait(cursor, writers, !quiet.is_zero());
+            if events.is_empty() {
+                cursor = next;
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    return (Vec::new(), cursor);
+                }
+                continue;
+            }
+            let Some(quiet_base) = quiet_base else {
+                return (events, next);
+            };
+            let now = tokio::time::Instant::now();
+            let Some(quiet_until) = quiet_base.checked_add(quiet) else {
+                return if now >= deadline {
+                    (Vec::new(), cursor)
+                } else {
+                    let _ = tokio::time::timeout_at(deadline, notified).await;
+                    continue;
+                };
+            };
+            if now >= quiet_until {
                 return (events, next);
             }
-            cursor = next;
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            // Checked after `quiet_until` so a zero-timeout poll (used when unseen outcomes are
+            // ready) still returns non-deferring or already-quiet events, and otherwise keeps
+            // `cursor` unchanged so held events are not skipped.
+            if now >= deadline {
+                return (Vec::new(), cursor);
+            }
+            let wake_at = deadline.min(quiet_until);
+            if tokio::time::timeout_at(wake_at, notified).await.is_err() && quiet_until > deadline {
                 return (Vec::new(), cursor);
             }
         }
@@ -1943,10 +1995,15 @@ impl AgentHub {
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
     }
 
-    fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
+    fn events_for_wait(
+        &self,
+        cursor: u64,
+        writers: Option<&[String]>,
+        compute_quiet: bool,
+    ) -> (Vec<Event>, u64, Option<tokio::time::Instant>) {
         let state = self.lock();
         let policy = effective_policy(&state);
-        let events = state
+        let events: Vec<Event> = state
             .events
             .iter()
             .filter(|event| event.seq > cursor)
@@ -1954,7 +2011,21 @@ impl AgentHub {
             .filter(|event| revision_addressed_to(event, &state, writers))
             .cloned()
             .collect();
-        (events, state.last_seq.max(cursor))
+        let quiet_base = if compute_quiet
+            && !events.is_empty()
+            && events.iter().all(|event| event.kind.defers_for_quiet())
+        {
+            earliest_conversation_quiet_base(&events)
+        } else {
+            None
+        };
+        (events, state.last_seq.max(cursor), quiet_base)
+    }
+
+    #[cfg(test)]
+    fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
+        let (events, next, _) = self.events_for_wait(cursor, writers, false);
+        (events, next)
     }
 
     fn stale_pending(&self, conversation_id: &str) {
@@ -2179,8 +2250,21 @@ fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
         seq: state.last_seq,
         kind,
         at,
+        received_at: tokio::time::Instant::now(),
         id: uuid::Uuid::new_v4().simple().to_string(),
     });
+}
+
+/// When the conversation that has been quiet the longest had its last event.
+fn earliest_conversation_quiet_base(events: &[Event]) -> Option<tokio::time::Instant> {
+    let mut latest_by_conversation: HashMap<&str, tokio::time::Instant> = HashMap::new();
+    for event in events {
+        latest_by_conversation
+            .entry(event.kind.conversation_id())
+            .and_modify(|latest| *latest = (*latest).max(event.received_at))
+            .or_insert(event.received_at);
+    }
+    latest_by_conversation.values().copied().min()
 }
 
 fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {
@@ -3713,5 +3797,293 @@ mod tests {
             .unwrap();
         assert!(wakeup.due_at >= before + chrono::Duration::seconds(60));
         assert_eq!(events.try_recv().unwrap(), UiEvent::WakeupScheduled(wakeup));
+    }
+
+    fn seed_chats(store: &Store, ids: &[&str]) {
+        let records: Vec<store::ChatRecord> = ids
+            .iter()
+            .map(|id| store::ChatRecord {
+                id: (*id).to_owned(),
+                ..store::ChatRecord::default()
+            })
+            .collect();
+        store.upsert_chats(&records).unwrap();
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_batches_activity_until_quiet() {
+        let (hub, _events, store) = hub_with(open_policy());
+        seed_chats(&store, &["c1"]);
+        let cursor = hub.last_seq();
+        let hub_bg = hub.clone();
+        let start = tokio::time::Instant::now();
+        let emitter = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            hub_bg.message_arrived("c1", "m1", false, Utc::now(), None, "one");
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            hub_bg.user_typing("c1");
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            hub_bg.user_sent("c1");
+        });
+
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(3),
+                Duration::from_millis(250),
+                &[],
+            )
+            .await;
+        emitter.await.unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(events.len(), 3);
+        assert!(matches!(events[0].kind, EventKind::NewMessage { .. }));
+        assert!(matches!(events[1].kind, EventKind::UserTyping { .. }));
+        assert!(matches!(events[2].kind, EventKind::UserSent { .. }));
+        assert_eq!(next, events[2].seq);
+        assert!(
+            elapsed >= Duration::from_millis(400),
+            "expected quiet reset across burst, elapsed={elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_returns_immediately_for_control_event() {
+        let (hub, _events, store) = hub_with(open_policy());
+        seed_chats(&store, &["c1"]);
+        let cursor = hub.last_seq();
+        let proposal = propose(&hub, "c1", "hello");
+        hub.message_arrived("c1", "m1", false, Utc::now(), None, "one");
+        let hub_bg = hub.clone();
+        let proposal_id = proposal.id.clone();
+        let start = tokio::time::Instant::now();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            hub_bg.resolve(&proposal_id, Outcome::Sent);
+        });
+
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(3),
+                Duration::from_secs(5),
+                &[],
+            )
+            .await;
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0].kind, EventKind::NewMessage { .. }));
+        assert!(matches!(events[1].kind, EventKind::ProposalResolved { .. }));
+        assert_eq!(next, events[1].seq);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_returns_empty_and_keeps_cursor_on_timeout() {
+        let (hub, _events, store) = hub_with(open_policy());
+        seed_chats(&store, &["c1"]);
+        let cursor = hub.last_seq();
+        hub.message_arrived("c1", "m1", false, Utc::now(), None, "one");
+        let arrived = tokio::time::Instant::now();
+
+        // A zero-timeout poll (used when unseen outcomes are ready) leaves held events intact.
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::ZERO,
+                Duration::from_millis(600),
+                &[],
+            )
+            .await;
+        assert!(events.is_empty());
+        assert_eq!(next, cursor);
+
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_millis(350),
+                Duration::from_millis(600),
+                &[],
+            )
+            .await;
+        assert!(events.is_empty());
+        assert_eq!(next, cursor);
+
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(next),
+                Duration::from_secs(2),
+                Duration::from_millis(600),
+                &[],
+            )
+            .await;
+        let total = arrived.elapsed();
+        assert_eq!(events.len(), 1);
+        assert_eq!(next, events[0].seq);
+        // Reusing `received_at` finishes around 600ms; restarting the full 600ms window from
+        // call 2 after the 350ms wait would take at least 950ms.
+        assert!(
+            total < Duration::from_millis(820),
+            "expected follow-up wait to reuse received_at, total={total:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_returns_when_one_conversation_is_quiet() {
+        let (hub, _events, store) = hub_with(open_policy());
+        seed_chats(&store, &["quiet", "busy"]);
+        let cursor = hub.last_seq();
+        hub.message_arrived("quiet", "m1", false, Utc::now(), None, "one");
+        let hub_bg = hub.clone();
+        let start = tokio::time::Instant::now();
+        let spammer = tokio::spawn(async move {
+            for _ in 0..8 {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                hub_bg.user_typing("busy");
+            }
+        });
+
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(2),
+                Duration::from_millis(220),
+                &[],
+            )
+            .await;
+        let elapsed = start.elapsed();
+        spammer.await.unwrap();
+
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind.conversation_id() == "quiet")
+        );
+        assert_eq!(next, events.last().unwrap().seq);
+        assert!(
+            elapsed < Duration::from_millis(550),
+            "busy chat starved quiet chat: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_ignores_disallowed_conversation_activity() {
+        let policy = AgentPolicy {
+            enabled: true,
+            chats: Access::Selected(["allowed".to_owned()].into_iter().collect()),
+            channels: Access::None,
+            ..AgentPolicy::default()
+        };
+        let (hub, _events, store) = hub_with(policy);
+        seed_chats(&store, &["allowed", "secret"]);
+        let cursor = hub.last_seq();
+        hub.message_arrived("allowed", "m1", false, Utc::now(), None, "one");
+        let hub_bg = hub.clone();
+        let start = tokio::time::Instant::now();
+        let spammer = tokio::spawn(async move {
+            for _ in 0..8 {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                hub_bg.user_typing("secret");
+            }
+        });
+
+        let (events, _) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(2),
+                Duration::from_millis(200),
+                &[],
+            )
+            .await;
+        let elapsed = start.elapsed();
+        spammer.await.unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind.conversation_id(), "allowed");
+        assert!(
+            elapsed < Duration::from_millis(550),
+            "disallowed chat activity delayed quiet wait: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_ignores_unselected_chat_when_channels_all() {
+        let policy = AgentPolicy {
+            enabled: true,
+            chats: Access::Selected(["allowed".to_owned()].into_iter().collect()),
+            channels: Access::All,
+            ..AgentPolicy::default()
+        };
+        let (hub, _events, store) = hub_with(policy);
+        seed_chats(&store, &["allowed", "unselected"]);
+        let cursor = hub.last_seq();
+        // Earlier activity in the unselected chat must NOT release `allowed` early, and later
+        // activity in the unselected chat must NOT delay `allowed`.
+        hub.user_typing("unselected");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let allowed_at = tokio::time::Instant::now();
+        hub.message_arrived("allowed", "m1", false, Utc::now(), None, "one");
+        let hub_bg = hub.clone();
+        let spammer = tokio::spawn(async move {
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                hub_bg.user_typing("unselected");
+            }
+        });
+
+        let (events, _) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(2),
+                Duration::from_millis(240),
+                &[],
+            )
+            .await;
+        let waited_from_allowed = allowed_at.elapsed();
+        spammer.await.unwrap();
+
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind.conversation_id() == "allowed")
+        );
+        assert!(
+            waited_from_allowed >= Duration::from_millis(200),
+            "unselected chat released allowed chat early: {waited_from_allowed:?}"
+        );
+        assert!(
+            waited_from_allowed < Duration::from_millis(520),
+            "unselected chat extended allowed chat wait: {waited_from_allowed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_events_quiet_for_already_quiet_and_zero_quiet_return_immediately() {
+        let (hub, _events, store) = hub_with(open_policy());
+        seed_chats(&store, &["c1"]);
+        let cursor = hub.last_seq();
+        hub.message_arrived("c1", "m1", false, Utc::now(), None, "one");
+        let start = tokio::time::Instant::now();
+        let (events, next) = hub
+            .wait_events_quiet_for(Some(cursor), Duration::from_secs(2), Duration::ZERO, &[])
+            .await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(next, events[0].seq);
+        assert!(start.elapsed() < Duration::from_millis(250));
+
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        let start = tokio::time::Instant::now();
+        let (events, next) = hub
+            .wait_events_quiet_for(
+                Some(cursor),
+                Duration::from_secs(2),
+                Duration::from_millis(120),
+                &[],
+            )
+            .await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(next, events[0].seq);
+        assert!(start.elapsed() < Duration::from_millis(250));
     }
 }
