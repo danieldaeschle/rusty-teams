@@ -27,7 +27,6 @@ pub(super) struct Choice {
 
 struct Current<'a> {
     id: u64,
-    title: &'a str,
     thread: Option<&'a str>,
     post: Option<&'a str>,
     code: Option<&'a str>,
@@ -56,7 +55,6 @@ pub(super) fn choices(
             let target = c.meeting_target.as_ref();
             Current {
                 id,
-                title: &c.model.title,
                 thread: target
                     .map(|t| t.thread_id.as_str())
                     .or(c.conversation_id.as_deref()),
@@ -113,8 +111,8 @@ fn build(
             continue;
         };
         let title = match event.sensitivity.as_deref() {
-            Some(s) if !s.eq_ignore_ascii_case("normal") => "",
-            _ => &event.subject,
+            Some(s) if s.eq_ignore_ascii_case("normal") => event.subject.as_str(),
+            _ => "",
         };
         let (thread, post) = match &link {
             MeetingLink::Thread(t) => (Some(t.thread_id.as_str()), t.message_id.as_deref()),
@@ -130,10 +128,9 @@ fn build(
                 !(event.start <= now && now < event.end),
                 (event.start - now).abs(),
             );
-            if matching.is_none_or(|(best, _)| rank < best) {
-                matching = Some((rank, title));
+            if matching.is_none_or(|(best, _, _)| rank < best) {
+                matching = Some((rank, event, title));
             }
-            continue;
         }
         if event.end > now {
             scheduled.push((event, url, title));
@@ -145,13 +142,20 @@ fn build(
         items.push(Choice {
             shortcut: MeetingShortcut {
                 key: c.id,
-                label: label(matching.map_or(c.title, |(_, title)| title), None),
+                // A call can outlive a private invitation. Its model keeps
+                // the original subject even when the calendar drops it.
+                label: label(matching.map_or("", |(_, _, title)| title), None),
             },
             action: Action::Return,
         });
     }
     let mut seen = std::collections::HashSet::new();
     for (event, url, title) in scheduled {
+        if matching.is_some_and(|(_, selected, _)| {
+            selected.start == event.start && selected.join_url == event.join_url
+        }) {
+            continue;
+        }
         if items.len() == 3 {
             break;
         }
@@ -187,6 +191,7 @@ mod tests {
         CalendarEvent {
             object_id: id.into(),
             subject: id.into(),
+            sensitivity: Some("normal".into()),
             start,
             end: start + Duration::minutes(30),
             join_url: Some(format!("https://teams.microsoft.com/meet/{id}?p=secret")),
@@ -194,10 +199,9 @@ mod tests {
         }
     }
 
-    fn active(title: &str) -> Current<'_> {
+    fn active() -> Current<'static> {
         Current {
             id: 42,
-            title,
             thread: None,
             post: None,
             code: Some("review"),
@@ -214,7 +218,7 @@ mod tests {
             now,
             event("last", 150),
         ];
-        let menu = build(&events, Some(active("Meeting")), noon());
+        let menu = build(&events, Some(active()), noon());
         assert_eq!(menu.len(), 3);
         assert_eq!(
             menu[0].shortcut.label,
@@ -258,23 +262,30 @@ mod tests {
     fn up_next_hides_sensitive_titles_and_uses_a_generic_meet_now_label() {
         let generic = label("", None);
         for title in ["   ".to_owned(), tr("calls.chrome.meet_now")] {
-            assert_eq!(
-                build(&[], Some(active(&title)), noon())[0].shortcut.label,
-                generic
-            );
+            assert_eq!(label(&title, None), generic);
         }
         let mut private = event("review", -5);
         private.sensitivity = Some("Private".into());
         let mut later = event("review", 80);
         later.subject = "Later occurrence".into();
-        let menu = build(&[private, later], Some(active("Sensitive")), noon());
+        let menu = build(&[private, later], Some(active()), noon());
         assert_eq!(menu[0].shortcut.label, generic);
+        assert!(menu[1].shortcut.label.ends_with(" - Later occurrence"));
         assert_eq!(
-            build(&[], Some(active("Daily\nsync")), noon())[0]
-                .shortcut
-                .label,
-            label("Daily sync", None)
+            build(&[], Some(active()), noon())[0].shortcut.label,
+            generic
         );
+        assert_eq!(label("Daily\nsync", None), label("Daily sync", None));
+        for source in [
+            chatsvc::CalendarSource::Google,
+            chatsvc::CalendarSource::CalDav,
+            chatsvc::CalendarSource::Outlook,
+        ] {
+            let mut unknown = event("private", -5);
+            unknown.source = source;
+            unknown.sensitivity = None;
+            assert_eq!(build(&[unknown], None, noon())[0].shortcut.label, generic);
+        }
     }
 
     #[test]

@@ -468,11 +468,10 @@ fn main() {
         .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             #[cfg(windows)]
-            if let Some(id) = app_desktop::notify::platform::meeting_app_id() {
-                cx.set_app_identity(&id, &app_base::app_name());
-            } else {
-                cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
-            }
+            cx.set_app_identity(
+                &app_desktop::notify::platform::meeting_app_id(),
+                &app_base::app_name(),
+            );
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();

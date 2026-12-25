@@ -1,4 +1,5 @@
 //! Windows taskbar Jump List. Explorer calls run on one apartment, off the UI thread.
+use std::collections::HashSet;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
@@ -26,10 +27,11 @@ pub struct JumpList {
 
 // Keep the default installation's existing taskbar group. Named accounts
 // need separate groups or one process replaces the other's meetings.
-pub fn meeting_app_id() -> Option<String> {
+pub fn meeting_app_id() -> String {
     store::account::process()
         .name()
         .map(|name| format!("RustyTeams.Account.{name}"))
+        .unwrap_or_else(|| "RustyTeams.Desktop".into())
 }
 
 impl JumpList {
@@ -48,20 +50,23 @@ impl JumpList {
                         None,
                         CLSCTX_INPROC_SERVER,
                     ) {
-                        let id = meeting_app_id().map(HSTRING::from);
-                        let app_id = id.as_ref().map_or(PCWSTR::null(), |id| PCWSTR(id.as_ptr()));
-                        if id.is_some() && list.SetAppID(app_id).is_err() {
+                        let id = HSTRING::from(meeting_app_id());
+                        let app_id = PCWSTR(id.as_ptr());
+                        if list.SetAppID(app_id).is_err() {
                             drop(list);
                             CoUninitialize();
                             return;
                         }
+                        // Explorer forgets removals after CommitList. Keep
+                        // them until the process-specific keys expire.
+                        let mut hidden = HashSet::new();
                         while let Ok(menu) = receiver.recv() {
                             let menu = receiver.try_iter().last().unwrap_or(menu);
                             if menu.1.is_empty() {
                                 let _ = list.DeleteList(app_id);
                                 continue;
                             }
-                            if let Err(error) = publish(&list, menu) {
+                            if let Err(error) = publish(&list, menu, &mut hidden) {
                                 let _ = list.AbortList();
                                 // Explorer can disable custom categories through its privacy settings.
                                 log::debug!("Meeting Jump List unavailable: {:?}", error.code());
@@ -101,17 +106,20 @@ const TITLE: PROPERTYKEY = PROPERTYKEY {
     pid: 2,
 };
 
-unsafe fn publish(list: &ICustomDestinationList, (heading, meetings): Menu) -> Result<()> {
+unsafe fn publish(
+    list: &ICustomDestinationList,
+    (heading, meetings): Menu,
+    hidden: &mut HashSet<String>,
+) -> Result<()> {
     unsafe {
         let mut slots = 0;
         let removed: IObjectArray = list.BeginList(&mut slots)?;
-        let mut hidden = Vec::new();
         for i in 0..removed.GetCount()? {
             if let Ok(link) = removed.GetAt::<IShellLinkW>(i) {
                 let mut args = [0; 512];
                 if link.GetArguments(&mut args).is_ok() {
                     let end = args.iter().position(|&c| c == 0).unwrap_or(args.len());
-                    hidden.push(String::from_utf16_lossy(&args[..end]));
+                    hidden.insert(String::from_utf16_lossy(&args[..end]));
                 }
             }
         }

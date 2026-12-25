@@ -2033,7 +2033,11 @@ impl NotificationCenter {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if cfg!(any(windows, target_os = "linux")) && now >= self.meeting_check && !self.demo_mode {
+        if cfg!(any(windows, target_os = "linux"))
+            && now >= self.meeting_check
+            && !self.demo_mode
+            && self.home.read(cx).database.is_none()
+        {
             self.meeting_check = now + Duration::from_secs(10);
             self.sync_meetings(cx);
         }
