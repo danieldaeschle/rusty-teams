@@ -269,6 +269,11 @@ fn remove_button(app: &Entity<AppState>, user_id: &str, name: &str) -> Button {
         })
 }
 
+/// Starts where the label of `role_picker` starts.
+fn fixed_role(label: String) -> AnyElement {
+    div().px(px(7.)).child(label).into_any_element()
+}
+
 /// `changes` is set for an owner of the team.
 fn member_row(
     member: &TeamMember,
@@ -277,9 +282,9 @@ fn member_row(
 ) -> Div {
     let changes = changes.zip(member.user_id.as_deref());
     let role = match changes {
-        _ if member.guest => tr("team_page.guest").into_any_element(),
+        _ if member.guest => fixed_role(tr("team_page.guest")),
         Some((app, user_id)) => role_picker(app, user_id, member.owner).into_any_element(),
-        None => role_label(member.owner).into_any_element(),
+        None => fixed_role(role_label(member.owner)),
     };
     // An owner has to become a member first, as in Teams.
     let remove = changes
