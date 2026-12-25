@@ -3,6 +3,7 @@ use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::date_picker::DatePicker;
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -14,6 +15,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::meeting_print::MeetingPrint;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
 use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
@@ -25,6 +27,7 @@ use crate::call::{
     FormValues, Invitee, MeetingEdit, all_day_window, default_window, draft_from_form, edit_for,
     form_window, only_optional,
 };
+use crate::external_browser;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -54,6 +57,8 @@ pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
 pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
 pub const RECURRING_TAG: &str = "new-meeting/recurring";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
+pub const PRINT_TAG: &str = "new-meeting/print";
+pub const PRINT_ALL_TAG: &str = "new-meeting/print-all";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
 
 struct MeetingForm {
@@ -79,6 +84,9 @@ struct MeetingForm {
     /// The own day beside the form, or in place of it everybody's.
     scheduler: Entity<Scheduler>,
     scheduler_open: bool,
+    /// The print preview is in place of the form.
+    print_open: bool,
+    print_all_people: bool,
     error: Option<String>,
     sending: bool,
     _subscriptions: Vec<Subscription>,
@@ -190,6 +198,8 @@ impl MeetingForm {
             saves_to_outlook,
             scheduler,
             scheduler_open: false,
+            print_open: false,
+            print_all_people: false,
             error: None,
             sending: false,
             _subscriptions: subscriptions,
@@ -264,6 +274,91 @@ impl MeetingForm {
         self.scheduler
             .update(cx, |scheduler, cx| scheduler.set_as_day(!open, cx));
         cx.notify();
+    }
+
+    fn set_print_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.print_open = open;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// What the form has now, `None` without a date.
+    fn printed(&self, cx: &App) -> Option<MeetingPrint> {
+        let date = self.date.read(cx).date().start()?;
+        let title = self.title.read(cx).value().trim().to_owned();
+        let room = self.room.read(cx);
+        let names = |people: Vec<Invitee>| people.into_iter().map(|person| person.name).collect();
+        let required = invitees(self.people.read(cx));
+        let optional = only_optional(invitees(self.optional.read(cx)), &required);
+        Some(MeetingPrint {
+            title: match title.is_empty() {
+                true => tr("calls.meeting.new_title"),
+                false => title,
+            },
+            places: (room.picked().iter().map(|room| room.name.clone()))
+                .chain(room.typed_location(cx))
+                .collect(),
+            start: date.and_time(self.start.read(cx).time()),
+            end: date.and_time(self.end.read(cx).time()),
+            all_day: self.options.all_day,
+            zone: self.zone.map(|picked| picked.label()),
+            show_as: self.show_as(),
+            required: names(required),
+            optional: names(optional),
+        })
+    }
+
+    fn print(&mut self, cx: &mut Context<Self>) {
+        let Some(printed) = self.printed(cx) else {
+            return;
+        };
+        self.error = None;
+        let rows = printed.rows(self.print_all_people);
+        let served = app_base::print_page::serve(&printed.title, &rows);
+        cx.spawn(async move |this, cx| {
+            let served = served.await;
+            this.update(cx, |form, cx| match served {
+                Ok(Ok(url)) => {
+                    let store = form.state.read(cx).store.clone();
+                    external_browser::open_url(cx, &store, &url);
+                }
+                _ => {
+                    form.error = Some(tr("calls.meeting.print_failed"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn print_view(&self, printed: &MeetingPrint, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap(px(FIELD_GAP))
+            .child(printed.preview(self.print_all_people))
+            .when(printed.has_more_people(), |view| {
+                view.child(
+                    div().debug_selector(|| PRINT_ALL_TAG.into()).child(
+                        Checkbox::new("meeting-print-all")
+                            .label(tr("calls.meeting.print_all_people"))
+                            .checked(self.print_all_people)
+                            .on_click(cx.listener(|form, checked: &bool, _, cx| {
+                                form.print_all_people = *checked;
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .children(self.error_line())
+    }
+
+    fn error_line(&self) -> Option<Div> {
+        self.error.clone().map(|error| {
+            div()
+                .text_size(px(LABEL_SIZE))
+                .text_color(theme::red_soft())
+                .child(error)
+        })
     }
 
     /// Whether the own day has room beside the form. A whole day has no time to show there.
@@ -467,6 +562,11 @@ pub fn labeled(label: &str, field: impl IntoElement) -> Div {
 
 impl Render for MeetingForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.print_open
+            && let Some(printed) = self.printed(cx)
+        {
+            return self.print_view(&printed, cx);
+        }
         if self.scheduler_open {
             let scheduler = self.scheduler.clone();
             return v_flex().gap(px(FIELD_GAP)).child(scheduler).child(
@@ -768,14 +868,7 @@ impl Render for MeetingForm {
                         .child(private_switch),
                 )
             })
-            .when_some(self.error.clone(), |form, error| {
-                form.child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
-                )
-            });
+            .children(self.error_line());
         h_flex()
             .items_start()
             .gap(px(DAY_GAP))
@@ -948,7 +1041,42 @@ fn open_meeting_form(
             (false, _, false) => tr("common.save"),
             (false, false, true) => tr("common.send"),
         };
+        let print_open = form.read(cx).print_open;
+        let open_print = {
+            let form = form.clone();
+            move |open| {
+                let form = form.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    form.update(cx, |form, cx| form.set_print_open(open, cx))
+                }
+            }
+        };
+        let print_form = form.clone();
+        let print_footer = DialogFooter::new()
+            .child(
+                Button::new("meeting-print-back")
+                    .label(tr("calls.meeting.back_to_form"))
+                    .on_click(open_print(false)),
+            )
+            .child(
+                Button::new("meeting-print-now")
+                    .primary()
+                    .icon(IconName::Printer)
+                    .label(tr("calls.meeting.print"))
+                    .on_click(move |_, _, cx| print_form.update(cx, |form, cx| form.print(cx))),
+            );
         let footer = DialogFooter::new()
+            .when(!form.read(cx).scheduler_open, |footer| {
+                footer.child(
+                    Button::new("meeting-print")
+                        .debug_selector(|| PRINT_TAG.into())
+                        .ghost()
+                        .icon(IconName::Printer)
+                        .label(tr("calls.meeting.print"))
+                        .disabled(sending)
+                        .on_click(open_print(true)),
+                )
+            })
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
@@ -965,14 +1093,16 @@ fn open_meeting_form(
                     }),
             );
         dialog
-            .title(if editing {
+            .title(if print_open {
+                tr("calls.meeting.print")
+            } else if editing {
                 tr("calls.meeting.edit_title")
             } else {
                 tr("calls.meeting.new_title")
             })
             .w(px(if form.read(cx).scheduler_open {
                 SCHEDULER_WIDTH
-            } else if form.read(cx).shows_day(window) {
+            } else if !print_open && form.read(cx).shows_day(window) {
                 DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH
             } else {
                 DIALOG_WIDTH
@@ -981,7 +1111,7 @@ fn open_meeting_form(
             .overlay_closable(!updating)
             .close_button(!updating)
             .child(form.clone())
-            .footer(footer)
+            .footer(if print_open { print_footer } else { footer })
     });
     window.defer(cx, move |window, cx| {
         first_field.update(cx, |input, cx| input.focus(window, cx));
@@ -1244,6 +1374,46 @@ mod tests {
         assert_eq!(start.format("%H:%M").to_string(), "03:00");
         click(&mut visual, ALL_DAY_TAG);
         assert!(visual.debug_bounds(super::TIME_ZONE_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn the_print_preview_has_what_the_form_has(cx: &mut TestAppContext) {
+        use crate::views::meeting_print::PRINT_PREVIEW_TAG;
+        let (mut visual, form) = open(cx);
+        let guest = |index: usize| Pick {
+            user_id: format!("guest-{index}"),
+            name: format!("Guest {index}"),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        };
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.title
+                    .update(cx, |title, cx| title.set_value("Sync", window, cx));
+                let place = "Library".to_owned();
+                form.room
+                    .update(cx, |room, cx| room.set_location(place, window, cx));
+                form.people.update(cx, |people, cx| {
+                    people.set_chips((0..7).map(guest).collect(), cx)
+                });
+                form.set_print_open(true, cx);
+            })
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(PRINT_PREVIEW_TAG).is_some());
+        let printed = form.read_with(&visual, |form, cx| form.printed(cx).unwrap());
+        assert_eq!(
+            (printed.title.as_str(), printed.required.len()),
+            ("Sync", 7)
+        );
+        assert_eq!(printed.places, ["Library"]);
+        assert_eq!(printed.start.format("%H:%M").to_string(), "12:00");
+        click(&mut visual, super::PRINT_ALL_TAG);
+        assert!(form.read_with(&visual, |form, _| form.print_all_people));
+        form.update(&mut visual, |form, cx| form.set_print_open(false, cx));
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(PRINT_PREVIEW_TAG).is_none());
     }
 
     #[gpui_kit::test]

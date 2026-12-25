@@ -2,6 +2,7 @@ pub mod add_people_dialog;
 pub mod channel_admin_dialogs;
 pub mod channel_menu;
 pub mod chat_menu;
+mod meeting_print;
 pub mod new_chat;
 pub mod new_meeting_dialog;
 pub mod out_of_office_dialog;

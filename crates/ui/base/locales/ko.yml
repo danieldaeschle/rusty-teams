@@ -999,6 +999,10 @@ calls:
     series_no_end: "%{pattern} %{start}~%{end}에 되풀이, 시작 %{date}"
     series_all_day_until: "%{pattern} 되풀이, 시작 %{date}, 종료 %{until}"
     series_all_day_no_end: "%{pattern} 되풀이, 시작 %{date}"
+    print: "인쇄"
+    print_all_people: "모든 참석자 표시"
+    print_more: "+%{count}명 더"
+    print_failed: "인쇄 페이지를 열 수 없습니다."
   meeting_info:
     menu: "모임 정보"
     title: "모임 정보"
