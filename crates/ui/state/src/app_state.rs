@@ -442,6 +442,7 @@ pub struct AppState {
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
+    app_bar_save_task: Option<Task<()>>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -637,6 +638,29 @@ impl AppState {
         .detach();
     }
 
+    pub fn save_app_bar_order(&mut self, order: String, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() || self.engine.is_none() {
+            return;
+        }
+        self.app_bar_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let engine = this
+                .read_with(cx, |state, _| state.engine.clone())
+                .ok()
+                .flatten();
+            let Some(engine) = engine else {
+                return;
+            };
+            let write =
+                crate::runtime::spawn(async move { engine.save_app_bar_order(&order).await });
+            if let Ok(Err(error)) = write.await {
+                log::warn!("app bar order not saved: {error}");
+            }
+        }));
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
@@ -792,6 +816,7 @@ impl AppState {
             server_out_of_office: None,
             out_of_office_timer_target: None,
             out_of_office_timer: None,
+            app_bar_save_task: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),

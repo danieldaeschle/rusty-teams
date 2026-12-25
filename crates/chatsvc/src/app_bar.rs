@@ -44,6 +44,10 @@ impl<T: CardTransport> AppBarClient<T> {
         )
     }
 
+    pub fn save_pinned_apps_url(&self) -> String {
+        format!("{}/users/apps/pinned", self.mt_base)
+    }
+
     pub async fn pinned_apps(&self) -> Result<Vec<PinnedApp>> {
         let request = Request::with_body(Method::Post, self.pinned_apps_url(), json!([]));
         let answer = self.transport.send(request, spaces_scope()).await?;
@@ -55,6 +59,33 @@ impl<T: CardTransport> AppBarClient<T> {
             )));
         }
         parse_pinned_apps(&answer.body)
+    }
+
+    pub async fn save_pinned_apps(&self, apps: &[PinnedApp]) -> Result<()> {
+        let payload: Vec<Value> = apps
+            .iter()
+            .enumerate()
+            .map(|(index, app)| {
+                json!({
+                    "appId": app.app_id,
+                    "appBarOrder": index + 1,
+                })
+            })
+            .collect();
+        let request = Request::with_body(
+            Method::Post,
+            self.save_pinned_apps_url(),
+            json!({ "appBarPinnedApps": payload }),
+        );
+        let answer = self.transport.send(request, spaces_scope()).await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "pinned",
+                answer.body,
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -191,5 +222,48 @@ mod tests {
             parse_pinned_apps(&json!({"value": {}})),
             Err(Error::UnexpectedAnswer(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn save_pinned_apps_posts_every_pinned_app_with_one_based_order() {
+        let transport = FakeTransport {
+            responses: Mutex::new(vec![(200, json!({}))]),
+            sent: Mutex::new(Vec::new()),
+        };
+        let client = AppBarClient::with_transport(transport, "emea");
+        let apps = vec![
+            PinnedApp {
+                app_id: CALLS_APP_ID.to_owned(),
+                order: 5.0,
+            },
+            PinnedApp {
+                app_id: FILES_APP_ID.to_owned(),
+                order: 2.0,
+            },
+            PinnedApp {
+                app_id: ACTIVITY_APP_ID.to_owned(),
+                order: 1.0,
+            },
+        ];
+
+        client.save_pinned_apps(&apps).await.unwrap();
+
+        let sent = client.transport.sent.lock().unwrap();
+        assert_eq!(sent[0].0.method, Method::Post);
+        assert_eq!(
+            sent[0].0.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/apps/pinned"
+        );
+        assert_eq!(
+            sent[0].0.body,
+            Some(json!({
+                "appBarPinnedApps": [
+                    {"appId": CALLS_APP_ID, "appBarOrder": 1},
+                    {"appId": FILES_APP_ID, "appBarOrder": 2},
+                    {"appId": ACTIVITY_APP_ID, "appBarOrder": 3}
+                ]
+            }))
+        );
+        assert_eq!(sent[0].1, spaces_scope());
     }
 }
