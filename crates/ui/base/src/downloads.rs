@@ -737,9 +737,17 @@ pub struct BulkDestination {
 #[cfg(unix)]
 fn open_bulk_directory(path: &Path) -> Option<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    // Open only an identity/search handle, not a directory listing. A directory
+    // can allow creating files while denying permission to list its contents.
+    #[cfg(target_os = "linux")]
+    let flags = libc::O_PATH | libc::O_DIRECTORY;
+    #[cfg(target_os = "macos")]
+    let flags = libc::O_SEARCH;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let flags = OPEN_NONBLOCK;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(OPEN_NONBLOCK)
+        .custom_flags(flags)
         .open(path)
         .ok()?;
     file.metadata().ok()?.is_dir().then_some(file)
@@ -1094,6 +1102,28 @@ pub fn write_demo_bulk_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn bulk_destination_allows_writable_searchable_non_listable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("upload-only");
+        std::fs::create_dir(&approved).unwrap();
+        std::fs::set_permissions(&approved, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let target = approved.join("report.txt");
+        let outcome = (|| {
+            let destination = BulkDestination::confirm(&approved)
+                .ok_or_else(|| std::io::Error::other("could not identify the directory"))?;
+            let mut part = PartFile::create_bulk(&target, destination)?;
+            part.write(b"synthetic content")?;
+            part.finish_bulk_from(None)
+        })();
+        // Restore listing permission even on an error so the temporary tree can be cleaned.
+        std::fs::set_permissions(&approved, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(outcome.unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"synthetic content");
+    }
 
     #[test]
     fn bulk_destination_refuses_a_replaced_or_missing_directory() {
