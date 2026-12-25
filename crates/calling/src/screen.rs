@@ -446,40 +446,63 @@ pub fn fit_share_size(width: u32, height: u32, max_fs: u32) -> (u32, u32) {
     (target_width, target_height)
 }
 
-fn scale_bgra_to(
+fn scale_bgra_into(
     bytes: &[u8],
     width: u32,
     height: u32,
     stride: u32,
     target_width: u32,
     target_height: u32,
-) -> Vec<u8> {
-    let mut scaled = vec![0u8; target_width as usize * target_height as usize * 4];
+    scratch: &mut Vec<u8>,
+) {
+    let needed = target_width as usize * target_height as usize * 4;
+    if scratch.len() != needed {
+        scratch.resize(needed, 0);
+        if scratch.capacity() > needed.saturating_mul(2) {
+            scratch.shrink_to(needed);
+        }
+    }
     argb_scale(
         bytes,
         stride,
         width as i32,
         height as i32,
-        &mut scaled,
+        scratch,
         target_width * 4,
         target_width as i32,
         target_height as i32,
     );
-    scaled
 }
 
-fn share_frame(bytes: &[u8], width: u32, height: u32, stride: u32) -> Option<I420Buffer> {
+fn share_frame(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    scratch: &mut Vec<u8>,
+) -> Option<I420Buffer> {
     let (width, height) = (even(width), even(height));
     if !buffer_covers(bytes, width, height, stride) {
         return None;
     }
     let (target_width, target_height) = fit_share_size(width, height, SHARE_SEND_MAX_FS);
     if target_width == width && target_height == height {
+        if !scratch.is_empty() {
+            *scratch = Vec::new();
+        }
         return Some(i420_from_bgra(bytes, width, height, stride));
     }
-    let scaled = scale_bgra_to(bytes, width, height, stride, target_width, target_height);
+    scale_bgra_into(
+        bytes,
+        width,
+        height,
+        stride,
+        target_width,
+        target_height,
+        scratch,
+    );
     Some(i420_from_bgra(
-        &scaled,
+        scratch,
         target_width,
         target_height,
         target_width * 4,
@@ -573,13 +596,20 @@ pub(crate) fn start_screen_capture_frames(
         };
         let watch = Arc::new(CaptureWatch::new(report));
         let frames = watch.clone();
+        let mut scaled_scratch = Vec::new();
         capturer.start_capture(Some(source), move |result| {
             let frame = match result {
                 Ok(frame) => frame,
                 Err(error) => return frames.note_error(error),
             };
             let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
-            let picture = share_frame(frame.data(), width, height, frame.stride());
+            let picture = share_frame(
+                frame.data(),
+                width,
+                height,
+                frame.stride(),
+                &mut scaled_scratch,
+            );
             frames.note_frame(picture.is_some());
             if let Some(picture) = picture {
                 deliver(ScreenFrame::I420(picture));
@@ -789,6 +819,7 @@ pub(crate) fn start_portal_capture_frames(
         let active_end: Arc<Mutex<Option<ActiveShareStop>>> = Arc::default();
         let end_mark = active_end.clone();
         let seen_frame = Arc::new(AtomicBool::new(false));
+        let mut scaled_scratch = Vec::new();
         capturer.start_capture(None, move |result| {
             if !gate.load(Ordering::SeqCst) {
                 let Some(events) = &frame_events else { return };
@@ -808,8 +839,13 @@ pub(crate) fn start_portal_capture_frames(
                         *since = None;
                     }
                     let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
-                    if let Some(picture) = share_frame(frame.data(), width, height, frame.stride())
-                    {
+                    if let Some(picture) = share_frame(
+                        frame.data(),
+                        width,
+                        height,
+                        frame.stride(),
+                        &mut scaled_scratch,
+                    ) {
                         deliver(ScreenFrame::I420(picture));
                     }
                 }
@@ -921,9 +957,19 @@ mod tests {
         let (width, height) = fit_share_size(2560, 1440, SHARE_SEND_MAX_FS);
         assert!(macroblocks(width, height) <= SHARE_SEND_MAX_FS);
         let bytes = vec![0u8; 2560 * 1440 * 4];
-        let frame = share_frame(&bytes, 2560, 1440, 2560 * 4).expect("scaled");
+        let mut scratch = Vec::new();
+        let frame = share_frame(&bytes, 2560, 1440, 2560 * 4, &mut scratch).expect("scaled");
         assert!(macroblocks(frame.width(), frame.height()) <= SHARE_SEND_MAX_FS);
-        assert!(share_frame(&[0u8; 8], 4, 2, 16).is_none());
+        let first_ptr = scratch.as_ptr();
+        let first_cap = scratch.capacity();
+        let second = share_frame(&bytes, 2560, 1440, 2560 * 4, &mut scratch).expect("reused");
+        assert_eq!(
+            (second.width(), second.height()),
+            (frame.width(), frame.height())
+        );
+        assert_eq!(scratch.as_ptr(), first_ptr);
+        assert_eq!(scratch.capacity(), first_cap);
+        assert!(share_frame(&[0u8; 8], 4, 2, 16, &mut scratch).is_none());
     }
 
     #[test]
