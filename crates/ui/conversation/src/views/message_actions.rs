@@ -217,6 +217,7 @@ pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
         .child(symbol("mood", PICKER_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
         .rounded(px(7.))
+        .p_0()
         .size(px(BAR_BUTTON));
     picker_popover(
         menu.reaction_adder(),
@@ -237,6 +238,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
                 .active(theme::popup_hover()),
         )
         .rounded(px(height / 2.))
+        .p_0()
         .h(px(height))
         .w(px(height + ADD_REACTION_EXTRA_WIDTH));
     picker_popover(adder, "pill-reaction-picker", trigger, Anchor::TopLeft)
