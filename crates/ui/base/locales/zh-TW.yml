@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "尚未連線"
     members_failed: "無法載入成員，請稍後再試。"
+    last_owner: "團隊至少需要一位擁有者。請先將其他人設為擁有者。"
+    change_failed: "發生問題，請再試一次。"
   card:
     not_connected: "尚未連線"
     read_only: "唯讀模式"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "擁有者"
   owners: "擁有者"
   search_placeholder: "搜尋成員"
+  guest: "來賓"
+  remove: "移除 %{name}"
 title_bar:
   back: "上一頁"
   demo: "示範"

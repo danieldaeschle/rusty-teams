@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "غير متصل بعد"
     members_failed: "تعذر تحميل الأعضاء. حاول مرة أخرى لاحقاً."
+    last_owner: "يحتاج الفريق إلى مالك واحد على الأقل. عيّن شخصًا آخر مالكًا أولاً."
+    change_failed: "حدث خطأ. حاول مرة أخرى."
   card:
     not_connected: "غير متصل"
     read_only: "وضع القراءة فقط"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "المالك"
   owners: "المالكون"
   search_placeholder: "ابحث عن الأعضاء"
+  guest: "ضيف"
+  remove: "إزالة %{name}"
 title_bar:
   back: "رجوع"
   demo: "عرض توضيحي"

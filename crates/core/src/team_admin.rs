@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chatsvc::{
     ChannelEdit, ChannelPrivacy, ExistingChannel, LeaveTeamOutcome, Mailbox, NewChannel,
+    TeamMemberChange, TeamMemberOutcome,
 };
 use chrono::{Duration, Utc};
 
@@ -157,6 +158,21 @@ impl<R: Remote> SyncEngine<R> {
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         Ok(outcome)
+    }
+
+    pub async fn change_team_member(
+        &self,
+        team_id: &str,
+        user_id: &str,
+        change: TeamMemberChange,
+    ) -> Result<TeamMemberOutcome> {
+        let team_thread_id = self
+            .store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
+        self.folder_source()?
+            .change_team_member(&team_thread_id, team_id, user_id, change)
+            .await
     }
 
     /// Teams left here a moment ago, which the services still list.

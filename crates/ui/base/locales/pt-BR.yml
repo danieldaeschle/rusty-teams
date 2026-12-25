@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Ainda não conectado"
     members_failed: "Não foi possível carregar os membros. Tente novamente mais tarde."
+    last_owner: "Uma equipe precisa de pelo menos um proprietário. Primeiro, torne outra pessoa proprietária."
+    change_failed: "Algo deu errado. Tente novamente."
   card:
     not_connected: "Não conectado"
     read_only: "Modo somente leitura"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Proprietário"
   owners: "Proprietários"
   search_placeholder: "Pesquisar membros"
+  guest: "Convidado"
+  remove: "Remover %{name}"
 title_bar:
   back: "Voltar"
   demo: "Demonstração"

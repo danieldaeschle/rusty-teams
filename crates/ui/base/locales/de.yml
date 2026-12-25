@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Noch nicht verbunden"
     members_failed: "Die Mitglieder konnten nicht geladen werden. Versuchen Sie es später erneut."
+    last_owner: "Ein Team braucht mindestens einen Besitzer. Machen Sie zuerst eine andere Person zum Besitzer."
+    change_failed: "Das hat nicht funktioniert. Versuchen Sie es noch einmal."
   card:
     not_connected: "Nicht verbunden"
     read_only: "Schreibgeschützter Modus"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Besitzer"
   owners: "Besitzer"
   search_placeholder: "Mitglieder suchen"
+  guest: "Gast"
+  remove: "%{name} entfernen"
 title_bar:
   back: "Zurück"
   demo: "Demo"

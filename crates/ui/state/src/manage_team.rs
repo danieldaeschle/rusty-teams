@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use teams_core::{TeamMemberChange, TeamMemberOutcome};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::runtime;
@@ -9,6 +10,7 @@ pub struct TeamMember {
     pub name: String,
     pub email: Option<String>,
     pub owner: bool,
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +55,104 @@ fn team_member(member: graph::Member) -> TeamMember {
     TeamMember {
         name: member.name().to_owned(),
         owner: member.is_owner(),
+        guest: member.is_guest(),
         user_id: member.user_id,
         email: member.email.filter(|email| !email.is_empty()),
     }
 }
 
+/// Only an owner changes roles and removes people.
+pub fn can_change_team_members(members: &[TeamMember], my_user_id: Option<&str>) -> bool {
+    my_user_id.is_some()
+        && members
+            .iter()
+            .any(|member| member.owner && member.user_id.as_deref() == my_user_id)
+}
+
+/// The entry as it was before, to put it back when Teams refuses.
+fn change_member(
+    members: &mut Vec<TeamMember>,
+    user_id: &str,
+    change: TeamMemberChange,
+) -> Option<TeamMember> {
+    let index = members
+        .iter()
+        .position(|member| member.user_id.as_deref() == Some(user_id))?;
+    let before = members[index].clone();
+    match change {
+        TeamMemberChange::MakeOwner => members[index].owner = true,
+        TeamMemberChange::MakeMember => members[index].owner = false,
+        TeamMemberChange::Remove => {
+            members.remove(index);
+        }
+    }
+    Some(before)
+}
+
+fn restore_member(members: &mut Vec<TeamMember>, before: TeamMember) {
+    members.retain(|member| member.user_id != before.user_id);
+    members.push(before);
+}
+
 impl AppState {
+    pub fn change_team_member(
+        &mut self,
+        user_id: &str,
+        change: TeamMemberChange,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(open) = self.manage_team.as_mut() else {
+            return;
+        };
+        let MembersLoad::Loaded(members) = &mut open.members else {
+            return;
+        };
+        let last_owner = change == TeamMemberChange::MakeMember
+            && members.iter().filter(|member| member.owner).count() == 1;
+        if last_owner {
+            let notice = app_base::ui_locale::tr("state.team.last_owner");
+            self.raise_notice(notice, None, cx);
+            return;
+        }
+        let Some(before) = change_member(members, user_id, change) else {
+            return;
+        };
+        let team_id = open.team_id.clone();
+        self.changed(cx);
+        let Some(engine) = engine else {
+            return;
+        };
+        let (team, user_id) = (team_id.clone(), user_id.to_owned());
+        let receiver =
+            runtime::spawn(async move { engine.change_team_member(&team, &user_id, change).await });
+        cx.spawn(async move |this, cx| {
+            let notice = match receiver.await {
+                Ok(Ok(TeamMemberOutcome::Changed)) => return,
+                Ok(Ok(TeamMemberOutcome::LastOwner)) => "state.team.last_owner",
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("manage team: change failed: {error}"));
+                    "state.team.change_failed"
+                }
+                Err(_) => "state.team.change_failed",
+            };
+            this.update(cx, |state, cx| {
+                if let Some(open) = state.manage_team.as_mut()
+                    && open.team_id == team_id
+                    && let MembersLoad::Loaded(members) = &mut open.members
+                {
+                    restore_member(members, before);
+                }
+                state.raise_notice(app_base::ui_locale::tr(notice), None, cx);
+                state.changed(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn open_manage_team(&mut self, team_id: &str, cx: &mut Context<Self>) {
         let Some(team_name) = self
             .sidebar
@@ -148,7 +242,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{MemberGroups, TeamMember, member_groups, team_member};
+    use teams_core::TeamMemberChange;
+
+    use super::{
+        MemberGroups, TeamMember, can_change_team_members, change_member, member_groups,
+        restore_member, team_member,
+    };
 
     fn member(name: &str, email: Option<&str>, owner: bool) -> TeamMember {
         TeamMember {
@@ -156,6 +255,7 @@ mod tests {
             name: name.to_owned(),
             email: email.map(str::to_owned),
             owner,
+            guest: false,
         }
     }
 
@@ -200,7 +300,32 @@ mod tests {
             roles: roles.iter().map(|role| (*role).to_owned()).collect(),
         };
         assert!(team_member(graph_member(&["owner"])).owner);
-        assert!(!team_member(graph_member(&["guest"])).owner);
+        let guest = team_member(graph_member(&["guest"]));
+        assert!(guest.guest && !guest.owner);
         assert_eq!(team_member(graph_member(&[])).email, None);
+    }
+
+    #[test]
+    fn only_an_owner_changes_the_members() {
+        let members = [member("Mara", None, true), member("Anna", None, false)];
+        assert!(can_change_team_members(&members, Some("mara")));
+        assert!(!can_change_team_members(&members, Some("anna")));
+        assert!(!can_change_team_members(&members, None));
+    }
+
+    #[test]
+    fn a_refused_change_puts_the_member_back() {
+        let before = vec![member("Mara", None, true), member("Anna", None, false)];
+        for change in [TeamMemberChange::MakeOwner, TeamMemberChange::Remove] {
+            let mut members = before.clone();
+            let entry = change_member(&mut members, "anna", change).unwrap();
+            assert_ne!(members, before);
+            restore_member(&mut members, entry);
+            assert_eq!(members, before);
+        }
+        assert_eq!(
+            change_member(&mut before.clone(), "nobody", TeamMemberChange::Remove),
+            None
+        );
     }
 }

@@ -53,6 +53,29 @@ pub enum LeaveTeamOutcome {
     LastOwner,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamMemberChange {
+    MakeOwner,
+    MakeMember,
+    Remove,
+}
+
+impl TeamMemberChange {
+    fn update_type(self) -> &'static str {
+        match self {
+            TeamMemberChange::MakeOwner => "Promoted",
+            TeamMemberChange::MakeMember => "Demoted",
+            TeamMemberChange::Remove => "Left",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamMemberOutcome {
+    Changed,
+    LastOwner,
+}
+
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -224,6 +247,33 @@ impl<T: CsaTransport> TeamAdmin<T> {
         group_id: &str,
         my_user_id: &str,
     ) -> Result<LeaveTeamOutcome> {
+        let outcome = self
+            .update_membership(team_thread_id, group_id, my_user_id, "DemotedAndLeft")
+            .await?;
+        Ok(match outcome {
+            TeamMemberOutcome::Changed => LeaveTeamOutcome::Left,
+            TeamMemberOutcome::LastOwner => LeaveTeamOutcome::LastOwner,
+        })
+    }
+
+    pub async fn change_team_member(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_id: &str,
+        change: TeamMemberChange,
+    ) -> Result<TeamMemberOutcome> {
+        self.update_membership(team_thread_id, group_id, user_id, change.update_type())
+            .await
+    }
+
+    async fn update_membership(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_id: &str,
+        update_type: &str,
+    ) -> Result<TeamMemberOutcome> {
         let answer = self
             .middle_tier
             .send(with_headers(Request::with_body(
@@ -234,17 +284,19 @@ impl<T: CsaTransport> TeamAdmin<T> {
                     encode(team_thread_id)
                 ),
                 json!({
-                    "userMri": format!("8:orgid:{my_user_id}"),
-                    "updateType": "DemotedAndLeft",
+                    "userMri": format!("8:orgid:{user_id}"),
+                    "updateType": update_type,
                     "groupId": group_id,
                 }),
             )))
             .await?;
         // A refusal can also come with status 200 and only the code in the body.
         match answer.body["errorCode"].as_str().unwrap_or_default() {
-            LAST_OWNER_CODE => Ok(LeaveTeamOutcome::LastOwner),
-            "" => ensure_success(&answer).map(|()| LeaveTeamOutcome::Left),
-            code => Err(Error::UnexpectedAnswer(format!("leave team: {code}"))),
+            LAST_OWNER_CODE => Ok(TeamMemberOutcome::LastOwner),
+            "" => ensure_success(&answer).map(|()| TeamMemberOutcome::Changed),
+            code => Err(Error::UnexpectedAnswer(format!(
+                "team membership {update_type}: {code}"
+            ))),
         }
     }
 
@@ -367,6 +419,28 @@ mod tests {
         assert_eq!(body["spaceThreadId"], "19:team@thread.skype");
         assert_eq!(body["channelType"], "Private");
         assert!(middle_tier.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_member_is_promoted_demoted_or_removed() {
+        for (change, update_type) in [
+            (TeamMemberChange::MakeOwner, "Promoted"),
+            (TeamMemberChange::MakeMember, "Demoted"),
+            (TeamMemberChange::Remove, "Left"),
+        ] {
+            let middle_tier = Recorder::default();
+            let provisioning = Recorder::default();
+            let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+            let outcome = admin
+                .change_team_member("19:team@thread.skype", "group-1", "ana", change)
+                .await;
+            assert_eq!(outcome.unwrap(), TeamMemberOutcome::Changed);
+            let requests = middle_tier.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].body.as_ref().unwrap(),
+                &json!({"userMri": "8:orgid:ana", "updateType": update_type, "groupId": "group-1"})
+            );
+        }
     }
 
     #[tokio::test]

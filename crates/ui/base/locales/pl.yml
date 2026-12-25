@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Jeszcze brak połączenia"
     members_failed: "Nie udało się wczytać członków. Spróbuj ponownie później."
+    last_owner: "Zespół musi mieć co najmniej jednego właściciela. Najpierw ustaw inną osobę jako właściciela."
+    change_failed: "Coś poszło nie tak. Spróbuj ponownie."
   card:
     not_connected: "Brak połączenia"
     read_only: "Tryb tylko do odczytu"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Właściciel"
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
+  guest: "Gość"
+  remove: "Usuń: %{name}"
 title_bar:
   back: "Wstecz"
   demo: "Demo"

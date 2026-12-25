@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Not connected yet"
     members_failed: "Couldn't load the members. Try again later."
+    last_owner: "A team needs at least one owner. Make someone else an owner first."
+    change_failed: "Something went wrong. Please try again."
   card:
     not_connected: "Not connected"
     read_only: "Read-only mode"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Owner"
   owners: "Owners"
   search_placeholder: "Search for members"
+  guest: "Guest"
+  remove: "Remove %{name}"
 title_bar:
   back: "Back"
   demo: "Demo"

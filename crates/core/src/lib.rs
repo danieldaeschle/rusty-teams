@@ -146,6 +146,7 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelPrivacy, ChatSection, ChatSectionSettings, LeaveTeamOutcome, RecordingPolicy,
+    TeamMemberChange, TeamMemberOutcome,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,

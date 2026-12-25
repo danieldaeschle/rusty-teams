@@ -3540,7 +3540,8 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
                 user_id: Some(user_id.to_owned()),
                 name: name.to_owned(),
                 email: Some(email.to_owned()),
-                owner: index == 1 || index == 3,
+                owner: index <= 1 || index == 3,
+                guest: index == 5,
             },
         )
         .collect()

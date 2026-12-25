@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Zatiaľ nepripojené"
     members_failed: "Nepodarilo sa načítať členov. Skúste to znova neskôr."
+    last_owner: "Tím musí mať aspoň jedného vlastníka. Najprv nastavte za vlastníka niekoho iného."
+    change_failed: "Niečo sa pokazilo. Skúste to znova."
   card:
     not_connected: "Nepripojené"
     read_only: "Režim iba na čítanie"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Vlastník"
   owners: "Vlastníci"
   search_placeholder: "Hľadať členov"
+  guest: "Hosť"
+  remove: "Odstrániť: %{name}"
 title_bar:
   back: "Späť"
   demo: "Ukážka"

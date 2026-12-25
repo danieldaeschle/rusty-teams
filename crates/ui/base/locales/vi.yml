@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: "Chưa kết nối"
     members_failed: "Không tải được thành viên. Hãy thử lại sau."
+    last_owner: "Nhóm phải có ít nhất một chủ sở hữu. Trước tiên, hãy đặt người khác làm chủ sở hữu."
+    change_failed: "Đã xảy ra lỗi. Hãy thử lại."
   card:
     not_connected: "Chưa kết nối"
     read_only: "Chế độ chỉ đọc"
@@ -2900,6 +2902,8 @@ team_page:
   owner: "Chủ sở hữu"
   owners: "Chủ sở hữu"
   search_placeholder: "Tìm thành viên"
+  guest: "Khách"
+  remove: "Xóa %{name}"
 title_bar:
   back: "Quay lại"
   demo: "Demo"

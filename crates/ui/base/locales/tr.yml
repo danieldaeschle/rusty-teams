@@ -2542,6 +2542,8 @@ state:
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
+    last_owner: "Bir ekibin en az bir sahibi olmalı. Önce başka birini sahip yapın."
+    change_failed: "Bir sorun oluştu. Yeniden deneyin."
   card:
     not_connected: Bağlı değil
     read_only: Salt okunur mod
@@ -2900,6 +2902,8 @@ team_page:
   owner: Sahip
   owners: Sahipler
   search_placeholder: Üye ara
+  guest: "Konuk"
+  remove: "Kaldır: %{name}"
 title_bar:
   back: "Geri"
   demo: Demo

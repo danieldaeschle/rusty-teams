@@ -10,7 +10,8 @@ use chatsvc::settings::{
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
     ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, LeaveTeamOutcome,
-    Mailbox, NewChannel, Pins, TeamAdmin, UserSettings, pins::SessionTransport,
+    Mailbox, NewChannel, Pins, TeamAdmin, TeamMemberChange, TeamMemberOutcome, UserSettings,
+    pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -201,6 +202,15 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
         Box::pin(async { Err(Error::Unsupported("leaving a team without chatsvc")) })
     }
+    fn change_team_member<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_id: &'a str,
+        _change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
@@ -323,6 +333,21 @@ impl FolderSource for ChatsvcFolderSource {
             Ok(self
                 .team_admin
                 .leave_team(team_thread_id, group_id, my_user_id)
+                .await?)
+        })
+    }
+
+    fn change_team_member<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_id: &'a str,
+        change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team_member(team_thread_id, group_id, user_id, change)
                 .await?)
         })
     }
