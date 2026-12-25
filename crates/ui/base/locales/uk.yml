@@ -176,6 +176,7 @@ settings:
     out_of_office: "ПОЗА ОФІСОМ"
     people: "ЛЮДИ"
     ringtones: "МЕЛОДІЇ ДЗВІНКА"
+    captions: "СУБТИТРИ ТА СТЕНОГРАМИ"
     server: "СЕРВЕР"
     teams_and_channels: "КОМАНДИ Й КАНАЛИ"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Повідомляйте людям, що ви бачили їхні повідомлення, і знайте, коли вони побачили ваші. Закрийте й знову відкрийте вікна чатів, щоб налаштування набуло чинності в них."
   calls:
     ringtones: Мелодії дзвінка
+    identify_me_in_captions: "Автоматично визначати моє ім'я в субтитрах у реальному часі та стенограмах"
+    identify_me_in_captions_detail: "Ваше ім'я відображається поруч із вашими словами в субтитрах у реальному часі та стенограмах. Вимкніть, щоб приховати своє ім'я в Teams."
+    identify_me_loading: "Завантаження з вашого облікового запису Teams..."
+    identify_me_unavailable: "Не вдалося прочитати це налаштування з вашого облікового запису Teams."
   about:
     build: "Збірка"
   account:
@@ -709,6 +714,7 @@ calls:
     echo_test_failed: Не вдалося розпочати тестовий виклик
     captions_join_failed: Служба субтитрів не змогла приєднатися
     caption_language_failed: Не вдалося змінити мову мовлення
+    caption_attribution_save_failed: "Не вдалося оновити визначення імені в субтитрах"
     camera_start: "Не вдалося увімкнути камеру: %{detail}"
     camera_restart: "Не вдалося перезапустити камеру: %{detail}"
     sharing_start: "Не вдалося розпочати демонстрацію: %{detail}"
@@ -1212,6 +1218,7 @@ calls:
     show_transcript: "Показати стенограму"
     size: "Розмір"
     spoken_language: "Мова мовлення"
+    speaker_name: "Ім'я промовця"
     stop_detail: "Файл буде збережено в OneDrive організатора, а посилання надійде в чат наради."
   stage:
     bring_back: "Повернути"

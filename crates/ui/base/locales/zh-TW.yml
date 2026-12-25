@@ -176,6 +176,7 @@ settings:
     out_of_office: "不在辦公室"
     people: "人員"
     ringtones: "鈴聲"
+    captions: "字幕與逐字稿"
     server: "伺服器"
     teams_and_channels: "團隊與頻道"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "讓對方知道您已查看他們的訊息，也讓您知道對方何時已讀。請關閉並重新開啟聊天視窗以套用設定。"
   calls:
     ringtones: 鈴聲
+    identify_me_in_captions: "在即時字幕與逐字稿中自動識別我的身分"
+    identify_me_in_captions_detail: "您的姓名會顯示在即時字幕與逐字稿中您所說內容的旁邊。關閉後將在整個 Teams 中隱藏您的姓名。"
+    identify_me_loading: "正在從您的 Teams 帳戶載入..."
+    identify_me_unavailable: "無法從您的 Teams 帳戶讀取此設定。"
   about:
     build: "建置版本"
   account:
@@ -709,6 +714,7 @@ calls:
     echo_test_failed: 無法啟動測試通話
     captions_join_failed: 字幕服務無法加入
     caption_language_failed: 無法變更口說語言
+    caption_attribution_save_failed: "無法更新字幕中的發言者識別設定"
     camera_start: "攝影機無法啟動：%{detail}"
     camera_restart: "攝影機無法重新啟動：%{detail}"
     sharing_start: "無法開始分享：%{detail}"
@@ -1212,6 +1218,7 @@ calls:
     show_transcript: "顯示逐字稿"
     size: "大小"
     spoken_language: "口說語言"
+    speaker_name: "發言者姓名"
     stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
   stage:
     bring_back: "移回視窗"

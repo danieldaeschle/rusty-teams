@@ -176,6 +176,7 @@ settings:
     out_of_office: "ABSENT DU BUREAU"
     people: "PERSONNES"
     ringtones: "SONNERIES"
+    captions: "SOUS-TITRES ET TRANSCRIPTIONS"
     server: "SERVEUR"
     teams_and_channels: "ÉQUIPES ET CANAUX"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Indiquez aux autres quand vous avez vu leurs messages et sachez quand ils ont vu les vôtres. Fermez puis rouvrez les fenêtres de conversation pour que le paramètre s'applique à ces conversations."
   calls:
     ringtones: Sonneries
+    identify_me_in_captions: "M'identifier automatiquement dans les sous-titres en direct et les transcriptions"
+    identify_me_in_captions_detail: "Votre nom apparaît à côté de vos propos dans les sous-titres en direct et les transcriptions. Désactivez pour masquer votre nom dans Teams."
+    identify_me_loading: "Chargement depuis votre compte Teams..."
+    identify_me_unavailable: "Impossible de lire ce paramètre depuis votre compte Teams."
   about:
     build: "Version de compilation"
   account:
@@ -709,6 +714,7 @@ calls:
     echo_test_failed: "Impossible de démarrer l'appel test"
     captions_join_failed: "Le service de sous-titres n'a pas pu rejoindre l'appel"
     caption_language_failed: Impossible de changer la langue parlée
+    caption_attribution_save_failed: "Impossible de mettre à jour l'identification dans les sous-titres"
     camera_start: "Impossible de démarrer la caméra : %{detail}"
     camera_restart: "Impossible de redémarrer la caméra : %{detail}"
     sharing_start: "Impossible de démarrer le partage : %{detail}"
@@ -1212,6 +1218,7 @@ calls:
     show_transcript: "Afficher la transcription"
     size: "Taille"
     spoken_language: "Langue parlée"
+    speaker_name: "Nom de l'intervenant"
     stop_detail: "Le fichier est enregistré dans le OneDrive de l'organisateur et le lien arrive dans la conversation de la réunion."
   stage:
     bring_back: "Rétablir"

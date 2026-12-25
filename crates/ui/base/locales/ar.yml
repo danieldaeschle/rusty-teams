@@ -176,6 +176,7 @@ settings:
     out_of_office: "خارج المكتب"
     people: "الأشخاص"
     ringtones: "نغمات الرنين"
+    captions: "التسميات التوضيحية والنصوص"
     server: "الخادم"
     teams_and_channels: "الفِرق والقنوات"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "أبلغ الناس عندما ترى رسائلهم واعرف متى يرون رسائلك. أغلق وأعد فتح أي نوافذ دردشة لتطبيق الإعداد في تلك الدردشات."
   calls:
     ringtones: نغمات الرنين
+    identify_me_in_captions: "تحديد هويتي تلقائيًا في التسميات التوضيحية المباشرة والنصوص"
+    identify_me_in_captions_detail: "يظهر اسمك بجانب ما تقوله في التسميات التوضيحية المباشرة والنصوص. أوقف التشغيل لإخفاء اسمك في Teams."
+    identify_me_loading: "جارٍ التحميل من حساب Teams الخاص بك..."
+    identify_me_unavailable: "تعذّر قراءة هذا الإعداد من حساب Teams الخاص بك."
   about:
     build: "الإصدار"
   account:
@@ -709,6 +714,7 @@ calls:
     echo_test_failed: تعذّر بدء مكالمة الاختبار
     captions_join_failed: تعذّر انضمام خدمة التسميات التوضيحية
     caption_language_failed: تعذّر تغيير اللغة المنطوقة
+    caption_attribution_save_failed: "تعذّر تحديث تحديد هوية المتحدث في التسميات التوضيحية"
     camera_start: "تعذّر بدء الكاميرا: %{detail}"
     camera_restart: "تعذّر إعادة تشغيل الكاميرا: %{detail}"
     sharing_start: "تعذّر بدء المشاركة: %{detail}"
@@ -1212,6 +1218,7 @@ calls:
     show_transcript: "إظهار النص"
     size: "الحجم"
     spoken_language: "اللغة المنطوقة"
+    speaker_name: "اسم المتحدث"
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
   stage:
     bring_back: "إعادة"

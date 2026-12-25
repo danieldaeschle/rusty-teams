@@ -176,6 +176,7 @@ settings:
     out_of_office: "VẮNG MẶT TẠI VĂN PHÒNG"
     people: "MỌI NGƯỜI"
     ringtones: "NHẠC CHUÔNG"
+    captions: "PHỤ ĐỀ VÀ BẢN CHÉP LỜI"
     server: "MÁY CHỦ"
     teams_and_channels: "TEAMS VÀ KÊNH"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Cho mọi người biết khi bạn đã xem tin nhắn của họ và biết khi họ đã xem tin nhắn của bạn. Đóng rồi mở lại các cửa sổ trò chuyện để cài đặt có hiệu lực trong những cuộc trò chuyện đó."
   calls:
     ringtones: "Nhạc chuông"
+    identify_me_in_captions: "Tự động nhận dạng tôi trong phụ đề trực tiếp và bản chép lời"
+    identify_me_in_captions_detail: "Tên của bạn sẽ hiển thị bên cạnh những gì bạn nói trong phụ đề trực tiếp và bản chép lời. Tắt để ẩn tên của bạn trên Teams."
+    identify_me_loading: "Đang tải từ tài khoản Teams của bạn..."
+    identify_me_unavailable: "Không thể đọc cài đặt này từ tài khoản Teams của bạn."
   about:
     build: "Bản dựng"
   account:
@@ -709,6 +714,7 @@ calls:
     echo_test_failed: "Không bắt đầu được cuộc gọi thử"
     captions_join_failed: "Dịch vụ phụ đề không tham gia được"
     caption_language_failed: "Không thay đổi được ngôn ngữ nói"
+    caption_attribution_save_failed: "Không thể cập nhật nhận dạng người nói trong phụ đề"
     camera_start: "Không khởi động được camera: %{detail}"
     camera_restart: "Không khởi động lại được camera: %{detail}"
     sharing_start: "Không bắt đầu chia sẻ được: %{detail}"
@@ -1212,6 +1218,7 @@ calls:
     show_transcript: "Hiển thị bản chép lời"
     size: "Kích cỡ"
     spoken_language: "Ngôn ngữ nói"
+    speaker_name: "Tên người nói"
     stop_detail: "Tệp được lưu vào OneDrive của người tổ chức và liên kết sẽ được gửi trong trò chuyện cuộc họp."
   stage:
     bring_back: "Đưa trở lại"
