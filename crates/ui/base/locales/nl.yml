@@ -808,14 +808,14 @@ auth:
     syncing: Nieuwe berichten synchroniseren
     opening: "%{title} openen"
     cannot_reach: Teams is niet bereikbaar, er wordt opnieuw geprobeerd
-    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+    personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
   banner:
     connecting: Verbinden...
     reconnecting: Opnieuw verbinden...
     offline: Er is iets misgegaan bij het verbinden met Teams. Verbind opnieuw om het gesprek voort te zetten.
     sign_in: Aanmelden is vereist. Meld je aan bij Teams in het browservenster dat is geopend.
     back_to_org: "Terug naar %{name}"
-    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+    personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar
     last_synced: "Laatst gesynchroniseerd %{time}"
     sign_in_page: "Aanmeldpagina: %{host}"

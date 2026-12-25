@@ -1483,14 +1483,14 @@ auth:
     syncing: Synchronisation des nouveaux messages
     opening: "Ouverture de %{title}"
     cannot_reach: Impossible de joindre Teams, nouvel essai
-    personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
+    personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
   banner:
     connecting: Connexion…
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
     sign_in: "Connexion requise. Connectez-vous à Teams dans la fenêtre de navigateur qui s'est ouverte."
     back_to_org: "Retour à %{name}"
-    personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
+    personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
     sign_in_page: "Page de connexion : %{host}"

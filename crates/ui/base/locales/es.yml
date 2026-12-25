@@ -818,14 +818,14 @@ auth:
     syncing: Sincronizando mensajes nuevos
     opening: "Abriendo %{title}"
     cannot_reach: No se puede conectar con Teams, se reintenta
-    personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
+    personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
   banner:
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo ha ido mal al conectar con Teams. Vuelve a conectar para seguir la conversación.
     sign_in: Hace falta iniciar sesión. Inicia sesión en Teams en la ventana del navegador que se ha abierto.
     back_to_org: "Volver a %{name}"
-    personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
+    personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
     last_synced: "Última sincronización %{time}"
     sign_in_page: "Página de inicio de sesión: %{host}"

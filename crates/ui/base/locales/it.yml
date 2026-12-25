@@ -1483,14 +1483,14 @@ auth:
     syncing: Sincronizzazione dei nuovi messaggi
     opening: "Apertura di %{title}"
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
-    personal_account_unsupported: "Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto."
+    personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
     sign_in: È necessario accedere. Accedi a Teams nella finestra del browser che si è aperta.
     back_to_org: "Torna a %{name}"
-    personal_account_unsupported: "Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto."
+    personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
     live_unavailable: Aggiornamenti in tempo reale non disponibili
     last_synced: "Ultima sincronizzazione %{time}"
     sign_in_page: "Pagina di accesso: %{host}"

@@ -1483,14 +1483,14 @@ auth:
     syncing: 正在同步新訊息
     opening: "正在開啟 %{title}"
     cannot_reach: "無法連線至 Teams，正在重試"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
   banner:
     connecting: 連線中...
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
     sign_in: 需要登入。請在開啟的瀏覽器視窗中登入 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
     live_unavailable: 無法使用即時更新
     last_synced: "上次同步於 %{time}"
     sign_in_page: "登入頁面：%{host}"

@@ -1483,14 +1483,14 @@ auth:
     syncing: مزامنة الرسائل الجديدة
     opening: "جارٍ فتح %{title}"
     cannot_reach: "تعذر الوصول إلى Teams، جارٍ المحاولة مرة أخرى"
-    personal_account_unsupported: لا يتم دعم حسابات Microsoft الشخصية بعد. سجّل الدخول بحساب عمل أو مدرسة. يفحص التطبيق مرة أخرى كل دقيقة.
+    personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
   banner:
     connecting: جارٍ الاتصال...
     reconnecting: جارٍ إعادة الاتصال...
     offline: حدث خطأ أثناء الاتصال بـ Teams. أعد الاتصال لمواصلة المحادثة.
     sign_in: مطلوب تسجيل الدخول. سجّل الدخول إلى Teams في نافذة المتصفح التي فتحت.
     back_to_org: "العودة إلى %{name}"
-    personal_account_unsupported: لا يتم دعم حسابات Microsoft الشخصية بعد. سجّل الدخول بحساب عمل أو مدرسة. يفحص التطبيق مرة أخرى كل دقيقة.
+    personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
     live_unavailable: التحديثات الحية غير متاحة
     last_synced: "آخر مزامنة %{time}"
     sign_in_page: "صفحة تسجيل الدخول: %{host}"

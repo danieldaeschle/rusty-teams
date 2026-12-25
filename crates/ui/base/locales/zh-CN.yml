@@ -1483,14 +1483,14 @@ auth:
     syncing: 正在同步新消息
     opening: "正在打开 %{title}"
     cannot_reach: "无法连接到 Teams，正在重试"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
+    personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"

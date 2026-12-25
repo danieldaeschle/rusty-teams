@@ -1483,14 +1483,14 @@ auth:
     syncing: Synchronizowanie nowych wiadomości
     opening: "Otwieranie: %{title}"
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
-    personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
+    personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
     sign_in: Wymagane logowanie. Zaloguj się do Teams w otwartym oknie przeglądarki.
     back_to_org: "Wróć do %{name}"
-    personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
+    personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
     live_unavailable: Aktualizacje na żywo są niedostępne
     last_synced: "Ostatnia synchronizacja: %{time}"
     sign_in_page: "Strona logowania: %{host}"

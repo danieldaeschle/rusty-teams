@@ -1483,14 +1483,14 @@ auth:
     syncing: Synchronizujú sa nové správy
     opening: "Otvára sa %{title}"
     cannot_reach: "Nedá sa spojiť s Teams, skúša sa znova"
-    personal_account_unsupported: Osobné účty Microsoft zatiaľ nie sú podporované. Prihláste sa pracovným alebo školským účtom. Aplikácia to kontroluje znova každú minútu.
+    personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
   banner:
     connecting: Pripája sa...
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
     sign_in: Vyžaduje sa prihlásenie. Prihláste sa do Teams v otvorenom okne prehliadača.
     back_to_org: "Späť na %{name}"
-    personal_account_unsupported: Osobné účty Microsoft zatiaľ nie sú podporované. Prihláste sa pracovným alebo školským účtom. Aplikácia to kontroluje znova každú minútu.
+    personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
     live_unavailable: Živé aktualizácie nie sú dostupné
     last_synced: "Naposledy synchronizované %{time}"
     sign_in_page: "Prihlasovacia stránka: %{host}"

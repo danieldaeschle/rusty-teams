@@ -1345,14 +1345,14 @@ auth:
     syncing: 新しいメッセージを同期しています
     opening: "%{title} を開いています"
     cannot_reach: "Teams に接続できません。再試行しています"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
   banner:
     connecting: 接続しています...
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
     back_to_org: "%{name} に戻る"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
     last_synced: "最終同期: %{time}"
     sign_in_page: "サインイン ページ: %{host}"

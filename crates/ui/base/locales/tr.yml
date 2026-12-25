@@ -1483,14 +1483,14 @@ auth:
     syncing: Yeni iletiler eşitleniyor
     opening: "%{title} açılıyor"
     cannot_reach: Teams'e ulaşılamıyor, yeniden deneniyor
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
   banner:
     connecting: Bağlanılıyor...
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
     sign_in: Oturum açmanız gerekiyor. Açılan tarayıcı penceresinde Teams'te oturum açın.
     back_to_org: "%{name} kuruluşuna dön"
-    personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
+    personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
