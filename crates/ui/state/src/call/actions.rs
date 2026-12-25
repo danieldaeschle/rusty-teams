@@ -2459,6 +2459,14 @@ impl AppState {
                     if let Some(handle) = handle {
                         let _ = handle.commands.send(CallCommand::Hangup);
                     }
+                    if guard_matches
+                        && park_previous
+                        && hold_is_ours
+                        && previous_call_id.is_some()
+                        && state.call.as_ref().map(|call| call.id) == previous_call_id
+                    {
+                        state.send_call_command(CallCommand::Hold(false));
+                    }
                     return;
                 }
                 match handle {

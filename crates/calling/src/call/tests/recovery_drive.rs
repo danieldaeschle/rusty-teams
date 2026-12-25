@@ -3975,6 +3975,43 @@ async fn direct_hold_for_switch_keeps_local_isolation_until_resumed() {
     .await;
 }
 
+/// After a direct switch-hold offer fails, `sync_direct_hold` defers `SetCamera(false)` to tell
+/// the remote side the camera is off. That stop-only offer must run while `switch_held` keeps
+/// local audio isolation intact.
+#[tokio::test]
+async fn direct_switch_hold_allows_camera_stop_fallback_offer() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 1;
+            }
+            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                // Simulate a failed switch-hold offer leaving local_hold false while the
+                // camera stop notification is still owed to the remote peer.
+                s.hold_requested = None;
+                s.same_peer = None;
+                s.local_hold = false;
+                s.camera_stop_untold = true;
+                updates.clear();
+                phase = 2;
+            }
+            2 if change_in_flight(s) == Some(&Change::Camera(false)) => {
+                assert!(!s.camera_stop_untold);
+                assert!(s.switch_held);
+                assert!(!s.track.enabled(), "the parked call stays silent");
+                assert!(!updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
 /// The user resumes the call and switches to another one before the resume is answered.
 #[tokio::test]
 async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {

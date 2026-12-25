@@ -690,7 +690,16 @@ pub(super) async fn on_command(
                     }
                 }
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
-            } else if s.local_hold || s.direct_hold(control) {
+            // After a failed direct switch-hold offer, `sync_direct_hold` defers `SetCamera(false)`
+            // so the remote still drops the camera line even though `switch_held` keeps local isolation.
+            } else if (s.local_hold || s.direct_hold(control))
+                && (on
+                    || s.local_hold
+                    || s.hold_asked()
+                    || control.hold_waits()
+                    || s.local_video.camera_on()
+                    || s.local_video.camera_previewing())
+            {
                 drop_camera_preview(&mut s.local_video, control);
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
             } else if on && direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
