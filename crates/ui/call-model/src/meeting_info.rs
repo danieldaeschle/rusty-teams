@@ -197,14 +197,14 @@ impl MeetingInfo {
         let start = now - chrono::Duration::minutes(5);
         let end = now + chrono::Duration::minutes(25);
         MeetingInfo {
-            join_url: Some("https://teams.microsoft.com/meet/234567890123?p=kP9x2M".to_owned()),
+            join_url: Some("https://example.com/meet/234567890123?p=kP9x2M".to_owned()),
             meeting_code: Some("234567890123".to_owned()),
             passcode: Some("kP9x2M".to_owned()),
             dial_in: Some(DialIn {
                 toll_number: "+1 555-010-2020".to_owned(),
                 conference_id: "482 910 334".to_owned(),
                 toll_free_number: Some("+1 800-555-0199".to_owned()),
-                dialin_url: Some("https://dialin.teams.microsoft.com/example".to_owned()),
+                dialin_url: Some("https://example.com/dial-in".to_owned()),
             }),
             start: Some(start),
             end: Some(end),
