@@ -324,10 +324,9 @@ pub(crate) mod frames {
     const CALLS_SPEED_DIAL: &str = "shell/islands/main/calls-speed-dial";
     const PREJOIN_TAGS: &[&str] = &[
         "shell/islands/main/prejoin",
-        "shell/islands/main/prejoin/preview",
-        "shell/islands/main/prejoin/controls",
-        "shell/islands/main/prejoin/devices",
-        "shell/islands/main/prejoin/audio",
+        "shell/islands/main/prejoin/body",
+        "shell/islands/main/prejoin/body/preview",
+        "shell/islands/main/prejoin/body/controls",
         "shell/islands/main/prejoin/actions",
     ];
     const PREJOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_guard%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
@@ -2092,6 +2091,38 @@ pub(crate) mod frames {
             Some(&0),
             "frames asked for: {asked_for:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_folded_chat_header_opens_again_in_a_shorter_language(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        const WIDE: f32 = 1600.;
+        const STEP: f32 = 20.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        let mut shows_every_button = |locale: &str, width: f32| {
+            app_base::ui_locale::apply_locale(locale);
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some()
+        };
+        // The narrowest window that still shows every button in English.
+        let mut fits = WIDE;
+        while shows_every_button("en", fits - STEP) {
+            fits -= STEP;
+        }
+        assert!(shows_every_button("de", WIDE));
+        assert!(!shows_every_button("de", fits));
+        assert!(shows_every_button("en", fits));
     }
 
     #[gpui_kit::test]
@@ -7621,6 +7652,64 @@ pub(crate) mod frames {
             banner_buttons_stay_inside(&mut call_window, locale);
             end_guard_call(&mut visual, &app);
         }
+    }
+
+    fn control_bounds(window: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn leave_stays_clear_of_the_controls_in_the_narrowest_call_window(cx: &mut TestAppContext) {
+        use crate::views::call_window::CALL_WINDOW_MIN_SIZE;
+        // The narrowest window has room for these at 200 % and 150 %.
+        const ZOOMED: [f32; 2] = [280., 374.];
+        // In wide fonts "More" can lose its end at 560 px while somebody shares.
+        const CLICKABLE: f32 = 24.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            // Somebody who shares adds "Pop out" to the controls.
+            for sharer in [None, Some("8:orgid:guard-1".to_owned())] {
+                let mut call = gallery_call();
+                call.model.can_end_meeting = true;
+                call.model.screen_sharer = sharer.clone();
+                call.model
+                    .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                        key: "0".into(),
+                        name: "Guard Camera".into(),
+                        dshow_alias: None,
+                    }]));
+                visual.update(|_, cx| app.update(cx, |state, _| state.call = Some(call)));
+                let mut call_window = call_window_context(&mut visual);
+                let narrow = [CALL_WINDOW_MIN_SIZE.0, 600., 640., 700., 760.];
+                for width in ZOOMED.into_iter().chain(narrow) {
+                    call_window.simulate_resize(size(px(width), px(CALL_WINDOW_MIN_SIZE.1)));
+                    collect(&mut call_window, Some(CALL_LEAVE));
+                    let at = format!("{locale} at {width} px, sharer {}", sharer.is_some());
+                    found.extend(call_layout_overlaps(&mut call_window, &at));
+                    let header = row(&mut call_window, CALL_HEADER);
+                    let leave_menu = control_bounds(&mut call_window, "call-leave-menu");
+                    if !contains(header, leave_menu) {
+                        found.push(format!("{at}: Leave menu {}", describe(leave_menu)));
+                    }
+                    let controls = row(&mut call_window, CALL_CONTROLS);
+                    let more = control_bounds(&mut call_window, "call-more");
+                    let more_shown = f32::from(controls.right() - more.left());
+                    if width >= CALL_WINDOW_MIN_SIZE.0 && more_shown < CLICKABLE {
+                        found.push(format!("{at}: More {}", describe(more)));
+                    }
+                }
+                end_guard_call(&mut visual, &app);
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
     /// The chat can take four fifths of the call, which leaves the banners a narrow column.

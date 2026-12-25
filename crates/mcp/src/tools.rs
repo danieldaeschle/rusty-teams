@@ -37,7 +37,7 @@ use crate::meetings::{
 use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{
     FileInfo, ForwardedInfo, ImageInfo, LinkInfo, Meeting, MentionInfo, QuoteInfo, ReactionInfo,
-    TeamsSource,
+    ReadReceiptInfo, TeamsSource,
 };
 use store::SavedRecording;
 
@@ -65,6 +65,7 @@ const MIN_IMAGE_EDGE: u32 = 64;
 const MAX_IMAGE_EDGE: u32 = 4096;
 const MAX_REFRESHED_CONVERSATIONS: usize = 10;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+const RECEIPT_REFRESH_TIMEOUT: Duration = Duration::from_secs(3);
 const REFRESH_MEMORY: Duration = Duration::from_secs(300);
 const DEFAULT_WAIT_SECONDS: u64 = 25;
 const MAX_WAIT_SECONDS: u64 = 50;
@@ -315,6 +316,8 @@ pub struct WaitForEventParams {
     pub timeout_seconds: Option<u64>,
     /// Cursor from the previous call's "next". Omit it to only see events from now on.
     pub since: Option<u64>,
+    /// Wait until a conversation with new messages or typing/sent activity has been quiet for this many seconds (max 50; 0 or omitted returns immediately). Returns the pending batch as soon as any eligible conversation is quiet; keep it less than timeout_seconds.
+    pub quiet_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -361,6 +364,8 @@ struct MessageView {
     cards: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     links: Vec<LinkInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_receipt: Option<ReadReceiptInfo>,
 }
 
 #[derive(Serialize)]
@@ -412,6 +417,7 @@ fn message_view(
         forwarded: extras.forwarded,
         cards: extras.cards,
         links: extras.links,
+        read_receipt: None,
     }
 }
 
@@ -528,7 +534,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Read messages of one allowed chat or channel, oldest first. Returns message_id, sender, sender_id, time (RFC 3339), text (readable text with line breaks, without the quoted reply and without forwarded content), subject, reply_to and, when present: thread_root_id (channel messages: the id of their thread, pass it to read_messages), images (image_id, kind, alt; fetch pixels with get_image), reactions (emoji, count, mine), mentions, files (file_id, name, size, type, link; fetch one with get_file), quote, forwarded (the forwarded original messages: message_id, conversation_id, sender, sender_id, time, text), cards (text of cards), links (url, title). Defaults to the 30 newest messages. To page backwards, pass next_before_message_id of the answer as before_message_id until it is null; an answer can have no messages and still have a next page, also with the same id. In chats this goes back to the first message: older ones than the app has cached are loaded from Teams, which needs a connection. may_have_gaps is true when you start at an old message, for example from search_messages, and the app has not loaded everything after it: messages can be missing then. In channels paging ends with the cached messages. Pass thread_root_id to read one channel thread."
+        description = "Read messages of one allowed chat or channel, oldest first. Returns message_id, sender, sender_id, time (RFC 3339), text (readable text with line breaks, without the quoted reply and without forwarded content), subject, reply_to and, when present: thread_root_id (channel messages: the id of their thread, pass it to read_messages), images (image_id, kind, alt; fetch pixels with get_image), reactions (emoji, count, mine), mentions, files (file_id, name, size, type, link; fetch one with get_file), quote, forwarded (the forwarded original messages: message_id, conversation_id, sender, sender_id, time, text), cards (text of cards), links (url, title), read_receipt (only on the user's newest message in a chat or meeting chat on the newest page without before_message_id, when receipts are available: {status: \"sent\"} or {status: \"read\", readers: [{name, at (RFC 3339)}], total_others (other people excluding the user and bots)}). Defaults to the 30 newest messages. To page backwards, pass next_before_message_id of the answer as before_message_id until it is null; an answer can have no messages and still have a next page, also with the same id. In chats this goes back to the first message: older ones than the app has cached are loaded from Teams, which needs a connection. may_have_gaps is true when you start at an old message, for example from search_messages, and the app has not loaded everything after it: messages can be missing then. In channels paging ends with the cached messages. Pass thread_root_id to read one channel thread."
     )]
     async fn read_messages(
         &self,
@@ -627,18 +633,66 @@ impl TeamsTools {
         };
         // The user can take the permission back while older messages load.
         self.readable_kind(&store, &params.conversation_id)?;
+        let include_receipt = kind != ConversationKind::Channel
+            && params.before_message_id.is_none()
+            && self.source.receipts_shown();
         let next_before_message_id = page.older_remain.then(|| {
             let oldest = page.messages.first();
             oldest.map_or(params.before_message_id, |message| {
                 Some(message.message_id.clone())
             })
         });
-        let messages: Vec<_> = page
+        let visible: Vec<_> = page
             .messages
             .into_iter()
             .filter(|message| !message.deleted)
+            .collect();
+        let last_own_index = |me: Option<&str>| -> Option<usize> {
+            let me = me?;
+            visible.iter().rposition(|message| {
+                message
+                    .sender_id
+                    .as_deref()
+                    .is_some_and(|sender| sender.eq_ignore_ascii_case(me))
+            })
+        };
+        let mut own_index = include_receipt
+            .then(|| last_own_index(my_user_id.as_deref()))
+            .flatten();
+        let should_refresh = include_receipt
+            && (own_index.is_some()
+                || (my_user_id.is_none()
+                    && visible.iter().any(|message| message.sender_id.is_some())));
+        if should_refresh {
+            let budget = deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .min(RECEIPT_REFRESH_TIMEOUT);
+            if !budget.is_zero() {
+                let _ = tokio::time::timeout(
+                    budget,
+                    self.source.refresh_receipts(&params.conversation_id),
+                )
+                .await;
+                self.readable_kind(&store, &params.conversation_id)?;
+                if own_index.is_none() {
+                    own_index = last_own_index(self.source.me_id().as_deref());
+                }
+            }
+        }
+        // The user can turn the setting off while the refresh runs.
+        let own_index = own_index.filter(|_| self.source.receipts_shown());
+        let last_receipt = own_index.and_then(|index| {
+            self.source
+                .read_receipt(&visible[index])
+                .map(|receipt| (index, receipt))
+        });
+        let mut messages: Vec<_> = visible
+            .into_iter()
             .map(|message| message_view(self.source.as_ref(), my_user_id.as_deref(), message, kind))
             .collect();
+        if let Some((index, receipt)) = last_receipt {
+            messages[index].read_receipt = Some(receipt);
+        }
         Ok(render(json!({
             "conversation_id": params.conversation_id,
             "messages": messages,
@@ -649,7 +703,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "The newest messages across all allowed chats, channels and meeting chats, newest first - use it to catch up after being away. Cached messages only: the app refreshes recently active conversations first, but old history it never opened is not included. Defaults to the last 24 hours, 50 messages (max 200). Filters: unread_only, kinds. Returns conversation_id, conversation (title) and the same fields as read_messages for each message, plus next_cursor when more are available."
+        description = "The newest messages across all allowed chats, channels and meeting chats, newest first - use it to catch up after being away. Cached messages only: the app refreshes recently active conversations first, but old history it never opened is not included. Defaults to the last 24 hours, 50 messages (max 200). Filters: unread_only, kinds. Returns conversation_id, conversation (title) and the same fields as read_messages (without read_receipt) for each message, plus next_cursor when more are available."
     )]
     async fn recent_messages(
         &self,
@@ -1211,7 +1265,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). If quiet_seconds is set (max 50; 0 or omitted returns right away), waits until a strictly allowed conversation with new messages or typing/sent activity has been quiet for that many seconds (keep it less than timeout_seconds), returning the pending batch as soon as any eligible conversation is quiet so a busy chat does not starve a quiet one; other events return right away, and if timeout_seconds expires before quietness, returns empty events with the unchanged next cursor so no events are missed. Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
     )]
     async fn wait_for_event(
         &self,
@@ -1225,6 +1279,7 @@ impl TeamsTools {
                 .unwrap_or(DEFAULT_WAIT_SECONDS)
                 .clamp(1, MAX_WAIT_SECONDS),
         );
+        let quiet = Duration::from_secs(params.quiet_seconds.unwrap_or(0).min(MAX_WAIT_SECONDS));
         let progress_token = meta.get_progress_token();
         let deadline = tokio::time::Instant::now() + timeout;
         let mut cursor = params.since.or_else(|| Some(self.hub.last_seq()));
@@ -1237,8 +1292,15 @@ impl TeamsTools {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
             };
-            let (events, next) = self.hub.wait_events_for(cursor, interval, &writers).await;
-            if !events.is_empty() || !unseen.is_empty() || remaining <= PROGRESS_INTERVAL {
+            let (events, next) = self
+                .hub
+                .wait_events_quiet_for(cursor, interval, quiet, &writers)
+                .await;
+            if !events.is_empty()
+                || !unseen.is_empty()
+                || remaining <= PROGRESS_INTERVAL
+                || tokio::time::Instant::now() >= deadline
+            {
                 return Ok(render(json!({
                     "events": self.merge_outcomes(events, unseen, &writers),
                     "next": next,

@@ -4,6 +4,7 @@ mod adaptive_card;
 mod ams_video;
 mod announcement;
 mod announcement_post;
+mod app_bar_sync;
 mod avatars;
 mod bot_partners;
 mod call_event;
@@ -26,6 +27,7 @@ mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
+mod copy_restriction;
 mod default_reactions;
 mod download;
 mod draft;
@@ -98,6 +100,7 @@ pub use announcement::{
     ANNOUNCEMENT_APP_ID, ANNOUNCEMENT_BANNER_TYPE, AnnouncementBanner, BannerBackground,
     TeamsBannerImage, teams_theme,
 };
+pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
@@ -140,12 +143,13 @@ pub use chatsvc::{
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{
     CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList, ForcedAvailability,
-    ForcedKind, ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
-    ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
-    WorkLocationSource,
+    ForcedKind, ForwardResult, Gif, MessageReminder, PinnedMessage, PostFollowState,
+    PresenceStatus, ReminderChange, SavedMessage, ScheduledDraft, StatusNote, WindowDirection,
+    WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, LeaveTeamOutcome, RecordingPolicy,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    RecordingPolicy, TeamMemberChange, TeamMemberOutcome,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
@@ -153,7 +157,10 @@ pub use chatsvc::{
     parse_language_settings, target_patch,
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
-pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
+pub use compose_drafts::{
+    ComposeContent, compose_content, compose_draft_record, scheduled_draft_record,
+};
+pub use copy_restriction::copy_blocked;
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
@@ -166,7 +173,7 @@ pub use draft::{
     reverse_edits,
 };
 pub use emoticon_tags::{EmoticonTag, emoticon_tags};
-pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine};
+pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine, cached_user_id};
 pub use error::{Error, Result};
 pub use events::CoreEvent;
 pub use external_image::external_image_url;

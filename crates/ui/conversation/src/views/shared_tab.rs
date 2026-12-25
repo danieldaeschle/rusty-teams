@@ -10,7 +10,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
-    menu::{ContextMenuExt as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -50,6 +50,8 @@ pub enum SharedCommand {
     OpenInBrowser(usize),
     Download(usize),
     CopyLink(usize),
+    Rename(usize, u64),
+    Delete(usize, u64),
     SelectFile(usize, bool),
     SelectAllFiles(bool),
     CopySelectedLinks,
@@ -74,6 +76,10 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub new_folder: Option<&'a Entity<InputState>>,
+    pub renaming: bool,
+    pub writable: bool,
+    pub can_write: bool,
+    pub generation: u64,
     pub status: Option<&'a str>,
     pub download_states: Vec<Option<DownloadState>>,
 }
@@ -258,16 +264,66 @@ fn column_header(files: usize, selected: usize, run: &SharedRun) -> Div {
         .child(column(Some(SIZE_WIDTH)).child(tr("shared_tab.size")))
 }
 
+fn library_row_menu(
+    popup: PopupMenu,
+    folder: bool,
+    index: usize,
+    mutation_generation: Option<u64>,
+    run: &SharedRun,
+) -> PopupMenu {
+    let item = |label: String, glyph: IconName, command: SharedCommand| {
+        let run = run.clone();
+        PopupMenuItem::new(label)
+            .icon(menu_icon(glyph))
+            .on_click(move |_, window, cx| run(command, window, cx))
+    };
+    let popup = popup.item(item(
+        tr("text_viewer.open_in_browser"),
+        IconName::ExternalLink,
+        SharedCommand::OpenInBrowser(index),
+    ));
+    let popup = if folder {
+        popup
+    } else {
+        popup.item(item(
+            tr("text_viewer.download"),
+            IconName::Download,
+            SharedCommand::Download(index),
+        ))
+    };
+    let popup = popup.item(item(
+        tr("common.copy_link"),
+        IconName::Link,
+        SharedCommand::CopyLink(index),
+    ));
+    if let Some(generation) = mutation_generation {
+        popup
+            .item(item(
+                tr("shared_tab.rename"),
+                IconName::Pencil,
+                SharedCommand::Rename(index, generation),
+            ))
+            .item(item(
+                tr("common.delete"),
+                IconName::Trash,
+                SharedCommand::Delete(index, generation),
+            ))
+    } else {
+        popup
+    }
+}
+
 fn entry_row(
     index: usize,
     entry: &DriveEntry,
     selected: bool,
     download: Option<String>,
+    mutation_generation: Option<u64>,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
     let select = run.clone();
-    let (open_run, menu_run) = (run.clone(), run.clone());
+    let (open_run, menu_run, more_run) = (run.clone(), run.clone(), run.clone());
     let name = h_flex()
         .flex_1()
         .min_w_0()
@@ -314,35 +370,30 @@ fn entry_row(
             )
         }))
         .child(name)
+        .child(
+            div()
+                .id(("library-more-cell", index))
+                .flex_none()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    Button::new(("library-more", index))
+                        .icon(IconName::Ellipsis)
+                        .ghost()
+                        .size(px(28.))
+                        .rounded(px(7.))
+                        .tooltip(tr("card.more_actions"))
+                        .accessibility_label(format!("{}: {}", tr("card.more_actions"), entry.name))
+                        .tab_stop(true)
+                        .dropdown_menu(move |popup, _, _| {
+                            library_row_menu(popup, folder, index, mutation_generation, &more_run)
+                        }),
+                ),
+        )
         .child(column(Some(MODIFIED_WIDTH)).child(modified_text(entry)))
         .child(column(Some(MODIFIED_BY_WIDTH)).child(entry.modified_by.clone().unwrap_or_default()))
         .child(column(Some(SIZE_WIDTH)).child(size_label(entry)))
         .context_menu(move |popup, _, _| {
-            let item = |label: String, glyph: IconName, command: SharedCommand| {
-                let run = menu_run.clone();
-                PopupMenuItem::new(label)
-                    .icon(menu_icon(glyph))
-                    .on_click(move |_, window, cx| run(command, window, cx))
-            };
-            let popup = popup.item(item(
-                tr("text_viewer.open_in_browser"),
-                IconName::ExternalLink,
-                SharedCommand::OpenInBrowser(index),
-            ));
-            let popup = if folder {
-                popup
-            } else {
-                popup.item(item(
-                    tr("text_viewer.download"),
-                    IconName::Download,
-                    SharedCommand::Download(index),
-                ))
-            };
-            popup.item(item(
-                tr("common.copy_link"),
-                IconName::Link,
-                SharedCommand::CopyLink(index),
-            ))
+            library_row_menu(popup, folder, index, mutation_generation, &menu_run)
         })
 }
 
@@ -402,7 +453,7 @@ fn centered_note(text: String) -> Div {
     centered().child(div().min_w_0().child(text))
 }
 
-fn new_folder_row(input: &Entity<InputState>) -> Div {
+fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
     h_flex()
         .w_full()
         .flex_none()
@@ -410,7 +461,15 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
         .pb(px(8.))
         .gap(px(8.))
         .items_center()
-        .child(icon(IconName::Folder, 18., theme::accent_text()))
+        .child(icon(
+            if renaming {
+                IconName::Pencil
+            } else {
+                IconName::Folder
+            },
+            18.,
+            theme::accent_text(),
+        ))
         .child(
             div()
                 .w(px(NEW_FOLDER_WIDTH))
@@ -428,7 +487,11 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
             div()
                 .text_size(theme::text_caption())
                 .text_color(theme::text_faint())
-                .child(tr("shared_tab.create_hint")),
+                .child(tr(if renaming {
+                    "shared_tab.rename_hint"
+                } else {
+                    "shared_tab.create_hint"
+                })),
         )
 }
 
@@ -477,20 +540,24 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .gap(px(4.))
             .items_center()
             .child(crumb_trail(path, run))
-            .child(tool_button(
-                "library-new-folder",
-                tr("shared_tab.new_folder"),
-                IconName::Plus,
-                SharedCommand::ToggleNewFolder,
-                run,
-            ))
-            .child(tool_button(
-                "library-upload",
-                tr("common.upload"),
-                IconName::Upload,
-                SharedCommand::Upload,
-                run,
-            ))
+            .when(view.can_write, |bar| {
+                bar.child(tool_button(
+                    "library-new-folder",
+                    tr("shared_tab.new_folder"),
+                    IconName::Plus,
+                    SharedCommand::ToggleNewFolder,
+                    run,
+                ))
+            })
+            .when(view.can_write, |bar| {
+                bar.child(tool_button(
+                    "library-upload",
+                    tr("common.upload"),
+                    IconName::Upload,
+                    SharedCommand::Upload,
+                    run,
+                ))
+            })
             .child(tool_button(
                 "library-open-sharepoint",
                 tr("shared_tab.open_sharepoint"),
@@ -535,14 +602,29 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     .download_states
                     .get(index)
                     .and_then(|state| download_label(state.as_ref()));
-                entry_row(index, entry, view.selected.contains(&index), download, run)
+                let generation = (view.writable
+                    && view
+                        .path
+                        .is_some_and(|path| entry.can_modify_in(path.current())))
+                .then_some(view.generation);
+                entry_row(
+                    index,
+                    entry,
+                    view.selected.contains(&index),
+                    download,
+                    generation,
+                    run,
+                )
             }))
             .into_any_element(),
     };
     v_flex()
         .size_full()
         .child(header(SharedScope::Library, true, toolbar, run))
-        .children(view.new_folder.map(new_folder_row))
+        .children(
+            view.new_folder
+                .map(|input| new_folder_row(input, view.renaming)),
+        )
         .children(view.status.map(|status| {
             div()
                 .px(px(SIDE_PADDING))
@@ -741,4 +823,85 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
         ))
         .child(body)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div,
+    };
+    use teams_core::DriveEntry;
+
+    use super::{SharedCommand, SharedRun, entry_row};
+
+    struct RowHarness {
+        entry: DriveEntry,
+        commands: Rc<RefCell<Vec<SharedCommand>>>,
+    }
+
+    impl Render for RowHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let commands = self.commands.clone();
+            let run: SharedRun = Rc::new(move |command, _, _| commands.borrow_mut().push(command));
+            div().size_full().tab_group().child(entry_row(
+                0,
+                &self.entry,
+                false,
+                None,
+                Some(42),
+                &run,
+            ))
+        }
+    }
+
+    fn keyboard_menu_command(cx: &mut TestAppContext, keys: &str, expected: SharedCommand) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let commands = commands.clone();
+            move |_, _| RowHarness {
+                entry: serde_json::from_value(serde_json::json!({
+                    "id": "demo-folder",
+                    "name": "Meeting notes",
+                    "folder": {},
+                    "parentReference": { "driveId": "demo-drive", "id": "demo-parent" },
+                    "eTag": "demo-version"
+                }))
+                .unwrap(),
+                commands,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // A folder row has no checkbox. Its More actions button is the tab stop.
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            commands.borrow().is_empty(),
+            "opening the menu must not open the folder"
+        );
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert_eq!(&*commands.borrow(), &[expected]);
+    }
+
+    #[gpui_kit::test]
+    fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(cx, "down down down enter", SharedCommand::Rename(0, 42));
+    }
+
+    #[gpui_kit::test]
+    fn library_more_actions_delete_is_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down down down enter",
+            SharedCommand::Delete(0, 42),
+        );
+    }
 }

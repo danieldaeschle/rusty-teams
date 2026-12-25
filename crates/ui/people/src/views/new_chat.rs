@@ -43,6 +43,7 @@ pub const INPUT_MIN_WIDTH: f32 = 160.;
 const EMPTY_ICON_SIZE: f32 = 72.;
 /// Prefix of a meeting invite that is only an email address, not a directory user.
 const EMAIL_INVITE_PREFIX: &str = "email:";
+const BOT_PREFIX: &str = "28:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
@@ -142,10 +143,11 @@ fn not_chosen(pick: &Pick, me: Option<&Person>, chosen: &[Pick]) -> bool {
         && chosen.iter().all(|chip| chip.user_id != pick.user_id)
 }
 
-fn without_excluded(picks: Vec<Pick>, excluded: &[String]) -> Vec<Pick> {
+fn without_excluded(picks: Vec<Pick>, excluded: &[String], bots: bool) -> Vec<Pick> {
     picks
         .into_iter()
         .filter(|pick| !excluded.contains(&pick.user_id))
+        .filter(|pick| bots || !pick.user_id.starts_with(BOT_PREFIX))
         .collect()
 }
 
@@ -555,6 +557,7 @@ pub struct NewChatDraft {
     name: Entity<InputState>,
     chips: Vec<Pick>,
     excluded: Vec<String>,
+    bots: bool,
     form_field: bool,
     floating: bool,
     /// Its people are being saved: nobody can be added or removed.
@@ -595,6 +598,7 @@ impl NewChatDraft {
             name,
             chips: Vec::new(),
             excluded: Vec::new(),
+            bots: true,
             form_field: false,
             floating: false,
             locked: false,
@@ -638,6 +642,12 @@ impl NewChatDraft {
     /// For a field whose column is narrower in a small window.
     pub fn narrow(mut self, narrow: NarrowField) -> Self {
         self.narrow = Some(narrow);
+        self
+    }
+
+    /// For a field that takes no bots, such as the members of a team.
+    pub fn people_only(mut self) -> Self {
+        self.bots = false;
         self
     }
 
@@ -713,7 +723,7 @@ impl NewChatDraft {
                 &self.chips,
                 SUGGESTED_LIMIT + self.excluded.len(),
             );
-            let mut suggested = without_excluded(suggested, &self.excluded);
+            let mut suggested = without_excluded(suggested, &self.excluded, self.bots);
             suggested.truncate(SUGGESTED_LIMIT);
             return suggested;
         }
@@ -725,8 +735,12 @@ impl NewChatDraft {
         {
             remote.insert(0, pick);
         }
-        let known = without_excluded(people_in(&state.sidebar.chats, me, false), &self.excluded);
-        let remote = without_excluded(remote, &self.excluded);
+        let known = without_excluded(
+            people_in(&state.sidebar.chats, me, false),
+            &self.excluded,
+            self.bots,
+        );
+        let remote = without_excluded(remote, &self.excluded, self.bots);
         let mut found = search_results(
             known.clone(),
             remote.clone(),
@@ -748,8 +762,11 @@ impl NewChatDraft {
             });
         }
         if email_query && !fresh_invite_lookup {
-            let remembered =
-                without_excluded(self.seen.values().cloned().collect(), &self.excluded);
+            let remembered = without_excluded(
+                self.seen.values().cloned().collect(),
+                &self.excluded,
+                self.bots,
+            );
             if let Some(exact) = known
                 .iter()
                 .chain(remote.iter())
@@ -1803,7 +1820,7 @@ mod tests {
     #[test]
     fn excluded_people_are_filtered_out() {
         let picks = vec![pick("ann", "Ann", None), pick("bob", "Bob", None)];
-        let kept = super::without_excluded(picks, &["ann".to_owned()]);
+        let kept = super::without_excluded(picks, &["ann".to_owned()], true);
         assert_eq!(kept, [pick("bob", "Bob", None)]);
         let remembered = super::without_excluded(
             vec![
@@ -1811,11 +1828,20 @@ mod tests {
                 pick("cara", "Cara", Some("cara@corp.example")),
             ],
             &["ann".to_owned()],
+            true,
         );
         assert_eq!(
             remembered,
             [pick("cara", "Cara", Some("cara@corp.example"))]
         );
+    }
+
+    #[test]
+    fn a_field_for_people_only_offers_no_bots() {
+        let picks = || vec![pick("28:echo", "Echo", None), pick("bob", "Bob", None)];
+        assert_eq!(super::without_excluded(picks(), &[], true), picks());
+        let people = super::without_excluded(picks(), &[], false);
+        assert_eq!(people, [pick("bob", "Bob", None)]);
     }
 
     #[test]

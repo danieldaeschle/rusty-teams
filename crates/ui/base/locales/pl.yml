@@ -152,6 +152,8 @@ settings:
     third_party: "Powiadomienia dotyczące innych firm"
     third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
+    app_bar: "PASEK APLIKACJI"
+    quick_views: "SZYBKIE WIDOKI"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI
@@ -174,6 +176,7 @@ settings:
     out_of_office: "POZA BIUREM"
     people: "OSOBY"
     ringtones: "DZWONKI"
+    captions: "NAPISY I TRANSKRYPCJE"
     server: "SERWER"
     teams_and_channels: "ZESPOŁY I KANAŁY"
   calendar:
@@ -267,6 +270,8 @@ settings:
     ics_name_placeholder: "Święta"
   general:
     auto_start: Automatycznie uruchamiaj Teams
+    os_sso: "Loguj się kontem systemu Windows"
+    os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
@@ -373,6 +378,8 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
+    app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
+    app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
@@ -425,6 +432,10 @@ settings:
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     meeting_section: "Pokazuj czaty spotkań we własnej sekcji"
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
+    quick_mentions: "Wiadomości, w których ktoś o Tobie wspomina"
+    quick_drafts: "Wiadomości rozpoczęte i niewysłane"
+    quick_saved: "Wiadomości zapisane na później"
+    quick_reminders: "Wiadomości, o których chcesz pamiętać"
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Informuj innych, kiedy widzisz ich wiadomości, i sprawdzaj, kiedy oni zobaczą Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
   calls:
     ringtones: Dzwonki
+    identify_me_in_captions: "Automatycznie identyfikuj mnie w napisach na żywo i transkrypcjach"
+    identify_me_in_captions_detail: "Twoje imię i nazwisko pojawia się obok Twoich wypowiedzi w napisach na żywo i transkrypcjach. Wyłącz, aby ukryć swoje imię i nazwisko w Teams."
+    identify_me_loading: "Ładowanie z Twojego konta Teams..."
+    identify_me_unavailable: "Nie udało się odczytać tego ustawienia z Twojego konta Teams."
   about:
     build: "Kompilacja"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
-  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
+  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database, --endpoint lub --chrome-approval."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
   given_up: "Wylogowanie nie zostało dokończone. Wyloguj się ponownie, aby usunąć to, co zostało."
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  up_next: "Następne"
+  now: "Teraz"
   back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Nie udało się rozpocząć połączenia testowego
     captions_join_failed: Usługa napisów nie mogła dołączyć
     caption_language_failed: Nie udało się zmienić języka mówionego
+    caption_attribution_save_failed: "Nie udało się zaktualizować identyfikacji mówcy w napisach"
     camera_start: "Nie udało się uruchomić kamery: %{detail}"
     camera_restart: "Nie udało się ponownie uruchomić kamery: %{detail}"
     sharing_start: "Nie udało się rozpocząć udostępniania: %{detail}"
@@ -744,6 +762,7 @@ calls:
     camera_setting_failed: Nie udało się zmienić tego ustawienia kamery
     attendee_settings_failed: Nie udało się zmienić ustawień uczestników
     invite_person_failed: Nie udało się zaprosić tej osoby
+    room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
     no_chat: "Nie masz jeszcze czatu z tą osobą"
@@ -867,6 +886,10 @@ calls:
     joined_many: "Pozostałe osoby, które dołączyły: %{count}"
     joined_over_99: "Dołączyło ponad 99 innych osób"
     in_meeting: "Na tym spotkaniu"
+    search_room: "Wyszukaj salę"
+    rooms_failed: "Nie udało się wczytać sal"
+    rooms_none: "Nie znaleziono sal"
+    room_audio_hint: "Twoje urządzenie dołączy bez dźwięku, aby sala obsługiwała mikrofon i głośniki."
   join_dialog:
     title: Dołącz przy użyciu identyfikatora spotkania
     meeting_id: Identyfikator spotkania
@@ -1070,6 +1093,7 @@ calls:
     no_incoming: "Brak połączeń przychodzących"
     no_outgoing: "Brak połączeń wychodzących"
     audio_computer: "Dźwięk komputera"
+    audio_room: "Dźwięk sali"
     audio_none: "Nie używaj dźwięku"
     reminder_started: "%{clock} - rozpoczęte"
     reminder_live: "%{clock} - trwa teraz"
@@ -1203,6 +1227,7 @@ calls:
     show_transcript: "Pokaż transkrypcję"
     size: "Rozmiar"
     spoken_language: "Język mówiony"
+    speaker_name: "Nazwa mówcy"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
@@ -1497,6 +1522,7 @@ auth:
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
+    other_account: "Przeglądarka jest zalogowana na inne konto niż ta aplikacja. Nic nie zostanie zsynchronizowane, dopóki nie wrócisz do właściwego konta."
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
@@ -1574,6 +1600,10 @@ sidebar:
   syncing: "Synchronizacja %{done} z %{total}"
   pinned: Przypięte
   quick_views: Szybkie widoki
+  show_quick_view: "Pokaż"
+  quick_view_always: "Zawsze pokazuj"
+  quick_view_unread: "Gdy są nieprzeczytane"
+  quick_view_hide: "Ukryj"
   teams: Zespoły
   proposal_from: "Propozycja od: %{agent}"
   show_message_previews: Pokazuj podglądy wiadomości
@@ -1606,6 +1636,7 @@ sidebar:
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
   new_channel: Nowy kanał
+  join_team: "Dołącz do zespołu"
   new_message: Nowa wiadomość
   new_items: Nowe elementy
   notifications: Powiadomienia
@@ -1630,6 +1661,8 @@ sidebar:
     meetings: Czaty spotkań
     muted: Wyciszone
   quick_view:
+    reminders: "Przypomnienia"
+    reminders_empty: "Brak przypomnień. Użyj Przypomnij mi w menu ... wiadomości."
     mentions: Wzmianki
     drafts: Wersje robocze
     saved: Zapisane
@@ -1931,6 +1964,7 @@ conversation:
     read_only_nothing_sent: "Tryb tylko do odczytu: nic nie zostało wysłane"
     read_only_reaction: "Tryb tylko do odczytu: reakcja nie została wysłana"
     recording_not_deleted: "Nie usunięto nagrania: %{reason}"
+    expiration_not_removed: "Nie można usunąć wygaśnięcia: %{reason}"
     refresh_failed: "Nie udało się odświeżyć: %{error}"
     schedule_failed: "Nie udało się zaplanować: %{error}"
     schedule_post_subject: "Nie można jeszcze zaplanować wpisu z tematem"
@@ -2147,7 +2181,6 @@ composer:
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
     blocked_files: "Nie można jeszcze planować wiadomości z obrazami lub plikami"
-    blocked_mentions: "Nie można jeszcze planować wiadomości ze wzmiankami"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
@@ -2276,6 +2309,13 @@ base:
   taskbar:
     unread_chats: "Nieprzeczytane czaty"
 state:
+  reminder:
+    now: "Teraz"
+    later_today: "Później dzisiaj"
+    tomorrow: "Jutro"
+    next_week: "W przyszłym tygodniu"
+    toast_subtitle: "Przypomnienie"
+    toast_hidden: "Masz przypomnienie o wiadomości"
   activity:
     filter:
       all: "Wszystko"
@@ -2551,6 +2591,9 @@ state:
   team:
     not_connected: "Jeszcze brak połączenia"
     members_failed: "Nie udało się wczytać członków. Spróbuj ponownie później."
+    not_added: "Liczba osób, których nie udało się dodać: %{count}"
+    last_owner: "Zespół musi mieć co najmniej jednego właściciela. Najpierw ustaw inną osobę jako właściciela."
+    change_failed: "Coś poszło nie tak. Spróbuj ponownie."
   card:
     not_connected: "Brak połączenia"
     read_only: "Tryb tylko do odczytu"
@@ -2758,8 +2801,12 @@ members:
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
+  edit_reminder: "Edytuj przypomnienie"
+  remind_me: "Przypomnij mi"
+  remove_reminder: "Usuń przypomnienie"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
+  copy_blocked: "Twoja organizacja lub organizator nie zezwala tutaj na kopiowanie"
   edit: "Edytuj"
   manage_actions: "Zarządzaj akcjami..."
   mark_unread: "Oznacz jako nieprzeczytane"
@@ -2771,6 +2818,7 @@ message_menu:
   unpin: "Odepnij"
   unsave: "Usuń tę wiadomość z zapisanych"
 message_row:
+  reminder_due: "Przypomnienie: %{time}"
   edited: "Edytowano"
   forwarded: "Przesłano dalej"
   new: "Nowe"
@@ -2813,6 +2861,8 @@ profile_card:
   unknown_person: "Nieznana osoba"
   video_call_with: "Rozpocznij połączenie wideo z: %{name}"
 quick_view:
+  complete: "Zakończ"
+  reminder_due: "Termin"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."
@@ -2827,6 +2877,7 @@ reactions:
   search_emoji: "Szukaj emoji"
   skin_tone_text: "Wybierz odcień skóry. Po wybraniu reakcje i emoji będą wyświetlane w tym odcieniu."
 recap:
+  remove_expiration: "Usuń wygaśnięcie"
   attendance: "Obecność"
   audio_only: "Tylko dźwięk"
   download_docx: "Pobierz .docx"
@@ -2861,6 +2912,17 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
+  rename: "Zmień nazwę"
+  delete_title: "Usunąć „%{name}”?"
+  delete_body: "Element i zawartość folderu trafią do kosza."
+  change_failed: "Nie udało się zmienić biblioteki."
+  change_unconfirmed: "Nie udało się potwierdzić zmiany w bibliotece. Przed ponowną próbą sprawdź oryginalny folder, a w przypadku usunięcia także kosz."
+  rename_hint: "Enter, aby zmienić nazwę, Esc, aby anulować"
+  item_changed: "Element uległ zmianie lub nie można go bezpiecznie zmodyfikować. Odśwież folder."
+  item_locked: "Element jest zablokowany. Zamknij go lub spróbuj ponownie później."
+  permission_denied: "Nie masz uprawnień do zmiany tego elementu."
+  name_conflict: "Nazwa jest już w użyciu lub zmiana koliduje z inną operacją."
   copy_links: "Kopiuj linki (%{count})"
   create_hint: "Enter, aby utworzyć, Esc, aby anulować"
   empty_library: "Brak plików. Przekaż albo upuść pliki tutaj."
@@ -2899,7 +2961,26 @@ switcher:
   more_messages_for: "Zobacz więcej wiadomości dla"
   placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
+join_team:
+  loading: "Wczytywanie zespołów..."
+  discover: "Odkrywaj"
+  search: "Szukaj zespołów"
+  search_results: "Wyniki wyszukiwania"
+  teams_for_you: "Zespoły dla Ciebie"
+  with_code: "Dołącz do zespołu za pomocą kodu"
+  enter_code: "Wprowadź kod"
+  code_failed: "Nie można dołączyć do zespołu za pomocą tego kodu. Sprawdź kod lub spróbuj innego."
+  join: "Dołącz do zespołu"
+  joining: "Dołączanie..."
+  joined: "Dołączono"
+  failed: "Coś poszło nie tak. Spróbuj dołączyć do zespołu później."
+  public: "Publiczny"
+  load_failed: "Nie można wczytać zespołów. Spróbuj ponownie później."
+  none_suggested: "Obecnie nie ma publicznych zespołów do zaproponowania."
+  no_match: "Nie znaleziono żadnych wyników."
 team_page:
+  add_member: "Dodaj członka"
+  add_to_team: "Dodaj członków do zespołu %{team}"
   loading: "Wczytywanie członków..."
   member: "Członek"
   members: "Członkowie"
@@ -2909,6 +2990,8 @@ team_page:
   owner: "Właściciel"
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
+  guest: "Gość"
+  remove: "Usuń: %{name}"
 title_bar:
   back: "Wstecz"
   demo: "Demo"

@@ -49,8 +49,8 @@ use app_widgets::{
 use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
-    connection_banner, data, demo, directory_stills, external_browser, manage_team, notice,
-    org_actions, settings_section, sidebar_model,
+    connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
+    notice, org_actions, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -97,7 +97,10 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
+    meeting_shortcut: Option<u64>,
     open_link: Option<String>,
+    chrome_approval: bool,
+    chrome_user_data: Option<PathBuf>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -141,12 +144,27 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             HANG_UP_FLAG => arguments.remote_command = Some(RemoteCommand::HangUp),
             ADMIT_ALL_FLAG => arguments.remote_command = Some(RemoteCommand::AdmitAll),
             UNMUTE_FLAG => arguments.remote_command = Some(RemoteCommand::Unmute),
+            app_desktop::notify::platform::MEETING_FLAG => {
+                arguments.meeting_shortcut = Some(
+                    input
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("invalid meeting shortcut")?,
+                );
+            }
             CALL_FLAG => {
                 arguments.remote_command =
                     input.next().and_then(|text| RemoteCommand::decode(&text))
             }
             "--database" => arguments.database = input.next().map(PathBuf::from),
             "--endpoint" => arguments.endpoint = input.next(),
+            "--chrome-approval" => arguments.chrome_approval = true,
+            "--chrome-user-data" => match input.next() {
+                Some(dir) if !dir.starts_with("--") => {
+                    arguments.chrome_user_data = Some(PathBuf::from(dir));
+                }
+                _ => return Err("--chrome-user-data requires a directory".into()),
+            },
             "--open" => {
                 arguments.open_target = input
                     .next()
@@ -175,7 +193,25 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
+    if arguments.chrome_approval {
+        if arguments.endpoint.is_some() {
+            return Err("--chrome-approval cannot be combined with --endpoint".into());
+        }
+        if arguments.demo {
+            eprintln!("--chrome-approval has no effect with --demo");
+        }
+    } else if arguments.chrome_user_data.is_some() {
+        return Err("--chrome-user-data requires --chrome-approval".into());
+    }
     Ok(arguments)
+}
+
+impl Arguments {
+    /// The app signs in through a browser it does not manage: `--endpoint` or
+    /// `--chrome-approval`. There is no profile of ours to create, migrate or drop.
+    fn external_browser(&self) -> bool {
+        self.endpoint.is_some() || self.chrome_approval
+    }
 }
 
 /// The call command or link of this start, which the app runs once it is ready for it.
@@ -271,6 +307,17 @@ fn main() {
     {
         eprintln!("{error}");
         std::process::exit(2);
+    }
+    if let Some(key) = arguments.meeting_shortcut {
+        // The taskbar may still hold an old shortcut after the app exits.
+        // Only the instance that published it can resolve the key.
+        if !arguments.demo && arguments.database.is_none() {
+            single_instance::forward_in_background(
+                &store::account::process().scoped(SINGLE_INSTANCE_NAME),
+                &format!("meeting-shortcut {key}"),
+            );
+        }
+        return;
     }
     let folder_move = (!arguments.demo
         && arguments.database.is_none()
@@ -421,7 +468,10 @@ fn main() {
         .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             #[cfg(windows)]
-            cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
+            cx.set_app_identity(
+                &app_desktop::notify::platform::meeting_app_id(),
+                &app_base::app_name(),
+            );
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
@@ -592,6 +642,47 @@ mod tests {
             parse(&["--account"]).expect("parsed").account.as_deref(),
             Some("")
         );
+    }
+
+    #[test]
+    fn chrome_approval_flags_are_checked_together() {
+        let arguments =
+            parse(&["--chrome-approval", "--chrome-user-data", "profile"]).expect("parsed");
+        assert!(arguments.chrome_approval);
+        assert!(arguments.external_browser());
+        assert_eq!(
+            arguments.chrome_user_data.as_deref(),
+            Some(std::path::Path::new("profile"))
+        );
+        for (input, error) in [
+            (
+                ["--chrome-approval", "--endpoint", "http://127.0.0.1:9222"].as_slice(),
+                "--chrome-approval cannot be combined with --endpoint",
+            ),
+            (
+                &["--chrome-user-data", "profile"],
+                "--chrome-user-data requires --chrome-approval",
+            ),
+            (
+                &["--chrome-approval", "--chrome-user-data"],
+                "--chrome-user-data requires a directory",
+            ),
+            (
+                &["--chrome-approval", "--chrome-user-data", "--read-only"],
+                "--chrome-user-data requires a directory",
+            ),
+        ] {
+            assert_eq!(parse(input).err().as_deref(), Some(error), "{input:?}");
+        }
+        assert!(!parse(&[]).expect("parsed").external_browser());
+    }
+
+    #[test]
+    fn meeting_shortcut_only_accepts_an_opaque_key() {
+        let args = parse(&["--account", "work", "--meeting-shortcut", "123"]).unwrap();
+        assert_eq!(args.meeting_shortcut, Some(123));
+        assert_eq!(args.account.as_deref(), Some("work"));
+        assert!(parse(&["--meeting-shortcut", "https://example.test"]).is_err());
     }
 
     #[test]

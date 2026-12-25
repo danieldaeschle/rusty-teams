@@ -102,8 +102,8 @@ impl ConversationView {
             .filter(|_| !self.popped_out && !self.pinned)
     }
 
-    /// Join and "Back to meeting" take different room, and Copilot is not always there, so the
-    /// header is measured with each.
+    /// Join and "Back to meeting" take different room, texts are as long as their language makes
+    /// them, and Copilot is not always there, so the header is measured with each.
     pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
         let meeting = if self.header_in_meeting.get() {
             "back"
@@ -115,7 +115,8 @@ impl ConversationView {
         } else {
             "plain"
         };
-        format!("{meeting}/{copilot}/{chat_id}")
+        let language = app_base::ui_locale::active_language();
+        format!("{language}/{meeting}/{copilot}/{chat_id}")
     }
 
     pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {

@@ -30,9 +30,17 @@ pub struct Member {
 
 impl Member {
     pub fn is_owner(&self) -> bool {
+        self.has_role("owner")
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.has_role("guest")
+    }
+
+    fn has_role(&self, wanted: &str) -> bool {
         self.roles
             .iter()
-            .any(|role| role.eq_ignore_ascii_case("owner"))
+            .any(|role| role.eq_ignore_ascii_case(wanted))
     }
 
     pub fn name(&self) -> &str {

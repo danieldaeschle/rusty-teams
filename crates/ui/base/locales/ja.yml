@@ -515,7 +515,7 @@ sign_out:
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
   other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
-  custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
+  custom_session: "--database、--endpoint、--chrome-approval のいずれか を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
   given_up: "サインアウトが完了しませんでした。残りを削除するには、もう一度サインアウトしてください。"
 quit:
@@ -524,6 +524,8 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  up_next: "次の予定"
+  now: "現在"
   back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了
@@ -1930,7 +1932,6 @@ composer:
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
     blocked_files: "画像やファイルを含むメッセージはまだスケジュールできません"
-    blocked_mentions: "メンションを含むメッセージはまだスケジュールできません"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
     blocked_read_only: "読み取り専用モード"
@@ -2625,6 +2626,17 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  change_running: "別の変更がまだ実行中です。しばらくしてからもう一度お試しください"
+  rename: "名前の変更"
+  delete_title: "「%{name}」を削除しますか？"
+  delete_body: "アイテムとフォルダーの内容はごみ箱に移動されます。"
+  change_failed: "ライブラリの変更を完了できませんでした。"
+  change_unconfirmed: "ライブラリの変更を確認できませんでした。再試行する前に、元のフォルダーと、削除した場合はごみ箱を確認してください。"
+  rename_hint: "Enter で名前を変更、Esc でキャンセル"
+  item_changed: "アイテムが変更されたか、安全に変更できません。フォルダーを更新してください。"
+  item_locked: "アイテムがロックされています。閉じるか、後で再試行してください。"
+  permission_denied: "このアイテムを変更する権限がありません。"
+  name_conflict: "名前が既に使われているか、変更が別の操作と競合しています。"
   create_hint: "Enter で作成、Esc でキャンセル"
   empty_library: "まだファイルはありません。ここにファイルをアップロードするかドロップしてください。"
   empty_messages: "このチャネルではまだファイルやリンクが共有されていません。"

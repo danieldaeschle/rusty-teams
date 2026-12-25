@@ -7,7 +7,7 @@ use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
 use libwebrtc::rtp_sender::RtpSender;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use libwebrtc::rtp_sender::VideoEncoderBackend;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
@@ -52,6 +52,21 @@ const CAMERA_LABEL: &str = "camera";
 const SCREEN_LABEL: &str = "screen";
 pub const SCREEN_SHARE_FPS: u32 = 15;
 pub const MOTION_SHARE_FPS: u32 = 30;
+/// The mixer never allows a share more than 15 fps and names 3.75 or 7.5 while it still measures
+/// the line, but it passes on every frame it gets. Only its lowest step means a bad line.
+const MOTION_MIN_MIXER_FPS: f64 = 3.;
+
+/// How many frames of a share to send per second. A share optimized for video goes over the
+/// mixer's limit; the mixer's bitrate limit still holds.
+fn share_framerate(local: f64, mixer: Option<f64>) -> f64 {
+    match mixer {
+        Some(limit) if local > f64::from(SCREEN_SHARE_FPS) && limit >= MOTION_MIN_MIXER_FPS => {
+            local
+        }
+        Some(limit) => local.min(limit),
+        None => local,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VideoMode {
@@ -244,28 +259,28 @@ impl Outgoing {
     }
 }
 
-/// On Linux, screen share defaults to the software encoder (OpenH264 in screen-content mode) so
-/// shared text stays sharp instead of turning into 8x8 and 16x16 blocks under VA-API or NVENC at
-/// screen-share bitrates (#919). Setting `LK_ENABLE_VAAPI_DMABUF=1` on Wayland when VA-API and
-/// PipeWire are available keeps the automatic hardware encoder so PipeWire DMA-BUF frames stay
-/// zero-copy through VA-API VPP and H.264 encode (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+/// On Linux and Windows, screen share defaults to the software encoder (OpenH264 in screen-content
+/// mode): VA-API, NVENC and Media Foundation have no such mode, and shared text turns into 8x8 and
+/// 16x16 blocks (#919, #1708). Measured on Windows with fast scrolling code, 2124x888 at
+/// 1.8 Mbit/s: 27 dB and 11 fps with Media Foundation, 42 dB and 15 fps with OpenH264.
 /// libwebrtc still creates the first encoder automatically and switches to the software one at the
 /// first bitrate or resolution update, so the first frames of a default share may come from the
 /// hardware.
 ///
-/// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
-/// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
-/// platforms keep the automatic choice.
-#[cfg(target_os = "linux")]
+/// On Wayland, `LK_ENABLE_VAAPI_DMABUF=1` with VA-API and PipeWire available keeps the automatic
+/// hardware encoder so PipeWire DMA-BUF frames stay zero-copy through VA-API VPP and H.264 encode
+/// (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    #[cfg(target_os = "linux")]
     if crate::wayland_dmabuf::should_use_vaapi_share_encoder() {
         return;
     }
     sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 
-/// Outside Linux the encoder stays the automatic choice; see the Linux version for why.
-#[cfg(not(target_os = "linux"))]
+/// macOS keeps the automatic choice: nobody has seen blocks from VideoToolbox.
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn prefer_share_encoder(_sender: &RtpSender) {}
 
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
@@ -413,7 +428,7 @@ impl LocalVideo {
             .as_ref()
             .and_then(|requested| requested.limits.first())
             .and_then(|limit| encoder_limits(limit, frame).max_framerate);
-        mixer.map_or(local, |limit| local.min(limit))
+        share_framerate(local, mixer)
     }
 
     fn apply_share_parameters(
@@ -523,11 +538,7 @@ impl LocalVideo {
                 encoder.max_bitrate = Some(encoder.max_bitrate.map_or(cap, |max| max.min(cap)));
             }
         } else {
-            encoder.max_framerate = Some(
-                encoder
-                    .max_framerate
-                    .map_or(share_fps, |max| max.min(share_fps)),
-            );
+            encoder.max_framerate = Some(share_framerate(share_fps, encoder.max_framerate));
         }
         Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
@@ -555,7 +566,7 @@ impl LocalVideo {
     fn apply_framerate_cap_to_plans(plans: &mut [LayerPlan], cap: f64) {
         for plan in plans {
             if let Some(limits) = plan.limits.as_mut() {
-                limits.max_framerate = Some(limits.max_framerate.map_or(cap, |max| max.min(cap)));
+                limits.max_framerate = Some(share_framerate(cap, limits.max_framerate));
             }
         }
     }
@@ -2531,12 +2542,27 @@ mod tests {
             .apply_send_limit(
                 SendSource::Screen,
                 &[SendLimit {
-                    max_fps: Some(10.0),
+                    max_fps: Some(7.5),
                     ..SendLimit::default()
                 }],
             )
-            .expect("mixer 10 fps limit");
-        assert_share_sender(&share_detail, &share_track_id, 10.0);
+            .expect("mixer 7.5 fps limit");
+        assert_share_sender(&share_detail, &share_track_id, f64::from(MOTION_SHARE_FPS));
+
+        video.set_motion(false);
+        assert_share_sender(&share_detail, &share_track_id, 7.5);
+        video.set_motion(true);
+
+        video
+            .apply_send_limit(
+                SendSource::Screen,
+                &[SendLimit {
+                    max_fps: Some(1.87),
+                    ..SendLimit::default()
+                }],
+            )
+            .expect("lowest mixer limit");
+        assert_share_sender(&share_detail, &share_track_id, 1.87);
 
         let (camera_motion, share_motion) = make_lines();
         video
@@ -2546,13 +2572,13 @@ mod tests {
             })
             .expect("rebind lines under mixer cap");
         assert!(!share_detail.sender().parameters().encodings[0].active);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(false);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(true);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         // Our hold: nothing that touches the sender meanwhile may switch it on again.
         assert!(video.set_share_paused(true).expect("pause"));

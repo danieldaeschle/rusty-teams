@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use store::ChannelTabRecord;
@@ -42,7 +45,10 @@ pub(super) struct SharedState {
     selected: BTreeSet<usize>,
     generation: u64,
     new_folder_open: bool,
+    rename_entry: Option<DriveEntry>,
+    mutation_running: Option<u64>,
     uploads_running: usize,
+    creations_running: usize,
     pub(super) items: Vec<SharedItem>,
     listed_at: Option<Instant>,
 }
@@ -57,7 +63,10 @@ impl Default for SharedState {
             selected: BTreeSet::new(),
             generation: 0,
             new_folder_open: false,
+            rename_entry: None,
+            mutation_running: None,
             uploads_running: 0,
+            creations_running: 0,
             items: Vec::new(),
             listed_at: None,
         }
@@ -65,6 +74,67 @@ impl Default for SharedState {
 }
 
 impl SharedState {
+    fn clear_edit(&mut self) {
+        self.new_folder_open = false;
+        self.rename_entry = None;
+    }
+
+    fn return_from_changed_folder(&mut self, changed: &DriveFolder) -> bool {
+        let Some(path) = self.path.as_mut() else {
+            return false;
+        };
+        let Some(index) = path
+            .crumbs()
+            .iter()
+            .position(|crumb| &crumb.folder == changed)
+        else {
+            return false;
+        };
+        if index == 0 {
+            self.path = None;
+        } else {
+            path.go_to(index - 1);
+        }
+        true
+    }
+
+    /// Complete only the mutation that owns this marker. A pending root load
+    /// may contain pre-mutation data even though the path has not resolved yet.
+    fn finish_mutation(
+        &mut self,
+        operation: u64,
+        parent: &DriveFolder,
+        changed_folder: Option<&DriveFolder>,
+    ) -> bool {
+        if self.mutation_running != Some(operation) {
+            return false;
+        }
+        self.mutation_running = None;
+        let inside_changed_folder =
+            changed_folder.is_some_and(|changed| self.return_from_changed_folder(changed));
+        inside_changed_folder
+            || self
+                .path
+                .as_ref()
+                .is_none_or(|path| path.current() == parent)
+    }
+
+    fn mutable_entry(&self, index: usize, generation: u64) -> Option<DriveEntry> {
+        if generation != self.generation
+            || self.mutation_running.is_some()
+            || self.uploads_running > 0
+            || self.creations_running > 0
+        {
+            return None;
+        }
+        let Listing::Ready(entries) = &self.listing else {
+            return None;
+        };
+        let entry = entries.get(index)?;
+        let parent = self.path.as_ref()?.current();
+        entry.can_modify_in(parent).then(|| entry.clone())
+    }
+
     fn select_file(&mut self, index: usize, checked: bool) {
         let Listing::Ready(entries) = &self.listing else {
             return;
@@ -144,6 +214,9 @@ impl ConversationView {
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
+            mutation_running: self.shared.mutation_running,
+            uploads_running: self.shared.uploads_running,
+            creations_running: self.shared.creations_running,
             ..SharedState::default()
         };
         if self.channel_details_open {
@@ -281,6 +354,10 @@ impl ConversationView {
         }
         self.pane = pane;
         self.shared.selected.clear();
+        self.shared.clear_edit();
+        if matches!(&self.shared.listing, Listing::Ready(_)) {
+            self.shared.generation += 1;
+        }
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
             if self.in_chat() {
@@ -384,6 +461,10 @@ impl ConversationView {
                             .new_folder_input
                             .as_ref()
                             .filter(|_| self.shared.new_folder_open),
+                        renaming: self.shared.rename_entry.is_some(),
+                        writable: self.library_mutation_allowed(cx),
+                        can_write: !state.mode.read_only && self.shared.mutation_running.is_none(),
+                        generation: self.shared.generation,
                         status: status.as_deref(),
                         download_states: self.library_download_states(downloads),
                     },
@@ -413,6 +494,10 @@ impl ConversationView {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
                     self.shared.selected.clear();
+                    self.shared.clear_edit();
+                    if matches!(&self.shared.listing, Listing::Ready(_)) {
+                        self.shared.generation += 1;
+                    }
                 }
                 self.shared.scope = scope;
                 if scope == SharedScope::Messages {
@@ -491,6 +576,21 @@ impl ConversationView {
                     });
                 }
             }
+            SharedCommand::Rename(index, generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                {
+                    self.open_name_input(Some(entry), window, cx);
+                }
+            }
+            SharedCommand::Delete(index, generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                {
+                    self.close_new_folder(cx);
+                    confirm_delete(cx.entity(), entry, window, cx);
+                }
+            }
             SharedCommand::Retry => self.load_library(cx),
             SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
             SharedCommand::Upload => self.pick_upload(cx),
@@ -534,7 +634,7 @@ impl ConversationView {
                     return;
                 };
                 // jump_to_post only leaves the Shared pane for channels; a chat would scroll behind it.
-                self.pane = ChannelPane::Posts;
+                self.select_pane(ChannelPane::Posts, cx);
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
@@ -545,6 +645,7 @@ impl ConversationView {
             return;
         };
         self.shared.generation += 1;
+        self.shared.clear_edit();
         self.shared.selected.clear();
         let generation = self.shared.generation;
         self.shared.listing = Listing::Loading;
@@ -552,6 +653,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let at_root = self
+            .shared
+            .path
+            .as_ref()
+            .is_none_or(|path| path.crumbs().len() == 1);
         if demo {
             self.load_demo_library(&channel_id, folder.is_none());
             return;
@@ -570,7 +676,13 @@ impl ConversationView {
                     (Some(root), target)
                 }
             };
-            let entries = engine.library_children(&target).await?;
+            let entries = if at_root {
+                engine
+                    .channel_library_children(&channel_id, &target)
+                    .await?
+            } else {
+                engine.library_children(&target).await?
+            };
             Ok::<_, teams_core::Error>((root, entries))
         });
         cx.spawn(async move |this, cx| {
@@ -635,11 +747,28 @@ impl ConversationView {
     }
 
     fn toggle_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shared.new_folder_open {
-            self.shared.new_folder_open = false;
-            cx.notify();
+        if self.app.read(cx).mode.read_only || self.shared.mutation_running.is_some() {
             return;
         }
+        if self.shared.new_folder_open {
+            self.close_new_folder(cx);
+            return;
+        }
+        self.open_name_input(None, window, cx);
+    }
+
+    fn open_name_input(
+        &mut self,
+        entry: Option<DriveEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.clear_edit();
+        let name = entry
+            .as_ref()
+            .map(|entry| split_extension(entry).0.to_owned())
+            .unwrap_or_default();
+        self.shared.rename_entry = entry;
         let input = match &self.new_folder_input {
             Some(input) => input.clone(),
             None => {
@@ -651,7 +780,7 @@ impl ConversationView {
             }
         };
         input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
+            input.set_value(name, window, cx);
             input.focus(window, cx);
         });
         self.shared.new_folder_open = true;
@@ -674,12 +803,19 @@ impl ConversationView {
         if !self.shared.new_folder_open {
             return false;
         }
-        self.shared.new_folder_open = false;
+        self.shared.clear_edit();
         cx.notify();
         true
     }
 
     fn create_folder(&mut self, cx: &mut Context<Self>) {
+        if !self.shared.new_folder_open
+            || self.app.read(cx).mode.read_only
+            || self.pane != ChannelPane::Shared
+            || self.shared.scope != SharedScope::Library
+        {
+            return;
+        }
         let Some(input) = self.new_folder_input.clone() else {
             return;
         };
@@ -688,6 +824,20 @@ impl ConversationView {
             return;
         };
         if name.is_empty() {
+            return;
+        }
+        if let Some(entry) = self.shared.rename_entry.clone() {
+            if !self.library_mutation_allowed(cx) {
+                return;
+            }
+            let name = format!("{name}{}", split_extension(&entry).1);
+            if name == entry.name {
+                self.shared.clear_edit();
+                cx.notify();
+            } else {
+                self.shared.clear_edit();
+                self.change_library_item(entry, Some(name), cx);
+            }
             return;
         }
         self.shared.new_folder_open = false;
@@ -701,6 +851,8 @@ impl ConversationView {
         let Some(engine) = engine else {
             return;
         };
+        self.shared.creations_running += 1;
+        cx.notify();
         let target = parent.clone();
         let receiver =
             runtime::spawn(async move { engine.create_library_folder(&target, &name).await });
@@ -711,12 +863,100 @@ impl ConversationView {
                 Err(error) => Err(short_error(&error)),
             };
             this.update(cx, |this, cx| {
+                this.shared.creations_running = this.shared.creations_running.saturating_sub(1);
                 this.finish_change(
                     &parent,
                     outcome,
                     &crate::i18n::tr("conversation.notice.folder_not_created"),
                     cx,
                 )
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn library_mutation_allowed(&self, cx: &App) -> bool {
+        self.pane == ChannelPane::Shared
+            && self.shared.scope == SharedScope::Library
+            && self.channel_id().is_some()
+            && !self.app.read(cx).mode.read_only
+            && self.shared.mutation_running.is_none()
+            && self.shared.uploads_running == 0
+            && self.shared.creations_running == 0
+            && matches!(&self.shared.listing, Listing::Ready(_))
+    }
+
+    fn change_library_item(
+        &mut self,
+        entry: DriveEntry,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let Some(folder) = folder
+            .filter(|folder| self.library_mutation_allowed(cx) && entry.can_modify_in(folder))
+        else {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+            });
+            return;
+        };
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        if demo {
+            let succeeded = match name {
+                Some(name) => self
+                    .demo_library
+                    .rename_item(&folder.item_id, &entry.id, &name),
+                None => self.demo_library.delete_item(&folder.item_id, &entry.id),
+            };
+            if !succeeded {
+                self.notice = Some(tr("shared_tab.change_failed"));
+            }
+            self.load_library(cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            self.notice = Some(tr("conversation.notice.not_connected"));
+            cx.notify();
+            return;
+        };
+        self.shared.generation += 1;
+        let operation = self.shared.generation;
+        self.shared.mutation_running = Some(operation);
+        self.shared.clear_edit();
+        cx.notify();
+        let changed_folder = entry.is_folder().then(|| entry.folder());
+        let target = folder.clone();
+        let receiver = runtime::spawn(async move {
+            engine
+                .change_library_item(&target, &entry, name.as_deref())
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = match receiver.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(library_mutation_error(&error)),
+                Err(_) => Err(tr("shared_tab.change_unconfirmed")),
+            };
+            this.update(cx, |this, cx| {
+                if let Err(reason) = outcome {
+                    this.app
+                        .update(cx, |state, cx| state.raise_notice(reason, None, cx));
+                }
+                // A user can navigate while Graph is working. Return from the changed
+                // subtree to its parent, even if the outcome is uncertain; a breadcrumb
+                // or cached listing from before the operation is no longer authoritative.
+                if this
+                    .shared
+                    .finish_mutation(operation, &folder, changed_folder.as_ref())
+                    && this.channel_id().is_some()
+                {
+                    this.load_library(cx);
+                } else {
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -746,6 +986,12 @@ impl ConversationView {
     }
 
     fn pick_upload(&mut self, cx: &mut Context<Self>) {
+        if self.shared.mutation_running.is_some() || self.app.read(cx).mode.read_only {
+            return;
+        }
+        let Some(target) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
+            return;
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -754,14 +1000,46 @@ impl ConversationView {
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
-                this.update(cx, |this, cx| this.upload_paths(paths, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    let still_current = this
+                        .shared
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| path.current() == &target);
+                    if still_current {
+                        this.upload_paths(paths, cx);
+                    } else {
+                        this.app.update(cx, |state, cx| {
+                            state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+                        });
+                    }
+                })
+                .ok();
             }
         })
         .detach();
     }
 
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.shared.mutation_running.is_some() {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.change_running"), None, cx)
+            });
+            return;
+        }
+        if self.app.read(cx).mode.read_only {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr("conversation.notice.read_only_nothing_changed"),
+                    None,
+                    cx,
+                )
+            });
+            return;
+        }
+        if self.pane != ChannelPane::Shared || self.shared.scope != SharedScope::Library {
+            return;
+        }
         let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
@@ -821,6 +1099,75 @@ impl ConversationView {
     }
 }
 
+/// A file keeps its extension when it is renamed, as in Teams: without it nothing opens the file.
+fn split_extension(entry: &DriveEntry) -> (&str, &str) {
+    match entry.name.rfind('.') {
+        Some(dot) if dot > 0 && !entry.is_folder() => entry.name.split_at(dot),
+        _ => (&entry.name, ""),
+    }
+}
+
+fn confirm_delete(
+    view: Entity<ConversationView>,
+    entry: DriveEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr_with("shared_tab.delete_title", &[("name", &entry.name)]);
+    let body = tr("shared_tab.delete_body");
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, entry) = (view.clone(), entry.clone());
+        let cancel = Button::new("library-cancel-delete")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = Button::new("library-confirm-delete")
+            .label(tr("common.delete"))
+            .danger()
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                view.update(cx, |view, cx| {
+                    view.change_library_item(entry.clone(), None, cx)
+                });
+            });
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+            .on_ok(|_, _, _| false)
+    });
+}
+
+fn library_mutation_error(error: &teams_core::Error) -> String {
+    tr(library_mutation_error_key(error))
+}
+
+fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
+    match error {
+        teams_core::Error::Graph(graph::Error::Session(session::Error::WriteInterrupted(_))) => {
+            "shared_tab.change_unconfirmed"
+        }
+        teams_core::Error::Graph(graph::Error::Session(session::Error::Api {
+            status,
+            body,
+            ..
+        })) => {
+            let code = body
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str);
+            match (*status, code) {
+                (0 | 408 | 500..=599, _) => "shared_tab.change_unconfirmed",
+                (423, _) | (_, Some("resourceLocked" | "locked")) => "shared_tab.item_locked",
+                (401 | 403, _) | (_, Some("accessDenied")) => "shared_tab.permission_denied",
+                (404 | 412, _) => "shared_tab.item_changed",
+                (409, _) => "shared_tab.name_conflict",
+                _ => "shared_tab.change_failed",
+            }
+        }
+        teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        _ => "shared_tab.change_failed",
+    }
+}
+
 fn posts_label_of(kind: ChannelKind) -> String {
     match kind {
         ChannelKind::Threads => tr("conversation.header.conversation"),
@@ -842,6 +1189,132 @@ mod tests {
             listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn library_mutation_rejects_old_menus_and_clears_confirmation_on_navigation() {
+        let mut state = library();
+        let entry = match &state.listing {
+            Listing::Ready(entries) => entries[0].clone(),
+            _ => unreachable!(),
+        };
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: "General".into(),
+            folder: super::DriveFolder {
+                drive_id: entry.drive_id.clone(),
+                item_id: entry.parent_item_id.clone().unwrap(),
+            },
+            web_url: "https://demo.sharepoint.example".into(),
+        }));
+        assert_eq!(state.mutable_entry(0, 0), Some(entry.clone()));
+        state.generation += 1;
+        assert!(state.mutable_entry(0, 0).is_none());
+        state.rename_entry = Some(entry);
+        state.new_folder_open = true;
+        state.clear_edit();
+        assert!(state.rename_entry.is_none());
+        assert!(!state.new_folder_open);
+        state.mutation_running = Some(state.generation);
+        assert!(state.mutable_entry(0, state.generation).is_none());
+        state.mutation_running = None;
+        state.uploads_running = 1;
+        assert!(state.mutable_entry(0, state.generation).is_none());
+        state.uploads_running = 0;
+        state.creations_running = 1;
+        assert!(state.mutable_entry(0, state.generation).is_none());
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_its_extension() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut entry = demo
+            .children(&root.id)
+            .into_iter()
+            .find(|entry| !entry.is_folder())
+            .unwrap();
+        for (name, stem, extension) in [
+            ("Plan.v2.docx", "Plan.v2", ".docx"),
+            ("README", "README", ""),
+            (".gitignore", ".gitignore", ""),
+        ] {
+            entry.name = name.into();
+            assert_eq!(super::split_extension(&entry), (stem, extension));
+        }
+        entry.name = "Release 1.2".into();
+        entry.child_count = Some(0);
+        assert_eq!(super::split_extension(&entry), ("Release 1.2", ""));
+    }
+
+    #[test]
+    fn library_mutation_reports_interrupted_write_as_unconfirmed() {
+        let interrupted = teams_core::Error::Graph(graph::Error::Session(
+            session::Error::WriteInterrupted("lost connection".into()),
+        ));
+        assert_eq!(
+            super::library_mutation_error_key(&interrupted),
+            "shared_tab.change_unconfirmed"
+        );
+        for (status, key) in [
+            (0, "shared_tab.change_unconfirmed"),
+            (408, "shared_tab.change_unconfirmed"),
+            (503, "shared_tab.change_unconfirmed"),
+            (403, "shared_tab.permission_denied"),
+            (412, "shared_tab.item_changed"),
+            (409, "shared_tab.name_conflict"),
+        ] {
+            let error = teams_core::Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/mock",
+                serde_json::json!({}),
+            )));
+            assert_eq!(super::library_mutation_error_key(&error), key);
+        }
+        let changed = teams_core::Error::Graph(graph::Error::LibraryItemChanged);
+        assert_eq!(
+            super::library_mutation_error_key(&changed),
+            "shared_tab.item_changed"
+        );
+    }
+
+    #[test]
+    fn mutation_completion_refreshes_unresolved_root_and_respects_operation_owner() {
+        let mut state = library();
+        let parent = super::DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "root".into(),
+        };
+        state.listing = Listing::Loading;
+        state.mutation_running = Some(2);
+        assert!(!state.finish_mutation(1, &parent, None));
+        assert_eq!(state.mutation_running, Some(2));
+        assert!(state.finish_mutation(2, &parent, None));
+        assert!(state.mutation_running.is_none());
+        assert!(!state.finish_mutation(2, &parent, None));
+    }
+
+    #[test]
+    fn library_change_exits_a_changed_subtree_without_affecting_unrelated_folders() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let folder = demo
+            .children(&root.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        let nested = demo.create_folder(&folder.id, "Nested");
+        let mut state = library();
+        let mut path = super::LibraryPath::new(super::Crumb {
+            name: root.name.clone(),
+            folder: root.folder(),
+            web_url: root.web_url.clone(),
+        });
+        path.enter(&folder);
+        path.enter(&nested);
+        state.path = Some(path);
+        assert!(state.return_from_changed_folder(&folder.folder()));
+        assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
+        assert!(!state.return_from_changed_folder(&folder.folder()));
     }
 
     #[test]

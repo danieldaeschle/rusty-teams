@@ -67,6 +67,8 @@ use gpui::{
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 
+const XIM_RETRY_AFTER: Duration = Duration::from_secs(1);
+
 /// Value for DeviceId parameters which selects all devices.
 pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
 
@@ -214,6 +216,8 @@ pub struct X11ClientState {
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
     pub(crate) xim_handler: Option<XimHandler>,
+    /// When the connection to the input method was last opened, to not retry in a tight loop.
+    xim_opened_at: Instant,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     // TODO: Can the other updates to `modifiers` be removed so that this is unnecessary?
@@ -566,6 +570,7 @@ impl X11Connection {
                 keyboard_layout,
                 ximc,
                 xim_handler,
+                xim_opened_at: Instant::now(),
 
                 compose_state,
                 pre_edit_text: None,
@@ -819,6 +824,10 @@ impl X11Client {
                         log::error!("XIMClientError: {}", err);
                         let mut state = self.0.borrow_mut();
                         state.take_xim();
+                        state.composing = false;
+                        if state.xim_opened_at.elapsed() >= XIM_RETRY_AFTER {
+                            state.open_xim();
+                        }
                         drop(state);
                         self.handle_event(event);
                     }
@@ -1093,6 +1102,10 @@ impl X11Client {
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
                 state.keyboard_focused_window = Some(event.event);
+                // The input method was not there yet, or it went away and came back.
+                if !state.has_xim() && state.xim_opened_at.elapsed() >= XIM_RETRY_AFTER {
+                    state.open_xim();
+                }
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
                 }
@@ -1957,6 +1970,18 @@ impl X11Client {
 }
 
 impl X11ClientState {
+    /// Connects to the input method. A restart or a reload of it ends the old connection.
+    fn open_xim(&mut self) {
+        self.xim_opened_at = Instant::now();
+        self.ximc =
+            X11rbClient::init(Rc::clone(&self.xcb_connection), self.x_root_index, None).ok();
+        self.xim_handler = self.ximc.is_some().then(|| {
+            let mut handler = XimHandler::new();
+            handler.window = self.keyboard_focused_window.unwrap_or_default();
+            handler
+        });
+    }
+
     fn has_xim(&self) -> bool {
         self.ximc.is_some() && self.xim_handler.is_some()
     }

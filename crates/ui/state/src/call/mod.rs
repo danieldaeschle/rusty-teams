@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod calendar;
+pub mod caption_attribution;
 pub mod consult;
 pub mod device_name;
 pub mod end_actions;
@@ -44,9 +45,11 @@ pub use background::{
     load_custom_backgrounds,
 };
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
+pub use caption_attribution::CaptionAttribution;
 pub use caption_style::{CaptionPosition, CaptionSize};
 pub use demo::DemoScene;
 pub use features::TransferCandidate;
+pub use graph::MeetingRoom;
 pub use health::{HealthBanner, level_text, media_text, network_rows, transport_text};
 pub use history::CallRow;
 pub use launcher::CallLauncher;
@@ -68,7 +71,7 @@ pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};
 pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
-pub use rooms::{RoomList, RoomStatus, RoomStatuses, suggested_rooms};
+pub use rooms::{RoomList, RoomStatus, RoomStatuses, filter_prejoin_rooms, suggested_rooms};
 pub use schedule::{
     FormValues, Invitee, all_day_window, can_forward, default_window, draft_from_form, form_window,
     only_optional, utc_of,

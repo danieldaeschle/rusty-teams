@@ -1,4 +1,4 @@
-use chatsvc::{ComposeDraft, DraftList};
+use chatsvc::{ComposeDraft, DraftList, ScheduledDraft};
 use scraper::node::Element;
 use scraper::{ElementRef, Html};
 use serde_json::Value;
@@ -37,6 +37,19 @@ pub fn compose_content(
         html: chatsvc_mention_html(&html, &mentions),
         properties,
     })
+}
+
+/// Maps a `ScheduledDraft` into a `MessageRecord` so mentions and markup are decoded like normal messages.
+pub fn scheduled_draft_record(draft: &ScheduledDraft) -> Option<MessageRecord> {
+    let native = serde_json::json!({
+        "id": if draft.id.is_empty() { &draft.client_message_id } else { &draft.id },
+        "messagetype": "RichText/Html",
+        "content": draft.html,
+        "originalarrivaltime": draft.send_at.to_rfc3339(),
+        "properties": draft.properties,
+    });
+    let message = graph_message(&draft.inner_thread_id, &native)?;
+    message_record(&draft.inner_thread_id, &message)
 }
 
 /// The draft as a message; `None` when it holds more than text and mentions (a picture, a file,

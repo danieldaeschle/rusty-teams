@@ -263,6 +263,8 @@ mod tests {
             modified_by: None,
             child_count,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
         }
     }
 

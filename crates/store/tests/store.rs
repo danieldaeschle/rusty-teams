@@ -4,8 +4,8 @@ use store::{
     AvatarRecord, ChannelLayoutRecord, ChannelMentions, ChannelNotificationLevel,
     ChannelNotifications, ChannelReadState, ChannelRecord, ChannelTabRecord, ChatPreview,
     ChatRecord, FolderRecord, MemberRecord, MessageImportance, MessageRecord, MessageScope,
-    ReadHorizonRecord, RecentScope, Store, SyncState, TeamLayoutRecord, TeamRecord, TeamRights,
-    UNKNOWN_USER_NAME,
+    ReadHorizonRecord, RecentScope, ReminderRecord, Store, SyncState, TeamLayoutRecord, TeamRecord,
+    TeamRights, UNKNOWN_USER_NAME,
 };
 
 #[test]
@@ -2215,6 +2215,7 @@ fn channel_tabs_keep_their_saved_order_and_are_replaced_on_refresh() {
     };
     let layout = |tabs: Vec<ChannelTabRecord>| {
         vec![TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "team".to_owned(),
             hidden: false,
@@ -2285,6 +2286,7 @@ fn channel_notifications_default_to_feed_and_survive_layout_and_local_writes() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "t1".to_owned(),
             hidden: false,
@@ -2372,6 +2374,7 @@ fn the_team_thread_id_is_the_general_channel_id() {
         .unwrap();
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "group-b".to_owned(),
             hidden: false,
@@ -2435,6 +2438,7 @@ fn verified_team_thread_id_rejects_ambiguous_or_mismatched_layouts() {
         threaded: false,
     };
     let layout = |team_id: &str, channels| TeamLayoutRecord {
+        copy_blocked: false,
         team_id: team_id.into(),
         hidden: false,
         rights: Default::default(),
@@ -2774,6 +2778,7 @@ fn team_rights_come_back_with_the_sidebar() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             team_id: "team".to_owned(),
             hidden: false,
             rights,
@@ -2904,6 +2909,7 @@ fn the_sidebar_lists_the_channels_marked_as_threads() {
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
+            copy_blocked: false,
             team_id: "a".into(),
             hidden: false,
             rights: Default::default(),
@@ -2942,6 +2948,7 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
             .unwrap();
         store
             .replace_team_layout(&[TeamLayoutRecord {
+                copy_blocked: false,
                 team_id: "a".into(),
                 hidden: false,
                 rights: Default::default(),
@@ -3352,4 +3359,47 @@ fn avatar_ids_needing_fetch_handles_missing_stale_boundary_and_fresh_rows() {
         store.avatar_ids_needing_fetch(&ids, at(10)).unwrap(),
         vec!["missing", "stale"]
     );
+}
+
+fn reminder(conversation_id: &str, message_id: &str, minute: u32) -> ReminderRecord {
+    ReminderRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        root_id: None,
+        author_id: Some("ada".to_owned()),
+        author_name: Some("Ada".to_owned()),
+        preview: "Can you check the numbers?".to_owned(),
+        remind_at: at(minute),
+        created_at: at(1),
+        notified: false,
+    }
+}
+
+#[test]
+fn a_reminder_is_kept_soonest_first_replaced_per_message_deleted_and_synced() {
+    let store = Store::open_in_memory().unwrap();
+    store.save_reminder(&reminder("c", "late", 30)).unwrap();
+    store.save_reminder(&reminder("c", "soon", 10)).unwrap();
+    let ids: Vec<_> = store
+        .reminders()
+        .unwrap()
+        .into_iter()
+        .map(|record| record.message_id)
+        .collect();
+    assert_eq!(ids, ["soon", "late"]);
+
+    let mut moved = reminder("c", "soon", 40);
+    moved.notified = true;
+    moved.root_id = Some("post".to_owned());
+    store.save_reminder(&moved).unwrap();
+    let stored = store.reminders().unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[1], moved);
+
+    store.delete_reminder("c", "late").unwrap();
+    assert_eq!(store.reminders().unwrap(), [moved]);
+
+    let synced = [reminder("d", "new", 20)];
+    store.replace_reminders(&synced).unwrap();
+    assert_eq!(store.reminders().unwrap(), synced);
 }

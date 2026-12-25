@@ -152,6 +152,8 @@ settings:
     third_party: "第三方声明"
     third_party_detail: "此应用中的代码、字体和图片的许可证"
   caption:
+    app_bar: "应用栏"
+    quick_views: "快速视图"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -174,6 +176,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
   calendar:
@@ -267,6 +270,8 @@ settings:
     ics_name_placeholder: "节假日"
   general:
     auto_start: 自动启动 Teams
+    os_sso: "使用 Windows 帐户登录"
+    os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
@@ -373,6 +378,8 @@ settings:
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
   appearance:
+    app_bar_auto_collapse: "自动折叠应用栏"
+    app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
@@ -425,6 +432,10 @@ settings:
     message_actions: 右键单击时显示消息操作
     meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目
+    quick_mentions: "有人提及你的消息"
+    quick_drafts: "已开始但未发送的消息"
+    quick_saved: "你保存以便稍后查看的消息"
+    quick_reminders: "你设置了提醒的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
+    identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
+    identify_me_loading: "正在从你的 Teams 帐户加载..."
+    identify_me_unavailable: "无法从你的 Teams 帐户读取此设置。"
   about:
     build: "内部版本"
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
-  custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
   given_up: "注销未完成。请再次注销以清除剩余数据。"
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  up_next: "接下来"
+  now: "现在"
   back_to_meeting: 返回会议
   open: 打开
   quit: 退出
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"
     sharing_start: "无法开始共享：%{detail}"
@@ -744,6 +762,7 @@ calls:
     camera_setting_failed: 无法更改该摄像头设置
     attendee_settings_failed: 无法更改与会者设置
     invite_person_failed: 无法邀请此人
+    room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
     no_chat: "尚未与此人聊天"
@@ -867,6 +886,10 @@ calls:
     joined_many: "另有 %{count} 人已加入"
     joined_over_99: "另有超过 99 人已加入"
     in_meeting: "正在参加此会议"
+    search_room: "搜索会议室"
+    rooms_failed: "无法加载会议室"
+    rooms_none: "未找到会议室"
+    room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID
@@ -1070,6 +1093,7 @@ calls:
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
     audio_computer: "计算机音频"
+    audio_room: "会议室音频"
     audio_none: "不使用音频"
     reminder_started: "%{clock} · 已开始"
     reminder_live: "%{clock} · 正在进行"
@@ -1203,6 +1227,7 @@ calls:
     show_transcript: "显示文字记录"
     size: "大小"
     spoken_language: "口述语言"
+    speaker_name: "发言人姓名"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
@@ -1497,6 +1522,7 @@ auth:
     cannot_reach: "无法连接到 Teams，正在重试"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
+    other_account: "浏览器登录的帐户与此应用不同。切换回原帐户之前不会同步任何内容。"
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
@@ -1574,6 +1600,10 @@ sidebar:
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已固定
   quick_views: 快速视图
+  show_quick_view: "显示"
+  quick_view_always: "始终显示"
+  quick_view_unread: "有未读时"
+  quick_view_hide: "隐藏"
   teams: 团队
   proposal_from: "来自 %{agent} 的建议"
   show_message_previews: 显示消息预览
@@ -1606,6 +1636,7 @@ sidebar:
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
   notifications: 通知
@@ -1630,6 +1661,8 @@ sidebar:
     meetings: 会议聊天
     muted: 已静音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "没有提醒。请在消息的 ... 菜单中使用“提醒我”。"
     mentions: 提及
     drafts: 草稿
     saved: 已保存
@@ -1931,6 +1964,7 @@ conversation:
     read_only_nothing_sent: "当前为只读模式，未发送任何内容"
     read_only_reaction: "当前为只读模式，未发送表情回应"
     recording_not_deleted: "未删除录制内容：%{reason}"
+    expiration_not_removed: "无法删除过期时间：%{reason}"
     refresh_failed: "无法刷新：%{error}"
     schedule_failed: "无法设置定时发送：%{error}"
     schedule_post_subject: "暂不支持定时发送带主题的帖子"
@@ -2147,7 +2181,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
@@ -2276,6 +2309,13 @@ base:
   taskbar:
     unread_chats: "未读聊天"
 state:
+  reminder:
+    now: "现在"
+    later_today: "今天稍后"
+    tomorrow: "明天"
+    next_week: "下周"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一条消息提醒"
   activity:
     filter:
       all: "全部"
@@ -2551,6 +2591,9 @@ state:
   team:
     not_connected: "尚未连接"
     members_failed: "无法加载成员。请稍后重试。"
+    not_added: "未能添加的人数：%{count}"
+    last_owner: "团队至少需要一位所有者。请先将其他人设为所有者。"
+    change_failed: "出现问题，请重试。"
   card:
     not_connected: "未连接"
     read_only: "只读模式"
@@ -2758,8 +2801,12 @@ members:
   view_and_add: "查看和添加参与者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
+  edit_reminder: "编辑提醒"
+  remind_me: "提醒我"
+  remove_reminder: "删除提醒"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"
@@ -2771,6 +2818,7 @@ message_menu:
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已编辑"
   forwarded: "已转发"
   new: "新消息"
@@ -2813,6 +2861,8 @@ profile_card:
   unknown_person: "未知人员"
   video_call_with: "向 %{name} 发起视频通话"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"
@@ -2827,6 +2877,7 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选定后，表情回应和表情符号将使用该肤色。"
 recap:
+  remove_expiration: "删除过期时间"
   attendance: "出席情况"
   audio_only: "仅音频"
   download_docx: "下载 .docx"
@@ -2861,6 +2912,17 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  change_running: "正在应用其他更改，请稍后重试"
+  rename: "重命名"
+  delete_title: "删除“%{name}”？"
+  delete_body: "该项目及文件夹内容将移至回收站。"
+  change_failed: "无法完成库更改。"
+  change_unconfirmed: "无法确认库更改。重试前请检查原始文件夹；如果执行了删除，请同时检查回收站。"
+  rename_hint: "按 Enter 重命名，按 Esc 取消"
+  item_changed: "该项目已更改或无法安全修改。请刷新文件夹。"
+  item_locked: "该项目已锁定。请关闭它或稍后重试。"
+  permission_denied: "你没有修改此项目的权限。"
+  name_conflict: "名称已被使用，或更改与其他操作冲突。"
   copy_links: "复制链接（%{count}）"
   create_hint: "按 Enter 创建，按 Esc 取消"
   empty_library: "暂无文件。可上传文件或将文件拖到这里。"
@@ -2899,7 +2961,26 @@ switcher:
   more_messages_for: "查看更多消息"
   placeholder: "查找人员、消息、文件等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在加载团队..."
+  discover: "发现"
+  search: "搜索团队"
+  search_results: "搜索结果"
+  teams_for_you: "为你推荐的团队"
+  with_code: "使用代码加入团队"
+  enter_code: "输入代码"
+  code_failed: "无法使用该代码加入团队。请检查代码或尝试其他代码。"
+  join: "加入团队"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "出现问题。请稍后再尝试加入团队。"
+  public: "公共"
+  load_failed: "无法加载团队。请稍后重试。"
+  none_suggested: "目前没有可推荐的公共团队。"
+  no_match: "未找到匹配项。"
 team_page:
+  add_member: "添加成员"
+  add_to_team: "将成员添加到 %{team}"
   loading: "正在加载成员…"
   member: "成员"
   members: "成员"
@@ -2909,6 +2990,8 @@ team_page:
   owner: "所有者"
   owners: "所有者"
   search_placeholder: "搜索成员"
+  guest: "来宾"
+  remove: "移除 %{name}"
 title_bar:
   back: "后退"
   demo: "演示"

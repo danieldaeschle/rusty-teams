@@ -95,6 +95,7 @@ const META_RIGHT_INSET: f32 = 8.;
 const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
+pub const REMINDER_MARK_TAG: &str = "message-reminder-mark";
 const FORWARDED_SIZE: f32 = 11.;
 const MENTION_MARK_SIZE: f32 = 16.;
 const MENTION_MARK_GAP: f32 = 6.;
@@ -149,6 +150,8 @@ pub struct RowActions {
     pub open_image: Option<ImageActions>,
     pub highlight: Option<JumpHighlight>,
     pub saved: bool,
+    /// When a local reminder is set: the tooltip of its clock mark.
+    pub reminder: Option<SharedString>,
     pub pinned: bool,
     pub translation: Option<TranslationActions>,
     pub timeline: TimelineBounds,
@@ -465,6 +468,7 @@ fn bubble(
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
+    let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
     content = content.children(importance_header(row, extras.compact));
     content = content.children(
@@ -511,7 +515,7 @@ fn bubble(
         && !trailing_content
         && jumbo.is_none()
         && row.blocks.last().is_some_and(Block::has_trailing_inline))
-    .then(|| meta_room(row, own, saved));
+    .then(|| meta_room(row, own, saved, reminder.is_some()));
     let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
@@ -571,15 +575,27 @@ fn bubble(
                     h_flex()
                         .flex_none()
                         .mb(px(META_BOTTOM_INSET - bubble_padding_y(extras.compact)))
-                        .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+                        .child(bubble_meta(
+                            row,
+                            index,
+                            own,
+                            saved,
+                            reminder,
+                            extras.status_icons,
+                        )),
                     jumbo.is_some(),
                 )),
         );
     } else if !meta_inline {
         content = content.child(shifted_right(
-            h_flex()
-                .justify_end()
-                .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+            h_flex().justify_end().child(bubble_meta(
+                row,
+                index,
+                own,
+                saved,
+                reminder,
+                extras.status_icons,
+            )),
             jumbo.is_some(),
         ));
     }
@@ -591,8 +607,14 @@ fn bubble(
         } else {
             placed.right(px(META_RIGHT_INSET))
         };
-        element =
-            element.child(placed.child(bubble_meta(row, index, own, saved, extras.status_icons)));
+        element = element.child(placed.child(bubble_meta(
+            row,
+            index,
+            own,
+            saved,
+            reminder,
+            extras.status_icons,
+        )));
     }
     let toolbar_overflow = if right_aligned {
         ToolbarOverflow::Left
@@ -628,6 +650,7 @@ struct BubbleExtras {
     files: Option<FileActions>,
     open_image: Option<ImageActions>,
     saved: bool,
+    reminder: Option<SharedString>,
     translation: Option<TranslationActions>,
     timeline: TimelineBounds,
     agent_run: Option<AgentRun>,
@@ -730,11 +753,28 @@ fn shifted_right(meta: Div, jumbo: bool) -> Div {
     }
 }
 
+/// Teams: an alarm clock beside the time of a message with a reminder; hovering shows when it is due.
+pub(super) fn reminder_mark(
+    key: &str,
+    label: SharedString,
+    size: f32,
+    color: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("{key}-reminder").into()))
+        .debug_selector(|| REMINDER_MARK_TAG.into())
+        .child(symbol("alarm", size, color))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+}
+
 fn bubble_meta(
     row: &MessageRow,
     index: usize,
     own: bool,
     saved: bool,
+    reminder: Option<&SharedString>,
     status_icons: StatusIcons,
 ) -> Div {
     let tint = if own {
@@ -757,6 +797,14 @@ fn bubble_meta(
             meta.child(icon(
                 IconName::Bookmark,
                 SAVED_MARK_SIZE,
+                theme::accent_text(),
+            ))
+        })
+        .when_some(reminder.cloned(), |meta, label| {
+            meta.child(reminder_mark(
+                &row.key,
+                label,
+                SAVED_MARK_SIZE + 1.,
                 theme::accent_text(),
             ))
         })
@@ -868,10 +916,13 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
         .into_any_element()
 }
 
-fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
+fn meta_room(row: &MessageRow, own: bool, saved: bool, reminder: bool) -> usize {
     let mut width = 12. + row.time.chars().count() as f32 * 6.;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
+    }
+    if reminder {
+        width += SAVED_MARK_SIZE + 5.;
     }
     if row.edited {
         width += 56.;
@@ -1122,6 +1173,7 @@ pub fn render_message_row(
         open_image,
         highlight,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,
@@ -1143,6 +1195,7 @@ pub fn render_message_row(
         files,
         open_image,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,

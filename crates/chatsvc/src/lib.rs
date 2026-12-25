@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+pub mod app_bar;
 mod authz;
 pub mod bot_profiles;
 pub mod caldav;
@@ -15,6 +16,7 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+mod copy_restriction;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
@@ -32,6 +34,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
@@ -55,6 +58,7 @@ pub mod team_admin;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
+pub mod transcript_settings;
 pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
@@ -66,6 +70,7 @@ pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
 };
 pub use activity_mentions::{MentionActivity, MentionKind, mentions_of};
+pub use app_bar::{AppBarClient, PinnedApp};
 pub use bot_profiles::{BotProfile, BotProfiles, parse_bot_profiles};
 pub use caldav::{
     CalDavClient, CalDavEvent, ListedCalendar, discover as discover_caldav, href_from_object_id,
@@ -96,6 +101,7 @@ pub use chat_settings::{
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
+pub use copy_restriction::copy_blocked;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
@@ -125,6 +131,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
+pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
@@ -162,10 +169,14 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, LeaveTeamOutcome, Mailbox, NewChannel, TeamAdmin,
+    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    LinkedFolder, Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
+pub use transcript_settings::{
+    TranscriptMeetingSettings, TranscriptSettingsClient, parse_transcript_meeting_settings,
+};
 pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,

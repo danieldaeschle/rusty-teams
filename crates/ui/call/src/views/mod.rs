@@ -28,4 +28,6 @@ pub(crate) use app_conversation::views::conversation;
 pub(crate) use app_people::views::{new_chat, switcher};
 pub(crate) use app_ui_kit::{scroll_edge, settings_rows, widgets};
 pub(crate) use app_viewers::views::image_viewer_host;
-pub(crate) use app_widgets::views::{actions, avatar, camera_menu, shortcuts, title_bar};
+pub(crate) use app_widgets::views::{
+    actions, avatar, camera_menu, meeting_options, shortcuts, title_bar,
+};

@@ -85,6 +85,7 @@ fn draft() -> ScheduledDraft {
         inner_thread_id: "19:a@thread.v2".to_owned(),
         send_at: send_at(),
         html: "<p>old</p>".to_owned(),
+        properties: json!({}),
         delivery_state: None,
     }
 }
@@ -95,8 +96,9 @@ async fn create_finds_the_draft_by_client_message_id() {
         (201, json!({"OriginalArrivalTime": 1})),
         (200, json!(ECHO_LIST)),
     ]);
+    let properties = json!({"mentions": "[{\"itemid\":0}]"});
     let created = drafts(&mock)
-        .create("19:a@thread.v2", "<p>hi</p>", send_at(), "Me")
+        .create("19:a@thread.v2", "<p>hi</p>", &properties, send_at(), "Me")
         .await
         .unwrap();
     assert_eq!(created.id, "d1");
@@ -111,6 +113,8 @@ async fn create_finds_the_draft_by_client_message_id() {
     assert_eq!(body["message"]["messagetype"], "RichText/Html");
     assert_eq!(body["message"]["contenttype"], "text");
     assert_eq!(body["message"]["imdisplayname"], "Me");
+    assert_eq!(body["message"]["amsreferences"], json!([]));
+    assert_eq!(body["message"]["properties"], properties);
     let client_message_id = sent_client_message_id(&requests[0]);
     assert!(client_message_id.len() <= 19 && client_message_id.chars().all(|c| c.is_ascii_digit()));
     assert_eq!(requests[1].method, Method::Get);
@@ -125,7 +129,7 @@ async fn create_retries_the_lookup_with_backoff_until_the_draft_shows() {
         (200, json!(ECHO_LIST)),
     ]);
     let created = drafts(&mock)
-        .create("19:a@thread.v2", "<p>hi</p>", send_at(), "Me")
+        .create("19:a@thread.v2", "<p>hi</p>", &json!({}), send_at(), "Me")
         .await
         .unwrap();
     assert_eq!(created.id, "d1");
@@ -142,7 +146,7 @@ async fn create_without_a_found_id_still_succeeds_with_an_empty_id() {
         (200, json!({"drafts": []})),
     ]);
     let created = drafts(&mock)
-        .create("19:a@thread.v2", "<p>hi</p>", send_at(), "Me")
+        .create("19:a@thread.v2", "<p>hi</p>", &json!({}), send_at(), "Me")
         .await
         .unwrap();
     let requests = mock.requests();
@@ -164,7 +168,7 @@ async fn list_keeps_scheduled_drafts_and_drops_tombstones() {
         json!({"_metadata": {}, "drafts": [
             {"id": "a", "clientmessageid": "1", "content": "<p>x</p>", "innerThreadId": "c",
              "draftType": "ScheduledDraft", "draftDetails": {"sendAt": "1791784800000"},
-             "properties": {"deliveryState": "failed"}},
+             "properties": {"deliveryState": "failed", "mentions": "[{\"itemid\":0}]"}},
             {"id": "b", "clientmessageid": "2", "content": "<p>x</p>", "innerThreadId": "c",
              "draftType": "RegularDraft", "properties": {}},
             {"id": "c", "clientmessageid": "3", "content": "", "innerThreadId": "c",
@@ -181,6 +185,10 @@ async fn list_keeps_scheduled_drafts_and_drops_tombstones() {
     assert_eq!(listed[0].id, "a");
     assert_eq!(listed[0].send_at, send_at());
     assert_eq!(listed[0].delivery_state.as_deref(), Some("failed"));
+    assert_eq!(
+        listed[0].properties["mentions"].as_str(),
+        Some("[{\"itemid\":0}]")
+    );
     assert_eq!(
         mock.requests()[0].url,
         format!(
@@ -233,7 +241,7 @@ async fn an_unsent_draft_is_written_without_a_send_time() {
         &json!({
             "draftType": "RegularDraft", "innerThreadId": "19:x",
             "message": {"content": "<p>hi</p>", "messagetype": "RichText/Html", "contenttype": "text",
-                "clientmessageid": "123", "imdisplayname": "Me", "properties": {"mentions": "[]"}},
+                "clientmessageid": "123", "imdisplayname": "Me", "amsreferences": [], "properties": {"mentions": "[]"}},
         })
     );
     assert_eq!(requests[1].method, Method::Put);
@@ -250,14 +258,20 @@ async fn list_answers_empty_when_the_stream_does_not_exist() {
 #[tokio::test]
 async fn update_puts_the_draft_id_inside_the_message() {
     let mock = Mock::new(vec![(200, Value::Null)]);
+    let properties = json!({"mentions": "[{\"itemid\":0}]"});
     let updated = drafts(&mock)
-        .update(&draft(), "<p>new</p>", "Me")
+        .update(&draft(), "<p>new</p>", &properties, "Me")
         .await
         .unwrap();
     assert_eq!(updated.html, "<p>new</p>");
+    assert_eq!(updated.properties, properties);
     let requests = mock.requests();
     assert_eq!(requests[0].method, Method::Put);
     assert_eq!(requests[0].url, format!("{BASE}/d%201"));
+    assert_eq!(
+        requests[0].body.as_ref().unwrap()["message"]["properties"],
+        properties
+    );
     let body = requests[0].body.as_ref().unwrap();
     assert_eq!(body["message"]["id"], "d 1");
     assert_eq!(body["message"]["clientmessageid"], "123");
@@ -283,14 +297,14 @@ async fn edit_retries_on_not_found_up_to_three_times() {
         (200, Value::Null),
     ]);
     drafts(&mock)
-        .update(&draft(), "<p>new</p>", "Me")
+        .update(&draft(), "<p>new</p>", &json!({}), "Me")
         .await
         .unwrap();
     assert_eq!(mock.requests().len(), 4);
 
     let mock = Mock::new(vec![(404, Value::Null); 4]);
     let error = drafts(&mock)
-        .update(&draft(), "<p>new</p>", "Me")
+        .update(&draft(), "<p>new</p>", &json!({}), "Me")
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Session(_)));

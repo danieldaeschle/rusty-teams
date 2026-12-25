@@ -24,6 +24,7 @@ use super::conversation::{ConversationView, any_unsent_message, hosted_conversat
 use super::dialog_overlay::render_task_dialog;
 use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
+use super::join_team_page::{JoinTeamList, JoinTeamPage};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
@@ -108,6 +109,13 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
     cx.set_global(AppHooks {
+        raise_meeting: |state, cx| {
+            if let Some(windows) = call_windows(cx)
+                && windows.read(cx).app() == state
+            {
+                windows.update(cx, |windows, cx| windows.return_to_call(cx));
+            }
+        },
         pop_out: chat_pop_out::pop_out,
         loaded_orgs: |cx| {
             crate::loaded_orgs::handle(cx)
@@ -317,6 +325,8 @@ pub struct AppShell {
     calendar: Entity<CalendarView>,
     quick_pane: Entity<QuickViewPane>,
     manage_team_page: Entity<ManageTeamPage>,
+    join_team_list: Entity<JoinTeamList>,
+    join_team_page: Entity<JoinTeamPage>,
     search_page: Entity<SearchPageView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
@@ -511,6 +521,8 @@ impl AppShell {
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let manage_team_page = cx.new(|cx| ManageTeamPage::new(state.clone(), window, cx));
+        let join_team_list = cx.new(|cx| JoinTeamList::new(state.clone(), window, cx));
+        let join_team_page = cx.new(|cx| JoinTeamPage::new(state.clone(), window, cx));
         let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
         cx.subscribe_in(
             &search_page,
@@ -686,6 +698,9 @@ impl AppShell {
                 let notifications = cx
                     .new(|cx| NotificationCenter::new(state.clone(), activity.clone(), window, cx));
                 let call_windows = cx.new(|cx| CallWindows::new(state.clone(), window, cx));
+                // Once the notification center listens: reminders that came due while the app
+                // was closed show now, the others wait for their time.
+                state.update(cx, |state, cx| state.arm_reminders(cx));
                 cx.set_global(KeptParts {
                     activities: vec![(state.clone(), activity.clone())],
                     notifications: notifications.clone(),
@@ -749,6 +764,8 @@ impl AppShell {
             calendar,
             quick_pane,
             manage_team_page,
+            join_team_list,
+            join_team_page,
             search_page,
             calls_page,
             calendar_shown: false,
@@ -1711,6 +1728,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let hides_conversation = state.quick_view.is_some()
             || state.manage_team.is_some()
+            || state.join_teams.is_some()
             || state.search_page.is_some();
         !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
     }
@@ -1875,6 +1893,7 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
+        join_team_open: bool,
         search_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
@@ -1902,8 +1921,13 @@ impl AppShell {
                     .flex_none()
                     .when(!collapsed, |group| group.child(self.rail.clone()))
                     .when(show_sidebar, |group| {
+                        let list = if join_team_open {
+                            AnyView::from(self.join_team_list.clone())
+                        } else {
+                            AnyView::from(self.sidebar.clone())
+                        };
                         group.child(
-                            self.sidebar.clone().cached(
+                            list.cached(
                                 StyleRefinement::default()
                                     .w(px(list_width))
                                     .h_full()
@@ -1920,6 +1944,11 @@ impl AppShell {
                     .into_any_element(),
                 _ if calls_open => self
                     .calls_page
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
+                _ if join_team_open => self
+                    .join_team_page
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
@@ -2028,11 +2057,15 @@ impl Render for AppShell {
         let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
+        let join_team_open = self.sidebar.read(cx).tab() == SidebarTab::Channels
+            && !search_open
+            && self.state.read(cx).join_teams.is_some();
+        let team_page_open = manage_team_open || join_team_open;
         self.sync_shown(
             calendar_open,
             calls_open,
-            calendar_open || calls_open || quick_view_open || manage_team_open || search_open,
-            calendar_open || calls_open || manage_team_open || search_open || !quick_view_open,
+            calendar_open || calls_open || quick_view_open || team_page_open || search_open,
+            calendar_open || calls_open || team_page_open || search_open || !quick_view_open,
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
@@ -2375,6 +2408,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            join_team_open,
                             search_open,
                             window,
                             cx,

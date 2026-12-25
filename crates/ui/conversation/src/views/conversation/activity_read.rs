@@ -195,6 +195,7 @@ mod tests {
         cx.update(|cx| {
             cx.set_global(TestActivity(app.clone(), activity.clone()));
             cx.set_global(AppHooks {
+                raise_meeting: |_, _| {},
                 pop_out: |_, _, _| {},
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),

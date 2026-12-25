@@ -148,6 +148,7 @@ pub struct Conversation {
     pub controller: String,
     pub links: BTreeMap<String, String>,
     pub chat_thread: Option<String>,
+    pub chat_message_id: Option<String>,
     pub roster: Option<Value>,
     /// Meeting details and states already set when the conversation answered, such as a
     /// recording consent that is required from the start.
@@ -1683,10 +1684,15 @@ fn conversation_from(body: &Value) -> Result<Conversation> {
     let roster = Some(&body["roster"])
         .filter(|roster| roster.is_object())
         .cloned();
+    let (chat_thread, chat_message_id) = match chat_group(body) {
+        Some((thread_id, message_id)) => (Some(thread_id), message_id),
+        None => (None, None),
+    };
     Ok(Conversation {
         controller,
         links,
-        chat_thread: chat_thread_id(body),
+        chat_thread,
+        chat_message_id,
         roster,
         meeting_state: meeting_state_from(body),
     })
@@ -1722,12 +1728,17 @@ fn joined_conversation(subscribed: &Conversation, answer: &Value) -> Conversatio
     };
     let mut links = subscribed.links.clone();
     links.extend(joined.links);
+    let (chat_thread, chat_message_id) = merge_group_chat(
+        joined.chat_thread.as_deref(),
+        joined.chat_message_id.as_deref(),
+        subscribed.chat_thread.as_deref(),
+        subscribed.chat_message_id.as_deref(),
+    );
     Conversation {
         controller: joined.controller,
         links,
-        chat_thread: joined
-            .chat_thread
-            .or_else(|| subscribed.chat_thread.clone()),
+        chat_thread,
+        chat_message_id,
         roster: joined.roster.or_else(|| subscribed.roster.clone()),
         meeting_state: merged_meeting_state(
             subscribed.meeting_state.as_ref(),
@@ -1770,10 +1781,57 @@ pub fn remove_all_hands_body(from: Value, sequence_number: u32) -> Value {
     json!({"from": from, "sequenceNumber": sequence_number, "scope": "all", "stateType": RAISE_HANDS})
 }
 
+/// Accepts a non-empty, non-zero channel post message id.
+pub fn valid_message_id(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    (!trimmed.is_empty() && trimmed != "0").then(|| trimmed.to_owned())
+}
+
 pub fn chat_thread_id(body: &Value) -> Option<String> {
     body["activeModalities"]["groupChat"]["threadId"]
         .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
         .map(str::to_owned)
+}
+
+/// Reads the paired `(threadId, messageId)` from `activeModalities.groupChat` in an attach answer
+/// or `conversationUpdate` (matching Teams web `calling-shell` `updateGroupChatIds`).
+pub fn chat_group(body: &Value) -> Option<(String, Option<String>)> {
+    let thread_id = chat_thread_id(body)?;
+    let message_id = valid_message_id(body["activeModalities"]["groupChat"]["messageId"].as_str());
+    Some((thread_id, message_id))
+}
+
+/// Combines `(thread_id, message_id)` from a primary source (join answer / attach conversation)
+/// and a secondary source (subscribe answer / incoming push) without ever pairing a message id
+/// with a different thread id.
+pub(crate) fn merge_group_chat(
+    primary_thread: Option<&str>,
+    primary_message: Option<&str>,
+    fallback_thread: Option<&str>,
+    fallback_message: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let primary_thread = primary_thread
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let fallback_thread = fallback_thread
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    match primary_thread {
+        Some(thread) => {
+            let message = valid_message_id(primary_message).or_else(|| {
+                (fallback_thread == Some(thread))
+                    .then(|| valid_message_id(fallback_message))
+                    .flatten()
+            });
+            (Some(thread.to_owned()), message)
+        }
+        None => match fallback_thread {
+            Some(thread) => (Some(thread.to_owned()), valid_message_id(fallback_message)),
+            None => (None, None),
+        },
+    }
 }
 
 fn attached_from(body: &Value) -> Result<Attached> {
@@ -2028,6 +2086,122 @@ mod tests {
             Some("19:meeting_abc@thread.v2")
         );
         assert_eq!(chat_thread_id(&json!({"activeModalities": {}})), None);
+    }
+
+    #[test]
+    fn attach_answer_and_conversation_update_carry_channel_meeting_post_id() {
+        let attach_body = json!({
+            "callInvitation": {
+                "links": {"acceptance": "https://cc.skype.com/accept"},
+                "callModalities": ["Audio"],
+                "mediaContent": {"blob": "v=0", "fromMixer": true}
+            },
+            "additionalActionResponses": [{
+                "output": {
+                    "conversationController": "https://conv.skype.com/c",
+                    "links": {},
+                    "activeModalities": {
+                        "groupChat": {
+                            "threadId": "19:channel@thread.tacv2",
+                            "messageId": "1735100000000"
+                        }
+                    }
+                }
+            }]
+        });
+        let attached = attached_from(&attach_body).expect("attach parsed");
+        let conversation = attached.conversation.expect("conversation parsed");
+        assert_eq!(
+            conversation.chat_thread.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(
+            conversation.chat_message_id.as_deref(),
+            Some("1735100000000")
+        );
+
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": "0"}
+                }
+            })),
+            Some(("19:channel@thread.tacv2".into(), None))
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": " "}
+                }
+            })),
+            Some(("19:channel@thread.tacv2".into(), None))
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"messageId": "1735100000000"}
+                }
+            })),
+            None
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": " 19:channel@thread.tacv2 ", "messageId": " 1735100000000 "}
+                }
+            })),
+            Some((
+                "19:channel@thread.tacv2".into(),
+                Some("1735100000000".into()),
+            ))
+        );
+    }
+
+    #[test]
+    fn joined_conversation_keeps_or_drops_subscribed_post_id_by_thread_match() {
+        let subscribed = Conversation {
+            controller: "https://conv.skype.com/c".into(),
+            links: BTreeMap::new(),
+            chat_thread: Some("19:channel@thread.tacv2".into()),
+            chat_message_id: Some("1735100000000".into()),
+            roster: None,
+            meeting_state: None,
+        };
+        let same_thread_zero = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {},
+            "activeModalities": {
+                "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": "0"}
+            }
+        });
+        let kept = joined_conversation(&subscribed, &same_thread_zero);
+        assert_eq!(kept.chat_thread.as_deref(), Some("19:channel@thread.tacv2"));
+        assert_eq!(kept.chat_message_id.as_deref(), Some("1735100000000"));
+
+        let separate_chat = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {},
+            "activeModalities": {
+                "groupChat": {"threadId": "19:meeting_sep@thread.v2"}
+            }
+        });
+        let switched = joined_conversation(&subscribed, &separate_chat);
+        assert_eq!(
+            switched.chat_thread.as_deref(),
+            Some("19:meeting_sep@thread.v2")
+        );
+        assert_eq!(switched.chat_message_id, None);
+
+        let no_chat_in_join = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {}
+        });
+        let inherited = joined_conversation(&subscribed, &no_chat_in_join);
+        assert_eq!(
+            inherited.chat_thread.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(inherited.chat_message_id.as_deref(), Some("1735100000000"));
     }
 
     fn from() -> Participant {

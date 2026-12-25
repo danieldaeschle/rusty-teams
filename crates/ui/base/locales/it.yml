@@ -152,6 +152,8 @@ settings:
     third_party: "Informativa di terze parti"
     third_party_detail: "Le licenze di codice, caratteri e immagini di questa app"
   caption:
+    app_bar: "BARRA DELLE APP"
+    quick_views: "VISUALIZZAZIONI RAPIDE"
     system: SISTEMA
     browser: BROWSER
     compose_box: CASELLA DI COMPOSIZIONE
@@ -174,6 +176,7 @@ settings:
     out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
+    captions: "SOTTOTITOLI E TRASCRIZIONI"
     server: SERVER
     teams_and_channels: TEAM E CANALI
   calendar:
@@ -267,6 +270,8 @@ settings:
     ics_name_placeholder: Festività
   general:
     auto_start: Avvia automaticamente Teams
+    os_sso: "Accedi con l'account Windows"
+    os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"
@@ -373,6 +378,8 @@ settings:
     show_preview_detail: "Disattivato: solo \"Nuovo messaggio\""
     team_mentions: "@menzioni del team"
   appearance:
+    app_bar_auto_collapse: "Comprimi automaticamente la barra delle app"
+    app_bar_auto_collapse_detail: "La barra delle app si comprime dopo la scelta di un'app. Il pulsante del menu in alto a sinistra la apre."
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
     color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
@@ -425,6 +432,10 @@ settings:
     message_actions: Mostra le azioni sui messaggi con il clic destro
     meeting_section: "Mostra le chat delle riunioni in una sezione separata"
     muted_section: Mostra gli elementi disattivati in una sezione separata
+    quick_mentions: "Messaggi in cui qualcuno ti menziona"
+    quick_drafts: "Messaggi iniziati e non inviati"
+    quick_saved: "Messaggi salvati per dopo"
+    quick_reminders: "Messaggi per cui hai chiesto un promemoria"
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown
     markdown_detail: "Usa il linguaggio Markdown per definire la struttura e l'aspetto dei messaggi. La formattazione verrà applicata dopo l'invio del messaggio. Quando questa opzione è attiva, il menu delle opzioni di formattazione non è visibile."
@@ -435,6 +446,10 @@ settings:
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
   calls:
     ringtones: Suonerie
+    identify_me_in_captions: "Identificami automaticamente nei sottotitoli in tempo reale e nelle trascrizioni"
+    identify_me_in_captions_detail: "Il tuo nome appare accanto a ciò che dici nei sottotitoli in tempo reale e nelle trascrizioni. Disattiva per nascondere il tuo nome in Teams."
+    identify_me_loading: "Caricamento dal tuo account Teams..."
+    identify_me_unavailable: "Impossibile leggere questa impostazione dal tuo account Teams."
   about:
     build: Build
   account:
@@ -574,7 +589,7 @@ sign_out:
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
   other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
-  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
+  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database, --endpoint o --chrome-approval."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
   given_up: La disconnessione non è stata completata. Disconnettiti di nuovo per rimuovere ciò che resta.
 quit:
@@ -583,6 +598,8 @@ quit:
   always_ask: Chiedi sempre prima di uscire
   hang_up_and_quit: Termina la chiamata ed esci
 tray:
+  up_next: "A seguire"
+  now: "Ora"
   back_to_meeting: Torna alla riunione
   open: Apri
   quit: Esci
@@ -706,6 +723,7 @@ calls:
     echo_test_failed: Impossibile avviare la chiamata di prova
     captions_join_failed: Il servizio dei sottotitoli non è riuscito a partecipare
     caption_language_failed: Impossibile modificare la lingua parlata
+    caption_attribution_save_failed: "Impossibile aggiornare l'identificazione nei sottotitoli"
     camera_start: "Impossibile avviare la fotocamera: %{detail}"
     camera_restart: "Impossibile riavviare la fotocamera: %{detail}"
     sharing_start: "Impossibile avviare la condivisione: %{detail}"
@@ -744,6 +762,7 @@ calls:
     camera_setting_failed: Impossibile modificare questa impostazione della fotocamera
     attendee_settings_failed: Impossibile modificare le impostazioni dei partecipanti
     invite_person_failed: Impossibile invitare questa persona
+    room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
     no_chat: Ancora nessuna chat con questa persona
@@ -867,6 +886,10 @@ calls:
     joined_many: "Si sono unite altre %{count} persone"
     joined_over_99: "Si sono unite più di 99 altre persone"
     in_meeting: "In questa riunione"
+    search_room: "Cerca una sala"
+    rooms_failed: "Impossibile caricare le sale"
+    rooms_none: "Nessuna sala trovata"
+    room_audio_hint: "Il tuo dispositivo entrerà senza audio così la sala gestisce microfono e altoparlanti."
   join_dialog:
     title: Partecipa con un ID riunione
     meeting_id: ID riunione
@@ -1070,6 +1093,7 @@ calls:
     no_incoming: Nessuna chiamata in entrata
     no_outgoing: Nessuna chiamata in uscita
     audio_computer: Audio del computer
+    audio_room: "Audio della sala"
     audio_none: "Non usare l'audio"
     reminder_started: "%{clock} - iniziata"
     reminder_live: "%{clock} - in corso"
@@ -1203,6 +1227,7 @@ calls:
     show_transcript: Mostra trascrizione
     size: Dimensione
     spoken_language: Lingua parlata
+    speaker_name: "Nome del relatore"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina
@@ -1497,6 +1522,7 @@ auth:
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
     personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
+    other_account: "Il browser ha eseguito l'accesso con un account diverso da quello di questa app. Non viene sincronizzato nulla finché non torni a quello."
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
@@ -1574,6 +1600,10 @@ sidebar:
   syncing: "Sincronizzazione %{done} di %{total}"
   pinned: Fissati
   quick_views: Visualizzazioni rapide
+  show_quick_view: "Mostra"
+  quick_view_always: "Mostra sempre"
+  quick_view_unread: "Se ci sono elementi non letti"
+  quick_view_hide: "Nascondi"
   teams: Team
   proposal_from: "Proposta da %{agent}"
   show_message_previews: Mostra anteprime dei messaggi
@@ -1606,6 +1636,7 @@ sidebar:
   delete_section_title: "Eliminare la sezione \"%{name}\"?"
   delete_section_detail: Le chat contenute tornano in Chat.
   new_channel: Nuovo canale
+  join_team: "Partecipa a un team"
   new_message: Nuovo messaggio
   new_items: Nuovi elementi
   notifications: Notifiche
@@ -1630,6 +1661,8 @@ sidebar:
     meetings: Chat delle riunioni
     muted: Disattivate
   quick_view:
+    reminders: "Promemoria"
+    reminders_empty: "Nessun promemoria. Usa Ricordamelo nel menu ... di un messaggio."
     mentions: Menzioni
     drafts: Bozze
     saved: Salvati
@@ -1931,6 +1964,7 @@ conversation:
     read_only_nothing_sent: "Modalità di sola lettura: non è stato inviato nulla"
     read_only_reaction: "Modalità di sola lettura: reazione non inviata"
     recording_not_deleted: "Registrazione non eliminata: %{reason}"
+    expiration_not_removed: "Impossibile rimuovere la scadenza: %{reason}"
     refresh_failed: "Impossibile aggiornare: %{error}"
     schedule_failed: "Impossibile pianificare: %{error}"
     schedule_post_subject: Non è ancora possibile pianificare un post con un oggetto
@@ -2147,7 +2181,6 @@ composer:
     blocked_blank: Ancora nulla da pianificare
     blocked_editing: Impossibile pianificare durante la modifica
     blocked_files: Non è ancora possibile pianificare messaggi con immagini o file
-    blocked_mentions: Non è ancora possibile pianificare messaggi con menzioni
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
@@ -2276,6 +2309,13 @@ base:
   taskbar:
     unread_chats: Chat non lette
 state:
+  reminder:
+    now: "Ora"
+    later_today: "Più tardi oggi"
+    tomorrow: "Domani"
+    next_week: "Settimana prossima"
+    toast_subtitle: "Promemoria"
+    toast_hidden: "Hai un promemoria per un messaggio"
   activity:
     filter:
       all: Tutto
@@ -2551,6 +2591,9 @@ state:
   team:
     not_connected: Non ancora connesso
     members_failed: Impossibile caricare i membri. Riprova più tardi.
+    not_added: "Persone che non è stato possibile aggiungere: %{count}"
+    last_owner: "Un team deve avere almeno un proprietario. Nomina prima proprietario un'altra persona."
+    change_failed: "Si è verificato un errore. Riprova."
   card:
     not_connected: Non connesso
     read_only: Modalità di sola lettura
@@ -2758,8 +2801,12 @@ members:
   view_and_add: Visualizza e aggiungi partecipanti
 message_menu:
   read_by: "Letto da %{count} su %{total}"
+  edit_reminder: "Modifica promemoria"
+  remind_me: "Ricordamelo"
+  remove_reminder: "Rimuovi promemoria"
   agents: Agenti
   copy_text: Copia testo
+  copy_blocked: "La copia non è consentita qui dall'organizzazione o dall'organizzatore"
   edit: Modifica
   manage_actions: Gestisci azioni...
   mark_unread: Segna come non letto
@@ -2771,6 +2818,7 @@ message_menu:
   unpin: Non fissare più
   unsave: Rimuovi dai salvati
 message_row:
+  reminder_due: "Promemoria: %{time}"
   edited: Modificato
   forwarded: Inoltrato
   new: Nuovo
@@ -2813,6 +2861,8 @@ profile_card:
   unknown_person: Persona sconosciuta
   video_call_with: "Avvia una videochiamata con %{name}"
 quick_view:
+  complete: "Completa"
+  reminder_due: "Scaduto"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
@@ -2827,6 +2877,7 @@ reactions:
   search_emoji: Cerca emoji
   skin_tone_text: "Scegli una tonalità della pelle. Dopo la selezione, le reazioni e le emoji appariranno con questa tonalità."
 recap:
+  remove_expiration: "Rimuovi scadenza"
   attendance: Partecipazione
   audio_only: Solo audio
   download_docx: Scarica .docx
@@ -2861,6 +2912,17 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
+  rename: "Rinomina"
+  delete_title: "Eliminare «%{name}»?"
+  delete_body: "L’elemento e il contenuto della cartella verranno spostati nel cestino."
+  change_failed: "Impossibile completare la modifica della raccolta."
+  change_unconfirmed: "Impossibile confermare la modifica della raccolta. Prima di riprovare, controlla la cartella originale e, in caso di eliminazione, il cestino."
+  rename_hint: "Invio per rinominare, Esc per annullare"
+  item_changed: "L’elemento è cambiato o non può essere modificato in sicurezza. Aggiorna la cartella."
+  item_locked: "L’elemento è bloccato. Chiudilo o riprova più tardi."
+  permission_denied: "Non hai l’autorizzazione per modificare questo elemento."
+  name_conflict: "Il nome è già in uso o la modifica è in conflitto con un’altra operazione."
   copy_links: "Copia collegamenti (%{count})"
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.
@@ -2899,7 +2961,26 @@ switcher:
   more_messages_for: "Visualizza altri messaggi per"
   placeholder: "Ricerca persone, messaggi, file e altro"
   unknown_sender: Sconosciuto
+join_team:
+  loading: "Caricamento dei team..."
+  discover: "Scopri"
+  search: "Cerca team"
+  search_results: "Risultati della ricerca"
+  teams_for_you: "Team per te"
+  with_code: "Partecipa a un team con un codice"
+  enter_code: "Immetti il codice"
+  code_failed: "Non è possibile partecipare al team con questo codice. Controllalo o provane un altro."
+  join: "Partecipa al team"
+  joining: "Partecipazione in corso..."
+  joined: "Iscritto"
+  failed: "Si è verificato un errore. Prova a partecipare al team più tardi."
+  public: "Pubblico"
+  load_failed: "Impossibile caricare i team. Riprova più tardi."
+  none_suggested: "Al momento non ci sono team pubblici da suggerire."
+  no_match: "Nessun risultato trovato."
 team_page:
+  add_member: "Aggiungi membro"
+  add_to_team: "Aggiungi membri a %{team}"
   loading: Caricamento dei membri...
   member: Membro
   members: Membri
@@ -2909,6 +2990,8 @@ team_page:
   owner: Proprietario
   owners: Proprietari
   search_placeholder: Cerca membri
+  guest: "Guest"
+  remove: "Rimuovi %{name}"
 title_bar:
   back: Indietro
   demo: Demo

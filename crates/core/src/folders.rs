@@ -9,8 +9,9 @@ use chatsvc::settings::{
 };
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
-    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, LeaveTeamOutcome,
-    Mailbox, NewChannel, Pins, TeamAdmin, UserSettings, pins::SessionTransport,
+    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, Pins, TeamAdmin,
+    TeamMemberChange, TeamMemberOutcome, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -201,6 +202,44 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
         Box::pin(async { Err(Error::Unsupported("leaving a team without chatsvc")) })
     }
+    fn change_team_member<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_id: &'a str,
+        _change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn joinable_teams<'a>(
+        &'a self,
+        _query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn join_team<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn join_team_by_code<'a>(
+        &'a self,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn add_team_members<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
@@ -323,6 +362,60 @@ impl FolderSource for ChatsvcFolderSource {
             Ok(self
                 .team_admin
                 .leave_team(team_thread_id, group_id, my_user_id)
+                .await?)
+        })
+    }
+
+    fn change_team_member<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_id: &'a str,
+        change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team_member(team_thread_id, group_id, user_id, change)
+                .await?)
+        })
+    }
+
+    fn linked_folders<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async move { Ok(self.team_admin.linked_folders(channel_id).await?) })
+    }
+
+    fn joinable_teams<'a>(
+        &'a self,
+        query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async move { Ok(self.team_admin.joinable_teams(query).await?) })
+    }
+
+    fn join_team<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.join_team(group_id).await?) })
+    }
+
+    fn join_team_by_code<'a>(
+        &'a self,
+        code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async move { Ok(self.team_admin.join_team_by_code(code).await?) })
+    }
+
+    fn add_team_members<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .add_team_members(team_thread_id, group_id, user_ids)
                 .await?)
         })
     }
@@ -601,6 +694,7 @@ fn layout_record(
     fallback: &HashMap<String, ChannelNotifications>,
 ) -> TeamLayoutRecord {
     TeamLayoutRecord {
+        copy_blocked: team.copy_blocked,
         team_id: team.group_id.unwrap_or(team.team_id),
         hidden: team.hidden,
         rights: store::TeamRights {
@@ -954,6 +1048,7 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(false);
         }
         self.store.replace_team_layout(&layout)?;
+        crate::copy_restriction::save_blocked_channels(&self.store, &layout)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
         if self.store.sidebar()?.teams != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
@@ -1095,6 +1190,7 @@ mod tests {
         let mut threads = channel(None, false);
         threads.threaded = true;
         let team = chatsvc::TeamLayout {
+            copy_blocked: false,
             team_id: "t".into(),
             group_id: None,
             hidden: false,
@@ -1115,6 +1211,7 @@ mod tests {
 
     fn team(team_id: &str) -> TeamLayoutRecord {
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: team_id.into(),
             hidden: false,

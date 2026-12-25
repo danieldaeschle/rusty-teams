@@ -85,8 +85,6 @@ impl Composer {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
-        } else if !outgoing.mentions.is_empty() {
-            Some(tr("composer.schedule.blocked_mentions"))
         } else if outgoing.has_attachments() || self.has_attachments(cx) {
             Some(tr("composer.schedule.blocked_files"))
         } else if self.reply.is_some() {
