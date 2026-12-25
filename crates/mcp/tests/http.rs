@@ -62,6 +62,9 @@ struct FakeReceipts {
     by_message: HashMap<String, ReadReceiptInfo>,
     refreshes: Vec<String>,
     fail_refresh: bool,
+    hidden: bool,
+    /// The user turns the setting off while a refresh runs.
+    hide_during_refresh: bool,
 }
 
 struct FakeSource {
@@ -86,12 +89,17 @@ impl TeamsSource for FakeSource {
         Some("user-me".to_owned())
     }
 
+    fn receipts_shown(&self) -> bool {
+        !self.receipts.lock().unwrap().hidden
+    }
+
     fn refresh_receipts<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, ()> {
         let receipts = self.receipts.clone();
         let conversation_id = conversation_id.to_owned();
         Box::pin(async move {
             let mut state = receipts.lock().unwrap();
             state.refreshes.push(conversation_id);
+            state.hidden |= state.hide_during_refresh;
             if state.fail_refresh {
                 return Err(SourceError::Failed("receipt refresh failed".to_owned()));
             }
@@ -4039,6 +4047,49 @@ fn receipt_test_message(
         mentions_json: "[]".to_owned(),
         links_json: "[]".to_owned(),
         ..MessageRecord::default()
+    }
+}
+
+#[tokio::test]
+async fn read_messages_names_no_readers_while_the_account_shows_no_receipts() {
+    let harness = Harness::start(true).await;
+    let own = MessageRecord {
+        sender_id: Some("user-me".to_owned()),
+        ..receipt_test_message(ALLOWED_CHAT, "my-1", 10, "<p>own</p>")
+    };
+    harness.store.upsert_messages(&[own]).unwrap();
+    harness
+        .receipts
+        .lock()
+        .unwrap()
+        .by_message
+        .insert("my-1".to_owned(), ReadReceiptInfo::Sent);
+    let client = harness.client().await;
+    for (hidden, hide_during_refresh, shown, refreshes) in [
+        (true, false, false, 0),
+        (false, true, false, 1),
+        (false, false, true, 1),
+    ] {
+        {
+            let mut receipts = harness.receipts.lock().unwrap();
+            receipts.hidden = hidden;
+            receipts.hide_during_refresh = hide_during_refresh;
+            receipts.refreshes.clear();
+        }
+        let (is_error, body) = call(
+            &client,
+            "read_messages",
+            json!({"conversation_id": ALLOWED_CHAT}),
+        )
+        .await;
+        assert!(!is_error, "{body}");
+        let body = json_of(&body);
+        let messages = body["messages"].as_array().unwrap();
+        let has_receipt = messages
+            .iter()
+            .any(|message| message.get("read_receipt").is_some());
+        assert_eq!(has_receipt, shown, "{body}");
+        assert_eq!(harness.receipts.lock().unwrap().refreshes.len(), refreshes);
     }
 }
 
