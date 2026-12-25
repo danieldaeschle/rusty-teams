@@ -392,6 +392,9 @@ fn query_pulse_sinks(name: Option<&str>) -> Option<Vec<PulseSink>> {
             _ => std::thread::sleep(Duration::from_millis(5)),
         }
     }
+    // The list gets its own budget: a slow connect must not starve it, or the tone
+    // would fall back to the fuzzy cpal device matching and could land on the wrong output.
+    let deadline = std::time::Instant::now() + Duration::from_millis(400);
     let found = Arc::new(Mutex::new(Vec::new()));
     let done = Arc::new(AtomicBool::new(false));
     let found_cb = Arc::clone(&found);
