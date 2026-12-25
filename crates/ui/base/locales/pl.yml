@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
     blocked_files: "Nie można jeszcze planować wiadomości z obrazami lub plikami"
-    blocked_mentions: "Nie można jeszcze planować wiadomości ze wzmiankami"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"

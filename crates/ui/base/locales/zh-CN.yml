@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"

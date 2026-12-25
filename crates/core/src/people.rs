@@ -251,6 +251,10 @@ impl DirectoryCache {
     }
 }
 
+fn graph_tag_id(tenant_id: &str, team_id: &str, tag_id: &str) -> String {
+    STANDARD.encode(format!("{tenant_id}##{team_id}##{tag_id}"))
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
@@ -289,7 +293,7 @@ impl<R: Remote> SyncEngine<R> {
                 Ok(cards
                     .into_iter()
                     .map(|card| Tag {
-                        id: STANDARD.encode(format!("{tenant}##{team_id}##{}", card.tag_id)),
+                        id: graph_tag_id(&tenant, team_id, &card.tag_id),
                         display_name: card.tag_name,
                         member_count: card.member_count,
                     })
@@ -826,6 +830,33 @@ impl<R: Remote> SyncEngine<R> {
                     if let Some(tag) = crate::teams_quote::chatsvc_tag_id(tag_id) {
                         *tag_id = tag;
                     }
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
+    /// The way back: a scheduled post that is sent at once goes to Graph.
+    pub async fn with_graph_ids(
+        &self,
+        conversation_id: &str,
+        mentions: &[MentionInput],
+    ) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        let Some(channel) = self.store.channel(conversation_id)? else {
+            return Ok(mentions);
+        };
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if team_id.starts_with("19:") => {
+                    *team_id = channel.team_id.clone();
+                }
+                MentionTarget::Tag { tag_id }
+                    if crate::teams_quote::chatsvc_tag_id(tag_id).is_none() =>
+                {
+                    let tenant = self.my_tenant_id().await?;
+                    *tag_id = graph_tag_id(&tenant, &channel.team_id, tag_id);
                 }
                 _ => {}
             }

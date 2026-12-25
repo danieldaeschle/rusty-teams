@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Nothing to schedule yet"
     blocked_editing: "Can't schedule while editing"
     blocked_files: "Can't schedule messages with images or files yet"
-    blocked_mentions: "Can't schedule messages with mentions yet"
     blocked_new_chat: "Not available in a new chat yet"
     blocked_notes: "Not available in your notes"
     blocked_read_only: "Read-only mode"

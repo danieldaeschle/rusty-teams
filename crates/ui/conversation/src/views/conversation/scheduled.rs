@@ -26,6 +26,12 @@ use std::sync::Arc;
 
 const EXCERPT_CHARS: usize = 140;
 
+enum Changed {
+    Updated(ScheduledDraft),
+    SendNow(Outgoing),
+    Deleted,
+}
+
 #[derive(Clone)]
 pub(super) enum ScheduledAction {
     Update {
@@ -348,10 +354,22 @@ impl ConversationView {
                 ScheduledAction::Update { html, mentions } => engine
                     .update_scheduled(&call_draft, &html, &mentions)
                     .await
-                    .map(Some),
-                ScheduledAction::SendNow | ScheduledAction::Delete => {
-                    engine.cancel_scheduled(&call_draft.id).await.map(|_| None)
+                    .map(Changed::Updated),
+                ScheduledAction::SendNow => {
+                    let mut outgoing = scheduled_outgoing(&call_draft);
+                    outgoing.mentions = engine
+                        .with_graph_ids(
+                            conversation_of(&call_draft.inner_thread_id),
+                            &outgoing.mentions,
+                        )
+                        .await?;
+                    engine.cancel_scheduled(&call_draft.id).await?;
+                    Ok(Changed::SendNow(outgoing))
                 }
+                ScheduledAction::Delete => engine
+                    .cancel_scheduled(&call_draft.id)
+                    .await
+                    .map(|_| Changed::Deleted),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -359,12 +377,16 @@ impl ConversationView {
             this.update_in(cx, |this, _, cx| {
                 this.scheduled_in_flight.remove(&draft.id);
                 match result {
-                    Ok(Ok(Some(updated))) => {
+                    Ok(Ok(Changed::Updated(updated))) => {
                         this.app
                             .update(cx, |state, cx| state.scheduled_upserted(updated, cx));
                         this.rebuild(false, cx);
                     }
-                    Ok(Ok(None)) => this.apply_scheduled_change(&draft, &action, cx),
+                    Ok(Ok(Changed::Deleted)) => this.apply_scheduled_change(&draft, &action, cx),
+                    Ok(Ok(Changed::SendNow(outgoing))) => {
+                        this.apply_scheduled_change(&draft, &action, cx);
+                        this.deliver_now(&draft, outgoing, cx);
+                    }
                     _ => {
                         this.scheduled_failure = Some(ScheduledFailure {
                             draft_id: draft.id.clone(),
@@ -400,26 +422,18 @@ impl ConversationView {
                 self.app
                     .update(cx, |state, cx| state.scheduled_upserted(updated, cx));
             }
-            ScheduledAction::Delete => self
+            ScheduledAction::SendNow | ScheduledAction::Delete => self
                 .app
                 .update(cx, |state, cx| state.scheduled_removed(&draft.id, cx)),
-            ScheduledAction::SendNow => {
-                self.app
-                    .update(cx, |state, cx| state.scheduled_removed(&draft.id, cx));
-                self.deliver_now(draft, cx);
-            }
         }
         self.rebuild(false, cx);
     }
 
-    fn deliver_now(&mut self, draft: &ScheduledDraft, cx: &mut Context<Self>) {
+    fn deliver_now(&mut self, draft: &ScheduledDraft, outgoing: Outgoing, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
         let (Some(engine), store) = (state.engine.clone(), state.store.clone()) else {
             return;
         };
-        if state.mode.demo {
-            return;
-        }
         let conversation_id = conversation_of(&draft.inner_thread_id).to_owned();
         let thread_root_id = thread_root_of(&draft.inner_thread_id).map(str::to_owned);
         let target = match (&thread_root_id, store.channel(&conversation_id)) {
@@ -427,7 +441,6 @@ impl ConversationView {
             (None, Ok(Some(_))) => OutboxTarget::Post,
             (None, _) => OutboxTarget::Flat,
         };
-        let outgoing = scheduled_outgoing(draft);
         let outbox_id = new_outbox_id();
         self.app
             .update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));

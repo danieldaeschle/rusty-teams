@@ -2129,6 +2129,49 @@ async fn schedule_message_writes_mentions_to_draft_properties() {
     ));
 }
 #[tokio::test]
+async fn a_scheduled_post_sent_at_once_gets_the_team_and_tag_ids_of_graph_back() {
+    use base64::Engine as _;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let team = engine.store().channel(CHANNEL).unwrap().unwrap().team_id;
+    let target = |target| {
+        let mut mention = teams_core::MentionInput::user("ada", "x");
+        mention.target = target;
+        mention
+    };
+    let graph_tag =
+        base64::engine::general_purpose::STANDARD.encode(format!("tenant-1##{team}##tag-1"));
+    let restored = engine
+        .with_graph_ids(
+            CHANNEL,
+            &[
+                target(MentionTarget::Team {
+                    team_id: "19:general@thread.tacv2".to_owned(),
+                }),
+                target(MentionTarget::Tag {
+                    tag_id: "tag-1".to_owned(),
+                }),
+                target(MentionTarget::Tag {
+                    tag_id: graph_tag.clone(),
+                }),
+            ],
+        )
+        .await
+        .unwrap();
+    let targets: Vec<_> = restored.into_iter().map(|mention| mention.target).collect();
+    assert_eq!(
+        targets,
+        [
+            MentionTarget::Team { team_id: team },
+            MentionTarget::Tag {
+                tag_id: graph_tag.clone()
+            },
+            MentionTarget::Tag { tag_id: graph_tag },
+        ]
+    );
+}
+
+#[tokio::test]
 async fn schedule_message_rejects_notes_and_chat_threads() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;

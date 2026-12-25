@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Chưa có gì để lên lịch"
     blocked_editing: "Không lên lịch được khi đang chỉnh sửa"
     blocked_files: "Chưa thể lên lịch tin nhắn có hình ảnh hoặc tệp"
-    blocked_mentions: "Chưa thể lên lịch tin nhắn có đề cập"
     blocked_new_chat: "Chưa dùng được trong cuộc trò chuyện mới"
     blocked_notes: "Không dùng được trong ghi chú của bạn"
     blocked_read_only: "Chế độ chỉ đọc"

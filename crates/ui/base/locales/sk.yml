@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_files: "Správy s obrázkami alebo súbormi zatiaľ nemožno naplánovať"
-    blocked_mentions: "Správy so zmienkami zatiaľ nemožno naplánovať"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"

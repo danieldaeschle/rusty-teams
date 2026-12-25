@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "لا يوجد شيء لجدولته بعد"
     blocked_editing: "لا يمكن الجدولة أثناء التعديل"
     blocked_files: "لا يمكن جدولة رسائل تحتوي على صور أو ملفات بعد"
-    blocked_mentions: "لا يمكن جدولة رسائل تحتوي على إشارات بعد"
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"
     blocked_notes: "غير متاح في ملاحظاتك"
     blocked_read_only: "وضع القراءة فقط"
