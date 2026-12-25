@@ -52,6 +52,8 @@ pub struct ListedTeam {
     /// The group id, as Graph names the team.
     pub id: String,
     pub name: String,
+    /// The user is not in the team, only in shared channels of it. Graph does not list it then.
+    pub channel_only: bool,
     pub channels: Vec<ListedChannel>,
 }
 
@@ -114,12 +116,16 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     let id = team
         .get("teamSiteInformation")
         .and_then(|site| text(site, "groupId"))?;
+    let channel_only = flag(team, "channelOnlyMember") == Some(true);
+    let general_id = text(team, "id");
     let channels = team
         .get("channels")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|channel| flag(channel, "isDeleted") != Some(true))
+        // Teams leaves the General channel of such a team out: the user cannot open it.
+        .filter(|channel| !channel_only || text(channel, "id") != general_id)
         .filter_map(|channel| {
             Some(ListedChannel {
                 id: text(channel, "id")?,
@@ -131,6 +137,7 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     Some(ListedTeam {
         id,
         name: text(team, "displayName")?,
+        channel_only,
         channels,
     })
 }
@@ -317,6 +324,7 @@ mod tests {
             [ListedTeam {
                 id: "group-a".into(),
                 name: "Design".into(),
+                channel_only: false,
                 channels: vec![
                     ListedChannel {
                         id: "19:a@thread.tacv2".into(),
@@ -332,6 +340,26 @@ mod tests {
             }]
         );
         assert!(parse_team_listing(&json!({})).is_err());
+    }
+
+    #[test]
+    fn a_team_with_only_shared_channels_lists_them_without_general() {
+        let body = json!({"teams": [{
+            "id": "19:a@thread.tacv2",
+            "displayName": "Host",
+            "channelOnlyMember": true,
+            "teamSiteInformation": {"groupId": "group-a"},
+            "channels": [
+                {"id": "19:a@thread.tacv2", "displayName": "General", "channelType": 0},
+                {"id": "19:b@thread.tacv2", "displayName": "Partners", "channelType": 2, "isShared": true}
+            ]
+        }]});
+        let teams = parse_team_listing(&body).unwrap();
+        assert!(teams[0].channel_only);
+        let names: Vec<&str> = (teams[0].channels.iter())
+            .map(|channel| channel.name.as_str())
+            .collect();
+        assert_eq!(names, ["Partners"]);
     }
 
     #[test]

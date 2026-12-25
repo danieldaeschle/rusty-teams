@@ -1278,6 +1278,7 @@ fn guest_listing() -> Vec<chatsvc::ListedTeam> {
     vec![chatsvc::ListedTeam {
         id: "group-1".to_owned(),
         name: "Host team".to_owned(),
+        channel_only: false,
         channels: vec![
             chatsvc::ListedChannel {
                 id: "19:general@thread.tacv2".to_owned(),
@@ -1319,6 +1320,38 @@ async fn a_guest_refused_by_graph_gets_the_teams_teams_lists() {
         .map(|channel| channel.name.as_str())
         .collect();
     assert_eq!(channels, ["General", "Design"]);
+}
+
+#[tokio::test]
+async fn shared_channels_of_a_team_the_user_is_not_in_are_listed() {
+    let fake = Arc::new(Fake::default());
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.channel_only = true;
+    shared.channels.remove(0);
+    let mut joined = guest_listing().remove(0);
+    joined.id = "group-2".to_owned();
+    folders.listing = vec![shared, joined];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+    let teams = || -> Vec<(String, Vec<String>)> {
+        (engine.sidebar().unwrap().teams.iter())
+            .map(|team| {
+                let channels = team.channels.iter().map(|channel| channel.name.clone());
+                (team.team.name.clone(), channels.collect())
+            })
+            .collect()
+    };
+    let before = teams();
+
+    engine.refresh_sidebar().await.unwrap();
+    let after = teams();
+    let host = ("Host team".to_owned(), vec!["Design".to_owned()]);
+    assert!(after.contains(&host), "{after:?}");
+    assert_eq!(
+        after.iter().filter(|(name, _)| name == "Host team").count(),
+        1,
+        "a joined team comes from Graph, before {before:?}"
+    );
 }
 
 #[tokio::test]
