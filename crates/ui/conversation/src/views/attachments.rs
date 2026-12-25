@@ -19,7 +19,9 @@ use crate::format;
 use crate::inline_video;
 use crate::remote_image;
 use crate::render::link_menu::fill_link_menu;
-use crate::render::{Block, render_blocks_with_images, render_table, table_images};
+use crate::render::{
+    Block, render_blocks_in_full, render_blocks_with_images, render_table, table_images,
+};
 use crate::rows::LocalImage;
 use crate::theme;
 
@@ -29,6 +31,10 @@ const IMAGE_MIN_SIDE: f32 = 48.;
 const IMAGE_FALLBACK: (f32, f32) = (240., 160.);
 const IMAGE_RADIUS: f32 = 10.;
 const FILE_CARD_WIDTH: f32 = 300.;
+/// Tables and lists need more room than a file name.
+const LOOP_CARD_WIDTH: f32 = 480.;
+const LOOP_MAX_HEIGHT: f32 = 480.;
+pub const LOOP_BODY_TAG: &str = "loop-body";
 const FILE_BADGE_SIZE: f32 = 34.;
 const SAVE_BUTTON_SIZE: f32 = 28.;
 const SAVE_BUTTON_RADIUS: f32 = 6.;
@@ -325,6 +331,27 @@ fn play_badge() -> Div {
         )
 }
 
+/// What a Loop component says, under its name. It is read-only: a click opens the component in the
+/// browser, where it can be edited.
+#[derive(IntoElement)]
+struct LoopBody {
+    id: String,
+    blocks: Rc<Vec<Block>>,
+}
+
+impl RenderOnce for LoopBody {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .debug_selector(|| LOOP_BODY_TAG.into())
+            .w_full()
+            .max_h(px(LOOP_MAX_HEIGHT))
+            .overflow_hidden()
+            .px(px(12.))
+            .pb(px(10.))
+            .child(render_blocks_in_full(&self.blocks, &self.id, cx))
+    }
+}
+
 fn file_view(
     card: &FileCard,
     id: String,
@@ -347,6 +374,14 @@ fn file_view(
         .filter(|_| card.kind != FileKind::Loop)
         .map(|actions| actions.activate.clone());
     let preview = file_preview(card, &id, directory);
+    let loop_body = directory
+        .loops
+        .get(&card.open_url)
+        .filter(|_| card.kind == FileKind::Loop)
+        .map(|blocks| LoopBody {
+            id: format!("{id}-loop"),
+            blocks,
+        });
     let row = h_flex()
         .w_full()
         .gap(px(12.))
@@ -380,7 +415,11 @@ fn file_view(
         .relative()
         .overflow_hidden()
         .w_full()
-        .max_w(px(FILE_CARD_WIDTH))
+        .max_w(px(if loop_body.is_some() {
+            LOOP_CARD_WIDTH
+        } else {
+            FILE_CARD_WIDTH
+        }))
         .rounded(px(10.))
         .bg(theme::surface())
         .cursor_pointer()
@@ -392,6 +431,7 @@ fn file_view(
                 card_view.children(preview).child(row)
             }
         })
+        .children(loop_body)
         .when_some(progress, |card, fraction| {
             card.child(
                 div()

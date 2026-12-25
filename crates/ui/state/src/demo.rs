@@ -1877,6 +1877,16 @@ fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     .to_string()
 }
 
+/// The Loop component of the standup, as Graph exports one.
+pub const LOOP_HTML: &str = r#"<html><body>
+<h1>Actions from the standup</h1>
+<ul><li><input type="checkbox" checked="true"><label>Ask the network team about the proxy</label></li><li><input type="checkbox"><label>Move the demo to Thursday</label></li></ul>
+<table><thead><tr><td>Task</td><td>Who</td><td>Until</td></tr></thead><tbody>
+<tr><td>Update the runbook</td><td>Priya Nair</td><td>Friday</td></tr>
+<tr><td>Check the alerts</td><td>Jonas Ortega</td><td>Monday</td></tr>
+</tbody></table>
+</body></html>"#;
+
 fn with_attachments(mut record: MessageRecord, attachments_json: &str) -> MessageRecord {
     record.attachments_json = attachments_json.to_owned();
     record
@@ -2241,7 +2251,7 @@ fn standup_messages() -> Vec<MessageRecord> {
                 "[]",
                 false,
             ),
-            r#"[{"content_type":"reference","name":"Standup-notes.docx","url":"https://example.com/files/standup-notes.docx","text":null,"size":38900}]"#,
+            r#"[{"content_type":"reference","name":"Standup-notes.docx","url":"https://example.com/files/standup-notes.docx","text":null,"size":38900},{"content_type":"application/vnd.microsoft.card.fluidEmbedCard","name":null,"url":null,"text":null,"size":null,"content":"{\"componentUrl\":\"https://contoso-my.sharepoint.com/:fl:/g/personal/priya_contoso_com/Actions.loop\"}"}]"#,
         ),
         with_attachments(
             message(
