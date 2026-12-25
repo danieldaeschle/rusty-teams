@@ -133,7 +133,7 @@ impl AppState {
         }
     }
 
-    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) {
+    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) -> bool {
         let changed = self
             .call
             .as_mut()
@@ -142,12 +142,22 @@ impl AppState {
         if changed {
             cx.notify();
         }
+        changed
     }
 
     pub(super) fn sync_video_wants(&mut self) {
+        let prejoin_open = self.prejoin.is_some();
         let Some(call) = self.call.as_mut() else {
             return;
         };
+        let content_hides_self = call.model.has_content()
+            && !call.model.content_is_aside()
+            && call.model.effective_layout() == CallLayout::Content;
+        // Keep local self-view publishing when a second pre-join screen or mini-window may read
+        // it; skip conversion, mirroring, and upload when hidden on the main call stage.
+        let wants_self_view =
+            !call.viewing || prejoin_open || (!call.model.view.hide_me && !content_hides_self);
+        call.video.set_self_view_enabled(wants_self_view);
         let wants = video_wants(
             &call.model,
             measured_stage(call),

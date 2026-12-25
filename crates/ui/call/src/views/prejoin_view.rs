@@ -247,13 +247,15 @@ impl PrejoinView {
                 cx.background_executor().timer(FPS_TICK).await;
                 if this
                     .update(cx, |view, cx| {
-                        view.preview.tick(Instant::now());
+                        let changed = view.preview.tick(Instant::now());
                         // A pick that keeps the live capture may finish without
                         // a Camera update. Recheck a suspended preview then.
                         if view.source == PreviewSource::InUse {
                             view.sync_preview(cx);
                         }
-                        cx.notify();
+                        if changed {
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
