@@ -266,6 +266,7 @@ pub struct AppState {
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,
+    pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
@@ -625,6 +626,16 @@ impl AppState {
         cx.notify();
     }
 
+    /// Account settings read once at start; read again when the connection comes back after one failed.
+    fn refresh_account_settings(&mut self, cx: &mut Context<Self>) {
+        self.refresh_translation_settings(cx);
+        self.refresh_recording_policy(cx);
+        self.refresh_messaging_policy(cx);
+        self.refresh_sound_settings(cx);
+        self.refresh_chat_settings(cx);
+        self.refresh_app_bar_order(cx);
+    }
+
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
         let saving = self.app_bar_save_task.is_some() || self.app_bar_save_in_flight;
         if saving || self.orgs.active_guest().is_some() {
@@ -640,6 +651,8 @@ impl AppState {
                 Ok(Ok(None)) => return,
                 Ok(Err(error)) => {
                     log::warn!("app bar order not read: {error}");
+                    this.update(cx, |state, _| state.account_settings_failed = true)
+                        .ok();
                     return;
                 }
                 Err(_) => return,
@@ -777,6 +790,7 @@ impl AppState {
             personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
+            account_settings_failed: false,
             sidebar,
             selection: None,
             late_arrivals: LateArrivals::default(),
@@ -3169,6 +3183,9 @@ impl AppState {
                     // A read mark is only sent while online; the conversation view reads the
                     // open conversation again on a sidebar event.
                     self.work_read_marks.connection_back();
+                    if std::mem::take(&mut self.account_settings_failed) {
+                        self.refresh_account_settings(cx);
+                    }
                     cx.emit(AppEvent::Sidebar);
                 }
             }
@@ -3229,13 +3246,8 @@ impl AppState {
                 cx.emit(AppEvent::EngineReady);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
-                self.refresh_translation_settings(cx);
-                self.refresh_recording_policy(cx);
-                self.refresh_messaging_policy(cx);
                 self.refresh_copilot_licence(cx);
-                self.refresh_sound_settings(cx);
-                self.refresh_chat_settings(cx);
-                self.refresh_app_bar_order(cx);
+                self.refresh_account_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
@@ -4860,6 +4872,77 @@ mod tests {
             1,
             "only the change counts"
         );
+    }
+
+    /// A Teams page that is refused every token, so every read fails at once.
+    struct NoTokens;
+
+    impl session::Transport for NoTokens {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async move {
+                let mut tab = session::TabChannel::new(with_events);
+                tokio::spawn(async move {
+                    while let Some(call) = tab.commands.recv().await {
+                        let value = serde_json::json!({
+                            "noToken": true,
+                            "refreshError": "the app is not granted the scope",
+                        });
+                        call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                    }
+                });
+                Ok(Some((tab.control, tab.events)))
+            })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn account_settings_not_read_are_read_again_once_online(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        app.update(cx, |state, _| {
+            state.engine = Some(super::test_engine_in(Arc::new(NoTokens), store.clone()));
+            state.account_settings_failed = true;
+        });
+        let connection = |connection, cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                state.apply(BackendEvent::Connection(connection), cx)
+            });
+            app.read_with(cx, |state, _| state.account_settings_failed)
+        };
+        assert!(connection(ConnectionState::LoginRequired, cx));
+        assert!(!connection(ConnectionState::Online, cx));
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !app.read_with(cx, |state, _| state.account_settings_failed) {
+            assert!(
+                Instant::now() < deadline,
+                "the settings were not read again"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[gpui_kit::test]
