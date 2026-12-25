@@ -146,6 +146,10 @@ impl ConversationView {
         cx.notify();
     }
 
+    pub(super) fn copilot_open(&self) -> bool {
+        self.copilot.open
+    }
+
     pub(super) fn close_copilot(&mut self) {
         self.copilot.open = false;
     }

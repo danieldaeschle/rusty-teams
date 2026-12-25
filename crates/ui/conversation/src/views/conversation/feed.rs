@@ -264,11 +264,16 @@ impl ConversationView {
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
             self.open_thread(root_id, window, cx);
-            if let Some(quote) = quote {
-                let added = self
-                    .composer
-                    .update(cx, |composer, cx| composer.add_reply(quote, cx));
-                self.note_added_reply(added, cx);
+            // The quote belongs to the thread, so it goes in the composer of the pane.
+            if let Some(quote) = quote
+                && let Some(pane) = self.thread_pane.as_ref().map(|pane| pane.view.clone())
+            {
+                pane.update(cx, |pane, cx| {
+                    let added = pane
+                        .composer
+                        .update(cx, |composer, cx| composer.add_reply(quote, cx));
+                    pane.note_added_reply(added, cx);
+                });
             }
             return;
         }
@@ -486,16 +491,16 @@ impl ConversationView {
             self.close_reply_editor(cx);
             return true;
         }
-        if self.thread_pane.is_some() {
-            self.close_thread_pane(Some(window), cx);
-            return true;
-        }
         if self.in_pane {
             cx.emit(super::thread_pane::PaneEvent::Close);
             return true;
         }
         if self.new_post_open && self.in_feed() {
             self.cancel_new_post(window, cx);
+            return true;
+        }
+        if self.thread_pane.is_some() {
+            self.close_thread_pane(Some(window), cx);
             return true;
         }
         if matches!(
@@ -562,7 +567,7 @@ impl ConversationView {
                     composer.cancel_edit(window, cx);
                 }
             });
-            self.open_thread_pane(root_id, window, cx);
+            self.open_thread_pane(root_id, false, window, cx);
             return;
         }
         self.enter_thread_mode(root_id.clone(), cx);
@@ -621,7 +626,12 @@ impl ConversationView {
         }
         if open.is_some() {
             if self.pane_root().is_some() {
-                self.close_thread_pane(Some(window), cx);
+                // Going on to another thread keeps the pane's place; going back to the posts closes it.
+                if root_id.is_some() {
+                    self.leave_thread_pane(cx);
+                } else {
+                    self.close_thread_pane(Some(window), cx);
+                }
             } else {
                 self.back_to_threads(cx);
             }

@@ -1,3 +1,4 @@
+use crate::sidebar_model::ChannelKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -390,13 +391,21 @@ impl ConversationView {
         let composer = if self.in_feed()
             && let Some(root) = &root
         {
-            if self.has_kept_reply(root) {
-                return Err(tr("proposal.composer_busy"));
+            if self.channel_kind(cx) == ChannelKind::Threads {
+                // The answer to a thread is written in the pane, which may hold a draft already.
+                self.pane_root()
+                    .filter(|open| open == root)
+                    .and_then(|_| self.pane_composer(cx))
+            } else {
+                if self.has_kept_reply(root) {
+                    return Err(tr("proposal.composer_busy"));
+                }
+                self.reply_composer()
+                    .filter(|_| self.reply_root() == Some(root))
+                    .cloned()
             }
-            self.reply_composer()
-                .filter(|_| self.reply_root() == Some(root))
         } else {
-            Some(&self.composer)
+            Some(self.composer.clone())
         };
         let begun_post = self.in_feed()
             && root.is_none()
@@ -451,7 +460,7 @@ impl ConversationView {
         }
     }
 
-    fn load_draft(
+    pub(super) fn load_draft(
         &mut self,
         text: &str,
         mentions: &[MentionInput],
@@ -478,8 +487,15 @@ impl ConversationView {
             self.open_new_post(window, cx);
             self.restore_subject(subject, window, cx);
         }
+        // The pane opened by the reply may hold a draft of that thread: leave it alone.
+        let in_pane =
+            reply_to.is_some() && self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads;
         let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
+            _ if in_pane => match self.pane_composer(cx) {
+                Some(pane) if pane.read(cx).is_empty(cx) => pane,
+                _ => return false,
+            },
             _ => self.composer.clone(),
         };
         let quoted = reply_to

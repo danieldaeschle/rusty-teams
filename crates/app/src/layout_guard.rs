@@ -1970,7 +1970,9 @@ pub(crate) mod frames {
         assert_eq!(title_left("demo-channel-1-2", None), 68.);
         assert_eq!(title_left("demo-channel-1-1", None), 20.);
 
-        title_left("demo-channel-1-2", Some(("i1", "i1r1")));
+        // The conversation of a post fills the view in a Posts channel. A Threads channel shows it
+        // in the pane, with its own header, and leaves the channel header as it was.
+        title_left("demo-channel-1-1", Some(("t1", "t1r1")));
         assert!(visual.debug_bounds(CHANNEL_DETAILS_BUTTON).is_none());
         visual.update(|window, cx| window.click(CHANNEL_HEADER_MORE_TAG, cx));
         visual.run_until_parked();
@@ -2031,7 +2033,9 @@ pub(crate) mod frames {
                         describe(main)
                     );
                     let back = visual.debug_bounds(BACK_TO_CHANNEL_TAG);
-                    assert_eq!(back.is_some(), conversation.is_some(), "{channel}");
+                    // Only a Posts channel opens a conversation over its posts.
+                    let over_the_posts = conversation.is_some() && channel != "demo-channel-1-2";
+                    assert_eq!(back.is_some(), over_the_posts, "{channel}");
                     let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
                     f32::from(title.size.width)
                 };

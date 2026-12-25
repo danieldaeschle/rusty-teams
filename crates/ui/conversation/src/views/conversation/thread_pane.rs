@@ -12,6 +12,7 @@ use crate::i18n::tr;
 use crate::rows::{Row, reply_excerpt};
 use crate::sidebar_model::ChannelKind;
 use crate::theme;
+use crate::views::composer::Composer;
 use crate::views::widgets::icon;
 
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
@@ -95,9 +96,12 @@ impl ConversationView {
         self.thread_pane.as_ref().map(|pane| pane.root_id.as_str())
     }
 
+    /// `restoring`: the channel is only reopening on its last thread, which must not take the
+    /// focus or close a panel the user has open.
     pub(super) fn open_thread_pane(
         &mut self,
         root_id: String,
+        restoring: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -105,7 +109,9 @@ impl ConversationView {
             return;
         };
         if self.pane_root() == Some(root_id.as_str()) {
-            if let Some(pane) = &self.thread_pane {
+            if let Some(pane) = &self.thread_pane
+                && !restoring
+            {
                 pane.view
                     .update(cx, |view, cx| view.focus_composer(window, cx));
             }
@@ -126,7 +132,9 @@ impl ConversationView {
                 PaneEvent::Close => this.close_thread_pane(Some(window), cx),
             },
         );
-        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        if !restoring {
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+        }
         self.remember_open_thread(Some(&root_id), cx);
         self.thread_pane = Some(ThreadPane {
             root_id,
@@ -178,6 +186,9 @@ impl ConversationView {
             || self.in_pane
             || self.thread_pane.is_some()
             || !self.in_feed()
+            || self.channel_details_open
+            || self.find_panel.is_some()
+            || self.copilot_open()
             || self.channel_kind(cx) != ChannelKind::Threads
         {
             return;
@@ -197,7 +208,7 @@ impl ConversationView {
         let ids = [root_id.clone()];
         let cached = store.messages_by_id(&channel_id, &ids);
         if cached.is_ok_and(|found| found.contains_key(&root_id)) {
-            self.open_thread_pane(root_id, window, cx);
+            self.open_thread_pane(root_id, true, window, cx);
         }
     }
 
@@ -208,8 +219,10 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pane = self.thread_pane.as_ref()?;
-        let width = self.thread_pane_width;
-        let overlays = self.header_width(window, cx) < width + MIN_TIMELINE_WIDTH;
+        // A width chosen in a bigger window gives way when this one has less room.
+        let room = self.header_width(window, cx);
+        let width = fit_pane_width(self.thread_pane_width, room);
+        let overlays = room < THREAD_PANE_MIN_WIDTH + MIN_TIMELINE_WIDTH;
         let view = cx.weak_entity();
         let grip = div()
             .id("thread-pane-handle")
@@ -313,6 +326,56 @@ impl ConversationView {
         }
     }
 
+    /// The composer of the thread in the pane: where a reply to that thread is written.
+    pub(super) fn pane_composer(&self, cx: &App) -> Option<Entity<Composer>> {
+        let pane = self.thread_pane.as_ref()?;
+        Some(pane.view.read(cx).composer.clone())
+    }
+
+    /// A jump to a post or reply of a Threads channel shows the thread in the pane. The pane
+    /// needs the window, which a jump does not have, so it opens a moment later.
+    pub(super) fn jump_into_pane(
+        &mut self,
+        root_id: String,
+        target_id: String,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            cx.with_window(this.entity_id(), |window, cx| {
+                this.update(cx, |this, cx| {
+                    this.open_thread_pane(root_id.clone(), false, window, cx);
+                    if let Some(pane) = this.thread_pane.as_ref().map(|pane| pane.view.clone()) {
+                        pane.update(cx, |pane, cx| {
+                            pane.reveal_in_pane(root_id, target_id, refresh, cx)
+                        });
+                    }
+                })
+                .ok();
+            });
+        });
+    }
+
+    /// Scrolls the thread to the post a jump is after, or waits for the replies that bring it.
+    fn reveal_in_pane(
+        &mut self,
+        root_id: String,
+        target_id: String,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let there = self.rows.borrow().iter().any(|row| row.key() == target_id);
+        if there {
+            self.reveal_row(target_id.clone(), target_id, cx);
+        } else if let Some(current) = self.current.as_mut() {
+            current.pending_reply_jump = Some(target_id);
+        }
+        if refresh {
+            self.refresh_thread(root_id, cx);
+        }
+    }
+
     /// Whether the thread has anything besides its first post, counting a reply that is sending.
     fn pane_has_replies(&self) -> bool {
         self.rows
@@ -326,6 +389,20 @@ impl ConversationView {
     /// Teams titles the pane with the start of the first post; a post nobody answered yet is a new thread.
     fn pane_title(&self, cx: &App) -> String {
         if !self.pane_has_replies() {
+            // Until the thread has loaded, an answered post must not read as a new thread.
+            let loading = self
+                .current
+                .as_ref()
+                .is_none_or(|current| current.opening || current.sync.messages);
+            let posts = self
+                .rows
+                .borrow()
+                .iter()
+                .filter(|row| matches!(row, Row::Message(_)))
+                .count();
+            if loading || posts == 0 {
+                return String::new();
+            }
             return tr("conversation.thread_pane.new");
         }
         let (Some(channel_id), Some(root_id)) = (self.conversation_id(), &self.pinned_thread)
@@ -627,6 +704,209 @@ mod tests {
             s.view.update(cx, |view, cx| {
                 view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
                 view.open(Selection::Channel(CHANNEL.into()), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    fn a_reply_of(s: &Setup) -> String {
+        let replies = s.store.thread_messages(CHANNEL, &s.answered).unwrap();
+        replies
+            .into_iter()
+            .find(|message| message.reply_to_id.is_some())
+            .expect("the thread has a reply")
+            .message_id
+    }
+
+    #[gpui_kit::test]
+    fn a_quote_started_in_the_channel_lands_in_the_pane_composer(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.begin_reply(&reply, window, cx);
+                let pane = view.thread_pane.as_ref().expect("the reply opens the pane");
+                let pane_composer = pane.view.read(cx).composer.clone();
+                let channel_composer = view.composer.clone();
+                for composer in [&pane_composer, &channel_composer] {
+                    composer.update(cx, |composer, cx| composer.set_text("text", window, cx));
+                }
+                let quoted = |composer: &Entity<crate::views::composer::Composer>, cx: &App| {
+                    composer.read(cx).unsent(cx).unwrap().replies.len()
+                };
+                assert_eq!(quoted(&pane_composer, cx), 1);
+                assert_eq!(
+                    quoted(&channel_composer, cx),
+                    0,
+                    "not a quote in a new post"
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_that_answers_a_reply_loads_into_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(loaded);
+                let pane = view.thread_pane.as_ref().expect("the pane opens");
+                let pane_composer = pane.view.read(cx).composer.clone();
+                assert_eq!(text(&pane_composer, cx).as_deref(), Some("an answer"));
+                assert_eq!(text(&view.composer.clone(), cx), None, "not a new post");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_leaves_a_draft_of_the_thread_alone(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let pane = view
+                    .thread_pane
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .read(cx)
+                    .composer
+                    .clone();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("my own words", window, cx)
+                });
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(!loaded);
+                assert_eq!(text(&pane, cx).as_deref(), Some("my own words"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_to_a_reply_shows_its_thread_in_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (root, reply) = (s.answered.clone(), a_reply_of(&s));
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(s.fresh.clone(), window, cx));
+        })
+        .unwrap();
+        s.view.update(cx, |view, cx| {
+            view.jump_to_post(CHANNEL, &root, Some(reply), false, cx);
+        });
+        cx.run_until_parked();
+        s.view.read_with(cx, |view, _| {
+            assert_eq!(view.mode_thread_root(), None, "no thread fills the view");
+            assert_eq!(view.pane_root(), Some(root.as_str()));
+            assert_eq!(view.open_thread_root().as_deref(), Some(root.as_str()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_answered_post_is_not_a_new_thread_while_it_loads(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root, window, cx);
+                let pane = view.thread_pane.as_ref().unwrap().view.clone();
+                let title = pane.read(cx).pane_title(cx);
+                assert_ne!(title, tr("conversation.thread_pane.new"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn escape_cancels_a_new_post_before_it_closes_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_new_post(window, cx);
+                view.open_thread(root, window, cx);
+                assert!(view.new_post_open);
+                assert!(view.on_escape(window, cx));
+                assert!(!view.new_post_open);
+                assert!(
+                    view.thread_pane.is_some(),
+                    "the pane waits for the next Esc"
+                );
+                assert!(view.on_escape(window, cx));
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn back_and_forward_keep_the_open_thread_in_step(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (a, b) = (s.answered.clone(), s.fresh.clone());
+        let saved = |s: &Setup| {
+            s.store
+                .meta("ui.thread_pane.demo-channel-1-2")
+                .unwrap()
+                .unwrap_or_default()
+        };
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(a.clone(), window, cx);
+                view.show_thread(CHANNEL, Some(&b), window, cx);
+                assert_eq!(view.pane_root(), Some(b.as_str()));
+                view.show_thread(CHANNEL, None, window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+        assert_eq!(saved(&s), "", "back at the posts, nothing to reopen on");
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(a.clone(), window, cx);
+                view.show_thread(CHANNEL, Some(&b), window, cx);
+            });
+        })
+        .unwrap();
+        assert_eq!(
+            saved(&s),
+            b,
+            "the thread on screen is the one that comes back"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reopening_a_channel_leaves_an_open_find_panel_and_the_focus_alone(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.store
+            .set_meta("ui.thread_pane.demo-channel-1-2", &s.answered)
+            .unwrap();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_find(window, cx);
+                assert!(view.find_panel.is_some());
+                view.open(Selection::Channel(CHANNEL.into()), window, cx);
+                assert!(view.find_panel.is_some(), "the find panel stays");
                 assert!(view.thread_pane.is_none());
             });
         })

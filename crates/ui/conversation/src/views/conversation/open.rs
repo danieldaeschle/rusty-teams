@@ -15,6 +15,7 @@ use crate::rows::{
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::ChannelKind;
 use crate::sidebar_model::channel_unread;
 use crate::views::app_hooks::{UserActive, UserInputHandle};
 use app_ui_kit::copy_guard::{allow, block};
@@ -627,6 +628,25 @@ impl ConversationView {
             .reply_to_id
             .clone()
             .unwrap_or_else(|| message_id.to_owned());
+        // A thread of a Threads channel shows in the pane, beside the posts.
+        let in_pane = self.pinned_thread.is_none()
+            && !self.pinned
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| matches!(current.selection, Selection::Channel(_)))
+            && self.channel_kind(cx) == ChannelKind::Threads;
+        if in_pane {
+            self.loading_post = None;
+            self.select_pane(ChannelPane::Posts, cx);
+            self.enter_feed_mode();
+            self.stop_typing(cx);
+            self.reload_pending(cx);
+            self.rebuild(true, cx);
+            let target_id = reply_id.unwrap_or_else(|| message_id.to_owned());
+            self.jump_into_pane(row_key, target_id, refresh_replies, cx);
+            return;
+        }
         let Some(current) = self.current.as_mut() else {
             return;
         };
