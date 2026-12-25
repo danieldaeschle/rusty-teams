@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{TeamMemberChange, team_avatar_key};
 
+use super::add_team_members_dialog::open_add_team_members;
 use super::avatar::{person_avatar, team_avatar};
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -223,7 +224,7 @@ fn role_label(owner: bool) -> String {
 }
 
 /// Teams lets an owner pick the role of everyone but guests.
-fn role_picker(app: &Entity<AppState>, user_id: &str, owner: bool) -> Button {
+fn role_picker(app: &Entity<AppState>, user_id: &str, owner: bool) -> impl IntoElement + use<> {
     let (app, picked_user) = (app.clone(), user_id.to_owned());
     Button::new(SharedString::from(format!("team-role-{user_id}")))
         .ghost()
@@ -353,6 +354,13 @@ impl Render for ManageTeamPage {
             return div().into_any_element();
         };
         let directory = &state.directory;
+        let can_add = matches!(
+            &manage_team.members,
+            MembersLoad::Loaded(members) if can_change_team_members(
+                members,
+                directory.me.as_ref().map(|me| me.user_id.as_str()),
+            )
+        );
         let body: Vec<AnyElement> = match &manage_team.members {
             MembersLoad::Loading => {
                 vec![notice(tr("team_page.loading")).into_any_element()]
@@ -422,8 +430,19 @@ impl Render for ManageTeamPage {
                                 h_flex()
                                     .w_full()
                                     .px(px(8.))
-                                    .justify_end()
-                                    .child(self.search_box()),
+                                    .justify_between()
+                                    .gap(px(12.))
+                                    .child(self.search_box())
+                                    .children(can_add.then(|| {
+                                        let app = self.app.clone();
+                                        Button::new("team-add-member")
+                                            .outline()
+                                            .icon(IconName::UserPlus)
+                                            .label(tr("team_page.add_member"))
+                                            .on_click(move |_, window, cx| {
+                                                open_add_team_members(&app, window, cx)
+                                            })
+                                    })),
                             )
                             .children(body),
                     ),

@@ -2542,6 +2542,7 @@ state:
   team:
     not_connected: "Chưa kết nối"
     members_failed: "Không tải được thành viên. Hãy thử lại sau."
+    not_added: "Số người không thêm được: %{count}"
     last_owner: "Nhóm phải có ít nhất một chủ sở hữu. Trước tiên, hãy đặt người khác làm chủ sở hữu."
     change_failed: "Đã xảy ra lỗi. Hãy thử lại."
   card:
@@ -2893,6 +2894,8 @@ switcher:
   placeholder: "Tìm người, tin nhắn, tệp và nhiều nội dung khác"
   unknown_sender: "Không xác định"
 team_page:
+  add_member: "Thêm thành viên"
+  add_to_team: "Thêm thành viên vào %{team}"
   loading: "Đang tải thành viên..."
   member: "Thành viên"
   members: "Thành viên"

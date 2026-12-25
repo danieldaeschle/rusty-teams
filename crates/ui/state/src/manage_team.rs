@@ -172,6 +172,10 @@ impl AppState {
         });
         cx.emit(AppEvent::Sidebar);
         cx.notify();
+        self.load_team_members(team_id, cx);
+    }
+
+    fn load_team_members(&mut self, team_id: &str, cx: &mut Context<Self>) {
         if self.mode.demo {
             self.finish_member_load(team_id, Ok(crate::demo::team_members()), cx);
             return;
@@ -199,6 +203,67 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    pub fn add_team_members(&mut self, added: Vec<TeamMember>, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(team_id) = self.manage_team.as_ref().map(|open| open.team_id.clone()) else {
+            return;
+        };
+        let Some(engine) = engine else {
+            self.show_added_members(&team_id, added, cx);
+            return;
+        };
+        let user_ids: Vec<String> = added
+            .iter()
+            .filter_map(|member| member.user_id.clone())
+            .collect();
+        let team = team_id.clone();
+        let receiver =
+            runtime::spawn(async move { engine.add_team_members(&team, &user_ids).await });
+        cx.spawn(async move |this, cx| {
+            let answer = receiver.await;
+            this.update(cx, |state, cx| match answer {
+                Ok(Ok(0)) => state.show_added_members(&team_id, added, cx),
+                Ok(Ok(refused)) => {
+                    let count = refused.to_string();
+                    let notice =
+                        app_base::ui_locale::tr_with("state.team.not_added", &[("count", &count)]);
+                    state.raise_notice(notice, None, cx);
+                    state.load_team_members(&team_id, cx);
+                }
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("manage team: add failed: {error}"));
+                    let notice = app_base::ui_locale::tr("state.team.change_failed");
+                    state.raise_notice(notice, None, cx);
+                }
+                Err(_) => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Graph lists new members only after a while, so the page adds them itself.
+    fn show_added_members(
+        &mut self,
+        team_id: &str,
+        added: Vec<TeamMember>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = self.manage_team.as_mut()
+            && open.team_id == team_id
+            && let MembersLoad::Loaded(members) = &mut open.members
+        {
+            for member in added {
+                if !members.iter().any(|known| known.user_id == member.user_id) {
+                    members.push(member);
+                }
+            }
+        }
+        self.changed(cx);
     }
 
     fn finish_member_load(

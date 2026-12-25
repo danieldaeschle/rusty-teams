@@ -211,6 +211,14 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
         Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
     }
+    fn add_team_members<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
@@ -348,6 +356,20 @@ impl FolderSource for ChatsvcFolderSource {
             Ok(self
                 .team_admin
                 .change_team_member(team_thread_id, group_id, user_id, change)
+                .await?)
+        })
+    }
+
+    fn add_team_members<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .add_team_members(team_thread_id, group_id, user_ids)
                 .await?)
         })
     }

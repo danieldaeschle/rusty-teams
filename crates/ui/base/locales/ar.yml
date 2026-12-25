@@ -2542,6 +2542,7 @@ state:
   team:
     not_connected: "غير متصل بعد"
     members_failed: "تعذر تحميل الأعضاء. حاول مرة أخرى لاحقاً."
+    not_added: "عدد الأشخاص الذين تعذرت إضافتهم: %{count}"
     last_owner: "يحتاج الفريق إلى مالك واحد على الأقل. عيّن شخصًا آخر مالكًا أولاً."
     change_failed: "حدث خطأ. حاول مرة أخرى."
   card:
@@ -2893,6 +2894,8 @@ switcher:
   placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
 team_page:
+  add_member: "إضافة عضو"
+  add_to_team: "إضافة أعضاء إلى %{team}"
   loading: "جارٍ تحميل الأعضاء..."
   member: "عضو"
   members: "أعضاء"

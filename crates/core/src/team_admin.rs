@@ -166,13 +166,24 @@ impl<R: Remote> SyncEngine<R> {
         user_id: &str,
         change: TeamMemberChange,
     ) -> Result<TeamMemberOutcome> {
-        let team_thread_id = self
-            .store
-            .team_thread_id(team_id)?
-            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
+        let team_thread_id = self.team_thread(team_id)?;
         self.folder_source()?
             .change_team_member(&team_thread_id, team_id, user_id, change)
             .await
+    }
+
+    /// Returns how many of them Teams did not take.
+    pub async fn add_team_members(&self, team_id: &str, user_ids: &[String]) -> Result<usize> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .add_team_members(&team_thread_id, team_id, user_ids)
+            .await
+    }
+
+    fn team_thread(&self, team_id: &str) -> Result<String> {
+        self.store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))
     }
 
     /// Teams left here a moment ago, which the services still list.

@@ -2542,6 +2542,7 @@ state:
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
+    not_added: "Eklenemeyen kişi sayısı: %{count}"
     last_owner: "Bir ekibin en az bir sahibi olmalı. Önce başka birini sahip yapın."
     change_failed: "Bir sorun oluştu. Yeniden deneyin."
   card:
@@ -2893,6 +2894,8 @@ switcher:
   placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
 team_page:
+  add_member: "Üye ekle"
+  add_to_team: "%{team} ekibine üye ekle"
   loading: Üyeler yükleniyor...
   member: Üye
   members: Üyeler

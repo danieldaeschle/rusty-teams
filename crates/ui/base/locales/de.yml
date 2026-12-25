@@ -2542,6 +2542,7 @@ state:
   team:
     not_connected: "Noch nicht verbunden"
     members_failed: "Die Mitglieder konnten nicht geladen werden. Versuchen Sie es später erneut."
+    not_added: "Personen, die nicht hinzugefügt werden konnten: %{count}"
     last_owner: "Ein Team braucht mindestens einen Besitzer. Machen Sie zuerst eine andere Person zum Besitzer."
     change_failed: "Das hat nicht funktioniert. Versuchen Sie es noch einmal."
   card:
@@ -2893,6 +2894,8 @@ switcher:
   placeholder: "Suchen nach Personen, Nachrichten, Dateien und mehr"
   unknown_sender: "Unbekannt"
 team_page:
+  add_member: "Mitglied hinzufügen"
+  add_to_team: "Mitglieder zu %{team} hinzufügen"
   loading: "Mitglieder werden geladen..."
   member: "Mitglied"
   members: "Mitglieder"

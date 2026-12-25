@@ -76,6 +76,25 @@ pub enum TeamMemberOutcome {
     LastOwner,
 }
 
+/// The role number of a plain member in a bulk add; 1 is an owner.
+const MEMBER_ROLE: u8 = 0;
+const ADD_MEMBERS_BATCH: usize = 25;
+const ERROR_RESULT: u64 = 2;
+const ALREADY_MEMBER: &str = "UserAlreadyExists";
+
+fn refused_users(answer: &Value) -> usize {
+    let users = answer["value"]["updatedUsers"].as_array();
+    users
+        .into_iter()
+        .flatten()
+        .filter(|user| {
+            let code = &user["resultCode"];
+            let refused = code.as_u64() == Some(ERROR_RESULT) || code.as_str() == Some("Error");
+            refused && user["errorType"].as_str() != Some(ALREADY_MEMBER)
+        })
+        .count()
+}
+
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -267,6 +286,43 @@ impl<T: CsaTransport> TeamAdmin<T> {
             .await
     }
 
+    /// Adds them as members. The answer counts the people Teams did not take.
+    pub async fn add_team_members(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        user_ids: &[String],
+    ) -> Result<usize> {
+        let mut refused = 0;
+        for batch in user_ids.chunks(ADD_MEMBERS_BATCH) {
+            let users: Vec<Value> = batch
+                .iter()
+                .map(|user_id| json!({"mri": format!("8:orgid:{user_id}"), "role": MEMBER_ROLE}))
+                .collect();
+            let answer = self
+                .middle_tier
+                .send(with_headers(Request::with_body(
+                    Method::Put,
+                    format!(
+                        "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/bulkUpdateRoledMembers",
+                        self.region,
+                        encode(team_thread_id)
+                    ),
+                    json!({"users": users, "groupId": group_id}),
+                )))
+                .await?;
+            if let Some(code) = answer.body["errorCode"]
+                .as_str()
+                .filter(|code| !code.is_empty())
+            {
+                return Err(Error::UnexpectedAnswer(format!("add team members: {code}")));
+            }
+            ensure_success(&answer)?;
+            refused += refused_users(&answer.body);
+        }
+        Ok(refused)
+    }
+
     async fn update_membership(
         &self,
         team_thread_id: &str,
@@ -441,6 +497,43 @@ mod tests {
                 &json!({"userMri": "8:orgid:ana", "updateType": update_type, "groupId": "group-1"})
             );
         }
+    }
+
+    #[tokio::test]
+    async fn added_people_become_members_not_owners() {
+        let middle_tier = Recorder::default();
+        let provisioning = Recorder::default();
+        let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+        let people: Vec<String> = (0..26).map(|index| format!("user-{index}")).collect();
+        let refused = admin
+            .add_team_members("19:team@thread.skype", "group-1", &people)
+            .await;
+        assert_eq!(refused.unwrap(), 0);
+        let requests = middle_tier.requests.lock().unwrap();
+        assert_eq!(
+            (requests[0].method, requests[0].url.as_str()),
+            (
+                Method::Put,
+                "https://teams.cloud.microsoft/api/mt/emea/beta/teams/19%3Ateam%40thread.skype/bulkUpdateRoledMembers"
+            )
+        );
+        assert_eq!(
+            requests[1].body.as_ref().unwrap(),
+            &json!({"users": [{"mri": "8:orgid:user-25", "role": 0}], "groupId": "group-1"})
+        );
+    }
+
+    #[test]
+    fn only_real_refusals_of_added_people_count() {
+        let answer = json!({"value": {"updatedUsers": [
+            {"resultCode": 0},
+            {"resultCode": "Accepted"},
+            {"resultCode": 2, "errorType": "MemberInviteeBlocked"},
+            {"resultCode": "Error", "errorType": "UserAlreadyExists"},
+            {"resultCode": "Error"},
+        ]}});
+        assert_eq!(refused_users(&answer), 2);
+        assert_eq!(refused_users(&Value::Null), 0);
     }
 
     #[tokio::test]

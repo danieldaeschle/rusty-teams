@@ -2542,6 +2542,7 @@ state:
   team:
     not_connected: "Pas encore connecté"
     members_failed: "Impossible de charger les membres. Réessayez plus tard."
+    not_added: "Personnes qui n'ont pas pu être ajoutées : %{count}"
     last_owner: "Une équipe doit avoir au moins un propriétaire. Nommez d'abord une autre personne propriétaire."
     change_failed: "Une erreur s'est produite. Réessayez."
   card:
@@ -2893,6 +2894,8 @@ switcher:
   placeholder: "Rechercher des personnes, des messages, des fichiers, etc."
   unknown_sender: "Inconnu"
 team_page:
+  add_member: "Ajouter un membre"
+  add_to_team: "Ajouter des membres à %{team}"
   loading: "Chargement des membres..."
   member: "Membre"
   members: "Membres"
