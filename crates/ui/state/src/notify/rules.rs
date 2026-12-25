@@ -257,13 +257,6 @@ pub struct Decision {
     pub urgent_sound: bool,
 }
 
-/// Whether a mention of me counts toward the unread mention dot: an @everyone only while
-/// "Everyone in chat @mentions" still puts it in the feed.
-pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
-    incoming.mentions_me
-        && !(incoming.everyone_only && account.everyone_mentions == ActivityAlert::Off)
-}
-
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     channel_alerts(account, incoming) && (!incoming.muted || incoming.mentions_me)
 }
@@ -974,32 +967,6 @@ mod tests {
         assert!(!toasts(&only_personal, &everyone(group())));
         assert!(toasts(&only_personal, &mention(group())));
         assert!(toasts(&only_personal, &both));
-    }
-
-    #[test]
-    fn an_everyone_lights_the_mention_dot_unless_its_setting_is_off() {
-        let mut everyone = group();
-        everyone.mentions_me = true;
-        everyone.everyone_only = true;
-        everyone.mentions_everyone = true;
-        for (alert, dot) in [
-            (ActivityAlert::BannerAndFeed, true),
-            (ActivityAlert::OnlyFeed, true),
-            (ActivityAlert::Off, false),
-        ] {
-            let account = NotificationAccountSettings {
-                everyone_mentions: alert,
-                ..NotificationAccountSettings::default()
-            };
-            assert_eq!(unread_mention(&account, &everyone), dot, "{alert:?}");
-        }
-        let mut both = everyone.clone();
-        both.everyone_only = false;
-        let off = NotificationAccountSettings {
-            everyone_mentions: ActivityAlert::Off,
-            ..NotificationAccountSettings::default()
-        };
-        assert!(unread_mention(&off, &both));
     }
 
     #[test]

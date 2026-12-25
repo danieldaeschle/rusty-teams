@@ -61,6 +61,8 @@ search_page:
   more_files: "Altri file"
   more_group_chats: "Altre chat di gruppo"
   more_meetings: "Altre riunioni"
+  images: "Immagini"
+  go_to_message: "Vai al messaggio"
   more_messages: "Altri messaggi"
   more_people: "Altre persone"
   no_results: "Impossibile trovare risultati per '%{term}'"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (cerchio e occhio)"
     status_icons_ticks: "Segni di spunta"
     message_actions: Mostra le azioni sui messaggi con il clic destro
+    meeting_section: "Mostra le chat delle riunioni in una sezione separata"
     muted_section: Mostra gli elementi disattivati in una sezione separata
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown
@@ -868,7 +871,6 @@ calls:
     date: Data
     start: Inizio
     end: Fine
-    repeat: Ripeti
     details: Dettagli
     details_placeholder: Aggiungi dettagli
     location: "Luogo"
@@ -919,14 +921,6 @@ calls:
     partial_create: "Link della riunione pronto, ma scrittura nel calendario non riuscita per %{calendars}: %{url}"
     caldav_save_only: "Riunione salvata, ma questo calendario CalDAV non può inviare inviti: %{url}"
     invites_unsent: "Riunione salvata, ma gli inviti non sono stati inviati: %{url}"
-    repeat_never: Non si ripete
-    repeat_daily: Ogni giorno
-    repeat_weekdays: Giorni lavorativi
-    repeat_weekly: Ogni settimana
-    repeat_monthly: "Ogni mese"
-    repeat_yearly: "Ogni anno"
-    repeat_until: "Termina il"
-    repeat_no_end: "Nessuna data di fine"
     err_repeat_until: "La serie non può terminare prima della prima riunione."
     scheduler: "Pianificazione"
     time_zone: "Fuso orario"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "Suggerimento precedente"
     suggestion_next: "Suggerimento successivo"
     show_as_unknown: "Sconosciuto"
+    recurring: "Ricorrente"
+    repeat_every: "Ripeti ogni"
+    unit_day: "giorno/i"
+    unit_week: "settimana/e"
+    unit_month: "mese/i"
+    unit_year: "anno"
+    repeat_until: "Fino al"
+    repeat_no_end: "Scegli una data di fine"
+    week_first: "1º/1ª"
+    week_second: "2º/2ª"
+    week_third: "3º/3ª"
+    week_fourth: "4º/4ª"
+    week_last: "ultimo/a"
+    two_days: "%{first} e %{last}"
+    many_days: "%{days} e %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "ogni giorno"
+    every_days: "ogni %{count} giorni"
+    every_week: "ogni %{days}"
+    every_weeks: "ogni %{count} settimane: %{days}"
+    every_month_date: "il giorno %{day} di ogni mese"
+    every_months_date: "il giorno %{day} ogni %{count} mesi"
+    every_month_weekday: "ogni mese: %{weekday}, %{week} del mese"
+    every_months_weekday: "ogni %{count} mesi: %{weekday}, %{week} del mese"
+    every_year_date: "ogni anno il %{date}"
+    every_year_weekday: "ogni anno: %{weekday}, %{week} di %{month}"
+    on_day: "Il giorno %{day}"
+    on_weekday: "%{weekday}, %{week} del mese"
+    on_date: "Il %{date}"
+    on_weekday_of: "%{weekday}, %{week} di %{month}"
+    series_until: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date} al %{until}"
+    series_no_end: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date}"
+    series_all_day_until: "Si ripete %{pattern}, dal %{date} al %{until}"
+    series_all_day_no_end: "Si ripete %{pattern}, dal %{date}"
   model:
     respond: Rispondi
     size_small: Piccola
@@ -1470,14 +1498,14 @@ auth:
     syncing: Sincronizzazione dei nuovi messaggi
     opening: "Apertura di %{title}"
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
-    personal_account_unsupported: "Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto."
+    personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
     sign_in: È necessario accedere. Accedi a Teams nella finestra del browser che si è aperta.
     back_to_org: "Torna a %{name}"
-    personal_account_unsupported: "Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto."
+    personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
     live_unavailable: Aggiornamenti in tempo reale non disponibili
     last_synced: "Ultima sincronizzazione %{time}"
     sign_in_page: "Pagina di accesso: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: Cerca emoji
   search_gifs: Cerca GIF
   search_stickers: Cerca adesivi
+  edit_sticker: "Modifica adesivo"
+  sticker_failed: "Impossibile caricare l'immagine"
+  caption: "Didascalia"
+  caption_top: "Didascalia in alto"
+  caption_bottom: "Didascalia in basso"
   results: Risultati
   no_emoji_found: Nessuna emoji trovata
   no_emoji_results: "Nessuna emoji per \"%{query}\""
@@ -2361,6 +2394,7 @@ state:
     title_missed: Chiamata persa
     title_call_started: Chiamata avviata
     title_call_ended: Chiamata terminata
+    recap_call_with: "Chiamata con %{name}"
     title_meeting_started: Riunione iniziata
     title_meeting_ended: Riunione terminata
     title_recording_started: La registrazione è iniziata

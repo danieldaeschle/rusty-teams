@@ -13,10 +13,11 @@ pub enum SearchTab {
     Channels,
     GroupChats,
     Meetings,
+    Images,
 }
 
 impl SearchTab {
-    pub const ALL: [SearchTab; 7] = [
+    pub const ALL: [SearchTab; 8] = [
         SearchTab::All,
         SearchTab::Messages,
         SearchTab::Files,
@@ -24,6 +25,7 @@ impl SearchTab {
         SearchTab::Channels,
         SearchTab::GroupChats,
         SearchTab::Meetings,
+        SearchTab::Images,
     ];
 
     pub fn label(self) -> String {
@@ -35,6 +37,7 @@ impl SearchTab {
             SearchTab::Channels => "switcher.group_channels",
             SearchTab::GroupChats => "switcher.group_group_chats",
             SearchTab::Meetings => "switcher.group_meetings",
+            SearchTab::Images => "search_page.images",
         })
     }
 }

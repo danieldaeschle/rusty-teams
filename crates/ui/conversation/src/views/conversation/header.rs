@@ -304,7 +304,7 @@ impl ConversationView {
         }
         let channel_note = match current.mode {
             ViewMode::Flat => None,
-            ViewMode::ThreadList => Some(tr("conversation.tab.posts")),
+            ViewMode::ThreadList => Some(self.posts_label(cx)),
             ViewMode::Thread(_) => Some(tr("conversation.header.conversation")),
         };
         if let Some(note) = channel_note {
@@ -362,23 +362,17 @@ impl ConversationView {
                 .children(fit.map(HeaderFit::record_title_extras))
         });
         let inline_tabs = tabs.map(|tabs| {
-            let tabs = match fit {
-                Some(fit) => h_flex()
-                    .relative()
-                    .h_full()
-                    .flex_none()
-                    .child(tabs)
-                    .child(fit.record_tabs())
-                    .into_any_element(),
-                None => tabs,
-            };
             h_flex()
                 .relative()
                 .h_full()
                 .flex_1()
+                .when_some(self.header_fit.folded_width(), |row, width| {
+                    row.min_w(px(width))
+                })
                 .child(tabs)
                 .when(draggable, |row| row.child(drag_area(div().flex_1())))
                 .children(fit.map(HeaderFit::record_tabs_slot))
+                .child(self.header_fit.record_tab_room())
         });
         let divided = !overflow
             && matches!(current.selection, Selection::Chat(_))

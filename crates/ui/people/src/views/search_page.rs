@@ -14,6 +14,7 @@ use teams_core::substrate_search::{
 };
 
 use super::search_page_filters::{Filters, Kind, Place};
+use super::search_page_images::{CARD_GAP, FoundPicture, found_pictures, picture_card};
 use super::switcher::{
     Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, message_results,
     stored_candidate,
@@ -93,12 +94,13 @@ fn scope_of(tab: SearchTab) -> QueryScope {
         SearchTab::Channels => QueryScope::Channels,
         SearchTab::GroupChats => QueryScope::Chats,
         SearchTab::Meetings => QueryScope::Meetings,
+        SearchTab::Images => QueryScope::Images,
     }
 }
 
 fn more_label(tab: SearchTab) -> Option<String> {
     Some(tr(match tab {
-        SearchTab::All => return None,
+        SearchTab::All | SearchTab::Images => return None,
         SearchTab::Messages => "search_page.more_messages",
         SearchTab::Files => "search_page.more_files",
         SearchTab::People => "search_page.more_people",
@@ -270,6 +272,10 @@ impl SearchPageView {
         };
         if self.app.read(cx).mode.demo {
             self.server.files = crate::demo::found_files(&page.query);
+            if page.tab == SearchTab::Images {
+                self.server.messages = crate::demo::found_picture_messages(&page.query);
+                self.load_pictures(cx);
+            }
         }
         let Some(engine) = self.app.read(cx).engine.clone() else {
             self.ask_personal(page.query, cx);
@@ -374,7 +380,7 @@ impl SearchPageView {
     /// Cached rows that are still hidden, or a next page of Teams.
     fn has_more(&self) -> bool {
         let cached = match self.tab() {
-            SearchTab::All | SearchTab::Files | SearchTab::Meetings => 0,
+            SearchTab::All | SearchTab::Files | SearchTab::Meetings | SearchTab::Images => 0,
             SearchTab::Messages => self.local_messages.len(),
             tab => {
                 let wanted = self.local.iter();
@@ -412,7 +418,7 @@ impl SearchPageView {
         };
         self.status = Status::Ready;
         self.more_available = match self.tab() {
-            SearchTab::All => false,
+            SearchTab::All | SearchTab::Images => false,
             SearchTab::Messages => answer.messages.more_available,
             SearchTab::Files => answer.files.more_available,
             SearchTab::People => answer.people.more_available,
@@ -428,6 +434,7 @@ impl SearchPageView {
         self.server.events.extend(answer.events.items);
         self.add_stored_conversations(cx);
         self.load_photos(cx);
+        self.load_pictures(cx);
     }
 
     /// Teams also finds what is in none of the lists on the left, such as a hidden chat.
@@ -463,9 +470,37 @@ impl SearchPageView {
         cx.defer(move |cx| app.update(cx, |state, cx| state.request_avatars(user_ids, cx)));
     }
 
+    fn pictures(&self) -> Vec<FoundPicture> {
+        if self.tab() != SearchTab::Images {
+            return Vec::new();
+        }
+        found_pictures(
+            &self.server.messages,
+            &self.server.files,
+            &self.conversations,
+        )
+    }
+
+    fn load_pictures(&self, cx: &mut Context<Self>) {
+        let pictures = self.pictures();
+        if pictures.is_empty() {
+            return;
+        }
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| {
+                let people = pictures.iter();
+                let people = people.filter_map(|picture| picture.author_id.clone());
+                state.request_avatars(people.collect(), cx);
+                let images = pictures.into_iter().map(|picture| picture.image);
+                state.request_images(images.collect(), cx);
+            })
+        });
+    }
+
     fn rows(&self, tab: SearchTab, cx: &App) -> Vec<Row> {
         match tab {
-            SearchTab::All => Vec::new(),
+            SearchTab::All | SearchTab::Images => Vec::new(),
             SearchTab::Messages => self.messages().into_iter().map(Row::Message).collect(),
             SearchTab::Files => {
                 let files = file_results(&self.server.files);
@@ -896,7 +931,8 @@ impl SearchPageView {
     fn list(&self, cx: &Context<Self>) -> Div {
         let sections = self.sections(cx);
         let in_all = self.tab() == SearchTab::All;
-        let is_empty = sections.iter().all(|(_, rows, _)| rows.is_empty());
+        let pictures = self.pictures();
+        let is_empty = pictures.is_empty() && sections.iter().all(|(_, rows, _)| rows.is_empty());
         let mut list = v_flex()
             .w_full()
             .max_w(px(LIST_WIDTH))
@@ -920,6 +956,20 @@ impl SearchPageView {
                     cx,
                 ));
             }
+        }
+        if !pictures.is_empty() {
+            let cards = pictures.iter().enumerate();
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(CARD_GAP))
+                    .p(px(12.))
+                    .children(
+                        cards.map(|(index, found)| picture_card(found, index, &self.app, cx)),
+                    ),
+            );
         }
         if self.has_more()
             && self.status != Status::Loading

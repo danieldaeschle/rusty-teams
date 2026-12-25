@@ -12,7 +12,7 @@ use chatsvc::{
     DesktopNotifications, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ConversationRef,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
     ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
     HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
@@ -457,7 +457,7 @@ pub trait Remote {
         Err(Error::Unsupported("batched message reads"))
     }
 
-    async fn chat_pins(&self, _chat_id: &str) -> Result<Vec<PinnedMessage>> {
+    async fn chat_pinbar(&self, _chat_id: &str) -> Result<ChatPinbar> {
         Err(Error::Unsupported("pinned messages"))
     }
 
@@ -1514,8 +1514,8 @@ impl Remote for Graph {
         .await)
     }
 
-    async fn chat_pins(&self, chat_id: &str) -> Result<Vec<PinnedMessage>> {
-        Ok(Pins::new(self.session()).chat_pins(chat_id).await?)
+    async fn chat_pinbar(&self, chat_id: &str) -> Result<ChatPinbar> {
+        Ok(Pins::new(self.session()).chat_pinbar(chat_id).await?)
     }
 
     async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {

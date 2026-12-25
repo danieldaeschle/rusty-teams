@@ -16,6 +16,7 @@ use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::ChannelKind;
 use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
 use crate::views::attachments::ImageActions;
@@ -334,7 +335,16 @@ impl RenderEnv {
                     .filter(|chip| chip.mine)
                     .map(|chip| chip.glyph())
                     .collect();
-                let menu = this.message_menu(message, mine, None, view.clone(), cx);
+                let mut menu = this.message_menu(message, mine, None, view.clone(), cx);
+                if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
+                    // The same as the toolbar: Teams has only Reply in thread on these posts.
+                    menu.reply = None;
+                    let (view, key) = (view.clone(), message.key.clone());
+                    menu.open_thread = Some(Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
+                            .ok();
+                    }));
+                }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
             })
@@ -644,6 +654,18 @@ impl RenderEnv {
                     actions.reply = Some(self.reply_in_thread(root_key.clone(), window));
                 }
             }
+        }
+        if post.summary.is_some()
+            && !is_local
+            && let Some(menu) = root.menu.as_mut()
+        {
+            let open: PostAction = self
+                .open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                });
+            menu.open_thread = Some(Rc::from(open));
+            // Teams has only Reply in thread on a post of a Threads channel.
+            menu.reply = None;
         }
         PostActions {
             root,

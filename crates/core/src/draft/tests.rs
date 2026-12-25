@@ -814,6 +814,7 @@ fn a_bot_mention_keeps_its_place_after_a_literal_with_the_same_name() {
         target_id: Some("bot-1".into()),
         group: false,
         group_kind: None,
+        shared_contact: false,
     };
     let (draft, mentions) = Draft::from_spans_with_mentions(&spans, &[bot]);
     assert_eq!(draft.text(), "@Wiki literal @Wiki real");

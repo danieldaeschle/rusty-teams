@@ -61,6 +61,8 @@ search_page:
   more_files: "Ďalšie súbory"
   more_group_chats: "Ďalšie skupinové konverzácie"
   more_meetings: "Ďalšie schôdze"
+  images: "Obrázky"
+  go_to_message: "Prejsť na správu"
   more_messages: "Ďalšie správy"
   more_people: "Ďalší ľudia"
   no_results: "Nenašli sme žiadne výsledky pre výraz %{term}"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (krúžok a oko)"
     status_icons_ticks: "Začiarknutia"
     message_actions: Zobraziť akcie správy po kliknutí pravým tlačidlom
+    meeting_section: "Zobrazovať chaty schôdzí v samostatnej sekcii"
     muted_section: Zobrazovať stíšené položky v samostatnej sekcii
     enter_to: "Pri písaní správy stlačením klávesu Enter"
     markdown: Formátovať správy pomocou Markdownu
@@ -868,7 +871,6 @@ calls:
     date: Dátum
     start: Začiatok
     end: Koniec
-    repeat: Opakovanie
     details: Podrobnosti
     details_placeholder: Pridať podrobnosti
     location: "Miesto"
@@ -919,14 +921,6 @@ calls:
     partial_create: "Odkaz na schôdzku je pripravený, ale zápis do kalendára zlyhal pre %{calendars}: %{url}"
     caldav_save_only: "Schôdzka uložená, ale tento kalendár CalDAV nemôže posielať pozvánky: %{url}"
     invites_unsent: "Schôdzka uložená, ale pozvánky neboli odoslané: %{url}"
-    repeat_never: "Neopakuje sa"
-    repeat_daily: "Denne"
-    repeat_weekdays: "V pracovné dni"
-    repeat_weekly: "Týždenne"
-    repeat_monthly: "Mesačne"
-    repeat_yearly: "Ročne"
-    repeat_until: "Končí sa"
-    repeat_no_end: "Bez dátumu ukončenia"
     err_repeat_until: "Séria sa nemôže skončiť pred prvou schôdzou."
     scheduler: "Plánovač"
     time_zone: "Časové pásmo"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "Predchádzajúci návrh"
     suggestion_next: "Nasledujúci návrh"
     show_as_unknown: "Neznáme"
+    recurring: "Opakované"
+    repeat_every: "Opakovať každý"
+    unit_day: "deň/dni"
+    unit_week: "týždeň/týž."
+    unit_month: "mesiac/mes."
+    unit_year: "rok"
+    repeat_until: "Do"
+    repeat_no_end: "Vybrať dátum ukončenia"
+    week_first: "1."
+    week_second: "2."
+    week_third: "3."
+    week_fourth: "4."
+    week_last: "posledný/á"
+    two_days: "%{first} a %{last}"
+    many_days: "%{days} a %{last}"
+    month_day: "%{day}. %{month}"
+    every_day: "každý deň"
+    every_days: "raz za %{count} dni"
+    every_week: "každý týždeň: %{days}"
+    every_weeks: "raz za %{count} týž.: %{days}"
+    every_month_date: "%{day}. deň každého mesiaca"
+    every_months_date: "%{day}. deň, raz za %{count} mes."
+    every_month_weekday: "každý mesiac: %{weekday}, %{week} v mesiaci"
+    every_months_weekday: "raz za %{count} mes.: %{weekday}, %{week} v mesiaci"
+    every_year_date: "každý rok: %{date}"
+    every_year_weekday: "každý rok: %{weekday}, %{week} v mesiaci %{month}"
+    on_day: "%{day}. deň v mesiaci"
+    on_weekday: "%{weekday}, %{week} v mesiaci"
+    on_date: "Dátum: %{date}"
+    on_weekday_of: "%{weekday}, %{week} v mesiaci %{month}"
+    series_until: "Koná sa %{pattern}, od %{start} do %{end}, začiatok %{date}, koniec %{until}"
+    series_no_end: "Koná sa %{pattern}, od %{start} do %{end}, začiatok %{date}"
+    series_all_day_until: "Koná sa %{pattern}, začiatok %{date}, koniec %{until}"
+    series_all_day_no_end: "Koná sa %{pattern}, začiatok %{date}"
   model:
     respond: "Odpovedať"
     size_small: "Malé"
@@ -1470,14 +1498,14 @@ auth:
     syncing: Synchronizujú sa nové správy
     opening: "Otvára sa %{title}"
     cannot_reach: "Nedá sa spojiť s Teams, skúša sa znova"
-    personal_account_unsupported: Osobné účty Microsoft zatiaľ nie sú podporované. Prihláste sa pracovným alebo školským účtom. Aplikácia to kontroluje znova každú minútu.
+    personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
   banner:
     connecting: Pripája sa...
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
     sign_in: Vyžaduje sa prihlásenie. Prihláste sa do Teams v otvorenom okne prehliadača.
     back_to_org: "Späť na %{name}"
-    personal_account_unsupported: Osobné účty Microsoft zatiaľ nie sú podporované. Prihláste sa pracovným alebo školským účtom. Aplikácia to kontroluje znova každú minútu.
+    personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
     live_unavailable: Živé aktualizácie nie sú dostupné
     last_synced: "Naposledy synchronizované %{time}"
     sign_in_page: "Prihlasovacia stránka: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
+  edit_sticker: "Upraviť nálepku"
+  sticker_failed: "Obrázok sa nepodarilo načítať"
+  caption: "Popis"
+  caption_top: "Horný popis"
+  caption_bottom: "Dolný popis"
   results: Výsledky
   no_emoji_found: Nenašli sa žiadne emoji
   no_emoji_results: "Nenašli sa žiadne emoji pre \"%{query}\""
@@ -2361,6 +2394,7 @@ state:
     title_missed: "Zmeškaný hovor"
     title_call_started: "Hovor sa začal"
     title_call_ended: "Hovor sa skončil"
+    recap_call_with: "Hovor: %{name}"
     title_meeting_started: "Schôdza sa začala"
     title_meeting_ended: "Schôdza sa skončila"
     title_recording_started: "Nahrávanie sa začalo"

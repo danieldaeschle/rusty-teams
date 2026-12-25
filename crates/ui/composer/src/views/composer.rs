@@ -29,6 +29,7 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+mod menu_press;
 pub mod plus_menu;
 mod post;
 mod rewrite;
@@ -316,6 +317,8 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
+    /// The menus that were open when the mouse button went down.
+    menus_at_press: menu_press::OpenMenus,
     _subscriptions: [Subscription; 6],
 }
 
@@ -473,6 +476,7 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
+            menus_at_press: menu_press::OpenMenus::default(),
             _subscriptions: [
                 subscription,
                 observer,
@@ -517,7 +521,7 @@ impl Composer {
         }
     }
 
-    fn close_popup(&mut self) {
+    pub fn close_popup(&mut self) {
         self.close_mention_popup();
         self.emoji_popup = None;
         self.slash_popup = None;
@@ -1533,6 +1537,11 @@ impl Composer {
         match event {
             FunPickerEvent::Emoji(glyph) => self.insert_emoji(glyph, window, cx),
             FunPickerEvent::Image(image) => self.insert_remote_image(image.clone(), window, cx),
+            FunPickerEvent::EditedSticker(png) => {
+                let picture = Image::from_bytes(ImageFormat::Png, png.clone());
+                self.add_pasted_image(picture, window, cx);
+                self.focus(window, cx);
+            }
         }
     }
 

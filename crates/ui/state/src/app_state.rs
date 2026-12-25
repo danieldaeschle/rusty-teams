@@ -378,6 +378,8 @@ pub struct AppState {
     pub calls_list: crate::call::CallsList,
     pub speed_dial: Vec<crate::call::SpeedDialEntry>,
     pub pins: HashMap<String, Vec<PinnedMessage>>,
+    /// The tabs people added to a chat, read together with its pins.
+    pub chat_tabs: HashMap<String, Vec<store::ChannelTabRecord>>,
     pub post_follows: crate::post_follow::PostFollows,
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
@@ -732,6 +734,7 @@ impl AppState {
             calls_list: crate::call::CallsList::default(),
             speed_dial,
             pins: HashMap::new(),
+            chat_tabs: HashMap::new(),
             post_follows: Default::default(),
             forward_request: None,
             forward_selection: None,

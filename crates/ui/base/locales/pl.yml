@@ -61,6 +61,8 @@ search_page:
   more_files: "Więcej plików"
   more_group_chats: "Więcej czatów grupowych"
   more_meetings: "Więcej spotkań"
+  images: "Obrazy"
+  go_to_message: "Przejdź do wiadomości"
   more_messages: "Więcej wiadomości"
   more_people: "Więcej osób"
   no_results: "Nie można odnaleźć żadnych wyników dla zapytania „%{term}”."
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (kółko i oko)"
     status_icons_ticks: "Znaczniki wyboru"
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
+    meeting_section: "Pokazuj czaty spotkań we własnej sekcji"
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
@@ -868,7 +871,6 @@ calls:
     date: Data
     start: Początek
     end: Koniec
-    repeat: Powtarzaj
     details: Szczegóły
     details_placeholder: Dodaj szczegóły
     location: "Lokalizacja"
@@ -919,14 +921,6 @@ calls:
     partial_create: "Link do spotkania jest gotowy, ale zapis w kalendarzu nie powiódł się dla: %{calendars}: %{url}"
     caldav_save_only: "Spotkanie zapisane, ale ten kalendarz CalDAV nie może wysłać zaproszeń: %{url}"
     invites_unsent: "Spotkanie zapisane, ale zaproszenia nie zostały wysłane: %{url}"
-    repeat_never: "Nie powtarza się"
-    repeat_daily: "Codziennie"
-    repeat_weekdays: "W dni powszednie"
-    repeat_weekly: "Co tydzień"
-    repeat_monthly: "Co miesiąc"
-    repeat_yearly: "Co rok"
-    repeat_until: "Kończy się"
-    repeat_no_end: "Bez daty końcowej"
     err_repeat_until: "Seria nie może się skończyć przed pierwszym spotkaniem."
     scheduler: "Planowanie"
     time_zone: "Strefa czasowa"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "Poprzednia propozycja"
     suggestion_next: "Następna propozycja"
     show_as_unknown: "Nieznane"
+    recurring: "Cykliczne"
+    repeat_every: "Powtarzaj co"
+    unit_day: "dzień/dni"
+    unit_week: "tydzień/tyg."
+    unit_month: "miesiąc/mies."
+    unit_year: "rok"
+    repeat_until: "Do"
+    repeat_no_end: "Wybierz datę zakończenia"
+    week_first: "1."
+    week_second: "2."
+    week_third: "3."
+    week_fourth: "4."
+    week_last: "ostatni(a)"
+    two_days: "%{first} i %{last}"
+    many_days: "%{days} i %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "codziennie"
+    every_days: "co %{count} dni"
+    every_week: "co tydzień: %{days}"
+    every_weeks: "co %{count} tyg.: %{days}"
+    every_month_date: "%{day}. dnia każdego miesiąca"
+    every_months_date: "%{day}. dnia co %{count} mies."
+    every_month_weekday: "co miesiąc: %{weekday}, %{week} w miesiącu"
+    every_months_weekday: "co %{count} mies.: %{weekday}, %{week} w miesiącu"
+    every_year_date: "co rok: %{date}"
+    every_year_weekday: "co rok: %{weekday}, %{week} w miesiącu %{month}"
+    on_day: "%{day}. dnia miesiąca"
+    on_weekday: "%{weekday}, %{week} w miesiącu"
+    on_date: "Data: %{date}"
+    on_weekday_of: "%{weekday}, %{week} w miesiącu %{month}"
+    series_until: "Odbywa się %{pattern}, od %{start} do %{end}, początek %{date}, koniec %{until}"
+    series_no_end: "Odbywa się %{pattern}, od %{start} do %{end}, początek %{date}"
+    series_all_day_until: "Odbywa się %{pattern}, początek %{date}, koniec %{until}"
+    series_all_day_no_end: "Odbywa się %{pattern}, początek %{date}"
   model:
     respond: "Odpowiedz"
     size_small: "Mały"
@@ -1470,14 +1498,14 @@ auth:
     syncing: Synchronizowanie nowych wiadomości
     opening: "Otwieranie: %{title}"
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
-    personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
+    personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
     sign_in: Wymagane logowanie. Zaloguj się do Teams w otwartym oknie przeglądarki.
     back_to_org: "Wróć do %{name}"
-    personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
+    personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
     live_unavailable: Aktualizacje na żywo są niedostępne
     last_synced: "Ostatnia synchronizacja: %{time}"
     sign_in_page: "Strona logowania: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: Szukaj emoji
   search_gifs: Szukaj GIF-ów
   search_stickers: Szukaj naklejek
+  edit_sticker: "Edytuj naklejkę"
+  sticker_failed: "Nie udało się wczytać obrazu"
+  caption: "Podpis"
+  caption_top: "Górny podpis"
+  caption_bottom: "Dolny podpis"
   results: Wyniki
   no_emoji_found: Nie znaleziono emoji
   no_emoji_results: "Brak emoji dla \"%{query}\""
@@ -2361,6 +2394,7 @@ state:
     title_missed: "Nieodebrane połączenie"
     title_call_started: "Połączenie rozpoczęte"
     title_call_ended: "Połączenie zakończone"
+    recap_call_with: "Połączenie: %{name}"
     title_meeting_started: "Spotkanie rozpoczęte"
     title_meeting_ended: "Spotkanie zakończone"
     title_recording_started: "Nagrywanie zostało rozpoczęte"

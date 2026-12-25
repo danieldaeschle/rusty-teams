@@ -61,6 +61,8 @@ search_page:
   more_files: "更多檔案"
   more_group_chats: "更多群組聊天"
   more_meetings: "更多會議"
+  images: "圖片"
+  go_to_message: "前往訊息"
   more_messages: "更多訊息"
   more_people: "更多人員"
   no_results: "找不到搜尋「%{term}」的任何結果"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (圓圈勾號和眼睛)"
     status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
+    meeting_section: "在獨立區段顯示會議聊天"
     muted_section: 在獨立區段顯示已靜音的項目
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息
@@ -868,7 +871,6 @@ calls:
     date: 日期
     start: 開始
     end: 結束
-    repeat: 重複
     details: 詳細資料
     details_placeholder: 新增詳細資料
     location: "位置"
@@ -919,14 +921,6 @@ calls:
     partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
     caldav_save_only: "會議已儲存，但此 CalDAV 行事曆無法傳送邀請：%{url}"
     invites_unsent: "會議已儲存，但邀請未傳送：%{url}"
-    repeat_never: "不重複"
-    repeat_daily: "每天"
-    repeat_weekdays: "每個工作日"
-    repeat_weekly: "每週"
-    repeat_monthly: "每月"
-    repeat_yearly: "每年"
-    repeat_until: "結束日期"
-    repeat_no_end: "無結束日期"
     err_repeat_until: "系列不能在第一次會議之前結束。"
     scheduler: "排程"
     time_zone: "時區"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "上一個建議"
     suggestion_next: "下一個建議"
     show_as_unknown: "未知"
+    recurring: "週期性"
+    repeat_every: "重複間隔"
+    unit_day: "天"
+    unit_week: "週"
+    unit_month: "個月"
+    unit_year: "年"
+    repeat_until: "直到"
+    repeat_no_end: "選擇結束日期"
+    week_first: "第一個"
+    week_second: "第二個"
+    week_third: "第三個"
+    week_fourth: "第四個"
+    week_last: "最後一個"
+    two_days: "%{first}和%{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "每天"
+    every_days: "每 %{count} 天"
+    every_week: "每週 %{days}"
+    every_weeks: "每 %{count} 週的 %{days}"
+    every_month_date: "每月 %{day} 日"
+    every_months_date: "每 %{count} 個月的 %{day} 日"
+    every_month_weekday: "每月%{week}%{weekday}"
+    every_months_weekday: "每 %{count} 個月的%{week}%{weekday}"
+    every_year_date: "每年 %{date}"
+    every_year_weekday: "每年%{month}的%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week}%{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}的%{week}%{weekday}"
+    series_until: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起，至 %{until}"
+    series_no_end: "%{pattern} %{start} 至 %{end} 舉行，自 %{date} 起"
+    series_all_day_until: "%{pattern}舉行，自 %{date} 起，至 %{until}"
+    series_all_day_no_end: "%{pattern}舉行，自 %{date} 起"
   model:
     respond: "回覆"
     size_small: "小"
@@ -1470,14 +1498,14 @@ auth:
     syncing: 正在同步新訊息
     opening: "正在開啟 %{title}"
     cannot_reach: "無法連線至 Teams，正在重試"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
   banner:
     connecting: 連線中...
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
     sign_in: 需要登入。請在開啟的瀏覽器視窗中登入 Teams。
     back_to_org: "返回 %{name}"
-    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
     live_unavailable: 無法使用即時更新
     last_synced: "上次同步於 %{time}"
     sign_in_page: "登入頁面：%{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: 搜尋表情符號
   search_gifs: 搜尋 GIF
   search_stickers: 搜尋貼圖
+  edit_sticker: "編輯貼圖"
+  sticker_failed: "無法載入圖片"
+  caption: "說明文字"
+  caption_top: "上方文字"
+  caption_bottom: "下方文字"
   results: 結果
   no_emoji_found: 找不到表情符號
   no_emoji_results: "找不到符合「%{query}」的表情符號"
@@ -2361,6 +2394,7 @@ state:
     title_missed: "未接來電"
     title_call_started: "通話已開始"
     title_call_ended: "通話已結束"
+    recap_call_with: "與 %{name} 的通話"
     title_meeting_started: "會議已開始"
     title_meeting_ended: "會議已結束"
     title_recording_started: "已開始錄製"

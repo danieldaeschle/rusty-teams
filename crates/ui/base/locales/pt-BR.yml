@@ -61,6 +61,8 @@ search_page:
   more_files: "Mais arquivos"
   more_group_chats: "Mais chats em grupo"
   more_meetings: "Mais reuniões"
+  images: "Imagens"
+  go_to_message: "Ir para a mensagem"
   more_messages: "Mais mensagens"
   more_people: "Mais pessoas"
   no_results: "Não foi possível encontrar resultados para '%{term}'"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (círculo e olho)"
     status_icons_ticks: "Marcas de seleção"
     message_actions: Mostrar ações da mensagem ao clicar com o botão direito
+    meeting_section: "Mostrar chats de reunião em uma seção própria"
     muted_section: Mostrar itens silenciados em uma seção própria
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
     markdown: Formatar mensagens usando Markdown
@@ -868,7 +871,6 @@ calls:
     date: Data
     start: Início
     end: Término
-    repeat: Repetir
     details: Detalhes
     details_placeholder: Adicionar detalhes
     location: "Local"
@@ -918,14 +920,6 @@ calls:
     err_edit_outdated: "A reunião foi alterada em outro lugar. Feche e abra-a novamente para editar."
     err_edit_read_only: "Modo somente leitura: reunião não alterada"
     invites_unsent: "Reunião salva, mas os convites não foram enviados: %{url}"
-    repeat_never: "Não se repete"
-    repeat_daily: "Diariamente"
-    repeat_weekdays: "De segunda a sexta"
-    repeat_weekly: "Semanalmente"
-    repeat_monthly: "Mensalmente"
-    repeat_yearly: "Anualmente"
-    repeat_until: "Termina em"
-    repeat_no_end: "Sem data de término"
     err_repeat_until: "A série não pode terminar antes da primeira reunião."
     scheduler: "Agendador"
     time_zone: "Fuso horário"
@@ -938,6 +932,40 @@ calls:
     suggestion_next: "Próxima sugestão"
     show_as_unknown: "Desconhecido"
     send_update: "Enviar atualização"
+    recurring: "Recorrente"
+    repeat_every: "Repetir a cada"
+    unit_day: "dia(s)"
+    unit_week: "semana(s)"
+    unit_month: "mês/meses"
+    unit_year: "ano"
+    repeat_until: "Até"
+    repeat_no_end: "Escolher uma data de término"
+    week_first: "1º/1ª"
+    week_second: "2º/2ª"
+    week_third: "3º/3ª"
+    week_fourth: "4º/4ª"
+    week_last: "último/a"
+    two_days: "%{first} e %{last}"
+    many_days: "%{days} e %{last}"
+    month_day: "%{day} de %{month}"
+    every_day: "todos os dias"
+    every_days: "a cada %{count} dias"
+    every_week: "toda semana: %{days}"
+    every_weeks: "a cada %{count} semanas: %{days}"
+    every_month_date: "no dia %{day} de cada mês"
+    every_months_date: "no dia %{day} a cada %{count} meses"
+    every_month_weekday: "todo mês: %{weekday}, %{week} do mês"
+    every_months_weekday: "a cada %{count} meses: %{weekday}, %{week} do mês"
+    every_year_date: "todo ano em %{date}"
+    every_year_weekday: "todo ano: %{weekday}, %{week} de %{month}"
+    on_day: "No dia %{day}"
+    on_weekday: "%{weekday}, %{week} do mês"
+    on_date: "Em %{date}"
+    on_weekday_of: "%{weekday}, %{week} de %{month}"
+    series_until: "Ocorre %{pattern}, das %{start} às %{end}, de %{date} até %{until}"
+    series_no_end: "Ocorre %{pattern}, das %{start} às %{end}, a partir de %{date}"
+    series_all_day_until: "Ocorre %{pattern}, de %{date} até %{until}"
+    series_all_day_no_end: "Ocorre %{pattern}, a partir de %{date}"
   model:
     respond: "Responder"
     size_small: "Pequeno"
@@ -1470,14 +1498,14 @@ auth:
     syncing: Sincronizando novas mensagens
     opening: "Abrindo %{title}"
     cannot_reach: "Não foi possível conectar ao Teams, tentando novamente"
-    personal_account_unsupported: Contas pessoais da Microsoft ainda não são compatíveis. Entre com uma conta corporativa ou de estudante. O app verifica novamente a cada minuto.
+    personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
   banner:
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo deu errado ao conectar ao Teams. Reconecte para continuar a conversa.
     sign_in: Login necessário. Entre no Teams na janela do navegador que foi aberta.
     back_to_org: "Voltar para %{name}"
-    personal_account_unsupported: Contas pessoais da Microsoft ainda não são compatíveis. Entre com uma conta corporativa ou de estudante. O app verifica novamente a cada minuto.
+    personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
     live_unavailable: Atualizações em tempo real indisponíveis
     last_synced: "Última sincronização %{time}"
     sign_in_page: "Página de login: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: "Pesquisar emojis"
   search_gifs: "Pesquisar GIFs"
   search_stickers: "Pesquisar figurinhas"
+  edit_sticker: "Editar figurinha"
+  sticker_failed: "Não foi possível carregar a imagem"
+  caption: "Legenda"
+  caption_top: "Legenda superior"
+  caption_bottom: "Legenda inferior"
   results: "Resultados"
   no_emoji_found: "Nenhum emoji encontrado"
   no_emoji_results: "Nenhum emoji para \"%{query}\""
@@ -2361,6 +2394,7 @@ state:
     title_missed: "Chamada perdida"
     title_call_started: "Chamada iniciada"
     title_call_ended: "Chamada encerrada"
+    recap_call_with: "Chamada com %{name}"
     title_meeting_started: "Reunião iniciada"
     title_meeting_ended: "Reunião encerrada"
     title_recording_started: "A gravação foi iniciada"

@@ -427,11 +427,23 @@ pub struct ThreadSummary {
     pub count_label: String,
     /// "Last reply 12:12"; none while there is no reply.
     pub last_reply_label: Option<String>,
+    /// When and what I wrote in my latest stored replies. A reply still sending is the same one
+    /// once its stored copy has arrived, and then counts once.
+    own_replies: Vec<(DateTime<Utc>, String)>,
 }
 
 impl ThreadSummary {
-    /// A reply still on its way counts like a stored one, so the footer does not wait for it.
+    /// A reply still on its way counts like a stored one, so the footer does not wait for it. Not
+    /// when its stored copy is already in: the send ends a moment after the copy arrives.
     fn add_local_reply(&mut self, reply: &MessageRow) {
+        let text = reply_text(&reply.blocks);
+        let stored_already = !text.is_empty()
+            && self.own_replies.iter().any(|(at, stored)| {
+                *stored == text && (*at - reply.created_at).abs() <= STORED_COPY_WINDOW
+            });
+        if stored_already {
+            return;
+        }
         self.reply_count += 1;
         self.count_label = replies_label(self.reply_count, &[]);
         let known = self
@@ -463,6 +475,22 @@ impl ThreadSummary {
             &[("time", &reply.time)],
         ));
     }
+}
+
+/// How far apart the clock of the server and mine may be for a stored reply to be the copy of a
+/// pending one.
+const STORED_COPY_WINDOW: Duration = Duration::minutes(2);
+/// Only the newest replies of mine can be the copy of one still sending.
+const OWN_REPLIES_KEPT: usize = 3;
+
+fn reply_text(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .filter_map(Block::markdown)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1312,8 +1340,23 @@ fn thread_summary_row(
     }
     let last_reply_at = replies.last().map(|reply| reply.created_at);
     let reply_count = replies.len();
+    let own_replies = replies
+        .iter()
+        .rev()
+        .filter(|reply| {
+            reply.sender_id.is_some() && reply.sender_id.as_deref() == context.my_user_id.as_deref()
+        })
+        .take(OWN_REPLIES_KEPT)
+        .map(|reply| {
+            (
+                reply.created_at,
+                reply_text(&message_row(reply, context).blocks),
+            )
+        })
+        .collect();
     PostRow {
         summary: Some(ThreadSummary {
+            own_replies,
             reply_count,
             repliers,
             last_reply_at,
@@ -1984,6 +2027,13 @@ mod tests {
         assert!(!message_row(&mentioning("ada"), &me).mentions_me);
         assert!(!message_row(&mentioning("me"), &context()).mentions_me);
 
+        let mut contact = mentioning("me");
+        contact.mentions_json = serde_json::json!(
+            [{"id": 0, "name": "Dana", "user_id": "me", "shared_contact": true}]
+        )
+        .to_string();
+        assert!(!message_row(&contact, &me).mentions_me, "my contact info");
+
         let mut own = mentioning("me");
         own.sender_id = Some("me".into());
         assert!(!message_row(&own, &me).mentions_me, "sent by me");
@@ -2531,6 +2581,81 @@ mod tests {
             summary.last_reply_label.as_deref(),
             Some("Last reply 12:00")
         );
+    }
+
+    fn own_reply(id: &str, root: &str, text: &str, day: u32) -> MessageRecord {
+        let mut reply = reply_by(id, root, "Me", 12);
+        reply.sender_id = Some("id-me".into());
+        reply.created_at = Utc.with_ymd_and_hms(2026, 10, day, 12, 0, 0).unwrap();
+        reply.body_html = format!("<p>{text}</p>");
+        reply
+    }
+
+    /// Built as the app builds it: from what was typed, not from the stored message.
+    fn sending_reply(root: &str, text: &str) -> MessageRow {
+        let outgoing = crate::outgoing::Outgoing {
+            banner: None,
+            draft: teams_core::Draft::plain(text),
+            subject: None,
+            mentions: Vec::new(),
+            reply: None,
+            edit: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            importance: Default::default(),
+        };
+        let mut pending = crate::pending_rows::pending_row(
+            "pending-1".into(),
+            "c".into(),
+            Some("id-me".into()),
+            Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 5).unwrap(),
+            &outgoing,
+            Delivery::Sending,
+        );
+        pending.reply_root = Some(root.into());
+        pending
+    }
+
+    fn count_with_sending(stored: MessageRecord, pending: MessageRow) -> usize {
+        let mut me = context();
+        me.my_user_id = Some("id-me".into());
+        let records = vec![record("r1", None, 8, 6), stored];
+        let mut rows = thread_channel_rows(&records, &me, false);
+        place_local_rows(
+            &mut rows,
+            vec![pending],
+            ChannelPostOrder::OldestFirst,
+            ChannelKind::Threads,
+        );
+        summary_of(&rows[0]).reply_count
+    }
+
+    #[test]
+    fn a_sending_reply_and_its_stored_copy_count_once() {
+        let stored = own_reply("x1", "r1", "agreed", 7);
+        assert_eq!(count_with_sending(stored, sending_reply("r1", "agreed")), 1);
+    }
+
+    #[test]
+    fn a_sending_reply_with_other_text_still_counts() {
+        let stored = own_reply("x1", "r1", "agreed", 7);
+        assert_eq!(
+            count_with_sending(stored, sending_reply("r1", "another text")),
+            2
+        );
+    }
+
+    #[test]
+    fn the_same_text_sent_again_counts_when_the_old_one_is_long_stored() {
+        let stored = own_reply("x1", "r1", "ok", 6);
+        assert_eq!(count_with_sending(stored, sending_reply("r1", "ok")), 2);
+    }
+
+    #[test]
+    fn a_reply_without_text_is_never_taken_for_a_stored_copy() {
+        let stored = own_reply("x1", "r1", "", 7);
+        assert_eq!(count_with_sending(stored, sending_reply("r1", "")), 2);
     }
 
     #[test]

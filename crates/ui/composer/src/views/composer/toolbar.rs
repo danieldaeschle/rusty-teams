@@ -141,6 +141,7 @@ impl Composer {
             FormatButton::SizeNormal => self.set_size(None, window, cx),
             FormatButton::SizeLarge => self.set_size(Some(SizeStep::Large), window, cx),
             FormatButton::Code => self.toggle_mark(MarkKind::Code, window, cx),
+            FormatButton::Link if self.link_editor.is_some() => self.close_link_editor(window, cx),
             FormatButton::Link => self.open_link_editor(window, cx),
             FormatButton::Bulleted => self.toggle_lines(LineKind::Bullet(0), window, cx),
             FormatButton::Numbered => self.toggle_lines(LineKind::Numbered(0), window, cx),
@@ -148,13 +149,16 @@ impl Composer {
             FormatButton::Table => {
                 self.table_menu = None;
                 self.toolbar_dismissed = Some(self.selection(cx));
-                self.open_table_picker(cx);
+                self.table_picker = None;
+                if !self.menus_at_press.table_picker {
+                    self.open_table_picker(cx);
+                }
             }
             FormatButton::TableInsertLine => {
-                self.open_table_menu(TableLineMenu::Insert, window, cx);
+                self.press_table_menu(TableLineMenu::Insert, window, cx);
             }
             FormatButton::TableRemoveLine => {
-                self.open_table_menu(TableLineMenu::Remove, window, cx);
+                self.press_table_menu(TableLineMenu::Remove, window, cx);
             }
             FormatButton::Highlight => self.toggle_format_popup(FormatPopup::Highlight, cx),
             FormatButton::FontColor => self.toggle_format_popup(FormatPopup::FontColor, cx),

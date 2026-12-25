@@ -2191,7 +2191,7 @@ async fn channel_pins_use_the_post_pin_routes_of_the_team_thread() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
-    let pins = engine.chat_pins(CHANNEL).await.unwrap();
+    let pins = engine.pinbar(CHANNEL).await.unwrap().messages;
     assert_eq!(pins[0].message_id, "30");
     assert_eq!(
         fake.calls().last().unwrap(),

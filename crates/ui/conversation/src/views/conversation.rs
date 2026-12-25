@@ -145,7 +145,6 @@ const HEADER_PADDING: f32 = 20.;
 const HEADER_GAP: f32 = 12.;
 const HEADER_COMPACT_GAP: f32 = 4.;
 const POP_IN_BUTTON_SIZE: f32 = 32.;
-const HEADER_LEAD_SIZE: f32 = 36.;
 const TABS_INLINE_MIN_WIDTH: f32 = 560.;
 const FIND_MIN_TIMELINE_WIDTH: f32 = 360.;
 const TABS_ROW_HEIGHT: f32 = 36.;
@@ -340,9 +339,10 @@ pub struct ConversationView {
     composer: Entity<Composer>,
     subject: Entity<InputState>,
     new_post_open: bool,
-    reply_composer: Option<Entity<Composer>>,
-    reply_root: Option<String>,
-    reply_drafts: HashMap<String, Outgoing>,
+    reply_editor: Option<(feed::PostKey, feed::ReplyEditor)>,
+    kept_replies: HashMap<feed::PostKey, feed::ReplyEditor>,
+    /// The post whose reply was open when the user left, for each conversation.
+    left_replies: HashMap<String, String>,
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
@@ -1067,9 +1067,9 @@ impl ConversationView {
             composer,
             subject,
             new_post_open: false,
-            reply_composer: None,
-            reply_root: None,
-            reply_drafts: HashMap::new(),
+            reply_editor: None,
+            kept_replies: HashMap::new(),
+            left_replies: HashMap::new(),
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
@@ -1917,6 +1917,7 @@ impl ConversationView {
             reply: Some(action(|this, key, window, cx| {
                 this.begin_reply(key, window, cx)
             })),
+            open_thread: None,
             forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
             forward_multiple: in_chat
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
@@ -2144,7 +2145,10 @@ impl Render for ConversationView {
             app: self.app.clone(),
             highlight: self.highlight.clone(),
             drafting,
-            reply_editor: self.reply_root.clone().zip(self.reply_composer.clone()),
+            reply_editor: self
+                .reply_root()
+                .cloned()
+                .zip(self.reply_composer().cloned()),
             timeline: self.timeline_bounds.clone(),
             post_message_bounds: self.post_message_bounds.clone(),
             agent_runs: self.agent_runs.clone(),
@@ -2315,7 +2319,7 @@ impl Render for ConversationView {
             Some(current) => {
                 let tab_bar = self
                     .render_tab_bar(window, cx)
-                    .or_else(|| self.render_chat_tab_bar(cx));
+                    .or_else(|| self.render_chat_tab_bar(window, cx));
                 let (inline_tabs, tabs_row) = match tab_bar {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
@@ -4139,7 +4143,12 @@ mod tests {
                     assert!(view.composer.read(cx).is_editing());
                     view.open_reply_editor(other.clone(), None, window, cx);
                     assert!(!view.composer.read(cx).is_editing());
-                    assert_eq!(view.open_thread_root(), Some(other));
+                    assert_eq!(view.open_thread_root(), Some(other.clone()));
+
+                    view.back_to_threads(cx);
+                    view.begin_edit(&own, window, cx);
+                    view.open_thread(other, window, cx);
+                    assert!(!view.composer.read(cx).is_editing(), "from the button");
                 });
             })
             .unwrap();

@@ -157,7 +157,7 @@ fn flag(value: &Value, key: &str) -> Option<bool> {
     value.get(key).and_then(Value::as_bool)
 }
 
-fn tab_open_url(settings: &Value) -> Option<String> {
+pub(super) fn tab_open_url(settings: &Value) -> Option<String> {
     TAB_URL_KEYS
         .iter()
         .filter_map(|key| settings.get(key).and_then(Value::as_str))
@@ -166,7 +166,7 @@ fn tab_open_url(settings: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn decode_tab_name(name: &str) -> String {
+pub(super) fn decode_tab_name(name: &str) -> String {
     percent_decode_str(name)
         .decode_utf8()
         .map_or_else(|_| name.to_owned(), |decoded| decoded.into_owned())

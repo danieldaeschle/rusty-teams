@@ -26,7 +26,11 @@ pub(super) struct HeaderFit {
     title: Rc<Cell<f32>>,
     title_extras: Rc<Cell<f32>>,
     tabs_slot: Rc<Cell<f32>>,
+    /// The tabs that always show, without the ones people added.
     tabs: Rc<Cell<f32>>,
+    folded_tabs: Cell<f32>,
+    /// Room for tabs beside the title, also while the header is folded.
+    tab_room: Rc<Cell<f32>>,
     content_end: Rc<Cell<f32>>,
 }
 
@@ -36,7 +40,8 @@ impl HeaderFit {
     pub(super) fn needed_width(&self, chat_id: &str, title: &str) -> Option<f32> {
         if self.measuring.borrow().as_deref() == Some(chat_id) && self.content_end.get() > 0. {
             let content = self.content_end.get() - self.header_left.get() + HEADER_PADDING;
-            let tab_slack = (self.tabs_slot.get() - self.tabs.get()).max(0.);
+            let tabs = self.tabs.get() + self.folded_tabs.get();
+            let tab_slack = (self.tabs_slot.get() - tabs).max(0.);
             let extras = match self.title_extras.get() {
                 width if width > 0. => width + TITLE_EXTRAS_GAP,
                 _ => 0.,
@@ -75,6 +80,26 @@ impl HeaderFit {
         if !title_extras {
             self.title_extras.set(0.);
         }
+    }
+
+    /// `folded` is the room the added tabs need when they are all in their menu.
+    pub(super) fn folded_tabs(&self, folded: f32) {
+        self.folded_tabs.set(folded);
+    }
+
+    /// How narrow the tabs can get by folding the added ones, `None` when there is none to fold:
+    /// without it the tabs drawn for a wider window would keep their room from the title.
+    pub(super) fn folded_width(&self) -> Option<f32> {
+        let folded = self.folded_tabs.get();
+        (folded > 0.).then(|| self.tabs.get() + folded)
+    }
+
+    pub(super) fn tab_room(&self) -> f32 {
+        self.tab_room.get()
+    }
+
+    pub(super) fn record_tab_room(&self) -> impl IntoElement {
+        record(&self.tab_room, |bounds| f32::from(bounds.size.width))
     }
 
     pub(super) fn record_header(&self) -> impl IntoElement {
@@ -162,6 +187,15 @@ mod tests {
             fit.needed_width("chat", LONG_TITLE),
             Some(content - 200. - 250. + TITLE_MIN_WIDTH)
         );
+    }
+
+    #[test]
+    fn added_tabs_keep_the_room_of_their_menu() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "chat", 200., 400., 150., 900.);
+        let without = fit.needed_width("chat", LONG_TITLE).expect("measured");
+        fit.folded_tabs(48.);
+        assert_eq!(fit.needed_width("chat", LONG_TITLE), Some(without + 48.));
     }
 
     #[test]

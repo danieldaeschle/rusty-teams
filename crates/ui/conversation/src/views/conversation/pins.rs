@@ -98,6 +98,7 @@ impl ConversationView {
             return;
         }
         self.pin_index = 0;
+        self.reload_channel_tabs(cx);
         self.update_pin_previews(conversation_id, cx);
         cx.notify();
     }

@@ -61,6 +61,8 @@ search_page:
   more_files: "More files"
   more_group_chats: "More group chats"
   more_meetings: "More meetings"
+  images: "Images"
+  go_to_message: "Go to message"
   more_messages: "More messages"
   more_people: "More people"
   no_results: "We couldn't find any results for '%{term}'"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (check circle and eye)"
     status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
+    meeting_section: "Show meeting chats in their own section"
     muted_section: Show muted items in their own section
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down
@@ -868,7 +871,6 @@ calls:
     date: Date
     start: Start
     end: End
-    repeat: Repeat
     details: Details
     details_placeholder: Add details
     location: "Location"
@@ -919,14 +921,6 @@ calls:
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
     caldav_save_only: "Meeting saved, but this CalDAV calendar cannot send invitations: %{url}"
     invites_unsent: "Meeting saved, but invitations were not sent: %{url}"
-    repeat_never: "Does not repeat"
-    repeat_daily: "Daily"
-    repeat_weekdays: "Weekdays"
-    repeat_weekly: "Weekly"
-    repeat_monthly: "Monthly"
-    repeat_yearly: "Yearly"
-    repeat_until: "Ends on"
-    repeat_no_end: "No end date"
     err_repeat_until: "The series cannot end before its first meeting."
     scheduler: "Scheduler"
     time_zone: "Time zone"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "Previous suggestion"
     suggestion_next: "Next suggestion"
     show_as_unknown: "Unknown"
+    recurring: "Recurring"
+    repeat_every: "Repeat every"
+    unit_day: "day"
+    unit_week: "week"
+    unit_month: "month"
+    unit_year: "year"
+    repeat_until: "Until"
+    repeat_no_end: "Choose an end date"
+    week_first: "first"
+    week_second: "second"
+    week_third: "third"
+    week_fourth: "fourth"
+    week_last: "last"
+    two_days: "%{first} and %{last}"
+    many_days: "%{days}, and %{last}"
+    month_day: "%{month} %{day}"
+    every_day: "every day"
+    every_days: "every %{count} days"
+    every_week: "every %{days}"
+    every_weeks: "every %{count} weeks on %{days}"
+    every_month_date: "on day %{day} of every month"
+    every_months_date: "on day %{day} of every %{count} months"
+    every_month_weekday: "every %{week} %{weekday}"
+    every_months_weekday: "on the %{week} %{weekday} of every %{count} months"
+    every_year_date: "every %{date}"
+    every_year_weekday: "every %{week} %{weekday} of %{month}"
+    on_day: "On day %{day}"
+    on_weekday: "On the %{week} %{weekday}"
+    on_date: "On %{date}"
+    on_weekday_of: "On the %{week} %{weekday} of %{month}"
+    series_until: "Occurs %{pattern} from %{start} to %{end} effective %{date} until %{until}"
+    series_no_end: "Occurs %{pattern} from %{start} to %{end} effective %{date}"
+    series_all_day_until: "Occurs %{pattern} effective %{date} until %{until}"
+    series_all_day_no_end: "Occurs %{pattern} effective %{date}"
   model:
     respond: "Respond"
     size_small: "Small"
@@ -1470,14 +1498,14 @@ auth:
     syncing: Syncing new messages
     opening: "Opening %{title}"
     cannot_reach: "Cannot reach Teams, trying again"
-    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+    personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
   banner:
     connecting: Connecting...
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
     sign_in: Sign-in required. Sign in to Teams in the browser window that opened.
     back_to_org: "Back to %{name}"
-    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+    personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
     live_unavailable: Live updates unavailable
     last_synced: "Last synced %{time}"
     sign_in_page: "Sign-in page: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers
+  edit_sticker: "Edit sticker"
+  sticker_failed: "Failed to load image"
+  caption: "Caption"
+  caption_top: "Top caption"
+  caption_bottom: "Bottom caption"
   results: Results
   no_emoji_found: No emoji found
   no_emoji_results: "No emojis for \"%{query}\""
@@ -2361,6 +2394,7 @@ state:
     title_missed: "Missed call"
     title_call_started: "Call started"
     title_call_ended: "Call ended"
+    recap_call_with: "Call with %{name}"
     title_meeting_started: "Meeting started"
     title_meeting_ended: "Meeting ended"
     title_recording_started: "Recording has started"

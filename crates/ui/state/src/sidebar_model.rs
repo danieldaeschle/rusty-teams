@@ -19,6 +19,7 @@ use crate::typing::{TypingState, preview_label};
 use app_base::ui_locale::tr;
 
 pub const OTHERS_ID: &str = "others";
+pub const MEETINGS_ID: &str = "meeting_chats";
 pub const MUTED_ID: &str = "muted_chats";
 pub const SECTION_PAGE_SIZE: usize = 5;
 
@@ -100,6 +101,7 @@ pub enum SectionKind {
     Favorites,
     Folder,
     Others,
+    Meetings,
     Muted,
 }
 
@@ -201,7 +203,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
 }
 
 pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
-    if chat.kind.eq_ignore_ascii_case("meeting") {
+    if is_meeting(chat) {
         return AvatarSpec::Meeting;
     }
     let face = |(user_id, name): (Option<String>, String)| Face { user_id, name };
@@ -530,6 +532,10 @@ pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
         .any(team_has_unread)
 }
 
+fn is_meeting(chat: &ChatRecord) -> bool {
+    chat.kind.eq_ignore_ascii_case("meeting")
+}
+
 pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     let by_id: HashMap<&str, &ChatRecord> = input
         .chats
@@ -605,6 +611,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .collect();
     let settings = &input.directory.section_settings;
     let mut muted = Vec::new();
+    let mut meetings = Vec::new();
     let mut rest = Vec::new();
     for chat in input
         .chats
@@ -614,6 +621,8 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         let item = chat_item(chat, input, None);
         if chat.muted && settings.enabled(ChatSection::Muted) {
             muted.push(item);
+        } else if is_meeting(chat) && settings.enabled(ChatSection::Meeting) {
+            meetings.push(item);
         } else {
             rest.push(item);
         }
@@ -634,26 +643,43 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         rest,
         input,
     ));
-    let mut muted = (!muted.is_empty()).then(|| {
-        section(
-            folder_id(FolderKind::Muted, MUTED_ID),
-            tr("sidebar.pill.muted"),
-            None,
-            SectionKind::Muted,
-            muted,
-            input,
-        )
-    });
+    let own_section = |folder, fallback, name, kind, items: Vec<ChatItem>| {
+        (!items.is_empty()).then(|| {
+            section(
+                folder_id(folder, fallback),
+                tr(name),
+                None,
+                kind,
+                items,
+                input,
+            )
+        })
+    };
+    let mut meetings = own_section(
+        FolderKind::Meeting,
+        MEETINGS_ID,
+        "sidebar.pill.meetings",
+        SectionKind::Meetings,
+        meetings,
+    );
+    let mut muted = own_section(
+        FolderKind::Muted,
+        MUTED_ID,
+        "sidebar.pill.muted",
+        SectionKind::Muted,
+        muted,
+    );
     let mut sections = Vec::new();
     for (folder, section) in input.directory.folders.iter().zip(&mut built) {
         match folder.kind {
             FolderKind::Favorites | FolderKind::UserCreated => sections.extend(section.take()),
             FolderKind::Recent => sections.extend(others.take()),
-            FolderKind::Meeting => {}
+            FolderKind::Meeting => sections.extend(meetings.take()),
             FolderKind::Muted => sections.extend(muted.take()),
         }
     }
     sections.extend(others);
+    sections.extend(meetings);
     sections.extend(muted);
     sections
 }
@@ -893,7 +919,7 @@ fn section(
             |item: &ChatItem| item.unread.is_unread() || input.kept_when_read.contains(&item.id);
         items.sort_by_key(|item| !listed(item));
         items.iter().filter(|item| listed(item)).count()
-    } else if kind == SectionKind::Muted {
+    } else if matches!(kind, SectionKind::Meetings | SectionKind::Muted) {
         SECTION_PAGE_SIZE
     } else {
         count
@@ -2050,6 +2076,49 @@ mod tests {
         assert_eq!(item_ids(&sections[3]), vec!["quiet", "quiet-sync"]);
         assert_eq!(sections[3].kind, SectionKind::Muted);
         assert_eq!(sections[3].count, 2);
+    }
+
+    #[test]
+    fn meeting_chats_have_a_section_when_the_user_turns_it_on() {
+        let mut chats: Vec<ChatRecord> = (0..7)
+            .map(|index| meeting_chat(&format!("m{index}")))
+            .collect();
+        chats[0].unread = true;
+        chats.push(chat("plain", "group", false));
+        chats.push(ChatRecord {
+            muted: true,
+            ..meeting_chat("quiet-sync")
+        });
+        chats.push(meeting_chat("custom-sync"));
+        let folders = vec![folder("work", FolderKind::UserCreated, &["custom-sync"])];
+        let mut directory = sectioned_directory(true, folders);
+        let collapsed = HashSet::new();
+        let ids = |directory: &Directory| {
+            let sections = build_sections(&input(&chats, directory, &collapsed));
+            let ids = sections.iter().map(|section| section.id.clone());
+            (ids.collect::<Vec<_>>(), sections)
+        };
+        assert_eq!(ids(&directory).0, ["work", OTHERS_ID, MUTED_ID]);
+
+        directory.section_settings.set(ChatSection::Meeting, true);
+        let (found, sections) = ids(&directory);
+        assert_eq!(found, ["work", OTHERS_ID, MEETINGS_ID, MUTED_ID]);
+        assert_eq!(item_ids(&sections[1]), ["plain"]);
+        let meetings = &sections[2];
+        assert_eq!(meetings.name, tr("sidebar.pill.meetings"));
+        assert_eq!(item_ids(meetings), ["m0", "m1", "m2", "m3", "m4"]);
+        assert_eq!((meetings.count, meetings.hidden_count), (7, 2));
+        assert_eq!(meetings.unread_chats, 1, "they count, unlike muted chats");
+        assert_eq!(item_ids(&sections[3]), ["quiet-sync"]);
+
+        // Teams tells where the section is.
+        directory
+            .folders
+            .insert(0, folder("meeting-id", FolderKind::Meeting, &[]));
+        assert_eq!(
+            ids(&directory).0,
+            ["meeting-id", "work", OTHERS_ID, MUTED_ID]
+        );
     }
 
     #[test]

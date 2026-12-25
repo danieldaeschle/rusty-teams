@@ -14,6 +14,8 @@ use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 28.;
 const CHIP_MAX_WIDTH: f32 = 310.;
+/// The buttons after it need their room, more of it in some languages than in others.
+const FAILED_STEP_MAX_WIDTH: f32 = 110.;
 const BUTTON_HEIGHT: f32 = 24.;
 const STATUS_ICON: f32 = 12.;
 const STEP_TIME_WIDTH: f32 = 30.;
@@ -147,9 +149,10 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
             })
             .child(dismiss_button(run_id)),
         RunState::Failed { .. } => {
-            row.child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
+            row.max_w_full()
+                .child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
                 .child(label(tr("agents.run.failed"), theme::red_tint()))
-                .child(step_text(run.shown_step()))
+                .child(step_text(run.shown_step()).max_w(px(FAILED_STEP_MAX_WIDTH)))
                 .child(
                     chip_button(format!("agent-log-{run_id}"), tr("agents.run.log"), false)
                         .on_click(move |_, _, cx| {

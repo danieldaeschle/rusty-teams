@@ -61,6 +61,8 @@ search_page:
   more_files: "Інші файли"
   more_group_chats: "Інші групові чати"
   more_meetings: "Більше нарад"
+  images: "Зображення"
+  go_to_message: "Перейти до повідомлення"
   more_messages: "Інші повідомлення"
   more_people: "Більше користувачів"
   no_results: "Не вдалося знайти результати за запитом «%{term}»"
@@ -412,6 +414,7 @@ settings:
     status_icons_teams: "Teams (коло та око)"
     status_icons_ticks: "Позначки"
     message_actions: Показувати дії з повідомленням після клацання правою кнопкою
+    meeting_section: "Показувати чати нарад в окремому розділі"
     muted_section: Показувати елементи з вимкненим звуком в окремому розділі
     enter_to: "Клавіша Enter під час написання повідомлення:"
     markdown: Форматувати повідомлення за допомогою Markdown
@@ -868,7 +871,6 @@ calls:
     date: Дата
     start: Початок
     end: Кінець
-    repeat: Повторення
     details: Подробиці
     details_placeholder: Додайте подробиці
     location: "Розташування"
@@ -919,14 +921,6 @@ calls:
     partial_create: "Посилання на нараду готове, але не вдалося записати в календар (%{calendars}): %{url}"
     caldav_save_only: "Нараду збережено, але цей календар CalDAV не може надсилати запрошення: %{url}"
     invites_unsent: "Нараду збережено, але запрошення не надіслано: %{url}"
-    repeat_never: "Не повторюється"
-    repeat_daily: "Щодня"
-    repeat_weekdays: "У робочі дні"
-    repeat_weekly: "Щотижня"
-    repeat_monthly: "Щомісяця"
-    repeat_yearly: "Щороку"
-    repeat_until: "Завершується"
-    repeat_no_end: "Без дати завершення"
     err_repeat_until: "Серія не може завершитися до першої наради."
     scheduler: "Планувальник"
     time_zone: "Часовий пояс"
@@ -938,6 +932,40 @@ calls:
     suggestion_previous: "Попередня пропозиція"
     suggestion_next: "Наступна пропозиція"
     show_as_unknown: "Невідомо"
+    recurring: "Повторювати"
+    repeat_every: "Інтервал повторення"
+    unit_day: "дн."
+    unit_week: "тиж."
+    unit_month: "міс."
+    unit_year: "рік"
+    repeat_until: "До"
+    repeat_no_end: "Вибрати дату завершення"
+    week_first: "1"
+    week_second: "2"
+    week_third: "3"
+    week_fourth: "4"
+    week_last: "останній"
+    two_days: "%{first} і %{last}"
+    many_days: "%{days} і %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "щодня"
+    every_days: "раз на %{count} дн."
+    every_week: "щотижня: %{days}"
+    every_weeks: "раз на %{count} тиж.: %{days}"
+    every_month_date: "%{day}-го числа щомісяця"
+    every_months_date: "%{day}-го числа раз на %{count} міс."
+    every_month_weekday: "щомісяця: %{weekday} (№ у місяці: %{week})"
+    every_months_weekday: "раз на %{count} міс.: %{weekday} (№ у місяці: %{week})"
+    every_year_date: "щороку: %{date}"
+    every_year_weekday: "щороку: %{weekday} (№ у місяці %{month}: %{week})"
+    on_day: "%{day}-го числа"
+    on_weekday: "%{weekday} (№ у місяці: %{week})"
+    on_date: "Дата: %{date}"
+    on_weekday_of: "%{weekday} (№ у місяці %{month}: %{week})"
+    series_until: "Відбувається %{pattern}, з %{start} до %{end}, початок %{date}, завершення %{until}"
+    series_no_end: "Відбувається %{pattern}, з %{start} до %{end}, початок %{date}"
+    series_all_day_until: "Відбувається %{pattern}, початок %{date}, завершення %{until}"
+    series_all_day_no_end: "Відбувається %{pattern}, початок %{date}"
   model:
     respond: "Відповісти"
     size_small: "Малий"
@@ -1470,14 +1498,14 @@ auth:
     syncing: Синхронізація нових повідомлень
     opening: "Відкриття %{title}"
     cannot_reach: "Немає зв’язку з Teams, повторна спроба"
-    personal_account_unsupported: Особисті облікові записи Microsoft поки не підтримуються. Увійдіть за допомогою робочого або навчального облікового запису. Застосунок перевіряє знову щохвилини.
+    personal_account_unsupported: "Ви ввійшли з особистим обліковим записом Microsoft. Застосунок шукає його сеанс Teams Free. Ви також можете ввійти з робочим або навчальним обліковим записом."
   banner:
     connecting: Підключення...
     reconnecting: Повторне підключення...
     offline: Під час підключення до Teams сталася помилка. Підключіться знову, щоб продовжити розмову.
     sign_in: Потрібно увійти. Увійдіть у Teams у вікні браузера, що відкрилося.
     back_to_org: "Назад до %{name}"
-    personal_account_unsupported: Особисті облікові записи Microsoft поки не підтримуються. Увійдіть за допомогою робочого або навчального облікового запису. Застосунок перевіряє знову щохвилини.
+    personal_account_unsupported: "Ви ввійшли з особистим обліковим записом Microsoft. Застосунок шукає його сеанс Teams Free. Ви також можете ввійти з робочим або навчальним обліковим записом."
     live_unavailable: Оновлення наживо недоступні
     last_synced: "Остання синхронізація %{time}"
     sign_in_page: "Сторінка входу: %{host}"
@@ -2190,6 +2218,11 @@ fun_picker:
   search_emoji: Пошук емодзі
   search_gifs: Пошук GIF
   search_stickers: Пошук стікерів
+  edit_sticker: "Редагувати стікер"
+  sticker_failed: "Не вдалося завантажити зображення"
+  caption: "Підпис"
+  caption_top: "Верхній підпис"
+  caption_bottom: "Нижній підпис"
   results: Результати
   no_emoji_found: Емодзі не знайдено
   no_emoji_results: "Немає емодзі за запитом «%{query}»"
@@ -2361,6 +2394,7 @@ state:
     title_missed: "Пропущений виклик"
     title_call_started: "Виклик розпочато"
     title_call_ended: "Виклик завершено"
+    recap_call_with: "Виклик: %{name}"
     title_meeting_started: "Нараду розпочато"
     title_meeting_ended: "Нараду завершено"
     title_recording_started: "Запис розпочато"

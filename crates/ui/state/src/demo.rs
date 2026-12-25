@@ -10,7 +10,9 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
-use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
+use teams_core::substrate_search::{
+    SearchFile, SearchMessage, SearchPicture, SearchText, Suggestions,
+};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -725,6 +727,53 @@ pub fn found_files(query: &str) -> Vec<SearchFile> {
     .into_iter()
     .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
     .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
+/// Messages with a picture, for the Images tab of the search.
+pub fn found_picture_messages(query: &str) -> Vec<SearchMessage> {
+    let query = query.to_lowercase();
+    [
+        (
+            STAGING_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Release on staging",
+        ),
+        (
+            CARD_PAGE_URL,
+            "Jonas Ortega",
+            JONAS_ID,
+            "The release page, final version",
+        ),
+        (
+            LINK_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Preview of the release notes",
+        ),
+        (
+            DEMO_CLIP_THUMBNAIL_KEY,
+            "Jonas Ortega",
+            JONAS_ID,
+            "Release demo",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .filter(|(_, (_, _, _, text))| !query.is_empty() && text.to_lowercase().contains(&query))
+    .map(|(index, (url, author, author_id, text))| SearchMessage {
+        conversation_id: RELEASE_CHAT.to_owned(),
+        message_id: PINNED_MESSAGE.to_owned(),
+        sent_at: Some(at(index as i64, 10, 30)),
+        sender_name: Some(author.to_owned()),
+        sender_mri: Some(format!("8:orgid:{author_id}")),
+        preview: text.to_owned(),
+        pictures: vec![SearchPicture::Inline {
+            url: url.to_owned(),
+        }],
+        ..SearchMessage::default()
+    })
     .collect()
 }
 
@@ -1559,6 +1608,12 @@ fn seed_message_actions(state: &mut AppState) {
             pinned_at: Some(at(0, 11, 30)),
             parent_id: None,
         }],
+    );
+    let tabs = ["Release checklist", "Retro board", "Lunch poll"];
+    state.chat_tabs.insert(
+        RELEASE_CHAT.to_owned(),
+        tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
+            .into(),
     );
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
@@ -3048,12 +3103,15 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
             at(0, 10, 20),
             "Please keep the refund list for the postmortem.",
         ),
-        mentioning_me(post(
-            "i4",
-            priya,
-            at(0, 11, 30),
-            "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
-        )),
+        mentioning_me(MessageRecord {
+            subject: Some("Postmortem".into()),
+            ..post(
+                "i4",
+                priya,
+                at(0, 11, 30),
+                "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
+            )
+        }),
         post("i5", me, at(0, 11, 45), "I will bring the timeline."),
     ]
 }
