@@ -13,13 +13,14 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_extras::quality_items;
-use super::call_view::{device_items, round_control};
+use super::call_view::device_items;
 use super::camera_menu::{CameraMenu, background_items, demo_devices};
 use crate::app_state::AppState;
 use crate::call::device_name::device_name;
@@ -32,11 +33,18 @@ use crate::i18n::{tr, tr_args, tr_with};
 use crate::theme;
 use crate::views::settings_rows::scroll_long_list;
 
-const CONTENT_WIDTH: f32 = 560.;
-const PREVIEW_HEIGHT: f32 = 315.;
+/// Teams puts the picture beside the audio choices from this window width on.
+const TWO_COLUMNS_FROM: f32 = 720.;
+const CONTENT_WIDTH: f32 = 880.;
+const ONE_COLUMN_WIDTH: f32 = 560.;
+const PREVIEW_HEIGHT: f32 = 270.;
+const PREVIEW_HEIGHT_ONE_COLUMN: f32 = 180.;
+const CONTROLS_HEIGHT: f32 = 48.;
+const AUDIO_ROW_HEIGHT: f32 = 44.;
+const AUDIO_ROW_RADIUS: f32 = 8.;
+const RADIO_SIZE: f32 = 16.;
 const PREVIEW_RADIUS: f32 = 12.;
 const AVATAR_SIZE: f32 = 96.;
-const SELECT_WIDTH: f32 = 176.;
 const SECTION_GAP: f32 = 12.;
 const PANE_PADDING: f32 = 12.;
 const PREVIEW_MIN_HEIGHT: f32 = 60.;
@@ -129,14 +137,6 @@ pub struct PrejoinView {
     _subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _release: Subscription,
-}
-
-struct DeviceSelect {
-    id: &'static str,
-    label: String,
-    entries: Vec<DeviceEntry>,
-    current: DeviceChoice,
-    enabled: bool,
 }
 
 fn label_of(entries: &[DeviceEntry], choice: &DeviceChoice) -> String {
@@ -605,7 +605,7 @@ impl PrejoinView {
         }
     }
 
-    fn preview_box(&self, cx: &mut Context<Self>) -> Div {
+    fn preview_box(&self, height: f32, cx: &mut Context<Self>) -> Div {
         let state = self.app.read(cx);
         let image = match self.source {
             PreviewSource::Off | PreviewSource::InUse => None,
@@ -653,33 +653,25 @@ impl PrejoinView {
             .debug_selector(|| "shell/islands/main/prejoin/preview".into())
             .relative()
             .w_full()
-            .h(px(PREVIEW_HEIGHT))
+            .h(px(height))
+            .flex_grow(1.)
             .flex_shrink(1.)
             .min_h(px(PREVIEW_MIN_HEIGHT))
             .flex()
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .rounded(px(PREVIEW_RADIUS))
-            .bg(theme::background())
             .child(face)
     }
 
+    /// Below the picture: the camera switch, the backgrounds and which camera to use.
     fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity();
-        let camera_view = view.clone();
-        let mic_view = view.clone();
-        let (camera_glyph, camera_bg, camera_fg) = if self.options.camera_on {
-            (IconName::Video, theme::accent(), theme::on_accent())
+        let camera_view = cx.entity();
+        let camera_glyph = if self.options.camera_on {
+            IconName::Video
         } else {
-            (IconName::VideoOff, theme::surface_raised(), theme::text())
+            IconName::VideoOff
         };
-        let (mic_glyph, mic_bg, mic_fg) = if self.mic.is_on(self.options.mic_on) {
-            (IconName::Mic, theme::surface_raised(), theme::text())
-        } else {
-            (IconName::MicOff, theme::red(), theme::white())
-        };
-        let audio_on = self.options.audio == AudioChoice::Computer;
         let state = self.app.read(cx);
         let mut backgrounds = CameraMenu::of(state);
         backgrounds.preview_id = self.separate_window.then_some(self.pending_id);
@@ -692,29 +684,43 @@ impl PrejoinView {
             backgrounds.quality = pending.quality;
         }
         let background_app = self.app.clone();
+        let cameras = self.device_menu(
+            Button::new("prejoin-camera-select")
+                .ghost()
+                .compact()
+                .icon(IconName::Settings)
+                .tooltip(label_of(&self.cameras, &self.camera)),
+            self.cameras.clone(),
+            self.camera.clone(),
+            |view, choice, cx| view.pick_camera(choice, cx),
+            cx,
+        );
         h_flex()
             .debug_selector(|| "shell/islands/main/prejoin/controls".into())
             .flex_none()
-            .gap(px(10.))
+            .w_full()
+            .h(px(CONTROLS_HEIGHT))
+            .px(px(12.))
+            .gap(px(8.))
             .items_center()
-            .justify_center()
+            .rounded_b(px(PREVIEW_RADIUS))
+            .bg(theme::surface_raised())
             .child(
-                round_control("prejoin-camera", camera_glyph, camera_bg, camera_fg).on_click(
-                    move |_, _, cx| camera_view.update(cx, |view, cx| view.toggle_camera(cx)),
-                ),
+                Icon::new(camera_glyph)
+                    .size(px(18.))
+                    .text_color(theme::text()),
             )
             .child(
-                round_control("prejoin-mic", mic_glyph, mic_bg, mic_fg)
-                    .when(!audio_on, |button| button.opacity(0.4).cursor_default())
-                    .when(audio_on, |button| {
-                        button.on_click(move |_, _, cx| {
-                            mic_view.update(cx, |view, cx| view.toggle_mic(cx))
-                        })
+                Switch::new("prejoin-camera")
+                    .checked(self.options.camera_on)
+                    .on_click(move |_, _, cx| {
+                        camera_view.update(cx, |view, cx| view.toggle_camera(cx))
                     }),
             )
             .child(
                 Button::new("prejoin-background")
-                    .outline()
+                    .ghost()
+                    .compact()
                     .label(tr("calls.prejoin.background"))
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu: PopupMenu, _, _| {
@@ -725,83 +731,180 @@ impl PrejoinView {
                         )
                     }),
             )
+            .child(div().flex_1().min_w_0())
+            .child(cameras)
     }
 
-    fn select(
+    fn device_menu(
         &self,
-        spec: DeviceSelect,
+        button: Button,
+        entries: Vec<DeviceEntry>,
+        current: DeviceChoice,
         pick: impl Fn(&mut PrejoinView, DeviceChoice, &mut Context<PrejoinView>) + Clone + 'static,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let DeviceSelect {
-            id,
-            label,
-            entries,
-            current,
-            enabled,
-        } = spec;
+    ) -> AnyElement {
         let view = cx.entity();
-        let face = label_of(&entries, &current);
         let rows = entries.len();
-        let items_entries = entries;
-        let items_current = current;
-        let button = Button::new(id)
-            .outline()
-            .w_full()
-            .label(face)
-            .icon(IconName::ChevronDown)
-            .disabled(!enabled)
-            .dropdown_menu(move |menu, _, _| {
-                let view = view.clone();
+        let menu = button.dropdown_menu(move |menu, _, _| {
+            let view = view.clone();
+            let pick = pick.clone();
+            device_items(entries.clone(), &current, move |choice, cx| {
                 let pick = pick.clone();
-                device_items(items_entries.clone(), &items_current, move |choice, cx| {
-                    let pick = pick.clone();
-                    view.update(cx, |view, cx| pick(view, choice, cx));
-                })
-                .into_iter()
-                .fold(scroll_long_list(menu, rows), |menu, item| menu.item(item))
-            });
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .max_w(px(SELECT_WIDTH))
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(label),
-            )
-            .child(div().w_full().overflow_hidden().child(button))
+                view.update(cx, |view, cx| pick(view, choice, cx));
+            })
+            .into_iter()
+            .fold(scroll_long_list(menu, rows), |menu, item| menu.item(item))
+        });
+        menu.into_any_element()
     }
 
-    fn audio_choice(&self, choice: AudioChoice, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// Microphone and speaker, inside the row "Computer audio".
+    fn computer_audio(&self, cx: &mut Context<Self>) -> Div {
+        let mic_on = self.mic.is_on(self.options.mic_on);
+        let mic_view = cx.entity();
+        // The call opens the system default for a saved device that is not listed, so the
+        // menus tick and name what the call will use.
+        let inputs = self.devices.input_entries();
+        let input = calling::devices::in_use(&self.devices.inputs, &self.input);
+        let outputs = self.devices.output_entries();
+        let output = calling::devices::in_use(&self.devices.outputs, &self.output);
+        let face = |id: &'static str, label: String| {
+            Button::new(id)
+                .outline()
+                .w_full()
+                .label(label)
+                .icon(IconName::ChevronDown)
+        };
+        let microphones = self.device_menu(
+            face("prejoin-mic-select", label_of(&inputs, &input))
+                .tooltip(tr("calls.prejoin.microphone")),
+            inputs,
+            input,
+            |view, choice, cx| view.pick_input(choice, cx),
+            cx,
+        );
+        let speakers = self.device_menu(
+            face("prejoin-speaker-select", label_of(&outputs, &output))
+                .tooltip(tr("calls.prejoin.speaker")),
+            outputs,
+            output,
+            |view, choice, cx| view.pick_output(choice, cx),
+            cx,
+        );
+        let line = |lead: AnyElement, menu: AnyElement| {
+            h_flex()
+                .w_full()
+                .gap(px(8.))
+                .items_center()
+                .child(lead)
+                .child(div().flex_1().min_w_0().overflow_hidden().child(menu))
+        };
+        v_flex()
+            .debug_selector(|| "shell/islands/main/prejoin/devices".into())
+            .w_full()
+            .gap(px(8.))
+            .child(line(
+                h_flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        Icon::new(if mic_on {
+                            IconName::Mic
+                        } else {
+                            IconName::MicOff
+                        })
+                        .size(px(18.))
+                        .text_color(theme::text()),
+                    )
+                    .child(
+                        Switch::new("prejoin-mic")
+                            .checked(mic_on)
+                            .on_click(move |_, _, cx| {
+                                mic_view.update(cx, |view, cx| view.toggle_mic(cx))
+                            }),
+                    )
+                    .into_any_element(),
+                microphones,
+            ))
+            .child(line(
+                Icon::new(IconName::Volume2)
+                    .size(px(18.))
+                    .text_color(theme::text())
+                    .into_any_element(),
+                speakers,
+            ))
+    }
+
+    /// One row of the list with a round mark; what belongs to the chosen row opens below it.
+    fn audio_choice(&self, choice: AudioChoice, cx: &mut Context<Self>) -> Div {
         let selected = self.options.audio == choice;
         let view = cx.entity();
-        h_flex()
-            .id(match choice {
-                AudioChoice::Computer => "prejoin-audio-computer",
-                AudioChoice::RoomAudio => "prejoin-audio-room",
-                AudioChoice::NoAudio => "prejoin-audio-none",
+        let (id, glyph) = match choice {
+            AudioChoice::Computer => ("prejoin-audio-computer", IconName::Monitor),
+            AudioChoice::RoomAudio => ("prejoin-audio-room", IconName::Building2),
+            AudioChoice::NoAudio => ("prejoin-audio-none", IconName::VolumeOff),
+        };
+        let content = selected
+            .then(|| match choice {
+                AudioChoice::Computer => Some(self.computer_audio(cx)),
+                AudioChoice::RoomAudio => Some(self.room_picker(cx)),
+                AudioChoice::NoAudio => None,
             })
-            .h(px(32.))
-            .px(px(14.))
+            .flatten();
+        let radio = div()
+            .flex_none()
+            .size(px(RADIO_SIZE))
+            .rounded_full()
+            .flex()
             .items_center()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(if selected {
-                theme::accent()
-            } else {
-                theme::border_strong()
+            .justify_center()
+            .when(selected, |mark| {
+                mark.bg(theme::accent()).child(
+                    Icon::new(IconName::Check)
+                        .size(px(11.))
+                        .text_color(theme::on_accent()),
+                )
             })
-            .when(selected, |option| option.bg(theme::surface_raised()))
-            .cursor_pointer()
-            .text_size(theme::text_label())
-            .text_color(theme::text())
-            .child(choice.label())
-            .on_click(move |_, window, cx| {
-                view.update(cx, |view, cx| view.set_audio(choice, window, cx))
-            })
+            .when(!selected, |mark| {
+                mark.border_1().border_color(theme::text_muted())
+            });
+        v_flex()
+            .flex_none()
+            .w_full()
+            .rounded(px(AUDIO_ROW_RADIUS))
+            .bg(theme::background())
+            .child(
+                h_flex()
+                    .id(id)
+                    .w_full()
+                    .h(px(AUDIO_ROW_HEIGHT))
+                    .px(px(14.))
+                    .gap(px(12.))
+                    .items_center()
+                    .rounded_t(px(AUDIO_ROW_RADIUS))
+                    .when(content.is_none(), |row| row.rounded_b(px(AUDIO_ROW_RADIUS)))
+                    .cursor_pointer()
+                    .when(selected, |row| row.bg(theme::accent().opacity(0.2)))
+                    .when(!selected, |row| {
+                        row.hover(|style| style.bg(theme::surface_raised()))
+                    })
+                    .child(Icon::new(glyph).size(px(18.)).text_color(theme::text()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(theme::text_label())
+                            .text_color(theme::text())
+                            .child(choice.label()),
+                    )
+                    .child(radio)
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| view.set_audio(choice, window, cx))
+                    }),
+            )
+            .children(content.map(|content| content.p(px(12.))))
     }
 
     /// Initials, "Name (seats)" and below it whether the room is free, as in Teams.
@@ -966,13 +1069,8 @@ impl PrejoinView {
         };
         v_flex()
             .debug_selector(|| "shell/islands/main/prejoin/room-picker".into())
-            .flex_shrink(1.)
-            .min_h_0()
             .w_full()
-            .p(px(10.))
             .gap(px(8.))
-            .rounded(px(6.))
-            .bg(theme::background())
             .child(
                 div()
                     .text_size(theme::text_small())
@@ -1062,7 +1160,7 @@ impl PrejoinView {
 }
 
 impl Render for PrejoinView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pending = self
             .app
             .read(cx)
@@ -1073,66 +1171,34 @@ impl Render for PrejoinView {
             .map(|pending| pending.join.title.clone())
             .unwrap_or_default();
         let attendance = pending.and_then(|pending| self.attendance(pending));
-        let audio_on = self.options.audio == AudioChoice::Computer;
-        let (cameras, camera) = (self.cameras.clone(), self.camera.clone());
-        // The call opens the system default for a saved device that is not listed, so the
-        // menus tick and name what the call will use.
-        let (inputs, input) = (
-            self.devices.input_entries(),
-            calling::devices::in_use(&self.devices.inputs, &self.input),
-        );
-        let (outputs, output) = (
-            self.devices.output_entries(),
-            calling::devices::in_use(&self.devices.outputs, &self.output),
-        );
-        let devices = h_flex()
-            .debug_selector(|| "shell/islands/main/prejoin/devices".into())
-            .flex_none()
-            .w_full()
-            .gap(px(10.))
-            .child(self.select(
-                DeviceSelect {
-                    id: "prejoin-camera-select",
-                    label: tr("calls.prejoin.camera"),
-                    entries: cameras,
-                    current: camera,
-                    enabled: true,
+        let two_columns = window.viewport_size().width >= px(TWO_COLUMNS_FROM);
+        let picture = v_flex()
+            .overflow_hidden()
+            .rounded(px(PREVIEW_RADIUS))
+            .bg(theme::background())
+            .map(|card| match two_columns {
+                true => card.flex_1().min_w_0(),
+                false => card.flex_none().w_full(),
+            })
+            .child(self.preview_box(
+                if two_columns {
+                    PREVIEW_HEIGHT
+                } else {
+                    PREVIEW_HEIGHT_ONE_COLUMN
                 },
-                |view, choice, cx| view.pick_camera(choice, cx),
                 cx,
             ))
-            .child(self.select(
-                DeviceSelect {
-                    id: "prejoin-mic-select",
-                    label: tr("calls.prejoin.microphone"),
-                    entries: inputs,
-                    current: input,
-                    enabled: audio_on,
-                },
-                |view, choice, cx| view.pick_input(choice, cx),
-                cx,
-            ))
-            .child(self.select(
-                DeviceSelect {
-                    id: "prejoin-speaker-select",
-                    label: tr("calls.prejoin.speaker"),
-                    entries: outputs,
-                    current: output,
-                    enabled: audio_on,
-                },
-                |view, choice, cx| view.pick_output(choice, cx),
-                cx,
-            ));
-        let audio_row = h_flex()
+            .child(self.controls(cx));
+        let audio = v_flex()
             .debug_selector(|| "shell/islands/main/prejoin/audio".into())
-            .flex_none()
-            .flex_wrap()
             .gap(px(8.))
+            .map(|list| match two_columns {
+                true => list.flex_1().min_w_0(),
+                false => list.flex_none().w_full(),
+            })
             .child(self.audio_choice(AudioChoice::Computer, cx))
             .child(self.audio_choice(AudioChoice::RoomAudio, cx))
             .child(self.audio_choice(AudioChoice::NoAudio, cx));
-        let room_picker =
-            (self.options.audio == AudioChoice::RoomAudio).then(|| self.room_picker(cx));
         let cancel_view = cx.entity();
         let join_view = cx.entity();
         let actions = h_flex()
@@ -1168,7 +1234,11 @@ impl Render for PrejoinView {
             .child(
                 v_flex()
                     .debug_selector(|| "shell/islands/main/prejoin".into())
-                    .w(px(CONTENT_WIDTH))
+                    .w(px(if two_columns {
+                        CONTENT_WIDTH
+                    } else {
+                        ONE_COLUMN_WIDTH
+                    }))
                     .max_w_full()
                     .max_h_full()
                     .min_h_0()
@@ -1176,30 +1246,27 @@ impl Render for PrejoinView {
                     .child(
                         v_flex()
                             .flex_none()
+                            .w_full()
+                            .items_center()
                             .gap(px(2.))
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(theme::text_title())
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme::text_strong())
-                                            .child(title),
-                                    )
-                                    .children(attendance),
+                                div()
+                                    .max_w_full()
+                                    .truncate()
+                                    .text_size(theme::text_title())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text_strong())
+                                    .child(title),
                             )
                             .child(
                                 div()
+                                    .max_w_full()
                                     .truncate()
                                     .text_size(theme::text_label())
                                     .text_color(theme::text_muted())
                                     .child(tr("calls.prejoin.choose_av")),
-                            ),
+                            )
+                            .children(attendance),
                     )
                     .child(
                         v_flex()
@@ -1207,12 +1274,18 @@ impl Render for PrejoinView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .gap(px(SECTION_GAP))
-                            .child(self.preview_box(cx))
-                            .child(self.controls(cx))
-                            .child(devices)
-                            .child(audio_row)
-                            .children(room_picker),
+                            .child(
+                                div()
+                                    .flex()
+                                    .w_full()
+                                    .gap(px(SECTION_GAP))
+                                    .map(|row| match two_columns {
+                                        true => row.flex_row().items_start(),
+                                        false => row.flex_col(),
+                                    })
+                                    .child(picture)
+                                    .child(audio),
+                            ),
                     )
                     .child(actions),
             )
