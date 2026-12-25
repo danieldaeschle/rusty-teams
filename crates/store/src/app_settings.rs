@@ -14,6 +14,7 @@ const KEYS: &[&str] = &[
     "appearance.settings",
     "ask_where_to_save_files",
     "away_after_minutes",
+    "chat.channel_layout",
     "chat.channel_post_order",
     "chat.message_actions_on_right_click",
     "chat.message_status_icons",

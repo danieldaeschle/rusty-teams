@@ -402,6 +402,14 @@ settings:
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
   chats:
+    channel_auto: "Utiliser les dispositions des canaux Teams"
+    channel_default: "Par défaut"
+    channel_override: "Ma disposition pour ce canal"
+    channel_threads: "Fils"
+    channel_layout: "Disposition des canaux"
+    channel_local: "Disposition par défaut des canaux sur cet appareil."
+    posts_description: "Ajoutez un objet et lisez les réponses sous chaque publication. Triez par activité récente ou ancienne."
+    threads_description: "Écrivez et lisez les nouveaux messages en bas, comme dans un chat."
     customize_view: "Personnaliser l’affichage"
     viewing_chats_channels: "Affichage des conversations et des canaux"
     viewing_chats_channels_detail: "Choisissez comment afficher les conversations, équipes et canaux dans la barre latérale."

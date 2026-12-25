@@ -9,6 +9,17 @@ use crate::app_state::{AppEvent, AppState};
 use crate::quick_view_display::QuickViewDisplays;
 use crate::rows::Receipt;
 use crate::runtime;
+use crate::sidebar_model::ChannelKind;
+
+const META_CHANNEL_LAYOUT: &str = "chat.channel_layout";
+
+pub(crate) fn stored_channel_layout(store: &Store) -> Option<ChannelKind> {
+    match store.meta(META_CHANNEL_LAYOUT).ok().flatten().as_deref() {
+        Some("posts") => Some(ChannelKind::Posts),
+        Some("threads") => Some(ChannelKind::Threads),
+        _ => None,
+    }
+}
 
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
@@ -128,7 +139,61 @@ pub fn shown_receipt(settings: &ChatAccountSettings, receipt: Receipt) -> Receip
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ChannelOverride {
+    NewestFirst,
+    OldestFirst,
+    Threads,
+}
+
+pub type ChannelOverrides = std::collections::HashMap<String, ChannelOverride>;
+const OVERRIDES: &str = "chat.channel_overrides.v1";
+pub fn stored_overrides(store: &Store) -> ChannelOverrides {
+    store
+        .meta(OVERRIDES)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
 impl AppState {
+    pub fn set_channel_override(
+        &mut self,
+        id: String,
+        choice: Option<ChannelOverride>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(value) = choice {
+            self.channel_overrides.insert(id, value);
+        } else {
+            self.channel_overrides.remove(&id);
+        }
+        if let Ok(raw) = serde_json::to_string(&self.channel_overrides) {
+            let _ = self.store.set_meta(OVERRIDES, &raw);
+        }
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
+    /// A channel exception takes precedence over the device preference and Teams metadata.
+    pub fn channel_presentation(&self, id: &str) -> (ChannelKind, ChannelPostOrder) {
+        use ChannelKind::{Posts, Threads};
+        use ChannelPostOrder::{NewestFirst, OldestFirst};
+        match self.channel_overrides.get(id) {
+            Some(ChannelOverride::Threads) => (Threads, OldestFirst),
+            Some(ChannelOverride::NewestFirst) => (Posts, NewestFirst),
+            Some(ChannelOverride::OldestFirst) => (Posts, OldestFirst),
+            None => match self
+                .channel_layout
+                .unwrap_or_else(|| crate::sidebar_model::channel_kind_of(&self.sidebar, id))
+            {
+                Posts => (Posts, self.channel_post_order),
+                Threads => (Threads, OldestFirst),
+            },
+        }
+    }
+
     pub fn account_chat_settings(&self) -> ChatAccountSettings {
         self.chat_settings.settings()
     }
@@ -202,6 +267,21 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_channel_layout(&mut self, layout: Option<ChannelKind>, cx: &mut Context<Self>) {
+        if self.channel_layout == layout {
+            return;
+        }
+        let value = match layout {
+            None => "auto",
+            Some(ChannelKind::Posts) => "posts",
+            Some(ChannelKind::Threads) => "threads",
+        };
+        let _ = self.store.set_meta(META_CHANNEL_LAYOUT, value);
+        self.channel_layout = layout;
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
     pub fn set_channel_post_order(&mut self, order: ChannelPostOrder, cx: &mut Context<Self>) {
         if self.channel_post_order == order {
             return;
@@ -221,6 +301,7 @@ impl AppState {
         let current = (
             self.markdown_mode,
             self.actions_on_right_click,
+            self.channel_layout,
             self.channel_post_order,
             self.status_icons,
             self.quick_view_displays,
@@ -228,6 +309,7 @@ impl AppState {
         let stored = (
             stored_markdown_mode(&self.store),
             stored_actions_on_right_click(&self.store),
+            stored_channel_layout(&self.store),
             stored_channel_post_order(&self.store),
             stored_status_icons(&self.store),
             QuickViewDisplays::stored(&self.store),
@@ -236,6 +318,7 @@ impl AppState {
             (
                 self.markdown_mode,
                 self.actions_on_right_click,
+                self.channel_layout,
                 self.channel_post_order,
                 self.status_icons,
                 self.quick_view_displays,
@@ -418,12 +501,26 @@ mod tests {
         assert!(home_changes.try_recv().is_err());
 
         guest.update(cx, |state, cx| {
+            assert_eq!(state.channel_layout, None);
+            state.set_channel_layout(Some(ChannelKind::Threads), cx);
+            state.set_channel_override("a".into(), Some(ChannelOverride::NewestFirst), cx);
+            assert_eq!(stored_overrides(&state.store), state.channel_overrides);
+            assert_eq!(
+                state.channel_presentation("a"),
+                (ChannelKind::Posts, ChannelPostOrder::NewestFirst)
+            );
+            assert_eq!(
+                state.channel_presentation("b"),
+                (ChannelKind::Threads, ChannelPostOrder::OldestFirst)
+            );
             state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
             state.set_markdown_mode(true, cx);
             state.set_actions_on_right_click(true, cx);
         });
         home.update(cx, |state, cx| {
             state.set_shown(true, cx);
+            assert_eq!(state.channel_layout, Some(ChannelKind::Threads));
+            assert!(state.channel_overrides.is_empty());
             assert_eq!(state.channel_post_order, ChannelPostOrder::OldestFirst);
             assert!(state.markdown_mode && state.actions_on_right_click);
         });

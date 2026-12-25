@@ -1,11 +1,14 @@
-use gpui_kit::component::v_flex;
+use crate::views::widgets::icon;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::sidebar_model::ChannelKind;
 use teams_core::{ChatSection, ChatSettingChange};
 
 use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
-use crate::app_state::{AppState, QuickView};
-use crate::chat_settings_actions::{ChannelPostOrder, StatusIcons};
+use crate::app_state::{AppState, QuickView, Selection, selection_title};
+use crate::chat_settings_actions::{ChannelOverride, ChannelPostOrder, StatusIcons};
 use crate::i18n::tr;
 use crate::quick_view_display::QuickViewDisplay;
 use crate::theme;
@@ -127,6 +130,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let quick_view_displays = state.quick_view_displays;
     let markdown_mode = state.markdown_mode;
     let actions_on_right_click = state.actions_on_right_click;
+    let layout = state.channel_layout;
+    let layout_app = app.clone();
     let channel_post_order = state.channel_post_order;
     let previews_app = app.clone();
     let (markdown_app, receipts_app, actions_app) = (app.clone(), app.clone(), app.clone());
@@ -197,16 +202,92 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             settings.message_density,
             ChatSettingChange::MessageDensity,
         ))
-        .child(control_row(
-            tr("settings.chats.channel_posts"),
-            tr("settings.chats.channel_posts_detail"),
-            select(
-                "settings-channel-post-order",
-                label_of(&CHANNEL_POST_ORDER, channel_post_order),
-                false,
-                channel_order_choices,
-            ),
-        ))
+        .when(show_chat_layout, |panel| {
+            panel.child(
+                toggle_row(
+                    "settings-channel-auto",
+                    tr("settings.chats.channel_auto"),
+                    "",
+                    theme::text_muted(),
+                    layout.is_none(),
+                )
+                .on_click(move |_, _, cx| {
+                    layout_app.update(cx, |state, cx| {
+                        state
+                            .set_channel_layout(layout.is_none().then_some(ChannelKind::Posts), cx);
+                    })
+                }),
+            )
+        })
+        .when(show_chat_layout, |panel| {
+            panel.child(super::appearance::choice_group(
+                tr("settings.chats.channel_layout"),
+                tr("settings.chats.channel_local"),
+                [ChannelKind::Posts, ChannelKind::Threads]
+                    .into_iter()
+                    .map(|kind| {
+                        let app = app.clone();
+                        layout_card(kind, layout, channel_post_order).on_click(move |_, _, cx| {
+                            app.update(cx, |state, cx| state.set_channel_layout(Some(kind), cx))
+                        })
+                    }),
+            ))
+        })
+        .when_some(
+            state
+                .selection
+                .as_ref()
+                .filter(|s| show_chat_layout && matches!(s, Selection::Channel(_))),
+            |panel, selection| {
+                let channel = selection.conversation_id();
+                let selected = state.channel_overrides.get(channel).copied();
+                let options = [
+                    (None, "settings.chats.channel_default"),
+                    (
+                        Some(ChannelOverride::Threads),
+                        "settings.chats.channel_threads",
+                    ),
+                    (
+                        Some(ChannelOverride::NewestFirst),
+                        "settings.chats.channel_newest_first",
+                    ),
+                    (
+                        Some(ChannelOverride::OldestFirst),
+                        "settings.chats.channel_oldest_first",
+                    ),
+                ];
+                let label = options.iter().find(|(v, _)| *v == selected).unwrap().1;
+                let choices = options
+                    .into_iter()
+                    .map(|(value, key)| {
+                        let app = app.clone();
+                        let id = channel.to_owned();
+                        Choice::new(tr(key), value == selected, move |cx| {
+                            app.update(cx, |state, cx| {
+                                state.set_channel_override(id.clone(), value, cx)
+                            })
+                        })
+                    })
+                    .collect();
+                panel.child(control_row(
+                    tr("settings.chats.channel_override"),
+                    selection_title(&state.sidebar, selection),
+                    select("settings-channel-override", tr(label), false, choices),
+                ))
+            },
+        )
+        .when(layout != Some(ChannelKind::Threads), |panel| {
+            panel.child(control_row(
+                tr("settings.chats.channel_posts"),
+                tr("settings.chats.channel_posts_detail"),
+                select(
+                    "settings-channel-post-order",
+                    label_of(&CHANNEL_POST_ORDER, channel_post_order),
+                    false,
+                    channel_order_choices,
+                ),
+            ))
+        })
         .child(account_select(
             app,
             (
@@ -262,4 +343,175 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             }),
         )
         .child(status_icons_row(app, state.status_icons))
+}
+
+fn layout_card(
+    kind: ChannelKind,
+    current: Option<ChannelKind>,
+    order: ChannelPostOrder,
+) -> Stateful<Div> {
+    let selected = Some(kind) == current;
+    let threads = kind == ChannelKind::Threads;
+    let (id, label) = if threads {
+        ("settings-layout-threads", "settings.chats.channel_threads")
+    } else {
+        ("settings-layout-posts", "conversation.tab.posts")
+    };
+    v_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .w(px(208.))
+        .max_w_full()
+        .p(px(8.))
+        .gap(px(8.))
+        .rounded(px(12.))
+        .border_2()
+        .border_color(if selected {
+            theme::accent()
+        } else {
+            theme::border()
+        })
+        .bg(theme::surface_raised())
+        .cursor_pointer()
+        .hover(|tile| tile.bg(theme::popup_hover()))
+        .child(
+            div()
+                .w_full()
+                .h(px(108.))
+                .rounded(px(5.))
+                .overflow_hidden()
+                .bg(theme::background())
+                .child(if threads {
+                    threads_preview()
+                } else {
+                    posts_preview(order)
+                }),
+        )
+        .child(
+            h_flex()
+                .px(px(4.))
+                .w_full()
+                .items_center()
+                .justify_between()
+                .text_color(theme::text())
+                .text_size(theme::text_body())
+                .line_height(px(20.))
+                .child(tr(label))
+                .when(selected, |row| {
+                    row.child(
+                        h_flex()
+                            .size(px(18.))
+                            .rounded_full()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::accent())
+                            .child(icon(IconName::Check, 13., theme::on_accent())),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .w_full()
+                .px(px(4.))
+                .text_size(theme::text_label())
+                .line_height(px(18.))
+                .text_color(theme::text_muted())
+                .child(tr(if threads {
+                    "settings.chats.threads_description"
+                } else {
+                    "settings.chats.posts_description"
+                })),
+        )
+}
+
+fn stroke(width: f32, color: Hsla) -> Div {
+    div().w(px(width)).h(px(3.)).rounded_full().bg(color)
+}
+
+fn threads_preview() -> Div {
+    let bubble = |width, own| {
+        h_flex()
+            .w_full()
+            .gap(px(4.))
+            .items_center()
+            .when(own, |row| row.justify_end())
+            .when(!own, |row| {
+                row.child(div().size(px(9.)).rounded_full().bg(theme::accent()))
+            })
+            .child(
+                div()
+                    .rounded(px(6.))
+                    .p(px(5.))
+                    .bg(if own {
+                        theme::bubble_own()
+                    } else {
+                        theme::bubble_other()
+                    })
+                    .child(stroke(width, theme::text().opacity(0.45))),
+            )
+    };
+    let composer = || {
+        h_flex()
+            .w_full()
+            .h(px(15.))
+            .rounded(px(4.))
+            .bg(theme::row_hover())
+            .px(px(4.))
+            .items_center()
+            .justify_between()
+            .child(stroke(18., theme::text_muted()))
+            .child(div().size(px(6.)).rounded_full().bg(theme::accent()))
+    };
+    v_flex()
+        .size_full()
+        .p(px(8.))
+        .justify_between()
+        .child(bubble(72., false))
+        .child(div().pl(px(13.)).child(stroke(44., theme::accent())))
+        .child(bubble(58., true))
+        .child(bubble(86., false))
+        .child(composer())
+}
+
+fn posts_preview(order: ChannelPostOrder) -> Div {
+    let post = |width| {
+        v_flex()
+            .w_full()
+            .gap(px(4.))
+            .p(px(6.))
+            .rounded(px(4.))
+            .bg(theme::surface_raised())
+            .child(
+                h_flex()
+                    .gap(px(5.))
+                    .items_center()
+                    .child(div().size(px(8.)).rounded_full().bg(theme::accent()))
+                    .child(stroke(width, theme::text())),
+            )
+            .child(stroke(122., theme::text_muted().opacity(0.65)))
+            .child(
+                h_flex()
+                    .pl(px(12.))
+                    .gap(px(4.))
+                    .items_center()
+                    .child(div().size(px(5.)).rounded_full().bg(theme::text_muted()))
+                    .child(stroke(45., theme::accent())),
+            )
+    };
+    let button = || {
+        div()
+            .w(px(55.))
+            .h(px(10.))
+            .rounded(px(3.))
+            .bg(theme::accent())
+    };
+    let bottom = order == ChannelPostOrder::OldestFirst;
+    v_flex()
+        .size_full()
+        .p(px(7.))
+        .justify_between()
+        .when(!bottom, |col| col.child(button()))
+        .child(post(70.))
+        .child(post(48.))
+        .when(bottom, |col| col.child(button()))
 }

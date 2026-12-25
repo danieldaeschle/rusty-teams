@@ -402,6 +402,14 @@ settings:
       detail: Takvim haftaları, aylar ve tarih seçiciler bu günle başlar
       auto: Otomatik (%{day})
   chats:
+    channel_auto: "Teams kanal düzenlerini kullan"
+    channel_default: "Uygulama varsayılanı"
+    channel_override: "Bu kanal için düzenim"
+    channel_threads: "İleti dizileri"
+    channel_layout: "Kanal düzeni"
+    channel_local: "Bu cihazdaki varsayılan kanal düzeni."
+    posts_description: "Konu ekleyin ve yanıtları gönderinin altında okuyun. Etkinliği en yeniden veya en eskiden başlayarak sıralayın."
+    threads_description: "Sohbetteki gibi en altta yazın ve yeni iletileri okuyun."
     customize_view: "Görünümü özelleştir"
     viewing_chats_channels: "Sohbetleri ve kanalları görüntüleme"
     viewing_chats_channels_detail: "Sohbetlerin, ekiplerin ve kanalların kenar çubuğunda nasıl görüneceğini seçin."

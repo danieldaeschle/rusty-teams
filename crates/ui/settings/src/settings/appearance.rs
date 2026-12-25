@@ -159,7 +159,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         )
 }
 
-fn choice_group(
+pub(super) fn choice_group(
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     tiles: impl Iterator<Item = Stateful<Div>>,

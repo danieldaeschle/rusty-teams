@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use crate::app_state::Selection;
 use crate::chat_settings_actions::ChannelPostOrder;
-use crate::sidebar_model::{ChannelKind, channel_kind_of};
+use crate::sidebar_model::ChannelKind;
 
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
@@ -60,16 +60,15 @@ impl ConversationView {
     }
 
     pub(super) fn channel_kind(&self, cx: &App) -> ChannelKind {
-        match self.current.as_ref().map(|current| &current.selection) {
-            Some(Selection::Channel(channel_id)) => {
-                channel_kind_of(&self.app.read(cx).sidebar, channel_id)
-            }
-            _ => ChannelKind::Posts,
-        }
+        self.feed_shape(cx).0
     }
 
     pub(super) fn feed_shape(&self, cx: &App) -> (ChannelKind, ChannelPostOrder) {
-        (self.channel_kind(cx), self.channel_post_order(cx))
+        let state = self.app.read(cx);
+        match self.current.as_ref().map(|current| &current.selection) {
+            Some(Selection::Channel(id)) => state.channel_presentation(id),
+            _ => (ChannelKind::Posts, state.channel_post_order),
+        }
     }
 
     /// Cards and bubbles are different rows, and the order moves the composer and the loader: a
@@ -89,10 +88,7 @@ impl ConversationView {
 
     /// A Threads channel reads like a chat, the newest at the bottom, whatever the setting says.
     pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
-        match self.channel_kind(cx) {
-            ChannelKind::Threads => ChannelPostOrder::OldestFirst,
-            ChannelKind::Posts => self.app.read(cx).channel_post_order,
-        }
+        self.feed_shape(cx).1
     }
 
     pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
