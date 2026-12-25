@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Zakończ"
   reminder_due: "Termin"
+  reminder_upcoming: "Nadchodzące"
+  reminder_completed: "Ukończone"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość z czatu, pojawi się ona tutaj."

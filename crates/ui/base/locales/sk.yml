@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Dokončiť"
   reminder_due: "Splatné"
+  reminder_upcoming: "Nadchádzajúce"
+  reminder_completed: "Dokončené"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
   saved_detail_empty: "Keď vyberiete uloženú správu z chatu, zobrazí sa tu."

@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "إكمال"
   reminder_due: "مستحق"
+  reminder_upcoming: "القادمة"
+  reminder_completed: "مكتملة"
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
   saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."

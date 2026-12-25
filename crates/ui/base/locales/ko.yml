@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "완료"
   reminder_due: "기한"
+  reminder_upcoming: "예정"
+  reminder_completed: "완료됨"
   unknown_author: "알 수 없음"
   unsave: "저장 취소"
   saved_detail_empty: "저장된 채팅 메시지를 선택하면 여기에 표시됩니다."

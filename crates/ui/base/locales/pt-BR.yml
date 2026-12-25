@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Concluir"
   reminder_due: "Vencido"
+  reminder_upcoming: "Próximos"
+  reminder_completed: "Concluído"
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"

@@ -37,6 +37,7 @@ pub struct RecordingCard {
     pub thumbnail: Option<ImageRef>,
     pub transcript: bool,
     pub expires_in_days: Option<i64>,
+    pub organizer_id: Option<String>,
 }
 
 /// The card Teams puts under the "Meeting ended" or "Call ended" line of one with a recording.
@@ -391,6 +392,7 @@ fn recording_card(
         }),
         transcript,
         expires_in_days: meeting.expiry_days.get(message_id).copied(),
+        organizer_id: recording.organizer_id.clone(),
     })
 }
 

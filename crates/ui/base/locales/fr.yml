@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Terminer"
   reminder_due: "Échu"
+  reminder_upcoming: "À venir"
+  reminder_completed: "Terminé"
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
   saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."

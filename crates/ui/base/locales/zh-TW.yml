@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "完成"
   reminder_due: "到期"
+  reminder_upcoming: "即將到來"
+  reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消儲存"
   saved_detail_empty: "選取已儲存的聊天訊息後，它會顯示在這裡。"

@@ -938,14 +938,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         .into_any_element()
 }
 
-fn chip(
-    id: &'static str,
-    label: String,
-    active: bool,
-    command: SharedCommand,
-    run: &SharedRun,
-) -> Stateful<Div> {
-    let run = run.clone();
+pub(super) fn filter_chip(id: impl Into<ElementId>, label: String, active: bool) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(12.))
@@ -963,8 +956,18 @@ fn chip(
         } else {
             theme::text_soft()
         })
-        .on_click(move |_, window, cx| run(command, window, cx))
         .child(label)
+}
+
+fn chip(
+    id: &'static str,
+    label: String,
+    active: bool,
+    command: SharedCommand,
+    run: &SharedRun,
+) -> Stateful<Div> {
+    let run = run.clone();
+    filter_chip(id, label, active).on_click(move |_, window, cx| run(command, window, cx))
 }
 
 fn chips(filter: MessageFilter, run: &SharedRun) -> AnyElement {

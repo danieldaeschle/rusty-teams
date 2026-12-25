@@ -2888,6 +2888,8 @@ profile_card:
 quick_view:
   complete: "Tamamla"
   reminder_due: "Zamanı geldi"
+  reminder_upcoming: "Yaklaşan"
+  reminder_completed: "Tamamlandı"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
   saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."
