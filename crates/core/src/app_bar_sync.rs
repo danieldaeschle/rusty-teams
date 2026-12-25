@@ -8,6 +8,8 @@ use crate::error::Result;
 use crate::remote::Remote;
 
 pub const META_RAIL_ORDER: &str = "appearance.rail_order";
+/// The order the account had when it was last read.
+const META_ACCOUNT_ORDER: &str = "appearance.rail_order_account";
 
 const TEAMS_KEYS: [&str; 5] = ["activity", "chat", "teams", "calendar", "calls"];
 const LOCAL_ONLY_KEYS: [&str; 1] = ["agents"];
@@ -75,9 +77,20 @@ pub fn merge_rail_order(saved_local: Option<&str>, pinned: &[PinnedApp]) -> Opti
 }
 
 impl<R: Remote> SyncEngine<R> {
+    /// Takes over the order of the account when it changed there. The order set in this app is not
+    /// written back to Teams, so reading the same one again must not undo it.
     pub async fn refresh_app_bar_order(&self) -> Result<Option<String>> {
         let pinned = self.remote.app_bar_pinned().await?;
+        let account = rail_keys_from_pinned(&pinned).join(",");
+        let known = self.store.meta(META_ACCOUNT_ORDER)?;
+        if account.is_empty() || known.as_deref() == Some(account.as_str()) {
+            return Ok(None);
+        }
+        self.store.set_meta(META_ACCOUNT_ORDER, &account)?;
         let current = self.store.meta(META_RAIL_ORDER)?;
+        if known.is_none() && current.is_some() {
+            return Ok(None);
+        }
         let Some(updated) = merge_rail_order(current.as_deref(), &pinned) else {
             return Ok(None);
         };
