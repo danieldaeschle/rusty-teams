@@ -43,7 +43,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
-        self.remote.list_children(folder).await
+        self.remote.list_library_children(folder).await
     }
 
     /// The files of the channel's own folder, with the SharePoint folders that are linked to it.

@@ -156,6 +156,7 @@ impl DemoLibrary {
             download_url: None,
             parent_item_id: None,
             e_tag: None,
+            folder_color: None,
         }
     }
 
@@ -163,8 +164,10 @@ impl DemoLibrary {
         let specs = format!("{root_id}-specs");
         let notes = format!("{root_id}-notes");
         let year = format!("{specs}-2026");
-        let spec_folder = self.entry(&specs, "Specs", Some(0), 0);
-        let note_folder = self.entry(&notes, "Meeting notes", Some(0), 0);
+        let mut spec_folder = self.entry(&specs, "Specs", Some(0), 0);
+        spec_folder.folder_color = Some(5);
+        let mut note_folder = self.entry(&notes, "Meeting notes", Some(0), 0);
+        note_folder.folder_color = Some(10);
         let year_folder = self.entry(&year, "2026", Some(0), 0);
         let files = |library: &Self, parent: &str, list: &[(&str, u64)]| -> Vec<DriveEntry> {
             list.iter()
@@ -187,6 +190,29 @@ impl DemoLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_color_demo_has_two_distinct_existing_colors_and_plain_files() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let entries = demo.children(&root.id);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Specs" && e.folder_color == Some(5))
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.name == "Meeting notes" && e.folder_color == Some(10))
+        );
+        assert!(
+            entries
+                .iter()
+                .filter(|e| !e.is_folder())
+                .all(|e| e.folder_color.is_none())
+        );
+    }
 
     #[test]
     fn library_rename_preserves_id_and_delete_removes_only_the_selected_subtree() {
