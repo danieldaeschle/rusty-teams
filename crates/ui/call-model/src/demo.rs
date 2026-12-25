@@ -257,6 +257,7 @@ pub fn demo_ring() -> IncomingRing {
         ring_id: DEMO_RING_ID,
         caller: Caller { mri, display_name },
         thread_id: Some("demo-chat-mara".to_owned()),
+        message_id: None,
         video: false,
         is_group: false,
         subject: None,

@@ -163,6 +163,9 @@ pub(crate) struct Fake {
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) app_bar_pinned: Mutex<Vec<chatsvc::PinnedApp>>,
     pub(crate) app_bar_pinned_fail: Mutex<bool>,
+    pub(crate) app_bar_pinned_strict_fail: Mutex<bool>,
+    pub(crate) saved_app_bar_pinned: Mutex<Vec<Vec<chatsvc::PinnedApp>>>,
+    pub(crate) save_app_bar_pinned_fail: Mutex<bool>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
     pub(crate) bot_profiles_fail: Mutex<bool>,
     pub(crate) apps_fail: Mutex<bool>,
@@ -1422,6 +1425,25 @@ impl Remote for Handle {
             return Err(teams_core::Error::Unsupported("app bar pinned apps"));
         }
         Ok(self.app_bar_pinned.lock().unwrap().clone())
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<chatsvc::PinnedApp>> {
+        if *self.app_bar_pinned_strict_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("incomplete pinned apps"));
+        }
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[chatsvc::PinnedApp]) -> Result<()> {
+        if *self.save_app_bar_pinned_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("save app bar pinned apps"));
+        }
+        self.saved_app_bar_pinned
+            .lock()
+            .unwrap()
+            .push(apps.to_vec());
+        *self.app_bar_pinned.lock().unwrap() = apps.to_vec();
+        Ok(())
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {

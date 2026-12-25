@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: 無法變更該攝影機設定
     attendee_settings_failed: 無法變更出席者設定
     invite_person_failed: 無法邀請該人員
+    room_invite_failed: "無法將 %{room} 新增至會議"
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
     no_chat: "尚未與此人建立聊天"
@@ -865,6 +866,10 @@ calls:
     joined_many: "另有 %{count} 人加入"
     joined_over_99: "另有超過 99 人加入"
     in_meeting: "在此會議中"
+    search_room: "搜尋會議室"
+    rooms_failed: "無法載入會議室"
+    rooms_none: "找不到會議室"
+    room_audio_hint: "您的裝置將以無音訊方式加入，由會議室提供麥克風與喇叭。"
   join_dialog:
     title: 使用會議識別碼加入
     meeting_id: 會議識別碼
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: "沒有來電紀錄"
     no_outgoing: "沒有去電紀錄"
     audio_computer: "電腦音訊"
+    audio_room: "會議室音訊"
     audio_none: "不使用音訊"
     reminder_started: "%{clock} - 已開始"
     reminder_live: "%{clock} - 進行中"

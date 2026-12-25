@@ -47,6 +47,7 @@ impl PrejoinMic {
 pub enum AudioChoice {
     #[default]
     Computer,
+    RoomAudio,
     NoAudio,
 }
 
@@ -54,6 +55,7 @@ impl AudioChoice {
     pub fn label(self) -> &'static str {
         match self {
             AudioChoice::Computer => app_call_model::i18n::tr_static("calls.model.audio_computer"),
+            AudioChoice::RoomAudio => app_call_model::i18n::tr_static("calls.model.audio_room"),
             AudioChoice::NoAudio => app_call_model::i18n::tr_static("calls.model.audio_none"),
         }
     }
@@ -64,6 +66,7 @@ pub struct JoinOptions {
     pub camera_on: bool,
     pub mic_on: bool,
     pub audio: AudioChoice,
+    pub room: Option<graph::MeetingRoom>,
 }
 
 impl Default for JoinOptions {
@@ -72,6 +75,7 @@ impl Default for JoinOptions {
             camera_on: false,
             mic_on: true,
             audio: AudioChoice::Computer,
+            room: None,
         }
     }
 }
@@ -97,8 +101,12 @@ impl JoinOptions {
         options
     }
 
+    pub fn audio_off(&self) -> bool {
+        matches!(self.audio, AudioChoice::NoAudio | AudioChoice::RoomAudio)
+    }
+
     pub fn commands_after_join(&self) -> Vec<CallCommand> {
-        if self.audio == AudioChoice::NoAudio {
+        if self.audio_off() {
             return vec![CallCommand::DisableAudio];
         }
         if self.mic_on {
@@ -298,6 +306,14 @@ impl AppState {
         running: Option<RunningCamera>,
         cx: &mut Context<Self>,
     ) {
+        if options.audio == AudioChoice::RoomAudio
+            && options
+                .room
+                .as_ref()
+                .is_none_or(|room| room.address.trim().is_empty())
+        {
+            return;
+        }
         let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
@@ -318,7 +334,13 @@ impl AppState {
             options.mic_on = on;
         }
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
-        self.join_options = options.clone();
+        let mut saved = options.clone();
+        if saved.audio == AudioChoice::RoomAudio {
+            // Room audio is chosen per meeting so the next call never auto-invites a past room.
+            saved.audio = AudioChoice::Computer;
+        }
+        saved.room = None;
+        self.join_options = saved;
         options.mic_on = mic.is_on(options.mic_on);
         if self.call.is_some() {
             if self.can_join_target(&pending.join.target) {
@@ -393,7 +415,7 @@ impl AppState {
             return;
         };
         let mut model = CallModel::meeting(&join.title, join.organizer);
-        model.audio_off = options.audio == AudioChoice::NoAudio;
+        model.audio_off = options.audio_off();
         model.muted = model.audio_off || !options.mic_on;
         // Live meetings start muted; the demo audio loop starts unmuted.
         let mute_demo = self.mode.demo && model.muted && !model.audio_off;
@@ -411,6 +433,11 @@ impl AppState {
         self.begin_call_with_camera(handle, model, join.conversation_id, preview_bound, cx);
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(join.target);
+            if options.audio == AudioChoice::RoomAudio
+                && let Some(room) = &options.room
+            {
+                call.pending_room = Some((room.address.clone(), room.name.clone()));
+            }
         }
         if mute_demo {
             self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
@@ -421,6 +448,90 @@ impl AppState {
         if let Some(click) = click {
             click.send();
         }
+    }
+
+    /// Resolves the Teams Room mailbox to its directory object id and invites it into the live
+    /// meeting once the local device has joined without audio.
+    pub(super) fn invite_room_to_call(
+        &mut self,
+        call_id: u64,
+        address: String,
+        display_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = self.room_user_id(address.clone());
+        cx.spawn(async move |this, cx| {
+            let user_id = receiver.await.ok().flatten();
+            this.update(cx, |state, cx| {
+                if let Some(held) = state.held_call.as_mut().filter(|held| held.id == call_id) {
+                    if !held.pending_leave {
+                        held.pending_room = Some((address, display_name));
+                    }
+                    return;
+                }
+                let Some(call) = state.call.as_mut().filter(|call| {
+                    call.id == call_id
+                        && !call.pending_leave
+                        && call.pending_move.is_none()
+                        && call.model.ended_reason().is_none()
+                }) else {
+                    return;
+                };
+                if call.model.lobby
+                    || call.model.hold == calling::HoldState::Local
+                    || !matches!(call.model.state, calling::CallState::Connected { .. })
+                {
+                    // Entered lobby or began reconnecting while lookup was in flight: keep the
+                    // room queued so it invites once connected and admitted.
+                    call.pending_room = Some((address, display_name));
+                    return;
+                }
+                let Some(user_id) = user_id else {
+                    state.raise_notice(
+                        app_base::ui_locale::tr_with(
+                            "calls.notice.room_invite_failed",
+                            &[("room", display_name.as_str())],
+                        ),
+                        None,
+                        cx,
+                    );
+                    return;
+                };
+                let mri = if user_id.starts_with("8:") {
+                    user_id.clone()
+                } else {
+                    format!("8:orgid:{user_id}")
+                };
+                let bare_id = mri.strip_prefix("8:orgid:").unwrap_or(user_id.as_str());
+                if let Some(existing) = call.model.tiles.iter_mut().find(|tile| {
+                    tile.mri.eq_ignore_ascii_case(&mri)
+                        || tile
+                            .user_id
+                            .as_deref()
+                            .is_some_and(|existing_id| existing_id.eq_ignore_ascii_case(bare_id))
+                }) {
+                    if existing.state != super::model::TileState::Left {
+                        // Room is already in the meeting, waiting in the lobby, or invited.
+                        return;
+                    }
+                    existing.state = super::model::TileState::Invited;
+                    existing.invited = true;
+                } else {
+                    call.model
+                        .tiles
+                        .push(super::model::Tile::invited(&mri, &display_name));
+                }
+                let callee = calling::Callee { mri, display_name };
+                cx.emit(AppEvent::Call);
+                cx.notify();
+                state.send_call_command(CallCommand::Invite {
+                    callees: vec![callee],
+                    group_thread: None,
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -745,6 +856,7 @@ mod tests {
             camera_on: true,
             mic_on: false,
             audio: AudioChoice::Computer,
+            room: None,
         };
         assert_eq!(JoinOptions::from_meta(&options.to_meta()), options);
     }
@@ -779,5 +891,258 @@ mod tests {
             options.commands_after_join(),
             vec![CallCommand::DisableAudio]
         );
+    }
+
+    #[test]
+    fn room_audio_disables_local_audio_just_like_no_audio() {
+        let options = JoinOptions {
+            audio: AudioChoice::RoomAudio,
+            ..JoinOptions::default()
+        };
+        assert!(options.audio_off());
+        assert_eq!(
+            options.commands_after_join(),
+            vec![CallCommand::DisableAudio]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn room_audio_requires_a_selected_room_and_invites_it_once_connected(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let (handle, mut control) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending_id = state.prejoin.as_ref().unwrap().id;
+
+            // Without a picked room, confirm_prejoin stays on the pre-join screen.
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: None,
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            assert!(state.call.is_none());
+            assert!(state.prejoin.is_some());
+
+            let room = crate::demo::meeting_rooms().into_iter().next().unwrap();
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: Some(room.clone()),
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            let call = state.call.as_ref().unwrap();
+            assert!(call.model.audio_off);
+            assert!(call.model.muted);
+            assert_eq!(
+                call.pending_room.as_ref(),
+                Some(&(room.address.clone(), room.name.clone()))
+            );
+            // Room audio is per-meeting and does not persist into future join defaults.
+            assert_eq!(state.join_options.audio, AudioChoice::Computer);
+            assert!(state.join_options.room.is_none());
+        });
+
+        let initial_commands: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+        assert!(initial_commands.contains(&CallCommand::DisableAudio));
+        assert!(
+            !initial_commands
+                .iter()
+                .any(|command| matches!(command, CallCommand::Invite { .. }))
+        );
+
+        app.update(cx, |state, cx| {
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let after_connect: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+        assert_eq!(after_connect.len(), 1);
+        match &after_connect[0] {
+            CallCommand::Invite {
+                callees,
+                group_thread,
+            } => {
+                assert!(group_thread.is_none());
+                assert_eq!(callees.len(), 1);
+                assert!(callees[0].mri.starts_with("8:orgid:demo-room-"));
+                assert_eq!(
+                    callees[0].display_name,
+                    crate::demo::meeting_rooms()[0].name
+                );
+            }
+            other => panic!("expected room Invite command, got {other:?}"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_room_is_invited_after_the_meeting_was_on_hold(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let (handle, mut control) = calling::call_channel();
+        let room = crate::demo::meeting_rooms().into_iter().next().unwrap();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending_id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: Some(room.clone()),
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+            // The user goes to another meeting before the room is found.
+            state.held_call = state.call.take();
+        });
+        cx.run_until_parked();
+        let invites = |control: &mut calling::CallControl| {
+            std::iter::from_fn(|| control.try_recv_command())
+                .filter(|command| matches!(command, CallCommand::Invite { .. }))
+                .count()
+        };
+        assert_eq!(invites(&mut control), 0);
+
+        app.update(cx, |state, cx| {
+            state.call = state.held_call.take();
+            state.apply_call_update(1, calling::CallUpdate::Hold(calling::HoldState::Local), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(invites(&mut control), 0);
+
+        app.update(cx, |state, cx| {
+            state.apply_call_update(1, calling::CallUpdate::Hold(calling::HoldState::Active), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(invites(&mut control), 1);
+    }
+
+    #[gpui_kit::test]
+    fn room_audio_waits_for_lobby_admission_and_skips_already_present_or_left_call(
+        cx: &mut TestAppContext,
+    ) {
+        let app = demo_app(cx);
+        let (handle, mut control) = calling::call_channel();
+        let room = crate::demo::meeting_rooms().into_iter().next().unwrap();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending_id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: Some(room.clone()),
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            while control.try_recv_command().is_some() {}
+
+            // Waiting in the lobby must not invite the room yet.
+            state.apply_call_update(1, calling::CallUpdate::Lobby(true), cx);
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(control.try_recv_command(), None);
+
+        // If the room is already present in the roster when admitted, do not invite it again.
+        app.update(cx, |state, cx| {
+            let slug: String = room
+                .address
+                .chars()
+                .map(|character| {
+                    if character.is_ascii_alphanumeric() {
+                        character.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let room_mri = format!("8:orgid:demo-room-{slug}");
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::Roster(vec![calling::RosterEntry {
+                    mri: room_mri,
+                    display_name: room.name.clone(),
+                    ..calling::RosterEntry::default()
+                }]),
+                cx,
+            );
+            state.apply_call_update(1, calling::CallUpdate::Lobby(false), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(control.try_recv_command(), None);
+
+        // Leaving before connecting clears pending_room and emits no invite.
+        let (handle2, mut control2) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.call = None;
+            state.next_demo_call = Some(handle2);
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let pending_id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(
+                pending_id,
+                JoinOptions {
+                    audio: AudioChoice::RoomAudio,
+                    room: Some(room.clone()),
+                    ..JoinOptions::default()
+                },
+                PrejoinMic::Saved,
+                None,
+                cx,
+            );
+            while control2.try_recv_command().is_some() {}
+            state.leave_call(cx);
+            assert!(state.call.as_ref().unwrap().pending_room.is_none());
+            state.apply_call_update(
+                2,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let commands: Vec<_> = std::iter::from_fn(|| control2.try_recv_command()).collect();
+        assert_eq!(commands, [CallCommand::Hangup]);
     }
 }
