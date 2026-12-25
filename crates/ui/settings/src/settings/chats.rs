@@ -256,13 +256,22 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                         "settings.chats.channel_oldest_first",
                     ),
                 ];
-                let label = options.iter().find(|(v, _)| *v == selected).unwrap().1;
+                let describe = |value, key: &str| match value {
+                    Some(ChannelOverride::NewestFirst | ChannelOverride::OldestFirst) => {
+                        format!("{} · {}", tr("conversation.tab.posts"), tr(key))
+                    }
+                    _ => tr(key),
+                };
+                let label = describe(
+                    selected,
+                    options.iter().find(|(v, _)| *v == selected).unwrap().1,
+                );
                 let choices = options
                     .into_iter()
                     .map(|(value, key)| {
                         let app = app.clone();
                         let id = channel.to_owned();
-                        Choice::new(tr(key), value == selected, move |cx| {
+                        Choice::new(describe(value, key), value == selected, move |cx| {
                             app.update(cx, |state, cx| {
                                 state.set_channel_override(id.clone(), value, cx)
                             })
@@ -272,7 +281,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 panel.child(control_row(
                     tr("settings.chats.channel_override"),
                     selection_title(&state.sidebar, selection),
-                    select("settings-channel-override", tr(label), false, choices),
+                    select("settings-channel-override", label, false, choices),
                 ))
             },
         )

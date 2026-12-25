@@ -284,7 +284,7 @@ settings:
     channel_layout: "Kanaalindeling"
     channel_local: "Standaardindeling voor kanalen op dit apparaat."
     posts_description: "Voeg een onderwerp toe en lees antwoorden onder elk bericht. Sorteer op nieuwste of oudste activiteit."
-    threads_description: "Schrijf en lees nieuwe berichten onderaan zoals in een chat."
+    threads_description: "Schrijf en lees nieuwe berichten onderaan zoals in een chat. Open een thread om reacties te lezen en te schrijven."
     customize_view: "Weergave aanpassen"
     viewing_chats_channels: "Chats en kanalen weergeven"
     viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."

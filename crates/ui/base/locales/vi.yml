@@ -409,7 +409,7 @@ settings:
     channel_layout: "Bố cục kênh"
     channel_local: "Chọn cách hiển thị bài đăng trên thiết bị này."
     posts_description: "Đặt chủ đề cho bài đăng và đọc phản hồi bên dưới. Sắp xếp theo hoạt động mới nhất hoặc cũ nhất."
-    threads_description: "Đọc và viết tin nhắn mới ở dưới cùng như trong cuộc trò chuyện."
+    threads_description: "Đọc và viết tin nhắn mới ở dưới cùng như trong cuộc trò chuyện. Mở chuỗi hội thoại để đọc và viết phản hồi."
     customize_view: "Tùy chỉnh dạng xem"
     viewing_chats_channels: "Xem trò chuyện và kênh"
     viewing_chats_channels_detail: "Chọn cách hiển thị trò chuyện, nhóm và kênh trong thanh bên."

@@ -409,7 +409,7 @@ settings:
     channel_layout: "Układ kanałów"
     channel_local: "Domyślny układ kanałów na tym urządzeniu."
     posts_description: "Dodaj temat i czytaj odpowiedzi pod wpisem. Sortuj od najnowszej lub najstarszej aktywności."
-    threads_description: "Pisz i czytaj nowe wiadomości na dole jak na czacie."
+    threads_description: "Pisz i czytaj nowe wiadomości na dole jak na czacie. Otwórz wątek, aby czytać i pisać odpowiedzi."
     customize_view: "Dostosuj widok"
     viewing_chats_channels: "Wyświetlanie czatów i kanałów"
     viewing_chats_channels_detail: "Wybierz sposób wyświetlania czatów, zespołów i kanałów na pasku bocznym."

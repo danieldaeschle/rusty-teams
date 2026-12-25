@@ -409,7 +409,7 @@ settings:
     channel_layout: "Layout dei canali"
     channel_local: "Layout predefinito dei canali su questo dispositivo."
     posts_description: "Aggiungi un oggetto e leggi le risposte sotto ogni post. Ordina per attività più recente o meno recente."
-    threads_description: "Scrivi e leggi i nuovi messaggi in basso, come in chat."
+    threads_description: "Scrivi e leggi i nuovi messaggi in basso, come in chat. Apri un thread per leggere e scrivere risposte."
     customize_view: "Personalizza visualizzazione"
     viewing_chats_channels: "Visualizzazione di chat e canali"
     viewing_chats_channels_detail: "Scegli come visualizzare chat, team e canali nella barra laterale."

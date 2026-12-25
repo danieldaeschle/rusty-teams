@@ -416,7 +416,7 @@ settings:
     channel_layout: "Kanallayout"
     channel_local: "Standardlayout für Kanäle auf diesem Gerät."
     posts_description: "Beiträge mit Betreff und Antworten darunter. Neueste oder älteste Aktivität zuerst anzeigen."
-    threads_description: "Wie im Chat unten schreiben und neue Nachrichten lesen."
+    threads_description: "Wie im Chat unten schreiben und neue Nachrichten lesen. Öffne einen Thread, um Antworten zu lesen und zu schreiben."
     channel_posts: "Kanalbeiträge"
     channel_posts_detail: "Reihenfolge der Beiträge im Beitragsfeed eines Kanals"
     density: Nachrichtendichte

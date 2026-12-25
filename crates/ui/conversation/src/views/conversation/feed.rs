@@ -80,6 +80,11 @@ impl ConversationView {
         }
         self.feed_stash = None;
         if self.in_feed() {
+            if self.channel_kind(cx) == ChannelKind::Threads {
+                self.leave_reply_editor(cx);
+            } else {
+                self.return_to_reply_editor(cx);
+            }
             self.rebuild(true, cx);
         } else {
             self.rebuild_in_background(cx);
@@ -314,7 +319,7 @@ impl ConversationView {
     }
 
     pub(super) fn return_to_reply_editor(&mut self, cx: &mut Context<Self>) {
-        if !self.in_feed() {
+        if !self.in_feed() || self.channel_kind(cx) != ChannelKind::Posts {
             return;
         }
         let left = self

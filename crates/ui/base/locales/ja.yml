@@ -349,7 +349,7 @@ settings:
     channel_layout: "チャネルのレイアウト"
     channel_local: "このデバイスのチャネルの既定レイアウトを選択します。"
     posts_description: "件名を追加し、投稿の下で返信を読めます。更新が新しい順または古い順に並べ替えられます。"
-    threads_description: "チャットのように下部で新着メッセージを読み書きします。"
+    threads_description: "チャットのように下部で新着メッセージを読み書きします。スレッドを開いて返信を読み書きします。"
     customize_view: "ビューのカスタマイズ"
     viewing_chats_channels: "チャットとチャネルの表示"
     viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"

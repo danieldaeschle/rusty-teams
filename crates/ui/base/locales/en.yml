@@ -416,7 +416,7 @@ settings:
     channel_layout: "Channel layout"
     channel_local: "Choose how channel posts appear by default on this device."
     posts_description: "Give posts a subject and read replies below each post. Sort by newest or oldest activity first."
-    threads_description: "Write and read new messages at the bottom, like in chat."
+    threads_description: "Write and read new messages at the bottom, like in chat. Open a thread to read and write replies."
     channel_posts: "Channel posts"
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density

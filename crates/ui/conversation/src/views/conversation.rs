@@ -4178,6 +4178,64 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn channel_layout_switch_restores_inline_drafts_only_in_posts(cx: &mut TestAppContext) {
+        use super::ChannelKind;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-2";
+        let root = store
+            .messages(channel, None, 50)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.reply_to_id.is_none())
+            .unwrap()
+            .message_id;
+        let (handle, view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.channel_layout = Some(ChannelKind::Posts);
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app.clone(), window, cx))
+                })
+                .unwrap();
+            (handle, view, app)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.open_reply_editor(root.clone(), None, window, cx);
+                    view.reply_composer()
+                        .unwrap()
+                        .update(cx, |editor, cx| editor.set_text("draft", window, cx));
+                });
+            })
+            .unwrap()
+        });
+        app.update(cx, |state, cx| {
+            state.set_channel_layout(Some(ChannelKind::Threads), cx)
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| assert!(view.reply_root().is_none()));
+        app.update(cx, |state, cx| {
+            state.set_channel_layout(Some(ChannelKind::Posts), cx)
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| assert_eq!(view.reply_root(), Some(&root)));
+    }
+
+    #[gpui_kit::test]
     fn a_reply_in_a_threads_channel_never_overwrites_the_post_being_edited(
         cx: &mut TestAppContext,
     ) {
