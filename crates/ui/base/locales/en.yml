@@ -176,6 +176,7 @@ settings:
     out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
+    captions: "CAPTIONS AND TRANSCRIPTS"
     server: "SERVER"
     teams_and_channels: "TEAMS AND CHANNELS"
   calendar:
@@ -425,6 +426,7 @@ settings:
     quick_mentions: "Messages where somebody mentions you"
     quick_drafts: "Messages you started and did not send"
     quick_saved: "Messages you saved for later"
+    quick_reminders: "Messages you asked to be reminded about"
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down
     markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
@@ -435,6 +437,10 @@ settings:
     read_receipts_detail: "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats."
   calls:
     ringtones: Ringtones
+    identify_me_in_captions: "Automatically identify me in live captions and transcripts"
+    identify_me_in_captions_detail: "Your name appears next to what you say in live captions and transcripts. Turn off to hide your name across Teams."
+    identify_me_loading: "Loading from your Teams account..."
+    identify_me_unavailable: "Couldn't read this setting from your Teams account."
   about:
     build: "Build"
   account:
@@ -574,7 +580,7 @@ sign_out:
   in_call: "You are still in a call. Signing out hangs up."
   other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
-  custom_session: "Signing out is not available when the app runs with --database or --endpoint."
+  custom_session: "Signing out is not available when the app runs with --database, --endpoint or --chrome-approval."
   incomplete: "Signing out did not finish. Restart the app to try again."
   given_up: "Signing out did not finish. Sign out again to remove what is left."
 quit:
@@ -706,6 +712,7 @@ calls:
     echo_test_failed: The test call could not start
     captions_join_failed: The captions service could not join
     caption_language_failed: Could not change the spoken language
+    caption_attribution_save_failed: "Could not update speaker identification in captions"
     camera_start: "Camera could not start: %{detail}"
     camera_restart: "Camera could not restart: %{detail}"
     sharing_start: "Sharing could not start: %{detail}"
@@ -1209,6 +1216,7 @@ calls:
     show_transcript: "Show transcript"
     size: "Size"
     spoken_language: "Spoken language"
+    speaker_name: "Speaker name"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"
@@ -1503,6 +1511,7 @@ auth:
     cannot_reach: "Cannot reach Teams, trying again"
     personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
   banner:
+    other_account: "The browser is signed in with a different account than this app. Nothing is synced until you switch back to it."
     connecting: Connecting...
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
@@ -1641,6 +1650,8 @@ sidebar:
     meetings: Meeting chats
     muted: Muted
   quick_view:
+    reminders: "Reminders"
+    reminders_empty: "No reminders. Use Remind me in the ... menu of a message."
     mentions: Mentions
     drafts: Drafts
     saved: Saved
@@ -2287,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "Unread chats"
 state:
+  reminder:
+    now: "Now"
+    later_today: "Later today"
+    tomorrow: "Tomorrow"
+    next_week: "Next week"
+    toast_subtitle: "Reminder"
+    toast_hidden: "You have a reminder for a message"
   activity:
     filter:
       all: "All"
@@ -2772,6 +2790,9 @@ members:
   view_and_add: "View and add participants"
 message_menu:
   read_by: "Read by %{count} of %{total}"
+  edit_reminder: "Edit reminder"
+  remind_me: "Remind me"
+  remove_reminder: "Remove reminder"
   agents: "Agents"
   copy_text: "Copy text"
   copy_blocked: "Your organization or the organizer does not allow copying here"
@@ -2786,6 +2807,7 @@ message_menu:
   unpin: "Unpin"
   unsave: "Unsave this message"
 message_row:
+  reminder_due: "Reminder: %{time}"
   edited: "Edited"
   forwarded: "Forwarded"
   new: "New"
@@ -2828,6 +2850,8 @@ profile_card:
   unknown_person: "Unknown person"
   video_call_with: "Start a video call with %{name}"
 quick_view:
+  complete: "Complete"
+  reminder_due: "Due"
   unknown_author: "Unknown"
   unsave: "Unsave"
   saved_detail_empty: "When you select a saved chat message, it'll show up here."
