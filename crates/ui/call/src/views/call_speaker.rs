@@ -25,11 +25,18 @@ pub struct SpeakerVolume {
 }
 
 impl SpeakerVolume {
-    pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let volume = f32::from(app.read(cx).call_speaker.volume);
         let slider = cx.new(|_| SliderState::new().max(100.).step(1.).default_value(volume));
         let subscriptions = vec![
-            cx.observe(&app, |_, _, cx| cx.notify()),
+            cx.observe_in(&app, window, |this, app, window, cx| {
+                let volume = f32::from(app.read(cx).call_speaker.volume);
+                if this.slider.read(cx).value().end() != volume {
+                    this.slider
+                        .update(cx, |slider, cx| slider.set_value(volume, window, cx));
+                }
+                cx.notify();
+            }),
             cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| {
                 let SliderEvent::Change(value) = event else {
                     return;

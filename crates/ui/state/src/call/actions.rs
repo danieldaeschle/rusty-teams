@@ -640,7 +640,6 @@ impl AppState {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
         self.call_speaker = SpeakerLevel::default();
-        self.send_call_command(CallCommand::SetSpeakerVolume(self.call_speaker.heard()));
         self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);

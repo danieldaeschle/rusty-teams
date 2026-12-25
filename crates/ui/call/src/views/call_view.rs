@@ -1320,7 +1320,7 @@ fn mic_menu_button(app: &Entity<AppState>, fullscreen: bool) -> impl IntoElement
                 return popup;
             }
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            let volume = cx.new(|cx| SpeakerVolume::new(app.clone(), cx));
+            let volume = cx.new(|cx| SpeakerVolume::new(app.clone(), window, cx));
             let state = app.read(cx);
             let Some(call) = state.call.as_ref() else {
                 return popup;

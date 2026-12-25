@@ -7,8 +7,7 @@
 //! Set the device to 192 kHz or 5.1 in the Windows sound settings to check a format that only
 //! Windows' converter can play (ADR 0078); at 48 kHz stereo only the normal path runs, so the
 //! device's format is printed too. Exits with 1 when the tone does not come out, stops for longer
-//! than 100 ms, the volume does
-//! not follow, or the reopenings leak handles.
+//! than 100 ms, the volume does not follow, or the reopenings leak handles.
 
 #[cfg(windows)]
 #[tokio::main]
