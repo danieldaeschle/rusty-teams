@@ -1649,6 +1649,7 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
+                follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
                     .members()
@@ -2115,6 +2116,33 @@ pub(super) async fn on_callback(
     Ok(DriveStep::Stay)
 }
 
+/// The user can have consented before a rejoin or on another device.
+fn follow_roster_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    let consented = s.roster.consented_to_recording(&s.own_mri);
+    if let Some(required) = s.recording_status.follow_roster_consent(consented) {
+        require_consent(s, live, control, timeline, required);
+    }
+}
+
+fn require_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    required: bool,
+) {
+    if required {
+        consent::ask(s, live, control, timeline);
+    } else {
+        consent::withdraw(s, control, timeline);
+    }
+}
+
 /// Meeting state from a conversationUpdate, or from the conversation answer at join: Teams runs
 /// both through one handler, so a consent that is already required stops media from the start.
 pub(super) fn apply_conversation_update(
@@ -2144,6 +2172,7 @@ pub(super) fn apply_conversation_update(
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }
+    follow_roster_consent(s, live, control, timeline);
     let change = s.recording_status.apply(body);
     if let Some(on) = change.recording {
         control.send(CallUpdate::Recording(on));
@@ -2160,11 +2189,7 @@ pub(super) fn apply_conversation_update(
         }
     }
     if let Some(required) = change.consent_required {
-        if required {
-            consent::ask(s, live, control, timeline);
-        } else {
-            consent::withdraw(s, control, timeline);
-        }
+        require_consent(s, live, control, timeline, required);
     }
     if let Some(timer) = s.meeting_timer.apply(body) {
         control.send(CallUpdate::MeetingTimer(timer));
