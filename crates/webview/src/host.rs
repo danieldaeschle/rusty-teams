@@ -564,6 +564,9 @@ fn drain(shared: &Rc<Shared>) {
                 }
             }
             UiRequest::ShowLogin { force } => show_login(shared, force),
+            UiRequest::ShowLoginForTenant { tenant_id } => {
+                show_login_for_tenant(shared, &tenant_id);
+            }
             UiRequest::LoginSettled => {
                 shared.login_prompted.set(false);
                 settle_login_windows(shared);
@@ -738,6 +741,35 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
     }
     if !force && visible {
         shared.login_prompted.set(true);
+        return;
+    }
+    show_prompt(shared, app, true);
+    shared.login_prompted.set(true);
+}
+
+fn show_login_for_tenant(shared: &Rc<Shared>, tenant_id: &str) {
+    let Some(&app) = shared.config.apps.first() else {
+        return;
+    };
+    let prior_url = current_url(shared, app);
+    let Some(target_url) = crate::sign_in::guest_tenant_start_url(app, &prior_url, tenant_id)
+    else {
+        return;
+    };
+    if shared.sleep.borrow().asleep() || webview_of(shared, app).is_none() {
+        wake_views(shared, Some(app));
+    }
+    if let Some(webview) = webview_of(shared, app)
+        && unsafe { webview.Navigate(&HSTRING::from(target_url)) }.is_ok()
+    {
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .note_navigation_started(Instant::now());
+    }
+    if !shared.windows.contains_key(&app) {
         return;
     }
     show_prompt(shared, app, true);
