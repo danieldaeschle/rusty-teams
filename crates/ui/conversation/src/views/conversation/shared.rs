@@ -43,11 +43,14 @@ const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const ITEM_SCAN_LIMIT: usize = 5000;
 
-struct BulkDeleteCancellation(Arc<AtomicBool>);
+struct BulkDeleteCancellation {
+    flag: Arc<AtomicBool>,
+    engine: Weak<Engine>,
+}
 
 impl Drop for BulkDeleteCancellation {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.flag.store(true, Ordering::Release);
     }
 }
 
@@ -110,7 +113,7 @@ impl Default for SharedState {
 }
 
 impl SharedState {
-    fn cancel_bulk_delete(&mut self) {
+    pub(super) fn cancel_bulk_delete(&mut self) {
         self.bulk_delete_cancel = None;
         self.bulk_delete_progress = None;
     }
@@ -162,6 +165,20 @@ impl SharedState {
                 .path
                 .as_ref()
                 .is_none_or(|path| path.current() == parent)
+    }
+
+    /// Complete the batch even if the Shared pane is not currently visible.
+    /// A matching cached folder (including a different channel alias) needs a
+    /// reload; an unresolved root load may contain pre-deletion data.
+    fn finish_bulk_delete(&mut self, operation: u64, parent: &DriveFolder) -> bool {
+        if self.mutation_running != Some(operation) {
+            return false;
+        }
+        self.cancel_bulk_delete();
+        self.mutation_running = None;
+        self.path
+            .as_ref()
+            .is_none_or(|path| path.current() == parent)
     }
 
     fn visible_indices(&self) -> Vec<usize> {
@@ -1387,6 +1404,22 @@ impl ConversationView {
         })
     }
 
+    pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let same_engine = state.engine.as_ref().is_some_and(|current| {
+            batch
+                .engine
+                .upgrade()
+                .is_some_and(|previous| Arc::ptr_eq(&previous, current))
+        });
+        if !same_engine || state.mode.read_only || state.mode.demo {
+            self.shared.cancel_bulk_delete();
+        }
+    }
+
     fn bulk_delete_context_matches(&self, plan: &BulkDeletePlan, cx: &App) -> bool {
         let state = self.app.read(cx);
         self.conversation_id().as_deref() == Some(plan.conversation.as_str())
@@ -1473,7 +1506,10 @@ impl ConversationView {
         let operation = self.shared.generation;
         self.shared.mutation_running = Some(operation);
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation(cancelled.clone()));
+        self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation {
+            flag: cancelled.clone(),
+            engine: Arc::downgrade(&engine),
+        });
         self.shared.bulk_delete_progress = Some((0, total));
         self.shared.selected.clear();
         self.shared.clear_edit();
@@ -1537,9 +1573,7 @@ impl ConversationView {
                 if this.shared.mutation_running != Some(operation) {
                     return;
                 }
-                this.shared.cancel_bulk_delete();
-                this.shared.bulk_delete_progress = None;
-                this.shared.mutation_running = None;
+                let refresh = this.shared.finish_bulk_delete(operation, &plan.folder);
                 // Don't deliver an old account's result into a different session.
                 let same_session = this
                     .app
@@ -1550,7 +1584,10 @@ impl ConversationView {
                 if same_session {
                     this.bulk_delete_report(confirmed, total, stopped, cx);
                 }
-                if this.bulk_delete_context_matches(&plan, cx) {
+                if same_session && refresh && this.channel_id().is_some() {
+                    // The user may be in Messages (or another pane) while a
+                    // submitted DELETE settles. Refresh the cached library
+                    // without changing the current pane or Messages filter.
                     this.load_library(cx);
                 } else {
                     cx.notify();
@@ -1980,13 +2017,128 @@ mod tests {
         };
         let mut state = library();
         let token = Arc::new(AtomicBool::new(false));
-        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation(token.clone()));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: token.clone(),
+            engine: super::Weak::new(),
+        });
         state.set_query("changed".into());
         assert!(token.load(Ordering::Acquire));
         let next = Arc::new(AtomicBool::new(false));
-        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation(next.clone()));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: next.clone(),
+            engine: super::Weak::new(),
+        });
         drop(state);
         assert!(next.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn bulk_delete_completion_refreshes_cached_folder_without_clearing_messages_filter() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let parent = root.folder();
+        let mut state = SharedState {
+            scope: super::SharedScope::Messages,
+            query: "message filter".into(),
+            path: Some(super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: parent.clone(),
+                web_url: root.web_url.clone(),
+            })),
+            mutation_running: Some(42),
+            ..Default::default()
+        };
+        assert!(!state.finish_bulk_delete(41, &parent));
+        assert_eq!(state.mutation_running, Some(42));
+        assert!(
+            state.finish_bulk_delete(42, &parent),
+            "matching cached folder must refresh off-pane"
+        );
+        assert_eq!(state.scope, super::SharedScope::Messages);
+        assert_eq!(state.query, "message filter");
+        assert!(state.mutation_running.is_none());
+        state.mutation_running = Some(43);
+        state.path = None;
+        assert!(
+            state.finish_bulk_delete(43, &parent),
+            "pending root load must be invalidated"
+        );
+        state.mutation_running = Some(44);
+        let other = demo.root("other", "Other");
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: other.name.clone(),
+            folder: other.folder(),
+            web_url: other.web_url.clone(),
+        }));
+        assert!(!state.finish_bulk_delete(44, &parent));
+        assert_eq!(state.query, "message filter");
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_leaving_selection_or_engine_event_cancels_pending_token(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppEvent, AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let token = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: token.clone(),
+                    engine: super::Weak::new(),
+                });
+                let app = view.app.clone();
+                app.update(cx, |state, _| state.selection = None);
+                view.on_app_event(&app, &AppEvent::Selection, window, cx);
+                assert!(token.load(Ordering::Acquire));
+
+                let next = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: next.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.enter_draft(window, cx);
+                assert!(next.load(Ordering::Acquire));
+
+                let changed = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: changed.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.on_app_event(&app, &AppEvent::EngineReady, window, cx);
+                assert!(changed.load(Ordering::Acquire));
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

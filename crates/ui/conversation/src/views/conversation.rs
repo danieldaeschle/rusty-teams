@@ -1225,6 +1225,7 @@ impl ConversationView {
         }
         self.covered = covered;
         if covered {
+            self.shared.cancel_bulk_delete();
             self.save_draft_now(cx);
         } else {
             // Called from AppShell::render: marking read updates the app state, so not inside it.
@@ -1311,6 +1312,7 @@ impl ConversationView {
                 match selection {
                     Some(selection) => self.open(selection, window, cx),
                     None => {
+                        self.shared.cancel_bulk_delete();
                         self.current = None;
                         self.rebuild(true, cx);
                     }
@@ -1335,6 +1337,7 @@ impl ConversationView {
             AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
+                self.cancel_bulk_delete_if_session_changed(cx);
                 self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
@@ -1343,6 +1346,7 @@ impl ConversationView {
                 }
                 self.start_fetch(cx);
             }
+            AppEvent::EngineReady => self.cancel_bulk_delete_if_session_changed(cx),
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);
                 cx.notify();
@@ -1361,7 +1365,6 @@ impl ConversationView {
             | AppEvent::StatusMessage
             | AppEvent::SyncProgress
             | AppEvent::Calendar(_)
-            | AppEvent::EngineReady
             | AppEvent::Caption(_)
             | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
