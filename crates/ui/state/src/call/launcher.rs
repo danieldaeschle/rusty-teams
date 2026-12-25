@@ -414,11 +414,16 @@ impl CallLauncher {
         self.start_when_ready(spec, true, CameraStart::Off)
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        concurrent: bool,
+    ) -> Option<CallHandle> {
         self.ready_engine()
             .await
             .ok()?
-            .accept_ring(ring_id, mode)
+            .accept_ring(ring_id, mode, concurrent)
             .await
     }
 

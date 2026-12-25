@@ -3935,3 +3935,245 @@ async fn a_start_survives_a_new_link_after_our_answer() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn direct_hold_for_switch_keeps_local_isolation_until_resumed() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                s.remote_set = true;
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 1;
+            }
+            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                assert!(s.switch_held);
+                assert!(updates.contains(&CallUpdate::Hold(HoldState::Local)));
+                // Simulate a failed/rejected signaling hold offer leaving local_hold false.
+                s.hold_requested = None;
+                s.same_peer = None;
+                s.local_hold = false;
+                updates.clear();
+                phase = 2;
+            }
+            2 => {
+                // Local isolation stays on despite local_hold being false.
+                assert!(s.switch_held);
+                assert!(!updates.contains(&CallUpdate::Hold(HoldState::Active)));
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 3;
+            }
+            3 if !s.switch_held => {
+                assert!(updates.contains(&CallUpdate::Hold(HoldState::Active)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// After a direct switch-hold offer fails, `sync_direct_hold` defers `SetCamera(false)` to tell
+/// the remote side the camera is off. That stop-only offer must run while `switch_held` keeps
+/// local audio isolation intact.
+#[tokio::test]
+async fn direct_switch_hold_allows_camera_stop_fallback_offer() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, _, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 1;
+            }
+            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                // Simulate a failed switch-hold offer leaving local_hold false while the
+                // camera stop notification is still owed to the remote peer.
+                s.hold_requested = None;
+                s.same_peer = None;
+                s.local_hold = false;
+                s.camera_stop_untold = true;
+                updates.clear();
+                phase = 2;
+            }
+            2 if change_in_flight(s) == Some(&Change::Camera(false)) => {
+                assert!(!s.camera_stop_untold);
+                assert!(s.switch_held);
+                assert!(!s.track.enabled(), "the parked call stays silent");
+                assert!(!updates.contains(&CallUpdate::Notice(ON_HOLD_NOTICE.into())));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+/// The user resumes the call and switches to another one before the resume is answered.
+#[tokio::test]
+async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::Mute(MuteCommand::Unmute))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.track.enabled() => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if s.local_hold && s.same_peer.is_none() => {
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 4;
+            }
+            4 if change_in_flight(s) == Some(&Change::Resume) => {
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 5;
+            }
+            5 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                assert!(!s.track.enabled());
+                accept_the_offer(s, callbacks);
+                phase = 6;
+            }
+            6 if !s.local_hold => {
+                assert!(!s.track.enabled(), "the parked call stays silent");
+                assert!(s.switch_held);
+                // A mute and an unmute of the parked call do not open it either.
+                commands
+                    .send(CallCommand::Mute(MuteCommand::Unmute))
+                    .unwrap();
+                phase = 7;
+            }
+            7 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert!(!s.track.enabled());
+                accept_the_offer(s, callbacks);
+                phase = 8;
+            }
+            8 if s.local_hold => {
+                assert!(!s.track.enabled());
+                assert!(!s.switch_held, "the accepted hold took over");
+                return true;
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
+    let tab = Arc::new(MeetingTab::default());
+    let session = Session::with_transport(
+        tab,
+        SessionConfig {
+            native_http: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (engine, _events, _stop) = CallEngine::with_endpoint(
+        session.clone(),
+        session,
+        EngineConfig::default(),
+        crate::signaling::SelfIdentity {
+            object_id: "local".into(),
+            display_name: "Demo".into(),
+        },
+        endpoint("before"),
+        Liveness::default(),
+        None,
+        crate::signaling::EPCONV_URL,
+    );
+    let options = CallOptions {
+        audio: AudioMode::Silence,
+        video: VideoMode::Pattern,
+        relay_host: "127.0.0.1".into(),
+        reconnect_window: Duration::from_secs(120),
+        data_channel: false,
+        trace: false,
+        ..Default::default()
+    };
+    let plan = Plan::Outgoing(CallSpec::Meeting(MeetingTarget {
+        thread_id: "demo".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    }));
+    let (mut handle, mut control) = crate::control::call_channel();
+    let mut live = Live::default();
+    let mut state = CallState::Connecting;
+    let mut report = CallReport::default();
+    let timeline = Timeline::new(false);
+    let mut phase = 0u8;
+    let mut finished = false;
+    let mut updates = Vec::new();
+    let commands = handle.commands.clone();
+    let before_tick = |s: &mut setup::DriveState, _: &CallState, _: &mut CallControl| {
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        if finished {
+            return;
+        }
+        match phase {
+            0 => {
+                make_direct(s);
+                s.remote_set = false;
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 1;
+            }
+            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                assert!(!s.remote_set);
+                assert!(s.switch_held);
+                assert_eq!(s.hold_requested, Some(true));
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 2;
+            }
+            2 if !s.switch_held => {
+                assert!(!s.remote_set);
+                assert_eq!(s.hold_requested, None);
+                assert!(updates.contains(&CallUpdate::Hold(HoldState::Active)));
+                finished = true;
+                let _ = commands.send(CallCommand::Hangup);
+            }
+            _ => {}
+        }
+    };
+    let result = timeout(
+        Duration::from_secs(15),
+        drive(
+            &engine.inner,
+            &options,
+            &timeline,
+            &Arc::default(),
+            plan,
+            &mut live,
+            &mut control,
+            &mut state,
+            &mut report,
+            before_tick,
+        ),
+    )
+    .await;
+    for peer in &live.peers {
+        peer.close();
+    }
+    if let Some(broker) = live.broker {
+        broker.abort();
+    }
+    assert!(matches!(result, Ok(Ok(()))) && finished, "{result:?}");
+}

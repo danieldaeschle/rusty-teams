@@ -142,7 +142,7 @@ pub(super) fn settle(
 }
 
 fn on_hold(s: &DriveState) -> bool {
-    s.local_hold || s.hold_asked()
+    s.local_hold || s.switch_held || s.hold_asked()
 }
 
 fn own_member(s: &DriveState) -> Option<&Member> {
