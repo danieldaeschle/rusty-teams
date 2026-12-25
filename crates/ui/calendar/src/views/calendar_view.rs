@@ -119,7 +119,8 @@ struct EventDrag {
     /// Grid step the press was on.
     grabbed: i64,
     moved: bool,
-    date: NaiveDate,
+    /// The day under the pointer; `None` outside the user's own columns, where a release cancels.
+    date: Option<NaiveDate>,
     start_minute: i64,
 }
 
@@ -131,7 +132,7 @@ impl EventDrag {
     /// The new start, `None` when it was dropped where it started.
     fn new_start(&self) -> Option<DateTime<Utc>> {
         let time = NaiveTime::from_num_seconds_from_midnight_opt(self.start_minute as u32 * 60, 0)?;
-        utc_of(&Local, self.date, time).filter(|start| *start != self.event.start)
+        utc_of(&Local, self.date?, time).filter(|start| *start != self.event.start)
     }
 }
 
@@ -462,7 +463,7 @@ impl CalendarView {
             grabbed: self.minute_at_position(position),
             pressed: position,
             moved: false,
-            date: day,
+            date: Some(day),
             start_minute: minute_of_day(event.start),
             event,
             color,
@@ -473,11 +474,18 @@ impl CalendarView {
     fn drag_event_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let minute = self.minute_at_position(position);
         let step = self.step_minutes();
+        // Columns run on under the grid's edges and the pinned hour labels.
+        let panels = self.panel_scroll.bounds();
+        let visible = self.scroll.bounds().contains(&position)
+            && panels.contains(&position)
+            && position.x >= panels.left() + px(gutter_width());
         let date = self
             .day_columns
             .borrow()
             .iter()
-            .find(|(_, column)| position.x >= column.left() && position.x < column.right())
+            .find(|(_, column)| {
+                visible && position.x >= column.left() && position.x < column.right()
+            })
             .map(|(date, _)| *date);
         let Some(drag) = &mut self.event_drag else {
             return;
@@ -496,7 +504,10 @@ impl CalendarView {
         } else {
             ((origin + shifted).div_euclid(step) * step).clamp(0, last.max(0))
         };
-        drag.date = date.unwrap_or(drag.date);
+        drag.date = date;
+        if date.is_none() {
+            drag.start_minute = origin;
+        }
         cx.notify();
     }
 
@@ -505,8 +516,10 @@ impl CalendarView {
         self.drag_event_to(position, cx);
     }
 
-    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn end_drag(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.end_slot_drag(cx);
+        // Where the button was let go decides, not the last move.
+        self.drag_event_to(position, cx);
         let Some(drag) = self.event_drag.take() else {
             return;
         };
@@ -590,7 +603,7 @@ impl CalendarView {
                             if held {
                                 view.drag_to(event.position, cx);
                             } else {
-                                view.end_drag(window, cx);
+                                view.end_drag(event.position, window, cx);
                             }
                         })
                         .ok();
@@ -1336,11 +1349,15 @@ impl CalendarView {
             // the grid's): either way a left release ends the drag.
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, window, cx| view.end_drag(window, cx)),
+                cx.listener(|view, event: &MouseUpEvent, window, cx| {
+                    view.end_drag(event.position, window, cx)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, window, cx| view.end_drag(window, cx)),
+                cx.listener(|view, event: &MouseUpEvent, window, cx| {
+                    view.end_drag(event.position, window, cx)
+                }),
             )
             .when(dragging, |grid| grid.child(self.slot_drag_listener(cx)))
             .child(
@@ -1431,8 +1448,13 @@ impl CalendarView {
                                                 )
                                             }),
                                     )
-                                    .children(drag.filter(|drag| own && drag.date == day.date).map(
-                                        |drag| {
+                                    .children(
+                                        drag.filter(|drag| {
+                                            let origin = drag.event.start.with_timezone(&Local);
+                                            own && drag.date.unwrap_or(origin.date_naive())
+                                                == day.date
+                                        })
+                                        .map(|drag| {
                                             let block = WeekBlock {
                                                 event_index: 0,
                                                 start_minute: drag.start_minute,
@@ -1450,8 +1472,8 @@ impl CalendarView {
                                                 own,
                                                 cx,
                                             )
-                                        },
-                                    ))
+                                        }),
+                                    )
                                     .when(today_shown && day.date != today, |column| {
                                         column.child(
                                             div()
@@ -2267,7 +2289,15 @@ mod tests {
             )
         });
         let to = point(grab.x, grab.y + hour);
-        for escape in [true, false] {
+        let above = view.read_with(&visual, |view, _| view.scroll.bounds().top() - px(10.));
+        // Where it is let go, whether Escape was pressed first, and the hours it moves.
+        let cases = [
+            (to, true, 0),
+            (point(px(2.), to.y), false, 0),
+            (point(to.x, above), false, 0),
+            (to, false, 1),
+        ];
+        for (release, escape, hours) in cases {
             visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
             visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
             assert!(view.read_with(&visual, |view, _| {
@@ -2276,9 +2306,9 @@ mod tests {
             if escape {
                 visual.simulate_keystrokes("escape");
             }
-            visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
-            let moved = chrono::Duration::hours(if escape { 0 } else { 1 });
+            let moved = chrono::Duration::hours(hours);
             assert_eq!(release_review(&mut visual).start, before.start + moved);
             assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
         }
