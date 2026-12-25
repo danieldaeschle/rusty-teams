@@ -242,8 +242,42 @@ fn column(width: Option<f32>) -> Div {
     }
 }
 
-fn column_header(files: usize, selected: usize, generation: u64, run: &SharedRun) -> Div {
+/// A column title that sorts by its column, as in Teams. A second click turns the order around.
+fn sort_title(field: LibrarySortField, sort: LibrarySort, run: &SharedRun) -> impl IntoElement {
     let run = run.clone();
+    let active = sort.field == field;
+    let arrow = if sort.descending {
+        IconName::ArrowDown
+    } else {
+        IconName::ArrowUp
+    };
+    h_flex()
+        .id(match field {
+            LibrarySortField::Name => "library-column-name",
+            LibrarySortField::Type => "library-column-type",
+            LibrarySortField::Modified => "library-column-modified",
+            LibrarySortField::ModifiedBy => "library-column-modified-by",
+            LibrarySortField::Size => "library-column-size",
+        })
+        .min_w_0()
+        .gap(px(4.))
+        .items_center()
+        .cursor_pointer()
+        .hover(|title| title.text_color(theme::text()))
+        .child(div().min_w_0().truncate().child(sort_label(field)))
+        .children(active.then(|| icon(arrow, 12., theme::text_soft())))
+        .on_click(move |_, window, cx| run(SharedCommand::Sort(field), window, cx))
+}
+
+fn column_header(
+    files: usize,
+    selected: usize,
+    generation: u64,
+    sort: LibrarySort,
+    run: &SharedRun,
+) -> Div {
+    let title = |field| sort_title(field, sort, run);
+    let select_all = run.clone();
     h_flex()
         .w_full()
         .flex_none()
@@ -260,7 +294,7 @@ fn column_header(files: usize, selected: usize, generation: u64, run: &SharedRun
                 .checked(files > 0 && selected == files)
                 .disabled(files == 0)
                 .on_change(move |checked, window, cx| {
-                    run(
+                    select_all(
                         SharedCommand::SelectAllFiles(*checked, generation),
                         window,
                         cx,
@@ -270,11 +304,11 @@ fn column_header(files: usize, selected: usize, generation: u64, run: &SharedRun
         .child(
             column(None)
                 .pl(px(BADGE_SIZE + 8.))
-                .child(tr("shared_tab.name")),
+                .child(title(LibrarySortField::Name)),
         )
-        .child(column(Some(MODIFIED_WIDTH)).child(tr("shared_tab.modified")))
-        .child(column(Some(MODIFIED_BY_WIDTH)).child(tr("shared_tab.modified_by")))
-        .child(column(Some(SIZE_WIDTH)).child(tr("shared_tab.size")))
+        .child(column(Some(MODIFIED_WIDTH)).child(title(LibrarySortField::Modified)))
+        .child(column(Some(MODIFIED_BY_WIDTH)).child(title(LibrarySortField::ModifiedBy)))
+        .child(column(Some(SIZE_WIDTH)).child(title(LibrarySortField::Size)))
 }
 
 fn library_row_menu(
@@ -869,6 +903,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             files,
             view.selected.len(),
             view.generation,
+            view.sort,
             run,
         ))
         .child(body)
