@@ -15,8 +15,9 @@ use super::ConversationView;
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_files::{
-    Crumb, DownloadSource, LibraryPath, MessageFilter, SharedContent, SharedItem, file_card,
-    library_file, shared_items, sorted_entries,
+    Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
+    file_card, library_file, library_name_matches, shared_items, sorted_entries,
+    visible_library_indices,
 };
 use crate::downloads::DownloadKey;
 use crate::i18n::{tr, tr_with};
@@ -40,6 +41,9 @@ const ITEM_SCAN_LIMIT: usize = 5000;
 pub(super) struct SharedState {
     scope: SharedScope,
     filter: MessageFilter,
+    query: String,
+    sort: LibrarySort,
+    search: Option<(Entity<InputState>, Subscription)>,
     path: Option<LibraryPath>,
     listing: Listing,
     selected: BTreeSet<usize>,
@@ -58,6 +62,9 @@ impl Default for SharedState {
         SharedState {
             scope: SharedScope::Library,
             filter: MessageFilter::All,
+            query: String::new(),
+            sort: LibrarySort::default(),
+            search: None,
             path: None,
             listing: Listing::Loading,
             selected: BTreeSet::new(),
@@ -112,11 +119,71 @@ impl SharedState {
         self.mutation_running = None;
         let inside_changed_folder =
             changed_folder.is_some_and(|changed| self.return_from_changed_folder(changed));
+        // A background library reload must not discard a filter in Messages.
+        if inside_changed_folder && self.scope == SharedScope::Library {
+            self.close_search();
+        }
         inside_changed_folder
             || self
                 .path
                 .as_ref()
                 .is_none_or(|path| path.current() == parent)
+    }
+
+    fn visible_indices(&self) -> Vec<usize> {
+        match &self.listing {
+            Listing::Ready(entries) => visible_library_indices(entries, &self.query, self.sort),
+            _ => Vec::new(),
+        }
+    }
+
+    fn set_query(&mut self, query: String) {
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.selected.clear();
+        self.clear_edit();
+        // Never invalidate a pending listing just for a local presentation change.
+        if matches!(&self.listing, Listing::Ready(_)) {
+            self.generation += 1;
+        }
+    }
+
+    fn close_search(&mut self) {
+        self.search = None;
+        // Closing the search only broadens the current listing. Keep a draft
+        // in the separate name input; navigation and scope changes clear it.
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.selected.clear();
+            if matches!(&self.listing, Listing::Ready(_)) {
+                self.generation += 1;
+            }
+        }
+    }
+
+    fn set_sort(&mut self, sort: LibrarySort) {
+        if self.sort == sort {
+            return;
+        }
+        self.sort = sort;
+        self.clear_edit();
+        if matches!(&self.listing, Listing::Ready(_)) {
+            self.generation += 1;
+        }
+    }
+
+    fn listed_entry(&self, index: usize, generation: u64) -> Option<&DriveEntry> {
+        if generation != self.generation {
+            return None;
+        }
+        let Listing::Ready(entries) = &self.listing else {
+            return None;
+        };
+        entries
+            .get(index)
+            .filter(|entry| library_name_matches(entry, &self.query))
     }
 
     fn mutable_entry(&self, index: usize, generation: u64) -> Option<DriveEntry> {
@@ -132,14 +199,19 @@ impl SharedState {
         };
         let entry = entries.get(index)?;
         let parent = self.path.as_ref()?.current();
-        entry.can_modify_in(parent).then(|| entry.clone())
+        (library_name_matches(entry, &self.query) && entry.can_modify_in(parent))
+            .then(|| entry.clone())
     }
 
     fn select_file(&mut self, index: usize, checked: bool) {
         let Listing::Ready(entries) = &self.listing else {
             return;
         };
-        if checked && entries.get(index).is_some_and(|entry| !entry.is_folder()) {
+        if checked
+            && entries
+                .get(index)
+                .is_some_and(|entry| !entry.is_folder() && library_name_matches(entry, &self.query))
+        {
             self.selected.insert(index);
         } else {
             self.selected.remove(&index);
@@ -149,12 +221,11 @@ impl SharedState {
     fn select_all_files(&mut self, checked: bool) {
         self.selected.clear();
         if checked && let Listing::Ready(entries) = &self.listing {
-            self.selected.extend(
-                entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, entry)| (!entry.is_folder()).then_some(index)),
-            );
+            self.selected = self
+                .visible_indices()
+                .into_iter()
+                .filter(|&index| !entries[index].is_folder())
+                .collect();
         }
     }
 
@@ -178,9 +249,10 @@ impl SharedState {
             return None;
         };
         let links = self
-            .selected
-            .iter()
-            .map(|&index| {
+            .visible_indices()
+            .into_iter()
+            .filter(|index| self.selected.contains(index))
+            .map(|index| {
                 let url = entries.get(index)?.web_url.trim();
                 (!url.is_empty()).then_some(url)
             })
@@ -353,6 +425,7 @@ impl ConversationView {
             return;
         }
         self.pane = pane;
+        self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
         if matches!(&self.shared.listing, Listing::Ready(_)) {
@@ -394,11 +467,17 @@ impl ConversationView {
         self.activate_file(conversation_id, LIBRARY_KEY, file_card(entry), source, cx);
     }
 
-    fn library_entry(&self, index: usize) -> Option<DriveEntry> {
-        match &self.shared.listing {
-            Listing::Ready(entries) => entries.get(index).cloned(),
-            _ => None,
+    fn current_library_generation(&self, generation: u64) -> bool {
+        self.shared.scope == SharedScope::Library
+            && self.shared_active()
+            && generation == self.shared.generation
+    }
+
+    fn library_entry(&self, index: usize, generation: u64) -> Option<DriveEntry> {
+        if !self.current_library_generation(generation) {
+            return None;
         }
+        self.shared.listed_entry(index, generation).cloned()
     }
 
     fn library_download_states(
@@ -457,6 +536,9 @@ impl ConversationView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
+                        query: &self.shared.query,
+                        sort: self.shared.sort,
+                        search: self.shared.search.as_ref().map(|(input, _)| input),
                         new_folder: self
                             .new_folder_input
                             .as_ref()
@@ -475,6 +557,8 @@ impl ConversationView {
                 MessagesView {
                     items: &self.shared.items,
                     filter: self.shared.filter,
+                    query: &self.shared.query,
+                    search: self.shared.search.as_ref().map(|(input, _)| input),
                     download_states: self.item_download_states(downloads),
                     has_library: !self.in_chat(),
                 },
@@ -493,6 +577,7 @@ impl ConversationView {
         match command {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
+                    self.shared.close_search();
                     self.shared.selected.clear();
                     self.shared.clear_edit();
                     if matches!(&self.shared.listing, Listing::Ready(_)) {
@@ -509,22 +594,44 @@ impl ConversationView {
                 self.shared.filter = filter;
                 cx.notify();
             }
+            SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
+            SharedCommand::Sort(field) => {
+                self.shared.set_sort(self.shared.sort.select(field));
+                cx.notify();
+            }
+            SharedCommand::SortDirection(descending) => {
+                self.shared.set_sort(LibrarySort {
+                    descending,
+                    ..self.shared.sort
+                });
+                cx.notify();
+            }
             SharedCommand::Crumb(index) => {
+                self.shared.close_search();
                 if let Some(path) = self.shared.path.as_mut() {
                     path.go_to(index);
                 }
                 self.shared.new_folder_open = false;
                 self.load_library(cx);
             }
-            SharedCommand::SelectFile(index, checked) => {
+            SharedCommand::SelectFile(index, checked, generation) => {
+                if !self.current_library_generation(generation) {
+                    return;
+                }
                 self.shared.select_file(index, checked);
                 cx.notify();
             }
-            SharedCommand::SelectAllFiles(checked) => {
+            SharedCommand::SelectAllFiles(checked, generation) => {
+                if !self.current_library_generation(generation) {
+                    return;
+                }
                 self.shared.select_all_files(checked);
                 cx.notify();
             }
-            SharedCommand::CopySelectedLinks => {
+            SharedCommand::CopySelectedLinks(generation) => {
+                if !self.current_library_generation(generation) {
+                    return;
+                }
                 if let Some(links) = self.shared.selected_links() {
                     cx.write_to_clipboard(ClipboardItem::new_string(links));
                     self.app.update(cx, |state, cx| {
@@ -532,11 +639,12 @@ impl ConversationView {
                     });
                 }
             }
-            SharedCommand::Open(index) => {
-                let Some(entry) = self.library_entry(index) else {
+            SharedCommand::Open(index, generation) => {
+                let Some(entry) = self.library_entry(index, generation) else {
                     return;
                 };
                 if entry.is_folder() {
+                    self.shared.close_search();
                     if let Some(path) = self.shared.path.as_mut() {
                         path.enter(&entry);
                     }
@@ -554,18 +662,18 @@ impl ConversationView {
                     }
                 }
             }
-            SharedCommand::OpenInBrowser(index) => {
-                if let Some(entry) = self.library_entry(index) {
+            SharedCommand::OpenInBrowser(index, generation) => {
+                if let Some(entry) = self.library_entry(index, generation) {
                     app_base::open_link::open_url(cx, &entry.web_url);
                 }
             }
-            SharedCommand::Download(index) => {
-                if let Some(entry) = self.library_entry(index) {
+            SharedCommand::Download(index, generation) => {
+                if let Some(entry) = self.library_entry(index, generation) {
                     self.download_library_entry(&conversation_id, &entry, cx);
                 }
             }
-            SharedCommand::CopyLink(index) => {
-                if let Some(entry) = self.library_entry(index) {
+            SharedCommand::CopyLink(index, generation) => {
+                if let Some(entry) = self.library_entry(index, generation) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
                     self.app.update(cx, |state, cx| {
                         state.raise_notice(
@@ -637,6 +745,78 @@ impl ConversationView {
                 self.select_pane(ChannelPane::Posts, cx);
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
+        }
+    }
+
+    fn toggle_shared_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.shared_active() {
+            return;
+        }
+        if self.shared.search.is_some() {
+            self.shared.close_search();
+            window.focus(&self.focus_handle, cx);
+        } else {
+            let placeholder = match self.shared.scope {
+                SharedScope::Library => "shared_tab.filter_folder",
+                SharedScope::Messages => "shared_tab.filter_loaded",
+            };
+            let input = localized_input(move || tr(placeholder), window, cx);
+            let subscription = cx.subscribe_in(&input, window, Self::on_shared_search_event);
+            self.shared.search = Some((input.clone(), subscription));
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn shared_search_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.shared_active()
+            && self
+                .shared
+                .search
+                .as_ref()
+                .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(super) fn close_shared_search_on_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.shared_active() {
+            return false;
+        }
+        let Some((input, _)) = self.shared.search.as_ref() else {
+            return false;
+        };
+        let input = input.clone();
+        if !input.read(cx).focus_handle(cx).is_focused(window)
+            || input.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            })
+        {
+            return false;
+        }
+        self.toggle_shared_search(window, cx);
+        true
+    }
+
+    fn on_shared_search_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, InputEvent::Change)
+            && self.shared_active()
+            && self
+                .shared
+                .search
+                .as_ref()
+                .is_some_and(|(active, _)| active.entity_id() == input.entity_id())
+        {
+            self.shared.set_query(input.read(cx).value().to_string());
+            cx.notify();
         }
     }
 
@@ -1191,6 +1371,89 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn shared_filter_escape_preserves_an_unrelated_folder_edit(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, EntityInputHandler as _, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                assert!(view.shared_active());
+                view.toggle_shared_search(window, cx);
+                let search = view.shared.search.as_ref().unwrap().0.clone();
+                search.update(cx, |input, cx| input.set_value("Roadmap", window, cx));
+                view.shared.set_query("Roadmap".into());
+                view.toggle_new_folder(window, cx);
+                assert!(view.shared.new_folder_open);
+                view.new_folder_input
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |input, cx| {
+                        input.set_value("Unsubmitted draft", window, cx);
+                    });
+                search.update(cx, |input, cx| input.focus(window, cx));
+            });
+            window.render_frame(cx);
+            let input = view.read(cx).shared.search.as_ref().unwrap().0.clone();
+            input.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "ka", None, window, cx);
+            });
+            assert!(view.read(cx).shared_search_has_focus(window, cx));
+            assert!(input.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            }));
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(view.read(cx).shared.new_folder_open);
+            assert!(view.read(cx).shared.search.is_some());
+            input.update(cx, |input, cx| input.unmark_text(window, cx));
+            window.press("escape", cx);
+            window.render_frame(cx);
+            let view = view.read(cx);
+            assert!(view.shared.search.is_none());
+            assert!(view.shared.query.is_empty());
+            assert!(view.shared.new_folder_open);
+            assert_eq!(
+                view.new_folder_input
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+                "Unsubmitted draft"
+            );
+            assert!(view.focus_handle.is_focused(window));
+        })
+        .unwrap();
+    }
+
     #[test]
     fn library_mutation_rejects_old_menus_and_clears_confirmation_on_navigation() {
         let mut state = library();
@@ -1294,6 +1557,37 @@ mod tests {
     }
 
     #[test]
+    fn library_mutation_completion_preserves_a_messages_filter() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let folder = demo
+            .children(&root.id)
+            .into_iter()
+            .find(DriveEntry::is_folder)
+            .unwrap();
+        for (scope, expected_query) in [
+            (super::SharedScope::Library, ""),
+            (super::SharedScope::Messages, "Roadmap"),
+        ] {
+            let mut state = library();
+            let mut path = super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: root.folder(),
+                web_url: root.web_url.clone(),
+            });
+            path.enter(&folder);
+            state.path = Some(path);
+            state.scope = scope;
+            state.set_query("Roadmap".into());
+            state.mutation_running = Some(2);
+            assert!(state.finish_mutation(2, &root.folder(), Some(&folder.folder())));
+            assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
+            assert_eq!(state.query, expected_query);
+            assert!(state.mutation_running.is_none());
+        }
+    }
+
+    #[test]
     fn library_change_exits_a_changed_subtree_without_affecting_unrelated_folders() {
         let mut demo = DemoLibrary::default();
         let root = demo.root("channel", "General");
@@ -1315,6 +1609,58 @@ mod tests {
         assert!(state.return_from_changed_folder(&folder.folder()));
         assert_eq!(state.path.as_ref().unwrap().current(), &root.folder());
         assert!(!state.return_from_changed_folder(&folder.folder()));
+    }
+
+    #[test]
+    fn library_read_actions_cannot_target_a_new_listing_using_a_stale_row_index() {
+        let mut state = library();
+        let initial_generation = state.generation;
+        assert!(state.listed_entry(0, initial_generation).is_some());
+        state.generation += 1; // start refresh
+        state.listing = Listing::Loading;
+        assert!(state.listed_entry(0, initial_generation).is_none());
+        state.listing = library().listing;
+        assert!(state.listed_entry(0, initial_generation).is_none());
+        assert!(state.listed_entry(0, state.generation).is_some());
+        state.set_query("not-in-demo".into());
+        assert!(state.listed_entry(0, state.generation).is_none());
+    }
+
+    #[test]
+    fn library_filter_select_all_uses_only_visible_original_indices() {
+        let mut state = library();
+        let name = match &state.listing {
+            Listing::Ready(entries) => entries
+                .iter()
+                .find(|entry| !entry.is_folder())
+                .unwrap()
+                .name
+                .clone(),
+            _ => unreachable!(),
+        };
+        state.select_all_files(true);
+        assert!(state.selected.len() > 1);
+        state.set_query(name.clone());
+        assert!(state.selected.is_empty());
+        state.select_all_files(true);
+        assert_eq!(
+            state.selected,
+            state
+                .visible_indices()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+        assert_eq!(state.selected.len(), 1);
+        let selected = state.selected.clone();
+        let links = state.selected_links();
+        state.set_sort(super::LibrarySort {
+            descending: true,
+            ..Default::default()
+        });
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.selected_links(), links);
+        state.close_search();
+        assert!(state.selected.is_empty());
     }
 
     #[test]

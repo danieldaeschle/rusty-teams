@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  sort: "排序"
+  sort_type: "類型"
+  filter_folder: "篩選此資料夾"
+  filter_loaded: "篩選已載入的共享項目"
+  refresh: "重新整理資料夾"
+  sort_ascending: "遞增"
+  sort_descending: "遞減"
   change_running: "仍有另一項變更進行中，請稍後再試"
   rename: "重新命名"
   delete_title: "刪除「%{name}」？"

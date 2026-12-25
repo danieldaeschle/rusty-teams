@@ -2626,6 +2626,13 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  sort: "並べ替え"
+  sort_type: "種類"
+  filter_folder: "このフォルダーを絞り込む"
+  filter_loaded: "読み込み済みの共有アイテムを絞り込む"
+  refresh: "フォルダーを更新"
+  sort_ascending: "昇順"
+  sort_descending: "降順"
   change_running: "別の変更がまだ実行中です。しばらくしてからもう一度お試しください"
   rename: "名前の変更"
   delete_title: "「%{name}」を削除しますか？"
