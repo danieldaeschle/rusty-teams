@@ -169,7 +169,11 @@ impl CalendarState {
 
     /// Only the user's own calendars, and the meetings Edit is offered on: the move is an edit.
     pub fn can_move_event(&self, event: &CalendarEvent) -> bool {
-        !self.mode.read_only && can_edit(event, &Local) && self.calendar_week.events.contains(event)
+        !self.mode.read_only
+            && can_edit(event, &Local)
+            // A move still on its way would drop a second one without a word.
+            && !self.calendar_changes_in_flight.contains(&event.object_id)
+            && self.calendar_week.events.contains(event)
     }
 
     /// Shows the meeting at `start` at once, for `series` every loaded occurrence at that time of
@@ -373,6 +377,10 @@ mod tests {
             assert!(!state.can_move_event(&theirs));
             // A colleague's calendar is not in the user's own list.
             assert!(!state.can_move_event(&own_occurrence("colleague", 14)));
+        });
+        calendar.update(cx, |state, _| {
+            state.calendar_changes_in_flight.insert("mine".into());
+            assert!(!state.can_move_event(&mine));
         });
     }
 
