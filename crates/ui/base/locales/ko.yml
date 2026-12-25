@@ -584,6 +584,8 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  up_next: "다음 일정"
+  now: "지금"
   back_to_meeting: 모임으로 돌아가기
   open: "열기"
   quit: "끝내기"

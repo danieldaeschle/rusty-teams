@@ -584,6 +584,8 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  up_next: "À suivre"
+  now: "Maintenant"
   back_to_meeting: Revenir à la réunion
   open: Ouvrir
   quit: Quitter

@@ -584,6 +584,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  up_next: "Następne"
+  now: "Teraz"
   back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ

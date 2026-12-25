@@ -584,6 +584,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  up_next: "接下来"
+  now: "现在"
   back_to_meeting: 返回会议
   open: 打开
   quit: 退出

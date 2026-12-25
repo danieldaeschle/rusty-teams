@@ -97,6 +97,7 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
+    meeting_shortcut: Option<u64>,
     open_link: Option<String>,
     chrome_approval: bool,
     chrome_user_data: Option<PathBuf>,
@@ -143,6 +144,14 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             HANG_UP_FLAG => arguments.remote_command = Some(RemoteCommand::HangUp),
             ADMIT_ALL_FLAG => arguments.remote_command = Some(RemoteCommand::AdmitAll),
             UNMUTE_FLAG => arguments.remote_command = Some(RemoteCommand::Unmute),
+            app_desktop::notify::platform::MEETING_FLAG => {
+                arguments.meeting_shortcut = Some(
+                    input
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("invalid meeting shortcut")?,
+                );
+            }
             CALL_FLAG => {
                 arguments.remote_command =
                     input.next().and_then(|text| RemoteCommand::decode(&text))
@@ -299,6 +308,17 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     }
+    if let Some(key) = arguments.meeting_shortcut {
+        // The taskbar may still hold an old shortcut after the app exits.
+        // Only the instance that published it can resolve the key.
+        if !arguments.demo && arguments.database.is_none() {
+            single_instance::forward_in_background(
+                &store::account::process().scoped(SINGLE_INSTANCE_NAME),
+                &format!("meeting-shortcut {key}"),
+            );
+        }
+        return;
+    }
     let folder_move = (!arguments.demo
         && arguments.database.is_none()
         && std::env::var_os(updater::RELAUNCH_ENV).is_none()
@@ -448,7 +468,11 @@ fn main() {
         .with_assets(app_ui_kit::assets::AppAssets)
         .run(move |cx| {
             #[cfg(windows)]
-            cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
+            if let Some(id) = app_desktop::notify::platform::meeting_app_id() {
+                cx.set_app_identity(&id, &app_base::app_name());
+            } else {
+                cx.set_app_identity("RustyTeams.Desktop", "Rusty Teams");
+            }
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
@@ -652,6 +676,14 @@ mod tests {
             assert_eq!(parse(input).err().as_deref(), Some(error), "{input:?}");
         }
         assert!(!parse(&[]).expect("parsed").external_browser());
+    }
+
+    #[test]
+    fn meeting_shortcut_only_accepts_an_opaque_key() {
+        let args = parse(&["--account", "work", "--meeting-shortcut", "123"]).unwrap();
+        assert_eq!(args.meeting_shortcut, Some(123));
+        assert_eq!(args.account.as_deref(), Some("work"));
+        assert!(parse(&["--meeting-shortcut", "https://example.test"]).is_err());
     }
 
     #[test]

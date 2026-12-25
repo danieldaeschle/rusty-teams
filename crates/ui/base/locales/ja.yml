@@ -515,6 +515,8 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  up_next: "次の予定"
+  now: "現在"
   back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了

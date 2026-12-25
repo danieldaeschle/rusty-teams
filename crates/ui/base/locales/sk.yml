@@ -584,6 +584,8 @@ quit:
   always_ask: Pred ukončením sa vždy opýtať
   hang_up_and_quit: Ukončiť hovor a aplikáciu
 tray:
+  up_next: "Nasleduje"
+  now: "Teraz"
   back_to_meeting: Späť na schôdzu
   open: Otvoriť
   quit: Ukončiť
