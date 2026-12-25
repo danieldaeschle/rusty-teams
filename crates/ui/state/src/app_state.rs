@@ -442,6 +442,7 @@ pub struct AppState {
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
+    rail_order: Option<String>,
     app_bar_save_task: Option<Task<()>>,
     app_bar_save_in_flight: bool,
     app_bar_save_pending: Option<(String, Vec<String>)>,
@@ -620,22 +621,21 @@ impl AppState {
         };
         let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
         cx.spawn(async move |this, cx| {
-            let changed = match read.await {
-                Ok(Ok(Some(_))) => true,
-                Ok(Ok(None)) => false,
+            let updated = match read.await {
+                Ok(Ok(Some(updated))) => updated,
+                Ok(Ok(None)) => return,
                 Ok(Err(error)) => {
                     log::warn!("app bar order not read: {error}");
                     return;
                 }
                 Err(_) => return,
             };
-            if changed {
-                this.update(cx, |_, cx| {
-                    cx.emit(AppEvent::RailOrder);
-                    cx.notify();
-                })
-                .ok();
-            }
+            this.update(cx, |state, cx| {
+                state.rail_order = Some(updated);
+                cx.emit(AppEvent::RailOrder);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -647,6 +647,7 @@ impl AppState {
         save_to_account: bool,
         cx: &mut Context<Self>,
     ) {
+        self.rail_order = Some(order.clone());
         if let Err(error) = self.store.set_meta(teams_core::META_RAIL_ORDER, &order) {
             log::warn!("app bar order not saved locally: {error}");
         }
@@ -702,7 +703,16 @@ impl AppState {
         .detach();
     }
 
+    pub(crate) fn reload_rail_order(&mut self, cx: &mut Context<Self>) {
+        let current = self.store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
+        if current != self.rail_order {
+            self.rail_order = current;
+            cx.emit(AppEvent::RailOrder);
+        }
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
+        let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -857,6 +867,7 @@ impl AppState {
             server_out_of_office: None,
             out_of_office_timer_target: None,
             out_of_office_timer: None,
+            rail_order,
             app_bar_save_task: None,
             app_bar_save_in_flight: false,
             app_bar_save_pending: None,
