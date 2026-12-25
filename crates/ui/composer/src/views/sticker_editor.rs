@@ -3,8 +3,9 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, h_flex, spinner::Spinner, v_flex};
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
@@ -220,6 +221,11 @@ impl StickerEditor {
             && self.typed(cx).iter().any(|text| !text.is_empty())
     }
 
+    fn cancel(cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        cx.emit(StickerEditorEvent::Cancel);
+    }
+
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some((picture, _)) = self.preview.as_ref().filter(|_| self.is_ready(cx)) else {
             return;
@@ -267,12 +273,9 @@ impl Render for StickerEditor {
         v_flex()
             .size_full()
             .gap(px(GAP))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(StickerEditorEvent::Cancel);
-                }
-            }))
+            // Before the popup around it, which would close: with the focus in a field, and on a button.
+            .capture_action(cx.listener(|_, _: &Escape, _, cx| Self::cancel(cx)))
+            .capture_action(cx.listener(|_, _: &Cancel, _, cx| Self::cancel(cx)))
             .child(
                 div()
                     .text_size(theme::text_label())
