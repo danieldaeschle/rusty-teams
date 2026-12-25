@@ -398,6 +398,12 @@ impl MeetingTimerWatcher {
             self.confirmed_sequence = state.sequence_number;
             self.confirmed = Some(state);
         }
+        // The changes made after the accepted one count again.
+        for change in &mut self.pending {
+            if change.state.sequence_number > self.confirmed_sequence {
+                change.taken_back = false;
+            }
+        }
         // Reconcile `current` and `sequence_number` with the newest surviving state: if a newer
         // pending edit is still in flight above `confirmed_sequence`, keep it optimistic;
         // otherwise restore `confirmed` (recovering from an earlier rejected overlapping edit).
