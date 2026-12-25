@@ -465,6 +465,8 @@ pub struct AppState {
     /// Call reports a quit may still have to write.
     pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
+    pub caption_attribution: crate::call::CaptionAttribution,
+    pub(crate) caption_attribution_generation: u64,
     /// A dragged side panel width that the store does not have yet.
     pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
@@ -934,6 +936,15 @@ impl AppState {
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
+            caption_attribution: if mode.demo && mode.capabilities().teams_and_channels {
+                crate::call::CaptionAttribution::Known {
+                    identify_me: true,
+                    saving: false,
+                }
+            } else {
+                crate::call::CaptionAttribution::Unknown
+            },
+            caption_attribution_generation: 0,
             call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
@@ -3190,6 +3201,7 @@ impl AppState {
                     self.prepare_preview_backgrounds(cx);
                 }
                 self.load_own_time_zone(cx);
+                self.refresh_caption_attribution(cx);
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);

@@ -169,6 +169,10 @@ impl SettingsDialog {
         } else {
             self.help = None;
         }
+        if section == SettingsSection::Calls {
+            self.app
+                .update(cx, |state, cx| state.refresh_caption_attribution(cx));
+        }
         if section == SettingsSection::Mcp && self.mcp.is_none() {
             let app = self.app.clone();
             self.mcp = Some(cx.new(|cx| McpView::new(app, window, cx)));
@@ -283,7 +287,7 @@ impl SettingsDialog {
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
             SettingsSection::Files => files::render(&self.app, cx).into_any_element(),
-            SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
+            SettingsSection::Calls => calls::render(&self.center, &self.app, cx).into_any_element(),
             SettingsSection::Calendar => {
                 calendar::render_view(&self.calendar, cx).into_any_element()
             }

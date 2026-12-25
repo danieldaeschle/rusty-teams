@@ -176,6 +176,7 @@ settings:
     out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
+    captions: "CAPTIONS AND TRANSCRIPTS"
     server: "SERVER"
     teams_and_channels: "TEAMS AND CHANNELS"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats."
   calls:
     ringtones: Ringtones
+    identify_me_in_captions: "Automatically identify me in live captions and transcripts"
+    identify_me_in_captions_detail: "Your name appears next to what you say in live captions and transcripts. Turn off to hide your name across Teams."
+    identify_me_loading: "Loading from your Teams account..."
+    identify_me_unavailable: "Couldn't read this setting from your Teams account."
   about:
     build: "Build"
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: The test call could not start
     captions_join_failed: The captions service could not join
     caption_language_failed: Could not change the spoken language
+    caption_attribution_save_failed: "Could not update speaker identification in captions"
     camera_start: "Camera could not start: %{detail}"
     camera_restart: "Camera could not restart: %{detail}"
     sharing_start: "Sharing could not start: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: "Show transcript"
     size: "Size"
     spoken_language: "Spoken language"
+    speaker_name: "Speaker name"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"

@@ -58,6 +58,7 @@ pub mod team_admin;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
+pub mod transcript_settings;
 pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
@@ -173,6 +174,9 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
+pub use transcript_settings::{
+    TranscriptMeetingSettings, TranscriptSettingsClient, parse_transcript_meeting_settings,
+};
 pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,

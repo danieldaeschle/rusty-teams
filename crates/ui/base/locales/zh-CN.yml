@@ -176,6 +176,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
+    identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
+    identify_me_loading: "正在从你的 Teams 帐户加载..."
+    identify_me_unavailable: "无法从你的 Teams 帐户读取此设置。"
   about:
     build: "内部版本"
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"
     sharing_start: "无法开始共享：%{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: "显示文字记录"
     size: "大小"
     spoken_language: "口述语言"
+    speaker_name: "发言人姓名"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
