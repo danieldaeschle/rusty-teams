@@ -7,6 +7,7 @@ mod followed_streams;
 #[cfg(test)]
 #[path = "tests/followed_streams_loopback.rs"]
 mod followed_streams_loopback;
+mod ice_diagnostics;
 pub(crate) mod media_ticks;
 mod mic_start;
 mod peer_sdp;

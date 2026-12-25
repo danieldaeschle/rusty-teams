@@ -2210,6 +2210,19 @@ pub(super) async fn on_peer_event(
             }
             if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
                 report.ice_connected_ms = Some(timeline.elapsed_ms());
+            } else if ice_state == IceConnectionState::Failed {
+                let gathered = s
+                    .current
+                    .gathered
+                    .candidates
+                    .lock()
+                    .expect("candidates lock")
+                    .clone();
+                let stats = s.current.peer.get_stats().await.unwrap_or_default();
+                timeline.record(
+                    "ICE diagnostics",
+                    super::ice_diagnostics::format_ice_failure_diagnostics(&gathered, &stats),
+                );
             }
         }
         PeerEvent::Connection(connection) => {
