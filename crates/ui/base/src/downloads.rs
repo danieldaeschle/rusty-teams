@@ -1113,6 +1113,35 @@ mod tests {
         assert!(std::fs::read_dir(&approved).unwrap().next().is_none());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn bulk_destination_refuses_publication_after_staging_in_a_moved_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("approved");
+        let moved = root.path().join("moved");
+        std::fs::create_dir(&approved).unwrap();
+        let target = approved.join("report.txt");
+        let mut part =
+            PartFile::create_bulk(&target, BulkDestination::confirm(&approved).unwrap()).unwrap();
+        part.write(b"synthetic content").unwrap();
+        std::fs::rename(&approved, &moved).unwrap();
+        std::fs::create_dir(&approved).unwrap();
+        assert!(part.finish_bulk_from(None).is_err());
+        assert!(std::fs::read_dir(&approved).unwrap().next().is_none());
+        assert!(!moved.join("report.txt").exists());
+        // NamedTempFile's path-based cleanup cannot find a partial moved with its parent.
+        // Do not mistake an orphaned partial in the original directory for a completed save.
+        for entry in std::fs::read_dir(&moved).unwrap() {
+            assert!(
+                entry
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "part")
+            );
+        }
+    }
+
     #[test]
     fn unsupported_internet_metadata_does_not_discard_a_download() {
         let directory = tempfile::tempdir().unwrap();
