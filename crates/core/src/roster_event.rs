@@ -2,14 +2,13 @@ use chatsvc::{ThreadActivity, ThreadActivityKind};
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::{MemberRecord, MessageRecord};
+use store::{MemberRecord, MessageRecord, UNRESOLVED_NAME_PREFIX};
 
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_DELETED_TYPE: &str = "#microsoft.graph.membersDeletedEventMessageDetail";
 const MEMBERS_LEFT_TYPE: &str = "#microsoft.graph.membersLeftEventMessageDetail";
 const CHAT_RENAMED_TYPE: &str = "#microsoft.graph.chatRenamedEventMessageDetail";
 const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
-const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
 const DAY_SECONDS: i64 = 86_400;
 const UNNAMED_APP: &str = "an app";
 

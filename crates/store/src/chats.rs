@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
-use crate::models::{ChatPreview, ChatRecord, MemberRecord};
+use crate::models::{ChatPreview, ChatRecord, MemberRecord, resolved_name};
 use crate::store::{Store, json_ids};
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
@@ -466,7 +466,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         bots: Vec::new(),
         last_message_preview: row.get(7)?,
         last_message_sender_id: row.get(8)?,
-        last_message_sender_name: row.get(9)?,
+        last_message_sender_name: resolved_name(row.get(9)?),
         last_message_deleted: row.get(10)?,
         muted: row.get(11)?,
         preview_at: optional_from_millis(row.get(12)?),

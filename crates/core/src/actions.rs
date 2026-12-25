@@ -680,6 +680,8 @@ impl<R: Remote> SyncEngine<R> {
         self.announce_stored_late(conversation_id, &delta);
         let links_changed = self.attach_links(conversation_id, &mut [&mut record]).await;
         self.announce(conversation_id, !delta.is_empty() || links_changed);
+        self.name_records(conversation_id, std::slice::from_mut(&mut record))
+            .await?;
         Ok(Some(record))
     }
 
@@ -744,6 +746,8 @@ impl<R: Remote> SyncEngine<R> {
         self.announce_stored_late(conversation_id, &delta);
         let links_changed = self.attach_links(conversation_id, &mut [&mut record]).await;
         self.announce(conversation_id, !delta.is_empty() || links_changed);
+        self.name_records(conversation_id, std::slice::from_mut(&mut record))
+            .await?;
         Ok(Some(OpenedPost {
             record,
             replies_loaded,
@@ -1368,6 +1372,11 @@ impl<R: Remote> SyncEngine<R> {
         let in_chat = matches!(conversation, ConversationRef::Chat { .. });
         if !in_chat && (!extras.images.is_empty() || !extras.files.is_empty()) {
             return Ok(None);
+        }
+        let mut quoted = quoted.to_vec();
+        if let Some(unnamed) = quoted.iter().find(|record| record.sender_name.is_none()) {
+            let conversation_id = unnamed.conversation_id.clone();
+            self.name_records(&conversation_id, &mut quoted).await?;
         }
         let quotes: Vec<_> = quoted.iter().filter_map(teams_quote).collect();
         if quotes.is_empty() {

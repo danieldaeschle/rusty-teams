@@ -77,6 +77,10 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
     /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
@@ -939,6 +943,10 @@ impl Remote for Graph {
 
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session()).members(chat_id).await
+    }
+
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
     }
 
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
