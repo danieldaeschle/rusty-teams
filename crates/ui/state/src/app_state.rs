@@ -4874,12 +4874,57 @@ mod tests {
         );
     }
 
+    /// A Teams page that is refused every token, so every read fails at once.
+    struct NoTokens;
+
+    impl session::Transport for NoTokens {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async move {
+                let mut tab = session::TabChannel::new(with_events);
+                tokio::spawn(async move {
+                    while let Some(call) = tab.commands.recv().await {
+                        let value = serde_json::json!({
+                            "noToken": true,
+                            "refreshError": "the app is not granted the scope",
+                        });
+                        call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                    }
+                });
+                Ok(Some((tab.control, tab.events)))
+            })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
     #[gpui_kit::test]
     fn account_settings_not_read_are_read_again_once_online(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
-        app.update(cx, |state, _| state.account_settings_failed = true);
+        app.update(cx, |state, _| {
+            state.engine = Some(super::test_engine_in(Arc::new(NoTokens), store.clone()));
+            state.account_settings_failed = true;
+        });
         let connection = |connection, cx: &mut TestAppContext| {
             app.update(cx, |state, cx| {
                 state.apply(BackendEvent::Connection(connection), cx)
@@ -4888,6 +4933,16 @@ mod tests {
         };
         assert!(connection(ConnectionState::LoginRequired, cx));
         assert!(!connection(ConnectionState::Online, cx));
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !app.read_with(cx, |state, _| state.account_settings_failed) {
+            assert!(
+                Instant::now() < deadline,
+                "the settings were not read again"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[gpui_kit::test]
