@@ -74,6 +74,22 @@ pub struct HostState {
     pub settled: u64,
 }
 
+/// Follows the sign-in window: see [`WebViewTransport::sign_in_watch`].
+pub struct SignInWatch(watch::Receiver<HostState>);
+
+impl SignInWatch {
+    /// Waits until the user went through a sign-in page in the visible window and Teams is open
+    /// again. `false` when the host is gone.
+    pub async fn signed_in(&mut self) -> bool {
+        let asked = |state: &HostState| state.login_visible && !state.sign_in_pending.is_empty();
+        let done = |state: &HostState| {
+            state.sign_in_pending.is_empty()
+                && state.urls.iter().any(|(app, url)| app.is_app_url(url))
+        };
+        self.0.wait_for(asked).await.is_ok() && self.0.wait_for(done).await.is_ok()
+    }
+}
+
 pub struct WebViewTransport {
     requests: mpsc::Sender<UiRequest>,
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -116,6 +132,10 @@ impl WebViewTransport {
         };
         let _ = self.send(UiRequest::OpenDialog { id, spec, events });
         (handle, receiver)
+    }
+
+    pub fn sign_in_watch(&self) -> SignInWatch {
+        SignInWatch(self.state.clone())
     }
 
     /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
@@ -347,6 +367,40 @@ mod tests {
                 .collect(),
             ..HostState::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_counts_once_the_visible_page_is_back_on_teams() {
+        let (sender, receiver) = watch::channel(HostState::default());
+        let mut watched = SignInWatch(receiver);
+        let signed_in = tokio::spawn(async move { watched.signed_in().await });
+        let show = |url: &str, pending: bool, visible: bool| {
+            sender.send_modify(|state| {
+                state.urls.insert(App::Teams, url.to_owned());
+                state.login_visible = visible;
+                state.sign_in_pending.clear();
+                if pending {
+                    state.sign_in_pending.insert(App::Teams);
+                }
+            });
+        };
+        let (teams, login) = (
+            "https://teams.cloud.microsoft/v2/",
+            "https://login.microsoftonline.com/",
+        );
+        for (url, pending, visible) in [
+            (teams, false, false),
+            // A silent redirect through the sign-in page is no sign-in.
+            (login, true, false),
+            (teams, false, false),
+            (login, true, true),
+        ] {
+            show(url, pending, visible);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert!(!signed_in.is_finished(), "{url} {pending} {visible}");
+        }
+        show(teams, false, true);
+        assert!(signed_in.await.unwrap());
     }
 
     #[tokio::test]
