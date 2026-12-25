@@ -742,6 +742,7 @@ calls:
     camera_setting_failed: Bu kamera ayarı değiştirilemedi
     attendee_settings_failed: Katılımcı ayarları değiştirilemedi
     invite_person_failed: Bu kişi davet edilemedi
+    room_invite_failed: "%{room} toplantıya eklenemedi"
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
     no_chat: Bu kişiyle henüz sohbet yok
@@ -865,6 +866,10 @@ calls:
     joined_many: "%{count} kişi daha katıldı"
     joined_over_99: "99’dan fazla kişi daha katıldı"
     in_meeting: "Bu toplantıda"
+    search_room: "Oda ara"
+    rooms_failed: "Odalar yüklenemedi"
+    rooms_none: "Oda bulunamadı"
+    room_audio_hint: "Mikrofon ve hoparlörleri odanın yönetmesi için cihazınız ses olmadan katılacak."
   join_dialog:
     title: Toplantı kimliğiyle katıl
     meeting_id: Toplantı kimliği
@@ -1068,6 +1073,7 @@ calls:
     no_incoming: Gelen arama yok
     no_outgoing: Giden arama yok
     audio_computer: Bilgisayar sesi
+    audio_room: "Oda sesi"
     audio_none: Ses kullanma
     reminder_started: "%{clock} - başladı"
     reminder_live: "%{clock} - şu anda canlı"

@@ -576,6 +576,14 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn room_user_id(&self, address: &str) -> Result<Option<String>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .room_user_id(address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn schedules(
         &self,
         addresses: &[String],

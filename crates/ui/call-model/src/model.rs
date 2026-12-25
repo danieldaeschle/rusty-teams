@@ -75,6 +75,8 @@ pub struct ActiveCall {
     pub people_scroll: gpui_kit::ScrollHandle,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
+    /// Room `(address, display_name)` selected on the pre-join screen to invite once connected.
+    pub pending_room: Option<(String, String)>,
     pub pending_move: Option<PendingMove>,
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
@@ -171,6 +173,7 @@ impl ActiveCall {
             people_scroll: gpui_kit::ScrollHandle::new(),
             options_dialog: None,
             meeting_target: None,
+            pending_room: None,
             pending_move: None,
             pending_leave: false,
             consult: None,
