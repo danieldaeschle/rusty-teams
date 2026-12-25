@@ -420,8 +420,11 @@ impl SessionEvents {
                     )
                 {
                     if guest {
-                        let tenant_id = state.read_with(cx, |state, _| state.org.id.clone());
-                        browser.login_settled_for(Some(&tenant_id));
+                        if let Some(tenant_id) = state.read_with(cx, |state, _| {
+                            state.org().map(|org| org.id.clone())
+                        }) {
+                            browser.login_settled_for(Some(&tenant_id));
+                        }
                     } else {
                         browser.login_settled_for(None);
                     }
