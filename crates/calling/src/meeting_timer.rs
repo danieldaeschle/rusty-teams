@@ -358,11 +358,12 @@ impl MeetingTimerWatcher {
                 continue;
             }
             saw_timer = true;
+            // Teams answers an accepted change with 0, "No Error.".
             let code = entry
                 .pointer("/transactionEnd/code")
                 .and_then(json_u64)
-                .unwrap_or(200);
-            if !(200..300).contains(&code) {
+                .unwrap_or(0);
+            if code != 0 && !(200..300).contains(&code) {
                 failed = true;
             }
         }
@@ -633,6 +634,41 @@ mod tests {
             format_countdown(parsed.remaining_ms(started_at + 4_000)),
             "04:56"
         );
+    }
+
+    #[test]
+    fn the_answer_teams_gives_to_an_accepted_change_confirms_it() {
+        let started = apply_action(
+            None,
+            MeetingTimerAction::Start {
+                duration_ms: 90_000,
+            },
+            1,
+            1_766_620_800_000,
+        )
+        .unwrap();
+        let mut watcher = MeetingTimerWatcher::default();
+        watcher.record_local("op-1".into(), started);
+        // As received in a test meeting.
+        let answer = json!({
+            "additionalDetail": {"failureCount": 0, "successCount": 1},
+            "operationId": "op-1",
+            "updateMeetingStatesResponse": [{
+                "meetingStateName": "timer",
+                "transactionEnd": {
+                    "additionalData": {"sequenceNumber": 0},
+                    "code": 0,
+                    "phrase": "No Error.",
+                    "resultCategories": ["Success"],
+                    "subCode": 5999
+                }
+            }]
+        });
+        assert_eq!(
+            watcher.handle_status_response(&answer),
+            TimerStatusOutcome::Confirmed(None)
+        );
+        assert!(watcher.current().unwrap().is_active());
     }
 
     #[test]
