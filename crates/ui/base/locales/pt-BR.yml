@@ -2960,6 +2960,9 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  bulk_delete_body: "Os arquivos selecionados serão movidos para a lixeira. A operação para no primeiro erro."
+  bulk_delete_result: "%{count} de %{total} arquivos selecionados foram excluídos."
+  bulk_delete_cancelled: "Interrompido antes de enviar outra solicitação de exclusão."
   bulk_retry_session: "A sessão de download ou a pasta de destino mudou. Selecione o arquivo novamente na biblioteca."
   bulk_download: "Baixar (%{count})"
   bulk_limit: "Selecione no máximo %{count} arquivos por lote."

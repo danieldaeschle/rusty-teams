@@ -980,6 +980,9 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
+  bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
+  bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
   bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
   bulk_download: "Descargar (%{count})"
   bulk_limit: "Selecciona como máximo %{count} archivos por lote."

@@ -2960,6 +2960,9 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  bulk_delete_body: "The selected files will be moved to the recycle bin. The batch stops at the first error."
+  bulk_delete_result: "Deleted %{count} of %{total} selected files."
+  bulk_delete_cancelled: "Stopped before submitting another file."
   bulk_retry_session: "The download session or destination folder changed. Select the file again in the library."
   bulk_download: "Download (%{count})"
   bulk_limit: "Select at most %{count} files in one batch."

@@ -2960,6 +2960,9 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  bulk_delete_body: "Seçili dosyalar geri dönüşüm kutusuna taşınacak. İşlem ilk hatada durur."
+  bulk_delete_result: "Seçilen %{total} dosyanın %{count} kadarı silindi."
+  bulk_delete_cancelled: "Sonraki silme isteği gönderilmeden durduruldu."
   bulk_retry_session: "İndirme oturumu veya hedef klasör değişti. Dosyayı kitaplıktan yeniden seçin."
   bulk_download: "İndir (%{count})"
   bulk_limit: "Bir seferde en fazla %{count} dosya seçin."

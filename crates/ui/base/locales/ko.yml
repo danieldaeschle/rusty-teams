@@ -2960,6 +2960,9 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  bulk_delete_body: "선택한 파일을 휴지통으로 이동합니다. 첫 오류가 발생하면 작업을 중지합니다."
+  bulk_delete_result: "선택한 %{total}개 파일 중 %{count}개를 삭제했습니다."
+  bulk_delete_cancelled: "다음 삭제 요청을 보내기 전에 중지했습니다."
   bulk_retry_session: "다운로드 세션 또는 대상 폴더가 변경되었습니다. 라이브러리에서 파일을 다시 선택하세요."
   bulk_download: "다운로드 (%{count})"
   bulk_limit: "한 번에 최대 %{count}개의 파일을 선택하세요."

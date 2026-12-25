@@ -2960,6 +2960,9 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  bulk_delete_body: "Die ausgewählten Dateien werden in den Papierkorb verschoben. Der Vorgang endet beim ersten Fehler."
+  bulk_delete_result: "%{count} von %{total} ausgewählten Dateien gelöscht."
+  bulk_delete_cancelled: "Vor dem Senden einer weiteren Löschanfrage angehalten."
   bulk_retry_session: "Die Download-Sitzung oder der Zielordner hat sich geändert. Wählen Sie die Datei erneut in der Bibliothek aus."
   bulk_download: "Herunterladen (%{count})"
   bulk_limit: "Wählen Sie höchstens %{count} Dateien pro Stapel aus."
