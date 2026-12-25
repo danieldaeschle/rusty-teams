@@ -1123,9 +1123,7 @@ extern "system" fn window_procedure(
             unsafe {
                 let _ = ShowWindow(window, SW_HIDE);
             }
-            if let Some(shared) = unsafe { shared_ref(window) } {
-                sync_login_visible(shared);
-            }
+            sync_login_visible(&shared);
         }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
