@@ -1,13 +1,14 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
-use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
@@ -33,12 +34,13 @@ use crate::call::calendar_now::{
     DEFAULT_GRID_VIEWPORT, FollowNow, MANUAL_SCROLL_EPSILON, NOW_BIAS_FRACTION, hour_height,
     now_scroll_offset_y, offset_differs, shows_hour_grid, work_start_scroll_offset_y,
 };
-use crate::call::schedule::DEFAULT_LENGTH_MINUTES;
-use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
+use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
+use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at};
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
     calendar_index, event_look, hour_label, month_shown, week_days,
 };
+use crate::event_change::can_move_series;
 use crate::i18n::tr;
 use crate::people_calendars::PeopleCalendars;
 use crate::theme;
@@ -107,12 +109,50 @@ const CHROME_HEIGHT: f32 = HEADER_HEIGHT + DAY_HEADER_HEIGHT + ALL_DAY_HEIGHT;
 const SELECTION_FILL_OPACITY: f32 = 0.24;
 /// Height below which the picked block drops its time label.
 const SELECTION_LABEL_HEIGHT: f32 = 18.;
+/// Pointer travel that turns a press on a meeting into a drag.
+const DRAG_THRESHOLD: f32 = 4.;
 
 /// A left press on an empty slot that is still held; the block grows from `anchor`.
 #[derive(Debug, Clone, Copy)]
 struct SlotDrag {
     date: NaiveDate,
     anchor: i64,
+}
+
+/// A left press on a meeting of mine that is still held; moving past `DRAG_THRESHOLD` drags it.
+#[derive(Debug, Clone)]
+struct EventDrag {
+    event: CalendarEvent,
+    color: Hsla,
+    /// Where the press was on the grid's content, so scrolling counts as travel.
+    pressed: Point<Pixels>,
+    moved: bool,
+    /// Day and start minute under the pointer; `None` outside the user's own columns, where a
+    /// release cancels.
+    target: Option<(NaiveDate, i64)>,
+}
+
+impl EventDrag {
+    fn duration_minutes(&self) -> i64 {
+        (self.event.end - self.event.start).num_minutes()
+    }
+
+    fn origin(&self) -> (NaiveDate, i64) {
+        let date = self.event.start.with_timezone(&Local).date_naive();
+        (date, minute_of_day(self.event.start))
+    }
+
+    /// The new start, `None` when it was dropped where it started or outside.
+    fn new_start(&self) -> Option<DateTime<Utc>> {
+        let (date, minute) = self.target.filter(|target| *target != self.origin())?;
+        let time = NaiveTime::from_num_seconds_from_midnight_opt(minute as u32 * 60, 0)?;
+        utc_of(&Local, date, time)
+    }
+}
+
+fn minute_of_day(moment: DateTime<Utc>) -> i64 {
+    let local = moment.with_timezone(&Local);
+    i64::from(local.hour() * 60 + local.minute())
 }
 
 /// One calendar of the hour grid: the user's own calendars together, or one colleague's.
@@ -161,6 +201,11 @@ pub struct CalendarView {
     slot_drag: Option<SlotDrag>,
     /// Focus for the calendar view so calendar shortcuts apply while it is active.
     focus_handle: FocusHandle,
+    event_drag: Option<EventDrag>,
+    /// The release that ends a drag must not also open the meeting.
+    dragged: bool,
+    /// Where the last frame put the user's own day columns.
+    day_columns: Rc<RefCell<Vec<(NaiveDate, Bounds<Pixels>)>>>,
     /// Focus for the hour grid, so Escape can drop the picked block.
     grid_focus: FocusHandle,
     /// True when Calendar is hidden or covered by an app overlay.
@@ -210,6 +255,9 @@ impl CalendarView {
             selection_in_sight: Rc::default(),
             slot_drag: None,
             focus_handle: cx.focus_handle(),
+            event_drag: None,
+            dragged: false,
+            day_columns: Rc::default(),
             grid_focus: cx.focus_handle(),
             covered: false,
             _observation: observation,
@@ -376,11 +424,11 @@ impl CalendarView {
         if scrolls_time(delta) {
             self.follow_now.note_manual_scroll();
         }
-        if self.slot_drag.is_some() {
+        if self.slot_drag.is_some() || self.event_drag.is_some() {
             // A wheel turn moves the grid under a still pointer; follow it once the
             // new offset is in.
             cx.on_next_frame(window, |view, window, cx| {
-                view.drag_slot_to(window.mouse_position(), cx)
+                view.drag_to(window.mouse_position(), cx)
             });
         }
         cx.notify();
@@ -390,13 +438,17 @@ impl CalendarView {
         60 / self.steps_per_hour.max(1) as i64
     }
 
-    /// Grid step under a window position; the day's columns scroll together, so the
-    /// scroll container's top plus its offset is where midnight sits.
+    /// A window position with its height measured from midnight: the day's columns scroll
+    /// together, so the scroll container's top plus its offset is where midnight sits.
+    fn content_position(&self, position: Point<Pixels>) -> Point<Pixels> {
+        let content_top = self.scroll.bounds().top() + scroll_offset(&self.scroll).y;
+        point(position.x, position.y - content_top)
+    }
+
+    /// Grid step under a window position.
     fn minute_at_position(&self, position: Point<Pixels>) -> i64 {
-        let content_top =
-            f32::from(self.scroll.bounds().top()) + f32::from(scroll_offset(&self.scroll).y);
         minute_at(
-            f32::from(position.y) - content_top,
+            f32::from(self.content_position(position).y),
             self.hour_height,
             self.step_minutes(),
         )
@@ -450,6 +502,99 @@ impl CalendarView {
         }
     }
 
+    fn press_event(
+        &mut self,
+        event: CalendarEvent,
+        color: Hsla,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_slot_selection(cx);
+        let mut drag = EventDrag {
+            pressed: self.content_position(position),
+            moved: false,
+            target: None,
+            event,
+            color,
+        };
+        drag.target = Some(drag.origin());
+        self.event_drag = Some(drag);
+        cx.notify();
+    }
+
+    fn drag_event_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let content = self.content_position(position);
+        let (hour_height, step) = (self.hour_height, self.step_minutes());
+        // Columns run on under the grid's edges and the pinned hour labels.
+        let panels = self.panel_scroll.bounds();
+        let visible = self.scroll.bounds().contains(&position)
+            && panels.contains(&position)
+            && position.x >= panels.left() + px(gutter_width());
+        let date = self
+            .day_columns
+            .borrow()
+            .iter()
+            .find(|(_, column)| {
+                visible && position.x >= column.left() && position.x < column.right()
+            })
+            .map(|(date, _)| *date);
+        let Some(drag) = &mut self.event_drag else {
+            return;
+        };
+        let away = content - drag.pressed;
+        drag.moved |= f32::from(away.x).abs().max(f32::from(away.y).abs()) > DRAG_THRESHOLD;
+        if !drag.moved {
+            return;
+        }
+        drag.target = drop_slot(
+            date,
+            minute_of_day(drag.event.start),
+            drag.duration_minutes(),
+            f32::from(away.y),
+            hour_height,
+            step,
+        );
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.drag_slot_to(position, cx);
+        self.drag_event_to(position, cx);
+    }
+
+    fn end_drag(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_slot_drag(cx);
+        // Where the button was let go decides, not the last move.
+        self.drag_event_to(position, cx);
+        let Some(drag) = self.event_drag.take() else {
+            return;
+        };
+        cx.notify();
+        if !drag.moved {
+            return;
+        }
+        self.dragged = true;
+        let Some(start) = drag.new_start() else {
+            return;
+        };
+        if is_occurrence(&drag.event) || invites_others(&drag.event) {
+            ask_what_to_move(self.calendar.clone(), drag.event, start, window, cx);
+        } else {
+            self.calendar.update(cx, |state, cx| {
+                state.move_calendar_event(&drag.event, start, false, cx)
+            });
+        }
+    }
+
+    fn cancel_event_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.event_drag.take() else {
+            return false;
+        };
+        self.dragged = drag.moved;
+        cx.notify();
+        true
+    }
+
     /// Right press on an empty slot: keep the picked block when the press is inside
     /// it, otherwise pick just that slot, so the menu always has a block to use.
     fn right_press_slot(
@@ -485,7 +630,7 @@ impl CalendarView {
         }
     }
 
-    /// While a block is being picked, follow the pointer outside the grid and over
+    /// While a block is being picked or a meeting dragged, follow the pointer outside the grid and over
     /// meetings too. Releases are caught on the grid itself (see `grid`), whose
     /// listeners already exist when the press lands.
     fn slot_drag_listener(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -494,7 +639,7 @@ impl CalendarView {
             |_, _, _| {},
             move |_, _, window, _| {
                 let moved = view.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if !phase.bubble() {
                         return;
                     }
@@ -502,9 +647,9 @@ impl CalendarView {
                     moved
                         .update(cx, |view, cx| {
                             if held {
-                                view.drag_slot_to(event.position, cx);
+                                view.drag_to(event.position, cx);
                             } else {
-                                view.end_slot_drag(cx);
+                                view.end_drag(event.position, window, cx);
                             }
                         })
                         .ok();
@@ -1065,7 +1210,11 @@ impl CalendarView {
         color: Hsla,
         day: NaiveDate,
         send_response: bool,
-    ) -> impl IntoElement {
+        own: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let movable = own && self.calendar.read(cx).can_move_event(event);
+        let (drag_event, view) = (event.clone(), cx.entity().downgrade());
         let top = block.start_minute as f32 / 60. * self.hour_height;
         let height = ((block.end_minute - block.start_minute) as f32 / 60. * self.hour_height
             - BLOCK_GAP)
@@ -1102,6 +1251,17 @@ impl CalendarView {
             )))
             // Presses on a meeting must not reach the empty-slot layer under it.
             .block_mouse_except_scroll()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, press: &MouseDownEvent, window, cx| {
+                    view.dragged = false;
+                    if movable {
+                        // So Escape reaches the grid.
+                        window.focus(&view.grid_focus, cx);
+                        view.press_event(drag_event.clone(), color, press.position, cx);
+                    }
+                }),
+            )
             .absolute()
             .top(px(top))
             .h(px(height))
@@ -1143,29 +1303,40 @@ impl CalendarView {
                     })
                     .when(can_join, |block| {
                         block.child(
-                            div().flex_none().pr(px(4.)).pt(px(3.)).child(
-                                Button::new(SharedString::from(format!(
-                                    "calendar-join-{}-{}",
-                                    event.object_id, day
-                                )))
-                                .xsmall()
-                                .primary()
-                                .label(tr("common.join"))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    join_state.update(cx, |state, cx| {
-                                        state.join_calendar_meeting(
-                                            join_url.as_deref(),
-                                            &subject,
-                                            cx,
-                                        )
-                                    });
-                                }),
-                            ),
+                            div()
+                                .flex_none()
+                                .pr(px(4.))
+                                .pt(px(3.))
+                                // A press on Join does not pick the meeting up.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "calendar-join-{}-{}",
+                                        event.object_id, day
+                                    )))
+                                    .xsmall()
+                                    .primary()
+                                    .label(tr("common.join"))
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            join_state.update(cx, |state, cx| {
+                                                state.join_calendar_meeting(
+                                                    join_url.as_deref(),
+                                                    &subject,
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    ),
+                                ),
                         )
                     }),
             )
             .on_click(move |_, window, cx| {
+                if view.read_with(cx, |view, _| view.dragged).unwrap_or(false) {
+                    return;
+                }
                 open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
             })
             .context_menu(move |menu, _, _| {
@@ -1198,7 +1369,8 @@ impl CalendarView {
             .any(|panel| panel.days.iter().any(|day| day.date == today));
         let minute_y = |minute: i64| minute as f32 / 60. * row;
         let selection = self.slot_selection;
-        let dragging = self.slot_drag.is_some();
+        let dragging = self.slot_drag.is_some() || self.event_drag.is_some();
+        let drag = self.event_drag.as_ref().filter(|drag| drag.moved);
         div()
             .id("calendar-grid")
             .flex_1()
@@ -1208,7 +1380,12 @@ impl CalendarView {
             .track_scroll(&self.scroll)
             .track_focus(&self.grid_focus)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && view.slot_selection.is_some() {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if view.cancel_event_drag(cx) {
+                    cx.stop_propagation();
+                } else if view.slot_selection.is_some() {
                     view.clear_slot_selection(cx);
                     cx.stop_propagation();
                 }
@@ -1218,11 +1395,15 @@ impl CalendarView {
             // the grid's): either way a left release ends the drag.
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, _, cx| view.end_slot_drag(cx)),
+                cx.listener(|view, event: &MouseUpEvent, window, cx| {
+                    view.end_drag(event.position, window, cx)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, _, cx| view.end_slot_drag(cx)),
+                cx.listener(|view, event: &MouseUpEvent, window, cx| {
+                    view.end_drag(event.position, window, cx)
+                }),
             )
             .when(dragging, |grid| grid.child(self.slot_drag_listener(cx)))
             .child(
@@ -1266,7 +1447,11 @@ impl CalendarView {
                                     .border_l_1()
                                     .border_color(theme::border())
                                     // New meetings go into the user's own calendar.
-                                    .when(own, |column| column.child(self.slot_layer(day.date, cx)))
+                                    .when(own, |column| {
+                                        column
+                                            .child(record_column(&self.day_columns, day.date))
+                                            .child(self.slot_layer(day.date, cx))
+                                    })
                                     .children(shading)
                                     .children((1..24 * steps).map(|step| {
                                         let line = div()
@@ -1286,15 +1471,55 @@ impl CalendarView {
                                             .filter(|selection| own && selection.date == day.date)
                                             .map(|selection| self.selection_block(&selection)),
                                     )
-                                    .children(day.blocks.iter().map(|block| {
-                                        self.event_block(
-                                            block,
-                                            &panel.events[block.event_index],
-                                            panel.colors[block.event_index],
-                                            day.date,
-                                            send_response,
-                                        )
-                                    }))
+                                    .children(
+                                        day.blocks
+                                            .iter()
+                                            // The dragged meeting is drawn under the pointer.
+                                            .filter(|block| {
+                                                !(own
+                                                    && drag.is_some_and(|drag| {
+                                                        drag.event
+                                                            == panel.events[block.event_index]
+                                                    }))
+                                            })
+                                            .map(|block| {
+                                                self.event_block(
+                                                    block,
+                                                    &panel.events[block.event_index],
+                                                    panel.colors[block.event_index],
+                                                    day.date,
+                                                    send_response,
+                                                    own,
+                                                    cx,
+                                                )
+                                            }),
+                                    )
+                                    .children(
+                                        drag.filter(|drag| {
+                                            // Outside the columns the meeting waits where it was.
+                                            own && drag.target.unwrap_or(drag.origin()).0
+                                                == day.date
+                                        })
+                                        .map(|drag| {
+                                            let minute = drag.target.unwrap_or(drag.origin()).1;
+                                            let block = WeekBlock {
+                                                event_index: 0,
+                                                start_minute: minute,
+                                                end_minute: minute + drag.duration_minutes(),
+                                                lane: 0,
+                                                lanes: 1,
+                                            };
+                                            self.event_block(
+                                                &block,
+                                                &drag.event,
+                                                drag.color,
+                                                day.date,
+                                                send_response,
+                                                own,
+                                                cx,
+                                            )
+                                        }),
+                                    )
                                     .when(today_shown && day.date != today, |column| {
                                         column.child(
                                             div()
@@ -1342,6 +1567,85 @@ impl CalendarView {
                     }))),
             )
     }
+}
+
+fn record_column(
+    columns: &Rc<RefCell<Vec<(NaiveDate, Bounds<Pixels>)>>>,
+    date: NaiveDate,
+) -> impl IntoElement {
+    let columns = columns.clone();
+    canvas(
+        move |bounds, _, _| columns.borrow_mut().push((date, bounds)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+fn moved_to(event: &CalendarEvent, start: DateTime<Utc>) -> String {
+    let local = |moment: DateTime<Utc>| moment.with_timezone(&Local);
+    let (from, to) = (local(start), local(start + (event.end - event.start)));
+    format!(
+        "{}, {} - {}",
+        format::weekday_date_label(from.date_naive()),
+        format::clock_label(&from),
+        format::clock_label(&to)
+    )
+}
+
+fn is_occurrence(event: &CalendarEvent) -> bool {
+    event.series || event.series_master_id.is_some()
+}
+
+/// Outlook tells everybody who is invited about the new time. The Teams calendar lists a meeting
+/// without its people, so any online meeting counts.
+fn invites_others(event: &CalendarEvent) -> bool {
+    event.online || !event.attendees.is_empty() || event.response_counts.is_some()
+}
+
+/// A slip of the mouse must not tell others about a new time. An occurrence of a series moves alone
+/// or, when it stays on its day, with the whole series.
+fn ask_what_to_move(
+    calendar: Entity<CalendarState>,
+    event: CalendarEvent,
+    start: DateTime<Utc>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let choice = |id: &'static str, label: &str, series: bool| {
+            let (calendar, event) = (calendar.clone(), event.clone());
+            Button::new(id)
+                .label(tr(label))
+                .on_click(move |_, window, cx| {
+                    calendar.update(cx, |state, cx| {
+                        state.move_calendar_event(&event, start, series, cx)
+                    });
+                    window.close_dialog(cx);
+                })
+        };
+        let cancel = Button::new("calendar-move-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let series = can_move_series(&event, start)
+            .then(|| choice("calendar-move-series", "calendar.peek.entire_series", true));
+        let label = if is_occurrence(&event) {
+            "calendar.peek.this_occurrence"
+        } else {
+            "calls.meeting.send_update"
+        };
+        let occurrence = choice("calendar-move-occurrence", label, false).primary();
+        alert
+            .title(event_title(&event))
+            .description(moved_to(&event, start))
+            .footer(
+                DialogFooter::new()
+                    .child(cancel)
+                    .children(series)
+                    .child(occurrence),
+            )
+            .on_ok(|_, _, _| false)
+    });
 }
 
 /// One calendar's share of a row; every row uses it, so the columns line up.
@@ -1712,6 +2016,7 @@ impl Render for CalendarView {
         let window_width = f32::from(window.viewport_size().width);
         let compact = window_width < COMPACT_HEADER_WIDTH;
         self.selection_in_sight.set(false);
+        self.day_columns.borrow_mut().clear();
         self.sync_follow_from_state(window, cx);
         let state = self.calendar.read(cx);
         let start = state.calendar_start();
@@ -2010,8 +2315,8 @@ mod tests {
     use chrono::{Local, TimeZone as _};
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext,
-        WindowOptions, point, px, size,
+        AnyWindowHandle, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext,
+        VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
 
@@ -2101,6 +2406,71 @@ mod tests {
             (created[0].start, created[0].end),
             (at(times.start), at(times.end))
         );
+    }
+
+    #[gpui_kit::test]
+    fn dragging_my_meeting_asks_for_the_new_time_and_escape_does_not(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        // Following the current time would leave the meeting out of sight late in the day.
+        view.update(cx, |view, cx| {
+            view.follow_now.note_manual_scroll();
+            view.scroll
+                .set_offset(point(px(0.), px(-9. * view.hour_height)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let release_review = |cx: &mut VisualTestContext| {
+            calendar.read_with(cx, |state, _| {
+                let events = state.calendar_week.events.iter();
+                events
+                    .into_iter()
+                    .find(|event| state.can_move_event(event) && event.subject == "Release review")
+                    .cloned()
+                    .unwrap()
+            })
+        };
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let before = release_review(&mut visual);
+        let (grab, hour) = view.read_with(&visual, |view, _| {
+            let day = before.start.with_timezone(&Local).date_naive();
+            let columns = view.day_columns.borrow();
+            let column = columns.iter().find(|(date, _)| *date == day).unwrap().1;
+            let top = super::minute_of_day(before.start) as f32 / 60. * view.hour_height;
+            (
+                point(column.left() + px(20.), column.top() + px(top + 4.)),
+                px(view.hour_height),
+            )
+        });
+        let to = point(grab.x, grab.y + hour);
+        let above = view.read_with(&visual, |view, _| view.scroll.bounds().top() - px(10.));
+        // Where it is let go, whether Escape was pressed first, and whether it asks to send the
+        // new time to the people invited.
+        let cases = [
+            (to, true, false),
+            (point(px(2.), to.y), false, false),
+            (point(to.x, above), false, false),
+            (to, false, true),
+        ];
+        for (release, escape, asks) in cases {
+            visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            assert!(view.read_with(&visual, |view, _| {
+                view.event_drag.as_ref().is_some_and(|drag| drag.moved)
+            }));
+            if escape {
+                visual.simulate_keystrokes("escape");
+            }
+            visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(release_review(&mut visual).start, before.start);
+            assert_eq!(
+                visual.update(|window, cx| window.has_active_dialog(cx)),
+                asks
+            );
+        }
     }
 
     #[gpui_kit::test]
