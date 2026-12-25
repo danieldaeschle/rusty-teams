@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use chatsvc::{
-    CallLogEntry, EventKind, ForwardResult, MessageEvent, PinnedMessage, PostFollowState,
-    SavedMessage,
+    CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
+    PostFollowState, ReminderChange, SavedMessage,
 };
 
 use crate::draft::sent_html;
@@ -95,6 +95,28 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn list_saved(&self) -> Result<Vec<SavedMessage>> {
         self.remote.list_saved().await
+    }
+
+    /// `root_id` is the channel root post id, `None` in chats.
+    pub async fn write_message_reminder(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        root_id: Option<&str>,
+        change: ReminderChange,
+    ) -> Result<()> {
+        self.remote
+            .write_message_reminder(
+                conversation_id,
+                root_id.unwrap_or(message_id),
+                message_id,
+                change,
+            )
+            .await
+    }
+
+    pub async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        self.remote.list_message_reminders().await
     }
 
     pub async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {

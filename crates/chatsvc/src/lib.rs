@@ -34,6 +34,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
@@ -57,6 +58,7 @@ pub mod team_admin;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
+pub mod transcript_settings;
 pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
@@ -129,6 +131,7 @@ pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
     TopicProblem, topic_problem,
 };
+pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
     ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
@@ -171,6 +174,9 @@ pub use team_admin::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
+pub use transcript_settings::{
+    TranscriptMeetingSettings, TranscriptSettingsClient, parse_transcript_meeting_settings,
+};
 pub use transcripts::{MeetingTranscript, Recording, TranscriptError, TranscriptTurn, Transcripts};
 pub use translate::{
     Language, MAX_TRANSLATE_BATCH, MessageLanguage, TranslateRequest, Translation,

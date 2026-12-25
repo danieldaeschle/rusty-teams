@@ -354,7 +354,7 @@ sign_out:
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
   other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
-  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
+  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database, --endpoint o --chrome-approval."
   incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."
   given_up: "No se pudo cerrar sesión. Vuelve a cerrar sesión para eliminar lo que queda."
 quit:

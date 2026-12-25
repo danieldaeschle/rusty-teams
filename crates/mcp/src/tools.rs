@@ -633,8 +633,9 @@ impl TeamsTools {
         };
         // The user can take the permission back while older messages load.
         self.readable_kind(&store, &params.conversation_id)?;
-        let include_receipt =
-            kind != ConversationKind::Channel && params.before_message_id.is_none();
+        let include_receipt = kind != ConversationKind::Channel
+            && params.before_message_id.is_none()
+            && self.source.receipts_shown();
         let next_before_message_id = page.older_remain.then(|| {
             let oldest = page.messages.first();
             oldest.map_or(params.before_message_id, |message| {
@@ -678,6 +679,8 @@ impl TeamsTools {
                 }
             }
         }
+        // The user can turn the setting off while the refresh runs.
+        let own_index = own_index.filter(|_| self.source.receipts_shown());
         let last_receipt = own_index.and_then(|index| {
             self.source
                 .read_receipt(&visible[index])

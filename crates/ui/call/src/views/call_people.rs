@@ -24,7 +24,7 @@ use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_count, people_sections,
+    ActiveCall, CallModel, PeopleSections, PersonRow, people_count, people_sections,
 };
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;

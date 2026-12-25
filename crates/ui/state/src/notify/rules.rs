@@ -12,6 +12,7 @@ use teams_core::{
 use super::sound_settings::SoundSettings;
 use super::sounds::Ringtone;
 use crate::call::{CallKind, CallModel};
+use chatsvc::sounds::RingtoneCallType;
 
 pub const SOUND_THROTTLE: Duration = Duration::from_secs(10);
 
@@ -420,14 +421,19 @@ fn busy_allows_sound(settings: &Settings, busy: bool) -> bool {
     !busy || settings.sounds.sound_when_busy
 }
 
-pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ringtone> {
+pub fn ringtone_for(
+    settings: &Settings,
+    call_type: RingtoneCallType,
+    in_call: bool,
+    busy: bool,
+) -> Option<Ringtone> {
     let audible = !settings.all_off
         && settings.sounds.call_and_meeting_sound
         && busy_allows_sound(settings, busy);
     audible.then_some(if in_call {
         Ringtone::Beep
     } else {
-        settings.sounds.ringtones.regular
+        settings.sounds.ringtones.get(call_type)
     })
 }
 
@@ -568,7 +574,10 @@ mod tests {
             decide_proposal(&off, DesktopNotifications::On, Environment::default()),
             SILENT
         );
-        assert_eq!(ringtone_for(&off, false, false), None);
+        assert_eq!(
+            ringtone_for(&off, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&off, false));
         assert!(!should_flash(&off, true, false));
         assert!(should_flash(&Settings::default(), true, false));
@@ -814,13 +823,33 @@ mod tests {
     fn incoming_calls_ring_the_chosen_tone_and_beep_during_a_call() {
         let mut settings = Settings::default();
         settings.sounds.ringtones.regular = Ringtone::Bop;
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
-        assert_eq!(ringtone_for(&settings, true, true), Some(Ringtone::Beep));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, true, true),
+            Some(Ringtone::Beep)
+        );
+        settings.sounds.ringtones.delegate = Ringtone::Ring;
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Delegate, false, false),
+            Some(Ringtone::Ring)
+        );
         settings.sounds.sound_when_busy = false;
-        assert_eq!(ringtone_for(&settings, false, true), None);
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, true),
+            None
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
         settings.sounds.call_and_meeting_sound = false;
-        assert_eq!(ringtone_for(&settings, false, false), None);
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&settings, false));
     }
 

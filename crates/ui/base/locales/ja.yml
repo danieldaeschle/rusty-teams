@@ -506,7 +506,7 @@ sign_out:
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
   other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
-  custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
+  custom_session: "--database、--endpoint、--chrome-approval のいずれか を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
   given_up: "サインアウトが完了しませんでした。残りを削除するには、もう一度サインアウトしてください。"
 quit:

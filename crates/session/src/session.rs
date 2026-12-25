@@ -547,8 +547,9 @@ impl Session {
             )));
         }
         // A consumer account refusal is permanent. Reloading the tab would spin the sign-in page.
+        // Neither does a reload sign in the account the cache belongs to.
         if let Some(reason) = &search.refresh_error
-            && crate::is_consumer_token_refused(reason)
+            && (crate::is_consumer_token_refused(reason) || crate::error::is_other_account(reason))
         {
             return Err(Error::NoFreshToken {
                 scope: scope.to_string(),
@@ -744,6 +745,7 @@ impl Session {
             "maxBytes": MAX_DOWNLOAD_BYTES,
             "forceRefresh": self.force_refresh.load(Ordering::SeqCst) > 0,
             "tenant": self.tenant(),
+            "expectedUser": self.transport.expected_user(),
         })
         .to_string()
     }

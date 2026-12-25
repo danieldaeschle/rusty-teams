@@ -6,7 +6,7 @@ use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarTab, SidebarView};
+use super::{SidebarEvent, SidebarTab, SidebarView, filter_button};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::chat_filter::{
@@ -105,32 +105,11 @@ impl SidebarView {
         } else {
             filter_show_box()
         };
-        div()
-            .id("chat-filter-toggle")
-            .size(px(NEW_CHAT_BUTTON_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .when(active, |button| button.bg(theme::popup_hover()))
-            .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(move |window, cx| {
-                let mut args = std::collections::HashMap::new();
-                args.insert("label".to_owned(), label.clone());
-                let text = tr_args("sidebar.filter.show_shortcut", &args);
-                Tooltip::new(platform_keys(&text)).build(window, cx)
-            })
-            .child(icon(
-                IconName::Funnel,
-                16.,
-                if active {
-                    theme::accent_text()
-                } else {
-                    theme::text_soft()
-                },
-            ))
+        let mut args = std::collections::HashMap::new();
+        args.insert("label".to_owned(), label.clone());
+        let hint = platform_keys(&tr_args("sidebar.filter.show_shortcut", &args));
+        filter_button("chat-filter-toggle", IconName::Funnel, active, label)
+            .tooltip(hint)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_box(window, cx)))
     }
 

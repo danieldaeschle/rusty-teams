@@ -469,6 +469,15 @@ impl RenderEnv {
                 .app
                 .read(cx)
                 .is_saved(&message.conversation_id, &message.key),
+            reminder: self
+                .app
+                .read(cx)
+                .reminder(&message.conversation_id, &message.key)
+                .map(|reminder| {
+                    let due = crate::reminders::due_label(reminder.remind_at, chrono::Local::now());
+                    crate::i18n::tr_with("message_row.reminder_due", &[("time", due.as_str())])
+                        .into()
+                }),
             pinned: self
                 .app
                 .read(cx)

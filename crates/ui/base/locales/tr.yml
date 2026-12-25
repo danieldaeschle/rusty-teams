@@ -176,6 +176,7 @@ settings:
     out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
+    captions: "ALTYAZILAR VE DÖKÜMLER"
     server: SUNUCU
     teams_and_channels: EKİPLER VE KANALLAR
   calendar:
@@ -425,6 +426,7 @@ settings:
     quick_mentions: "Birinin sizden bahsettiği iletiler"
     quick_drafts: "Başlayıp göndermediğiniz iletiler"
     quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
+    quick_reminders: "Anımsatılmasını istediğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -435,6 +437,10 @@ settings:
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
   calls:
     ringtones: Zil sesleri
+    identify_me_in_captions: "Canlı altyazılarda ve dökümlerde beni otomatik olarak tanımla"
+    identify_me_in_captions_detail: "Canlı altyazılarda ve dökümlerde söylediklerinizin yanında adınız görünür. Teams genelinde adınızı gizlemek için kapatın."
+    identify_me_loading: "Teams hesabınızdan yükleniyor..."
+    identify_me_unavailable: "Bu ayar Teams hesabınızdan okunamadı."
   about:
     build: Derleme
   account:
@@ -574,7 +580,7 @@ sign_out:
   in_call: Hâlâ bir aramadasınız. Oturumu kapatmak aramayı sonlandırır.
   other_account: "%{typed} olarak oturum açınca önce %{signed_in} hesabının bu cihazdaki oturumu kapatılır."
   demo: Demo modunda oturum kapatılamaz.
-  custom_session: Uygulama --database veya --endpoint ile çalışırken oturum kapatılamaz.
+  custom_session: Uygulama --database, --endpoint veya --chrome-approval ile çalışırken oturum kapatılamaz.
   incomplete: Oturum kapatma tamamlanmadı. Yeniden denemek için uygulamayı yeniden başlatın.
   given_up: Oturum kapatma tamamlanmadı. Kalanları kaldırmak için yeniden oturumu kapatın.
 quit:
@@ -706,6 +712,7 @@ calls:
     echo_test_failed: Test araması başlatılamadı
     captions_join_failed: Altyazı hizmeti katılamadı
     caption_language_failed: Konuşma dili değiştirilemedi
+    caption_attribution_save_failed: "Altyazılarda konuşmacı kimliği güncellenemedi"
     camera_start: "Kamera başlatılamadı: %{detail}"
     camera_restart: "Kamera yeniden başlatılamadı: %{detail}"
     sharing_start: "Paylaşım başlatılamadı: %{detail}"
@@ -1209,6 +1216,7 @@ calls:
     show_transcript: Dökümü göster
     size: Boyut
     spoken_language: Konuşma dili
+    speaker_name: "Konuşmacı adı"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
   stage:
     bring_back: Geri getir
@@ -1503,6 +1511,7 @@ auth:
     cannot_reach: Teams'e ulaşılamıyor, yeniden deneniyor
     personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
   banner:
+    other_account: "Tarayıcıda bu uygulamadakinden farklı bir hesapla oturum açılmış. O hesaba dönene kadar hiçbir şey eşitlenmez."
     connecting: Bağlanılıyor...
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
@@ -1641,6 +1650,8 @@ sidebar:
     meetings: Toplantı sohbetleri
     muted: Sessize alınanlar
   quick_view:
+    reminders: "Anımsatıcılar"
+    reminders_empty: "Anımsatıcı yok. Bir iletinin ... menüsünde Bana hatırlat'ı kullanın."
     mentions: Bahsetmeler
     drafts: Taslaklar
     saved: Kaydedilenler
@@ -2287,6 +2298,13 @@ base:
   taskbar:
     unread_chats: Okunmamış sohbetler
 state:
+  reminder:
+    now: "Şimdi"
+    later_today: "Bugün daha sonra"
+    tomorrow: "Yarın"
+    next_week: "Gelecek hafta"
+    toast_subtitle: "Anımsatıcı"
+    toast_hidden: "Bir ileti için anımsatıcınız var"
   activity:
     filter:
       all: Tümü
@@ -2772,6 +2790,9 @@ members:
   view_and_add: Katılımcıları görüntüle ve ekle
 message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
+  edit_reminder: "Anımsatıcıyı düzenle"
+  remind_me: "Bana hatırlat"
+  remove_reminder: "Anımsatıcıyı kaldır"
   agents: Agent'lar
   copy_text: Metni kopyala
   copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
@@ -2786,6 +2807,7 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: Bu iletiyi kaydetmeyi kaldır
 message_row:
+  reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   forwarded: İletildi
   new: Yeni
@@ -2828,6 +2850,8 @@ profile_card:
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} ile görüntülü arama başlat"
 quick_view:
+  complete: "Tamamla"
+  reminder_due: "Zamanı geldi"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
   saved_detail_empty: "Kaydedilmiş bir sohbet iletisi seçtiğinizde burada görünür."

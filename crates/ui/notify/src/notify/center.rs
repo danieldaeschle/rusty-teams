@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -65,6 +65,7 @@ use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
 use app_desktop::{notify::wake, notify::wake::Waker};
+use chatsvc::sounds::RingtoneCallType;
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
@@ -165,7 +166,7 @@ pub struct NotificationCenter {
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
-    ring_tone: Option<SoundHandle>,
+    ring_tone: Option<(RingtoneCallType, SoundHandle)>,
     ringback: Option<SoundHandle>,
     reconnecting: Option<SoundHandle>,
     preview: Option<SoundHandle>,
@@ -667,11 +668,16 @@ impl NotificationCenter {
         let chosen = [
             sounds.notification_sound_type.file_name(),
             sounds.urgent_sound_type.file_name(),
-            sounds.ringtones.regular.file_name(),
             Ringtone::Beep.file_name(),
         ];
+        let ringtones: BTreeSet<&'static str> = RingtoneCallType::ALL
+            .into_iter()
+            .map(|call_type| sounds.ringtones.get(call_type).file_name())
+            .collect();
+        let ringtones: Vec<&'static str> = ringtones.into_iter().collect();
         let call_tones = CallTone::ALL.map(CallTone::file_name);
         sound_cache::prefetch(&chosen, cx);
+        sound_cache::prefetch(&ringtones, cx);
         sound_cache::prefetch(&call_tones, cx);
     }
 
@@ -747,6 +753,8 @@ impl NotificationCenter {
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
+            // Every loaded org keeps its own reminders; a due one is shown once, from any org.
+            AppEvent::ReminderDue(reminder) => self.present_reminder(source, reminder, cx),
             AppEvent::Call if *source == self.calls => {
                 self.sync_call_sounds(cx);
                 // The quiet call banner warns while a call is in progress.
@@ -1183,6 +1191,43 @@ impl NotificationCenter {
         let user_id = user_id.to_owned();
         self.app
             .update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        self.sync_windows(cx);
+    }
+
+    /// A message reminder came due: a toast like the message's own, with Teams' sound
+    /// and quiet rules for own features. Clicking it opens the message.
+    fn present_reminder(
+        &mut self,
+        source: &Entity<AppState>,
+        reminder: &store::ReminderRecord,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let incoming = {
+            let state = source.read(cx);
+            let me = state.directory.me.as_ref().map(|me| me.user_id.as_str());
+            state
+                .message_record(&reminder.conversation_id, &reminder.message_id)
+                .and_then(|record| {
+                    super::incoming::build_incoming(&record, &state.store, &state.sidebar, me)
+                })
+                .unwrap_or_else(|| reminder_incoming(reminder))
+        };
+        let org = (*source != self.app)
+            .then(|| source.read(cx).orgs.current().cloned())
+            .flatten();
+        let id = self.stack.push_reminder(&incoming, Instant::now());
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+            model.org = org;
+            model.source = Some(source.clone());
+        }
+        if decision.sound {
+            self.play_notification_sound(cx);
+        }
         self.sync_windows(cx);
     }
 
@@ -1788,18 +1833,20 @@ impl NotificationCenter {
             self.ring_tone = None;
             return;
         }
-        if self.ring_tone.is_some() {
+        let call_type = (self.home.read(cx).rings.ringing().next())
+            .map(|entry| entry.ring.call_type)
+            .unwrap_or_default();
+        if (self.ring_tone.as_ref()).is_some_and(|(playing, _)| *playing == call_type) {
             return;
         }
+        self.ring_tone = None;
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
-        if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
+        let ringtone = ringtone_for(&self.settings, call_type, native_call, environment.busy());
+        if let Some(ringtone) = ringtone {
             let second_ringer = load_second_ringer(&self.home.read(cx).store);
-            self.ring_tone = Some(sound_cache::start_ring(
-                ringtone.file_name(),
-                second_ringer,
-                cx,
-            ));
+            let sound = sound_cache::start_ring(ringtone.file_name(), second_ringer, cx);
+            self.ring_tone = Some((call_type, sound));
         }
     }
 
@@ -2335,7 +2382,10 @@ impl NotificationCenter {
                 .flat_map(|source| unread_conversation_ids(&source.state.read(cx).sidebar))
                 .collect();
             let chat_messages = message_toasts.iter().filter(|toast| {
-                toast.agent.is_none() && !toast.status_change && !toast.conversation_id.is_empty()
+                toast.agent.is_none()
+                    && !toast.status_change
+                    && !toast.reminder
+                    && !toast.conversation_id.is_empty()
             });
             for toast in chat_messages {
                 self.desktop_history.published(
@@ -3473,6 +3523,27 @@ fn demo_incoming() -> Vec<Incoming> {
             false,
         ),
     ]
+}
+
+/// The toast of a reminder whose message has left the cache: what the reminder kept of it.
+fn reminder_incoming(reminder: &store::ReminderRecord) -> Incoming {
+    Incoming {
+        conversation_id: reminder.conversation_id.clone(),
+        message_id: reminder.message_id.clone(),
+        kind: ChatKind::Direct,
+        chat_title: String::new(),
+        sender_id: reminder.author_id.clone(),
+        sender_name: reminder.author_name.clone().unwrap_or_default(),
+        preview: Preview::Text(reminder.preview.clone()),
+        mentions_me: false,
+        mentions_everyone: false,
+        everyone_only: false,
+        muted: false,
+        signals: Default::default(),
+        chat: Default::default(),
+        created_at: reminder.created_at,
+        importance: Default::default(),
+    }
 }
 
 #[cfg(test)]

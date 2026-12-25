@@ -176,6 +176,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
   calendar:
@@ -425,6 +426,7 @@ settings:
     quick_mentions: "有人提及你的消息"
     quick_drafts: "已开始但未发送的消息"
     quick_saved: "你保存以便稍后查看的消息"
+    quick_reminders: "你设置了提醒的消息"
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式
     markdown_detail: "使用 Markdown 设置消息的结构和外观。格式将在消息发送后生效。开启此选项后，格式选项菜单会隐藏。"
@@ -435,6 +437,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
+    identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
+    identify_me_loading: "正在从你的 Teams 帐户加载..."
+    identify_me_unavailable: "无法从你的 Teams 帐户读取此设置。"
   about:
     build: "内部版本"
   account:
@@ -574,7 +580,7 @@ sign_out:
   in_call: "你仍在通话中。注销会挂断通话。"
   other_account: "以 %{typed} 登录时，会先在此设备上注销 %{signed_in}。"
   demo: "演示模式下无法注销。"
-  custom_session: "使用 --database 或 --endpoint 启动应用时无法注销。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 启动应用时无法注销。"
   incomplete: "注销未完成。请重启应用以重试。"
   given_up: "注销未完成。请再次注销以清除剩余数据。"
 quit:
@@ -706,6 +712,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"
     sharing_start: "无法开始共享：%{detail}"
@@ -1209,6 +1216,7 @@ calls:
     show_transcript: "显示文字记录"
     size: "大小"
     spoken_language: "口述语言"
+    speaker_name: "发言人姓名"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"
@@ -1503,6 +1511,7 @@ auth:
     cannot_reach: "无法连接到 Teams，正在重试"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
   banner:
+    other_account: "浏览器登录的帐户与此应用不同。切换回原帐户之前不会同步任何内容。"
     connecting: 正在连接…
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
@@ -1641,6 +1650,8 @@ sidebar:
     meetings: 会议聊天
     muted: 已静音
   quick_view:
+    reminders: "提醒"
+    reminders_empty: "没有提醒。请在消息的 ... 菜单中使用“提醒我”。"
     mentions: 提及
     drafts: 草稿
     saved: 已保存
@@ -2287,6 +2298,13 @@ base:
   taskbar:
     unread_chats: "未读聊天"
 state:
+  reminder:
+    now: "现在"
+    later_today: "今天稍后"
+    tomorrow: "明天"
+    next_week: "下周"
+    toast_subtitle: "提醒"
+    toast_hidden: "你有一条消息提醒"
   activity:
     filter:
       all: "全部"
@@ -2772,6 +2790,9 @@ members:
   view_and_add: "查看和添加参与者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
+  edit_reminder: "编辑提醒"
+  remind_me: "提醒我"
+  remove_reminder: "删除提醒"
   agents: "智能体"
   copy_text: "复制文本"
   copy_blocked: "你的组织或会议组织者不允许在此处复制"
@@ -2786,6 +2807,7 @@ message_menu:
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:
+  reminder_due: "提醒: %{time}"
   edited: "已编辑"
   forwarded: "已转发"
   new: "新消息"
@@ -2828,6 +2850,8 @@ profile_card:
   unknown_person: "未知人员"
   video_call_with: "向 %{name} 发起视频通话"
 quick_view:
+  complete: "完成"
+  reminder_due: "到期"
   unknown_author: "未知"
   unsave: "取消保存"
   saved_detail_empty: "选择已保存的聊天消息后，它将显示在此处。"

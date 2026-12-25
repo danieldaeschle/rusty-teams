@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::Sidebar;
+use store::{ReminderRecord, Sidebar};
 use teams_core::{SavedMessage, team_avatar_key};
 
 use super::avatar::{
@@ -57,6 +57,10 @@ pub struct QuickRow {
     pub presence_user: Option<String>,
     pub is_group: bool,
     pub saved: Option<SavedMessage>,
+    /// A reminder row: its button completes the reminder, as Teams' hover action does.
+    pub reminder: bool,
+    /// The time shows as due, in Teams' alert colour.
+    pub due: bool,
 }
 
 fn place_of(sidebar: &Sidebar, conversation_id: &str) -> Option<String> {
@@ -100,6 +104,8 @@ pub fn mention_rows(
                 presence_user: None,
                 is_group: false,
                 saved: None,
+                reminder: false,
+                due: false,
             }
         })
         .collect()
@@ -127,6 +133,8 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
                 presence_user: None,
                 is_group: false,
                 saved: None,
+                reminder: false,
+                due: false,
             })
         })
         .collect();
@@ -184,9 +192,53 @@ pub fn saved_rows(
                 presence_user: chat.and_then(|chat| chat_presence_user(chat, me)),
                 is_group: chat.map_or_else(|| team.is_some(), chat_is_group),
                 saved: Some(item.clone()),
+                reminder: false,
+                due: false,
             }
         })
         .collect()
+}
+
+/// Teams' Reminders view: due reminders first, then upcoming ones, each soonest first.
+pub fn reminder_rows(
+    items: &[ReminderRecord],
+    sidebar: &Sidebar,
+    now: DateTime<Local>,
+) -> Vec<QuickRow> {
+    let utc_now = now.with_timezone(&Utc);
+    let mut rows: Vec<(bool, QuickRow)> = items
+        .iter()
+        .map(|item| {
+            let due = item.remind_at <= utc_now;
+            let row = QuickRow {
+                conversation_id: item.conversation_id.clone(),
+                message_id: Some(item.message_id.clone()),
+                root_id: item.root_id.clone(),
+                author_id: item.author_id.clone(),
+                author: item
+                    .author_name
+                    .clone()
+                    .unwrap_or_else(|| tr("quick_view.unknown_author")),
+                place: place_of(sidebar, &item.conversation_id).unwrap_or_default(),
+                time: if due {
+                    tr("quick_view.reminder_due")
+                } else {
+                    crate::reminders::due_label(item.remind_at, now)
+                },
+                preview: item.preview.clone(),
+                avatar: None,
+                team_avatar: None,
+                presence_user: None,
+                is_group: false,
+                saved: None,
+                reminder: true,
+                due,
+            };
+            (due, row)
+        })
+        .collect();
+    rows.sort_by_key(|(due, _)| !*due);
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 pub enum QuickViewEvent {
@@ -212,6 +264,7 @@ fn quick_event(event: &AppEvent) -> bool {
     matches!(
         event,
         AppEvent::Saved
+            | AppEvent::Reminders
             | AppEvent::LocalPreviews
             | AppEvent::StoredDrafts
             | AppEvent::Sidebar
@@ -302,6 +355,9 @@ impl QuickViewPane {
                 today,
                 offset,
             ),
+            QuickView::Reminders => {
+                reminder_rows(state.reminders.items(), &state.sidebar, Local::now())
+            }
         }
     }
 
@@ -422,6 +478,37 @@ impl QuickViewPane {
             .saved
             .clone()
             .map(|item| self.unsave_button(item, index, group.clone()));
+        let complete = row.reminder.then(|| {
+            let (app, conversation_id) = (self.app.clone(), row.conversation_id.clone());
+            let message_id = row.message_id.clone().unwrap_or_default();
+            div()
+                .id(ElementId::Name(format!("quick-complete-{index}").into()))
+                .absolute()
+                .right(px(8.))
+                .top(px(8.))
+                .size(px(BUTTON_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .invisible()
+                .group_hover(group.clone(), |button| button.visible())
+                .hover(|button| button.bg(theme::popup_hover()))
+                .child(icon(IconName::Check, 14., theme::text_muted()))
+                .tooltip(|window, cx| Tooltip::new(tr("quick_view.complete")).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    app.update(cx, |state, cx| {
+                        state.complete_reminder(&conversation_id, &message_id, cx)
+                    });
+                })
+        });
+        let time_color = if row.due {
+            theme::red()
+        } else {
+            theme::text_muted()
+        };
         let directory = &self.app.read(cx).directory;
         h_flex()
             .id(ElementId::Name(format!("quick-row-{index}").into()))
@@ -471,7 +558,7 @@ impl QuickViewPane {
                                     .flex_none()
                                     .pr(px(BUTTON_SIZE + 8.))
                                     .text_size(theme::text_small())
-                                    .text_color(theme::text_muted())
+                                    .text_color(time_color)
                                     .child(row.time.clone()),
                             ),
                     )
@@ -486,6 +573,7 @@ impl QuickViewPane {
                     ),
             )
             .children(unsave)
+            .children(complete)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(QuickViewEvent::Open {
                     conversation_id: conversation_id.clone(),
