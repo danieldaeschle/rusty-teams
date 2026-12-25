@@ -71,7 +71,7 @@
     const underResource = (name) => normalize(name).startsWith(base.toLowerCase() + '/');
     const grants = (scopes) => scopes.some(s => (scope === '.default' ? underResource(s) : covers(normalize(s), wanted))
       || (base === 'https://graph.microsoft.com' && covers(s.toLowerCase(), short)));
-    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || ''].join('|');
+    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || '', activeHome || expectedUser || ''].join('|');
     let token = null, expiresOn = 0;
     for (const entry of forceRefresh ? [] : entries) {
       if (entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer')) continue;
