@@ -1517,12 +1517,29 @@ impl AppState {
         let thread_id = target
             .map(|target| target.thread_id.as_str())
             .or(conversation_id);
+        // When joining a scheduled channel meeting through its chat (where `explicit_join_url` is
+        // `None`), synthesize its lookup URL from `target` once it carries a real post `message_id`
+        // so calendar matching finds the exact occurrence without relaxing channel thread isolation.
+        let derived_lookup_url = explicit_join_url
+            .is_none()
+            .then_some(target)
+            .flatten()
+            .filter(|target| {
+                !target.thread_id.ends_with("@thread.tacv2")
+                    || target
+                        .message_id
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|id| !id.is_empty() && id != "0")
+            })
+            .and_then(super::meeting_info::meetup_join_url);
+        let lookup_url = explicit_join_url.or(derived_lookup_url.as_deref());
         let event = super::meeting_info::find_matching_event(
             self.calendar_events
                 .iter()
                 .chain(self.grid_events.events.iter()),
             thread_id,
-            explicit_join_url,
+            lookup_url,
             now,
         );
         let live = thread_id
@@ -1533,6 +1550,50 @@ impl AppState {
             info.fill_missing(super::MeetingInfo::demo(now));
         }
         info
+    }
+
+    /// Re-merges calendar and live meeting details into the active meeting's saved `meeting_info`
+    /// so an open Meeting info panel updates as soon as background calendar or live refreshes land.
+    pub(super) fn refresh_call_meeting_info(&mut self, cx: &mut Context<Self>) {
+        let Some((explicit_join_url, target, conversation_id)) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.kind == CallKind::Meeting)
+            .map(|call| {
+                let effective_target = call
+                    .model
+                    .breakout
+                    .as_ref()
+                    .and_then(|room| room.main.clone())
+                    .or_else(|| call.meeting_target.clone());
+                let effective_conversation = effective_target
+                    .as_ref()
+                    .map(|target| target.thread_id.clone())
+                    .or_else(|| call.conversation_id.clone());
+                (
+                    call.explicit_join_url.clone(),
+                    effective_target,
+                    effective_conversation,
+                )
+            })
+        else {
+            return;
+        };
+        let fresh = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            target.as_ref(),
+            conversation_id.as_deref(),
+        );
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let mut updated = call.meeting_info.clone();
+        updated.merge(fresh);
+        if updated != call.meeting_info {
+            call.meeting_info = updated;
+            cx.emit(AppEvent::Call);
+            cx.notify();
+        }
     }
 
     pub fn toggle_call_meeting_info(&mut self, cx: &mut Context<Self>) {
@@ -2537,6 +2598,7 @@ impl AppState {
             None => self.live_meetings.remove(&conversation_id).is_some(),
         };
         if changed {
+            self.refresh_call_meeting_info(cx);
             cx.emit(AppEvent::LiveMeeting);
             cx.notify();
         }
@@ -5502,6 +5564,94 @@ mod tests {
                 let call = state.call.as_ref().unwrap();
                 assert!(call.people_open);
                 assert!(!call.meeting_info_open);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn meeting_info_matches_channel_chat_join_and_refreshes_when_calendar_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Channel standup", true);
+                state.begin_call(
+                    handle,
+                    model,
+                    Some("19:chan_abc@thread.tacv2".into()),
+                    cx,
+                );
+                state.mode.demo = false;
+                // Chat join: no explicit_join_url, only MeetingTarget with real post message_id.
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: "19:chan_abc@thread.tacv2".into(),
+                    message_id: Some("1735140000111".into()),
+                    tenant_id: "tenant-1".into(),
+                    organizer_id: "org-1".into(),
+                    meeting_data: None,
+                });
+
+                // Open panel before calendar sync arrives.
+                state.toggle_call_meeting_info(cx);
+                assert!(state.call.as_ref().unwrap().meeting_info_open);
+                assert!(state.call.as_ref().unwrap().meeting_info.dial_in.is_none());
+
+                // Calendar poll lands with two meetings in the same channel: a sibling post and
+                // our post (even on teams.cloud.microsoft). Only ours should match and populate
+                // the already-open panel immediately.
+                let now = chrono::Utc::now();
+                state.apply_calendar(
+                    vec![
+                        chatsvc::CalendarEvent {
+                            object_id: "evt-sibling".into(),
+                            subject: "Other channel sync".into(),
+                            start: now - chrono::Duration::minutes(5),
+                            end: now + chrono::Duration::minutes(25),
+                            thread_id: Some("19:chan_abc@thread.tacv2".into()),
+                            join_url: Some(
+                                "https://teams.microsoft.com/l/meetup-join/19%3achan_abc%40thread.tacv2/1735140000999?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22org-1%22%7d".into(),
+                            ),
+                            organizer_name: Some("Wrong Organizer".into()),
+                            dial_in: Some(chatsvc::DialIn {
+                                toll_number: "+1 555-9999".into(),
+                                conference_id: "999 999 999".into(),
+                                toll_free_number: None,
+                                dialin_url: None,
+                            }),
+                            ..Default::default()
+                        },
+                        chatsvc::CalendarEvent {
+                            object_id: "evt-ours".into(),
+                            subject: "Channel standup".into(),
+                            start: now - chrono::Duration::minutes(5),
+                            end: now + chrono::Duration::minutes(25),
+                            thread_id: Some("19:chan_abc@thread.tacv2".into()),
+                            join_url: Some(
+                                "https://teams.cloud.microsoft/l/meetup-join/19%3achan_abc%40thread.tacv2/1735140000111?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22org-1%22%7d".into(),
+                            ),
+                            organizer_name: Some("Right Organizer".into()),
+                            location: Some("Channel Room".into()),
+                            dial_in: Some(chatsvc::DialIn {
+                                toll_number: "+49 30 7770100".into(),
+                                conference_id: "333 444 555".into(),
+                                toll_free_number: None,
+                                dialin_url: Some("https://dialin.teams.microsoft.com/chan".into()),
+                            }),
+                            ..Default::default()
+                        },
+                    ],
+                    cx,
+                );
+
+                let info = &state.call.as_ref().unwrap().meeting_info;
+                assert_eq!(info.organizer.as_deref(), Some("Right Organizer"));
+                assert_eq!(info.location.as_deref(), Some("Channel Room"));
+                assert_eq!(
+                    info.dial_in.as_ref().map(|d| d.toll_number.as_str()),
+                    Some("+49 30 7770100")
+                );
             });
         });
     }

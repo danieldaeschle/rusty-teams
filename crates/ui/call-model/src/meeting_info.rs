@@ -229,17 +229,48 @@ pub fn find_matching_event<'a>(
     let normalized_url = join_url
         .map(normalize_join_url)
         .filter(|value| !value.is_empty());
+    let parsed_target_thread = join_url.and_then(|url| match teams_core::parse_meeting_link(url) {
+        Some(teams_core::MeetingLink::Thread(meeting)) => Some((
+            meeting.thread_id,
+            meeting
+                .message_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && *id != "0")
+                .map(str::to_owned),
+        )),
+        _ => None,
+    });
 
     let mut url_matches = Vec::new();
     let mut thread_matches = Vec::new();
     for event in events {
-        if let (Some(target_url), Some(event_url)) =
-            (normalized_url.as_deref(), event.join_url.as_deref())
-        {
+        if let Some(event_url) = event.join_url.as_deref() {
             let normalized_event = normalize_join_url(event_url);
-            if !normalized_event.is_empty() && normalized_event == target_url {
+            if normalized_url.as_deref().is_some_and(|target_url| {
+                !normalized_event.is_empty() && normalized_event == target_url
+            }) {
                 url_matches.push(event);
                 continue;
+            }
+            if let Some((target_thread, target_message)) = &parsed_target_thread
+                && let Some(teams_core::MeetingLink::Thread(event_meeting)) =
+                    teams_core::parse_meeting_link(event_url)
+            {
+                let event_message = event_meeting
+                    .message_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && *id != "0");
+                let same_post = if target_thread.ends_with(CHANNEL_THREAD_SUFFIX) {
+                    target_message.is_some() && target_message.as_deref() == event_message
+                } else {
+                    target_message.as_deref() == event_message
+                };
+                if event_meeting.thread_id == *target_thread && same_post {
+                    url_matches.push(event);
+                    continue;
+                }
             }
         }
         if !is_channel_thread
