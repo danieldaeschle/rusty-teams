@@ -86,6 +86,7 @@ struct MeetingForm {
     scheduler_open: bool,
     /// The print preview is in place of the form.
     print_open: bool,
+    print_focus: FocusHandle,
     print_all_people: bool,
     error: Option<String>,
     sending: bool,
@@ -199,6 +200,7 @@ impl MeetingForm {
             scheduler,
             scheduler_open: false,
             print_open: false,
+            print_focus: cx.focus_handle(),
             print_all_people: false,
             error: None,
             sending: false,
@@ -276,9 +278,17 @@ impl MeetingForm {
         cx.notify();
     }
 
-    fn set_print_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.print_open = open;
-        self.error = None;
+    fn set_print_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let backwards = self.end.read(cx).time() <= self.start.read(cx).time();
+        let wrong_times = open && !self.options.all_day && backwards;
+        self.print_open = open && !wrong_times;
+        self.error = wrong_times.then(|| tr("calls.meeting.err_order"));
+        // The focused field is not on the screen any more, and keys would go nowhere.
+        if self.print_open {
+            self.print_focus.focus(window, cx);
+        } else if !open {
+            self.title.update(cx, |title, cx| title.focus(window, cx));
+        }
         cx.notify();
     }
 
@@ -334,6 +344,7 @@ impl MeetingForm {
 
     fn print_view(&self, printed: &MeetingPrint, cx: &mut Context<Self>) -> Div {
         v_flex()
+            .track_focus(&self.print_focus)
             .gap(px(FIELD_GAP))
             .child(printed.preview(self.print_all_people))
             .when(printed.has_more_people(), |view| {
@@ -1046,8 +1057,8 @@ fn open_meeting_form(
             let form = form.clone();
             move |open| {
                 let form = form.clone();
-                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    form.update(cx, |form, cx| form.set_print_open(open, cx))
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    form.update(cx, |form, cx| form.set_print_open(open, window, cx))
                 }
             }
         };
@@ -1110,6 +1121,16 @@ fn open_meeting_form(
             .keyboard(!updating)
             .overlay_closable(!updating)
             .close_button(!updating)
+            .when(print_open, |dialog| {
+                // The preview is a step of the form: leaving it must not drop what was typed.
+                let form = form.clone();
+                dialog
+                    .on_ok(|_, _, _| false)
+                    .on_cancel(move |_, window, cx| {
+                        form.update(cx, |form, cx| form.set_print_open(false, window, cx));
+                        false
+                    })
+            })
             .child(form.clone())
             .footer(if print_open { print_footer } else { footer })
     });
@@ -1397,7 +1418,7 @@ mod tests {
                 form.people.update(cx, |people, cx| {
                     people.set_chips((0..7).map(guest).collect(), cx)
                 });
-                form.set_print_open(true, cx);
+                form.set_print_open(true, window, cx);
             })
         });
         visual.run_until_parked();
@@ -1411,9 +1432,26 @@ mod tests {
         assert_eq!(printed.start.format("%H:%M").to_string(), "12:00");
         click(&mut visual, super::PRINT_ALL_TAG);
         assert!(form.read_with(&visual, |form, _| form.print_all_people));
-        form.update(&mut visual, |form, cx| form.set_print_open(false, cx));
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| form.set_print_open(false, window, cx))
+        });
         visual.run_until_parked();
         assert!(visual.debug_bounds(PRINT_PREVIEW_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn times_that_cannot_be_saved_are_not_printed(cx: &mut TestAppContext) {
+        let (mut visual, form) = open_at((15, 0), (14, 0), cx);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.set_print_open(true, window, cx);
+                assert!(!form.print_open && form.error.is_some());
+                form.set_all_day(true, cx);
+                form.set_print_open(true, window, cx);
+                assert!(form.print_open && form.error.is_none());
+                assert!(form.print_focus.is_focused(window));
+            })
+        });
     }
 
     #[gpui_kit::test]

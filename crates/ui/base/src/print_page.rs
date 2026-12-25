@@ -4,6 +4,7 @@
 //! temporary files, and nothing private stays on the disk.
 
 use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -11,11 +12,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use crate::ui_locale::active_language;
 
-/// Long enough for a browser that has to start first, and for a reload.
+/// Long enough for a browser that has to start first.
 const LIFETIME: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST: usize = 16 * 1024;
@@ -73,7 +74,10 @@ fn random_text() -> std::io::Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Offers the page for a short time at an address nobody can guess, and says where.
+/// Offers the page once, for a short time, at an address nobody can guess, and says where.
+///
+/// Once, because the address is an argument of the browser's command line, which other users of
+/// the computer may see.
 pub fn serve(title: &str, rows: &[PrintRow]) -> oneshot::Receiver<std::io::Result<String>> {
     let (title, language) = (title.to_owned(), active_language());
     let page = random_text().map(|nonce| (document(&title, rows, &language, &nonce), nonce));
@@ -105,17 +109,30 @@ fn response(status: &str, nonce: &str, body: &str) -> String {
 /// Each connection has its own task: browsers open some that they never use.
 async fn answer(listener: TcpListener, path: String, found: String) {
     let wanted = format!("GET {path} HTTP/");
-    while let Ok((mut stream, _)) = listener.accept().await {
-        let (wanted, found) = (wanted.clone(), found.clone());
+    let found = Arc::new(Mutex::new(Some(found)));
+    let served = Arc::new(Notify::new());
+    loop {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            () = served.notified() => return,
+        };
+        let Ok((mut stream, _)) = accepted else {
+            return;
+        };
+        let (wanted, found, served) = (wanted.clone(), found.clone(), served.clone());
         tokio::spawn(async move {
             let request = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut stream)).await;
             let Ok(Ok(request)) = request else {
                 return;
             };
-            let answer = match request.starts_with(wanted.as_bytes()) {
-                true => found,
-                false => response("404 Not Found", "none", ""),
+            let page = match request.starts_with(wanted.as_bytes()) {
+                true => found.lock().ok().and_then(|mut page| page.take()),
+                false => None,
             };
+            if page.is_some() {
+                served.notify_one();
+            }
+            let answer = page.unwrap_or_else(|| response("404 Not Found", "none", ""));
             let _ = stream.write_all(answer.as_bytes()).await;
             let _ = stream.shutdown().await;
         });
@@ -169,18 +186,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_page_is_only_at_its_own_address() {
+    async fn the_page_is_only_at_its_own_address_and_only_once() {
         let url = serve("Sync", &rows()).await.unwrap().unwrap();
         assert!(url.starts_with("http://127.0.0.1:"));
         assert!(crate::open_link::is_openable_url(&url));
-        let page = get(&url).await;
-        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
-        assert!(page.contains("<h1>Sync</h1>") && page.contains("no-store"));
-        assert!(get(&url).await.starts_with("HTTP/1.1 200 OK"), "a reload");
         let (host, _) = url.rsplit_once('/').unwrap();
         for wrong in [format!("{host}/"), format!("{url}x")] {
             let answer = get(&wrong).await;
             assert!(answer.starts_with("HTTP/1.1 404") && !answer.contains("Sync"));
         }
+        let page = get(&url).await;
+        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+        assert!(page.contains("<h1>Sync</h1>") && page.contains("no-store"));
+        let address = host.strip_prefix("http://").unwrap();
+        let closed = async {
+            while TcpStream::connect(address).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(REQUEST_TIMEOUT, closed).await.unwrap();
     }
 }
