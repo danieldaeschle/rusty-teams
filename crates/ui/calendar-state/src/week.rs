@@ -1228,7 +1228,7 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
                 cancelled: false,
                 online: true,
                 join_url: Some(format!(
-                    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_demoweek{index}%40thread.v2/0"
+                    "https://teams.microsoft.com/l/meetup-join/19%3ameeting_demoweek{index}%40thread.v2/0?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-me%22%7d"
                 )),
                 thread_id: None,
                 organizer_name: Some((*organizer).to_owned()),

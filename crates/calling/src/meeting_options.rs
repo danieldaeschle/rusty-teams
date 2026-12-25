@@ -213,6 +213,18 @@ pub async fn fetch(session: &Session, target: &MeetingTarget) -> Result<MeetingO
     })
 }
 
+/// One request for each change, then the options as the service has them now.
+pub async fn save(
+    session: &Session,
+    target: &MeetingTarget,
+    changes: &[OptionWrite],
+) -> Result<MeetingOptions> {
+    for change in changes {
+        write(session, target, change).await?;
+    }
+    fetch(session, target).await
+}
+
 pub fn write_failed(body: &Value) -> bool {
     body["success"].as_bool() == Some(false)
         || body["options"].as_array().is_some_and(|options| {
