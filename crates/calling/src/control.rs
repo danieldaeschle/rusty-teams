@@ -335,6 +335,12 @@ impl CallControl {
         }
     }
 
+    /// Whether the call loop still has commands to run.
+    pub(crate) fn has_waiting(&mut self) -> bool {
+        self.take_waiting();
+        !self.deferred.is_empty() || !self.seen.is_empty()
+    }
+
     pub(crate) fn camera_start_waits(&mut self) -> bool {
         self.take_waiting();
         self.deferred.contains(&CallCommand::SetCamera(true))

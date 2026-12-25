@@ -120,7 +120,10 @@ fn kill_tree(process_id: u32) -> Invocation {
             ],
         )
     } else {
-        ("sh", vec!["-c".into(), format!("kill -9 -- -{process_id}")])
+        (
+            "sh",
+            vec!["-c".into(), format!("kill -s KILL -- -{process_id}")],
+        )
     };
     Invocation {
         program: program.to_string(),

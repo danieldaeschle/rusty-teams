@@ -1252,13 +1252,17 @@ impl AppState {
     }
 
     pub fn toggle_call_mute(&mut self, _cx: &mut Context<Self>) {
-        let can_toggle = self
-            .call
-            .as_ref()
-            .is_some_and(|call| call.model.can_unmute());
-        if can_toggle {
-            self.send_call_command(CallCommand::Mute(MuteCommand::Toggle));
-        }
+        let Some(call) = self.call.as_ref().filter(|call| call.model.can_unmute()) else {
+            return;
+        };
+        // What the button shows decides: a recording notice may mute the call just before the
+        // press arrives.
+        let command = if call.model.muted {
+            MuteCommand::Unmute
+        } else {
+            MuteCommand::Mute
+        };
+        self.send_call_command(CallCommand::Mute(command));
     }
 
     pub fn toggle_call_camera(&mut self, cx: &mut Context<Self>) {
@@ -2905,6 +2909,20 @@ mod tests {
             mri: "8:orgid:me".into(),
         });
         model
+    }
+
+    #[gpui_kit::test]
+    fn the_mute_button_does_what_it_shows(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, cx| {
+            for (shown, sent) in [(false, MuteCommand::Mute), (true, MuteCommand::Unmute)] {
+                state.apply_call_update(7, CallUpdate::Muted(shown), cx);
+                state.toggle_call_mute(cx);
+                assert_eq!(control.try_recv_command(), Some(CallCommand::Mute(sent)));
+            }
+        });
     }
 
     #[gpui_kit::test]
