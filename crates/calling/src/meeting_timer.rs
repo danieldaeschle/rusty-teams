@@ -388,12 +388,9 @@ impl MeetingTimerWatcher {
                     change.taken_back = true;
                 }
             }
-            // Stays above the changes still on their way, so that the next edit is the newest one.
-            self.sequence_number = self
-                .pending
-                .iter()
-                .map(|change| change.state.sequence_number)
-                .fold(self.confirmed_sequence, u64::max);
+            // The server takes a change only on top of what it has. The later changes on their way
+            // build on the refused one, so the next edit starts from the confirmed state again.
+            self.sequence_number = self.confirmed_sequence;
             return TimerStatusOutcome::Failed {
                 rolled_back: self.current.clone().unwrap_or_default(),
             };
@@ -403,7 +400,7 @@ impl MeetingTimerWatcher {
             self.confirmed = Some(state);
         }
         // The changes made after the accepted one count again.
-        for change in &mut self.pending {
+        for change in self.pending.iter_mut().skip(answered) {
             if change.state.sequence_number > self.confirmed_sequence {
                 change.taken_back = false;
             }
@@ -414,6 +411,7 @@ impl MeetingTimerWatcher {
         let (target_sequence, target_state) = self
             .pending
             .iter()
+            .filter(|change| !change.taken_back)
             .map(|change| &change.state)
             .max_by_key(|pending_state| pending_state.sequence_number)
             .filter(|pending_state| pending_state.sequence_number > self.confirmed_sequence)
@@ -892,6 +890,54 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_can_be_cancelled_after_changes_were_refused() {
+        let answer = |operation: &str, code: u64| {
+            json!({
+                "operationId": operation,
+                "updateMeetingStatesResponse": [
+                    {"meetingStateName": "timer", "transactionEnd": {"code": code}}
+                ]
+            })
+        };
+        let mut watcher = MeetingTimerWatcher::default();
+        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+            let next = apply_action(
+                watcher.current(),
+                action,
+                watcher.next_sequence(),
+                1_766_620_800_000,
+            )
+            .unwrap();
+            watcher.record_local(operation.into(), next.clone());
+            let body = update_meeting_states_body(json!({}), &next, "", operation);
+            body["meetingStates"]["timer"]["sequenceNumber"].as_u64()
+        };
+        let start = MeetingTimerAction::Start {
+            duration_ms: 90_000,
+        };
+        assert_eq!(send(&mut watcher, "start", start), Some(0));
+        watcher.handle_status_response(&answer("start", 0));
+        assert_eq!(
+            send(&mut watcher, "pause", MeetingTimerAction::Pause),
+            Some(1)
+        );
+        assert_eq!(
+            send(&mut watcher, "reset", MeetingTimerAction::Reset),
+            Some(2)
+        );
+        watcher.handle_status_response(&answer("pause", 400));
+        // The server still has the started timer.
+        assert_eq!(
+            send(&mut watcher, "cancel", MeetingTimerAction::Cancel),
+            Some(1)
+        );
+        watcher.handle_status_response(&answer("reset", 400));
+        watcher.handle_status_response(&answer("cancel", 0));
+        assert!(!watcher.current().unwrap().is_active());
+        assert_eq!(watcher.next_sequence(), 3);
+    }
+
+    #[test]
     fn a_cancelled_timer_stays_away_whatever_the_order_of_the_answers() {
         let now = 1_000_000i64;
         let answer = |operation: &str, code: u16| {
@@ -925,12 +971,12 @@ mod tests {
             watcher.handle_status_response(&answer("pause", 403));
             assert_eq!(watcher.current().unwrap().sequence_number, 1);
             send(&mut watcher, "cancel", MeetingTimerAction::Cancel);
-            assert_eq!(watcher.current().unwrap().sequence_number, 4);
+            assert_eq!(watcher.current().unwrap().sequence_number, 2);
             for (operation, code) in answers {
                 watcher.handle_status_response(&answer(operation, code));
                 assert!(cancelled(&watcher), "{operation} brought the timer back");
             }
-            assert_eq!(watcher.next_sequence(), 5);
+            assert_eq!(watcher.next_sequence(), 3);
         }
     }
 
