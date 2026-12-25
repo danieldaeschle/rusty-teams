@@ -30,6 +30,8 @@ fn fast_watchdog() -> WatchdogConfig {
         died_wait: Duration::from_millis(30),
         probe_interval: Duration::from_millis(50),
         probe_failures: 2,
+        hung_backoff: Duration::from_millis(50),
+        max_hung_backoff: Duration::from_millis(200),
         login_grace: Duration::ZERO,
     }
 }
