@@ -831,6 +831,30 @@ async fn a_fill_goes_on_over_pages_with_few_posts_up_to_a_limit() {
 }
 
 #[tokio::test]
+async fn posts_that_fill_a_channel_get_their_link_previews() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 50).await;
+    let older_post = {
+        let mut pages = fake.channel_pages.lock().unwrap();
+        let post = &mut pages[1][0];
+        post.body.as_mut().unwrap().content =
+            Some(r#"<p><a href="https://example.com/">example</a></p>"#.into());
+        post.id.clone()
+    };
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    let links = r#"[{"url":"https://example.com/","itemid":"1"}]"#;
+    *fake.link_pages.lock().unwrap() = vec![chatsvc::MessageLinks {
+        message_id: older_post.clone(),
+        links_json: links.into(),
+    }];
+    engine.fill_channel(CHANNEL).await.unwrap();
+    let stored = engine
+        .store()
+        .messages_by_id(CHANNEL, std::slice::from_ref(&older_post));
+    assert_eq!(stored.unwrap()[&older_post].links_json, links);
+}
+
+#[tokio::test]
 async fn an_edit_that_arrived_before_an_older_page_stays() {
     let fake = Arc::new(Fake::default());
     let engine = unread_channel(&fake, 90).await;

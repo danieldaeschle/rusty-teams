@@ -322,13 +322,20 @@ impl<R: Remote> SyncEngine<R> {
         if self.store.channel(conversation_id)?.is_none() {
             return Ok(());
         }
+        let mut loaded = Vec::new();
         for _ in 0..MAX_FILL_PAGES {
-            if self.store.post_count(conversation_id)? >= self.config.page_size
-                || self.load_older(conversation_id).await?.is_empty()
-            {
+            if self.store.post_count(conversation_id)? >= self.config.page_size {
                 break;
             }
+            let page = self.load_older(conversation_id).await?;
+            if page.is_empty() {
+                break;
+            }
+            loaded.extend(page);
         }
+        let mut records: Vec<_> = loaded.iter_mut().collect();
+        let changed = self.attach_links(conversation_id, &mut records).await;
+        self.announce(conversation_id, changed);
         Ok(())
     }
 
