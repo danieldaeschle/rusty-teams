@@ -2,6 +2,18 @@ use std::time::{Duration, Instant};
 
 use session::{App, is_login_url, is_provider_url};
 
+pub(crate) fn guest_tenant_start_url(
+    app: App,
+    current_url: &str,
+    tenant_id: &str,
+) -> Option<String> {
+    let valid = !tenant_id.is_empty()
+        && tenant_id
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() || ch == '-');
+    valid.then(|| format!("{}?tenantId={tenant_id}", app.start_url_like(current_url)))
+}
+
 pub(crate) const LOGIN_PROMPT_INTERVAL: Duration = Duration::from_secs(600);
 pub(crate) const RELOAD_DEBOUNCE: Duration = Duration::from_secs(5);
 
@@ -522,5 +534,34 @@ mod tests {
             SourceAction::Hide
         );
         assert!(gate.last_prompt.is_none());
+    }
+
+    #[test]
+    fn guest_tenant_start_url_validates_tenant_and_preserves_mcas_host() {
+        assert_eq!(
+            super::guest_tenant_start_url(App::Teams, TEAMS_V2, "aaaa-01").as_deref(),
+            Some("https://teams.cloud.microsoft/?tenantId=aaaa-01")
+        );
+        assert_eq!(
+            super::guest_tenant_start_url(
+                App::Teams,
+                "https://teams.cloud.microsoft.mcas.ms/",
+                "aaaa-01"
+            )
+            .as_deref(),
+            Some("https://teams.cloud.microsoft.mcas.ms/?tenantId=aaaa-01")
+        );
+        assert_eq!(
+            super::guest_tenant_start_url(App::Teams, TEAMS_V2, ""),
+            None
+        );
+        assert_eq!(
+            super::guest_tenant_start_url(App::Teams, TEAMS_V2, "bad?x=1"),
+            None
+        );
+        assert_eq!(
+            super::guest_tenant_start_url(App::Teams, TEAMS_V2, "not-hex-z"),
+            None
+        );
     }
 }
