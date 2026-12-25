@@ -243,17 +243,26 @@ impl PrejoinView {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let mut attendance = None;
             loop {
                 cx.background_executor().timer(FPS_TICK).await;
                 if this
                     .update(cx, |view, cx| {
-                        view.preview.tick(Instant::now());
+                        let mut changed = view.preview.tick(Instant::now());
+                        // Who is in the meeting arrives on a channel that wakes no view.
+                        let now_there = view.attendance_now(cx);
+                        if now_there != attendance {
+                            attendance = now_there;
+                            changed = true;
+                        }
                         // A pick that keeps the live capture may finish without
                         // a Camera update. Recheck a suspended preview then.
                         if view.source == PreviewSource::InUse {
                             view.sync_preview(cx);
                         }
-                        cx.notify();
+                        if changed {
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
@@ -1079,6 +1088,17 @@ fn centered_note(text: &str) -> AnyElement {
 }
 
 impl PrejoinView {
+    fn attendance_now(
+        &self,
+        cx: &App,
+    ) -> Option<std::sync::Arc<calling::call::prejoin::Attendance>> {
+        let state = self.app.read(cx);
+        let pending = state.prejoin.as_ref();
+        pending
+            .filter(|pending| pending.id == self.pending_id)
+            .map(PendingJoin::attendance)
+    }
+
     fn attendance(&mut self, pending: &PendingJoin) -> Option<AnyElement> {
         let attendance = pending.attendance();
         self.mic.observe_attendance(attendance.count);

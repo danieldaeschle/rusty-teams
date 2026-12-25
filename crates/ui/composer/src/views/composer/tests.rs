@@ -132,7 +132,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: vec![OutgoingImage::Inline(InlineImage {
             name: "pasted-image.png".into(),
@@ -191,7 +191,7 @@ fn outgoing_with(
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images,
         files: Vec::new(),
@@ -2174,7 +2174,7 @@ mod keys {
         };
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_reply(Some(reply.clone()), cx)
+                assert!(composer.add_reply(reply.clone(), cx));
             });
         });
         load(&mut typist, &entry);
@@ -2189,8 +2189,30 @@ mod keys {
             outgoing.mentions[0].target,
             teams_core::MentionInput::user("u1", "Ada Example").target
         );
-        assert_eq!(outgoing.reply, Some(reply));
+        assert_eq!(outgoing.replies, [reply]);
         assert!(outgoing.html().starts_with("<p>Thanks @Ada Example"));
+    }
+
+    #[gpui_kit::test]
+    fn a_message_quotes_up_to_five_others_in_the_order_they_were_added(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let reply = |index: usize| super::super::ReplyPreview {
+            message_id: format!("m{index}"),
+            author: "Bo".into(),
+            excerpt: "question".into(),
+        };
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                for index in 1..=5 {
+                    assert!(composer.add_reply(reply(index), cx));
+                }
+                assert!(!composer.add_reply(reply(6), cx));
+                assert!(composer.add_reply(reply(2), cx), "already quoted");
+                composer.retain_replies(|id| id != "m3", cx);
+                assert_eq!(composer.replies, [reply(1), reply(2), reply(4), reply(5)]);
+            });
+        });
     }
 
     #[gpui_kit::test]
@@ -5024,7 +5046,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old".into(),
@@ -5078,7 +5100,7 @@ two https://c.d"
                     subject: Some("Release plan".into()),
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -5129,7 +5151,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -5528,7 +5550,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "keep this".into(),
@@ -6194,7 +6216,7 @@ two https://c.d"
             subject: None,
             mentions: Vec::new(),
             link_preview: None,
-            reply: None,
+            replies: Vec::new(),
             edit: Some(EditPreview {
                 message_id: "m1".into(),
                 excerpt: "original message".into(),

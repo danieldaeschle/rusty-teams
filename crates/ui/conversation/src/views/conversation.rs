@@ -877,7 +877,9 @@ impl ConversationView {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
         if self
             .app
-            .update(cx, |state, cx| state.retry_bulk_download(&key, cx))
+            .update(cx, |state, cx| {
+                state.retry_bulk_download(&key, Some(&source), cx)
+            })
             .is_some()
         {
             return;
@@ -4630,7 +4632,7 @@ mod tests {
             let (_, reopened) = open("meet-1", cx);
             let composer = reopened.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), Some("meet-1-r1"));
+            assert!(composer.quotes("meet-1-r1"));
 
             // Simulate a stored quote whose message belongs to a different post.
             let mut draft = store
@@ -4642,7 +4644,7 @@ mod tests {
             let (_, restored) = open("t1", cx);
             let composer = restored.read(cx).composer.read(cx);
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
-            assert_eq!(composer.reply_target_id(), None);
+            assert!(!composer.has_replies());
         });
     }
 

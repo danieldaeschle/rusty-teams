@@ -39,7 +39,7 @@ impl Local {
 fn content_of(outgoing: &Outgoing) -> Option<ComposeContent> {
     if !outgoing.images.is_empty()
         || !outgoing.files.is_empty()
-        || outgoing.reply.is_some()
+        || !outgoing.replies.is_empty()
         || outgoing.subject.is_some()
         || outgoing.banner.is_some()
     {
@@ -119,7 +119,7 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
         draft: draft.trimmed(),
         subject: None,
         mentions,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: Vec::new(),
         files: Vec::new(),
@@ -162,7 +162,7 @@ fn equal(left: &Outgoing, right: &Outgoing) -> bool {
         && mentioned(left).eq(mentioned(right))
         && left.importance == right.importance
         && right.images.is_empty() == left.images.is_empty()
-        && right.reply.is_some() == left.reply.is_some()
+        && right.replies.is_empty() == left.replies.is_empty()
         && right.subject == left.subject
         && right.banner == left.banner
 }
@@ -1051,11 +1051,11 @@ mod tests {
     #[tokio::test]
     async fn a_reply_subject_or_banner_added_after_a_sync_is_not_lost() {
         let mut reply = typed(plain("one  two"));
-        reply.reply = Some(crate::outgoing::ReplyPreview {
+        reply.replies = vec![crate::outgoing::ReplyPreview {
             message_id: "1".into(),
             author: "Bo Sample".into(),
             excerpt: "hello".into(),
-        });
+        }];
         let mut post = typed(plain("one  two"));
         post.subject = Some("News".into());
         let mut announcement = typed(plain("one  two"));

@@ -117,8 +117,9 @@ impl DevicesView {
             loop {
                 cx.background_executor().timer(FPS_TICK).await;
                 let ticked = this.update(cx, |view, cx| {
-                    view.preview.tick(Instant::now());
-                    cx.notify();
+                    if !view.preview_blocked && view.preview.tick(Instant::now()) {
+                        cx.notify();
+                    }
                 });
                 if ticked.is_err() {
                     break;

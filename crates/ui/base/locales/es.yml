@@ -929,6 +929,14 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  edit: "Editar atajo"
+  press_keys: "Escribe un atajo personalizado"
+  not_set: "Sin asignar"
+  reserved: "Este atajo está reservado. Elige otro."
+  needs_modifier: "Añade una tecla como Ctrl o Alt."
+  in_use: "Ya se usa para: %{name}. Si guardas, se quitará de ahí."
+  reset: "Restablecer valor predeterminado"
+  reset_all: "Restablecer todos"
   search: "Buscar por acción o teclas"
   empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
@@ -972,7 +980,7 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
-  bulk_retry_session: "La sesión de descarga ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
+  bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
   bulk_download: "Descargar (%{count})"
   bulk_limit: "Selecciona como máximo %{count} archivos por lote."
   bulk_unavailable: "No se pueden descargar de forma segura los archivos seleccionados."

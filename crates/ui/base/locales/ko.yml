@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "봇 추가됨"
     user_joined: "사용자가 참여함"
 shortcuts:
+  edit: "바로 가기 편집"
+  press_keys: "사용자 지정 바로 가기를 입력하세요"
+  not_set: "설정되지 않음"
+  reserved: "예약된 바로 가기입니다. 다른 바로 가기를 선택하세요."
+  needs_modifier: "Ctrl 또는 Alt와 같은 키를 추가하세요."
+  in_use: "이미 사용 중: %{name}. 저장하면 해당 항목에서 제거됩니다."
+  reset: "기본값으로 재설정"
+  reset_all: "모두 기본값으로 재설정"
   search: "동작 또는 키로 검색"
   empty: "일치하는 바로 가기 키 없음"
   title: "바로 가기 키"
@@ -1736,9 +1744,22 @@ shortcuts:
   group:
     general: "일반"
     navigation: "탐색"
+    calendar: 일정
     composer: "메시지 및 작성 상자"
     calls: "통화"
   label:
+    create_a_new_event: "새 일정 만들기"
+    go_to_next_time_period: "다음 기간으로 이동"
+    go_to_previous_time_period: "이전 기간으로 이동"
+    go_to_the_next_month: "다음 달로 이동"
+    go_to_the_next_week: "다음 주로 이동"
+    go_to_the_previous_month: "이전 달로 이동"
+    go_to_the_previous_week: "이전 주로 이동"
+    go_to_today: "오늘로 이동"
+    open_day_view: "일 보기 열기"
+    open_month_view: "월 보기 열기"
+    open_week_view: "주 보기 열기"
+    open_work_week_view: "작업 주 보기 열기"
     accept_audio_call: "오디오 통화 수락"
     accept_video_call: "화상 통화 수락"
     bold: "굵게"
@@ -2003,6 +2024,7 @@ conversation:
   shared:
     folder_name: "폴더 이름"
     not_uploaded: "%{name}을(를) 업로드하지 못했습니다"
+  too_many_quotes: "인용된 회신은 한 번에 최대 %{count}개까지 추가할 수 있습니다."
   jump_to_newest: "최신 항목으로 이동"
   select_chat: "채팅 또는 채널을 선택하세요"
   loading_older: "이전 메시지 로드 중"
@@ -2887,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "완료"
   reminder_due: "기한"
+  reminder_upcoming: "예정"
+  reminder_completed: "완료됨"
   unknown_author: "알 수 없음"
   unsave: "저장 취소"
   saved_detail_empty: "저장된 채팅 메시지를 선택하면 여기에 표시됩니다."
@@ -2936,7 +2960,7 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
-  bulk_retry_session: "다운로드 세션이 변경되었습니다. 라이브러리에서 파일을 다시 선택하세요."
+  bulk_retry_session: "다운로드 세션 또는 대상 폴더가 변경되었습니다. 라이브러리에서 파일을 다시 선택하세요."
   bulk_download: "다운로드 (%{count})"
   bulk_limit: "한 번에 최대 %{count}개의 파일을 선택하세요."
   bulk_unavailable: "선택한 파일을 안전하게 다운로드할 수 없습니다."

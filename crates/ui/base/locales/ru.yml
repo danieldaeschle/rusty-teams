@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "Бот добавлен"
     user_joined: "Пользователь присоединился"
 shortcuts:
+  edit: "Изменить сочетание клавиш"
+  press_keys: "Введите своё сочетание клавиш"
+  not_set: "Не задано"
+  reserved: "Это сочетание зарезервировано. Выберите другое."
+  needs_modifier: "Добавьте клавишу, например Ctrl или Alt."
+  in_use: "Уже используется для: %{name}. При сохранении оно будет удалено там."
+  reset: "Сбросить по умолчанию"
+  reset_all: "Сбросить все по умолчанию"
   search: "Поиск по действию или сочетанию клавиш"
   empty: "Нет подходящих сочетаний клавиш"
   title: Сочетания клавиш
@@ -1736,9 +1744,22 @@ shortcuts:
   group:
     general: Общие
     navigation: Навигация
+    calendar: Календарь
     composer: Сообщения и поле ввода
     calls: Звонки
   label:
+    create_a_new_event: "Создать событие"
+    go_to_next_time_period: "Перейти к следующему периоду"
+    go_to_previous_time_period: "Перейти к предыдущему периоду"
+    go_to_the_next_month: "Перейти к следующему месяцу"
+    go_to_the_next_week: "Перейти к следующей неделе"
+    go_to_the_previous_month: "Перейти к предыдущему месяцу"
+    go_to_the_previous_week: "Перейти к предыдущей неделе"
+    go_to_today: "Перейти к сегодняшнему дню"
+    open_day_view: "Открыть режим дня"
+    open_month_view: "Открыть режим месяца"
+    open_week_view: "Открыть режим недели"
+    open_work_week_view: "Открыть режим рабочей недели"
     accept_audio_call: "Принять голосовой звонок"
     accept_video_call: "Принять видеозвонок"
     bold: "Полужирный"
@@ -2003,6 +2024,7 @@ conversation:
   shared:
     folder_name: "Имя папки"
     not_uploaded: "Не удалось загрузить %{name}"
+  too_many_quotes: "Одновременно можно добавить не более %{count} цитируемых ответов."
   jump_to_newest: "Перейти к последним"
   select_chat: "Выберите чат или канал"
   loading_older: "Загрузка предыдущих сообщений"
@@ -2887,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "Завершить"
   reminder_due: "Пора"
+  reminder_upcoming: "Предстоящие"
+  reminder_completed: "Завершено"
   unknown_author: "Неизвестный"
   unsave: "Убрать из сохраненных"
   saved_detail_empty: "Когда вы выберете сохраненное сообщение, оно появится здесь."
@@ -2936,7 +2960,7 @@ share_bar:
   keep_visible: "Не скрывать панель"
   unpin: "Открепить панель"
 shared_tab:
-  bulk_retry_session: "Сеанс скачивания изменился. Выберите файл в библиотеке заново."
+  bulk_retry_session: "Сеанс скачивания или папка назначения изменились. Выберите файл в библиотеке заново."
   bulk_download: "Скачать (%{count})"
   bulk_limit: "Выберите не более %{count} файлов за один раз."
   bulk_unavailable: "Не удаётся безопасно скачать выбранные файлы."

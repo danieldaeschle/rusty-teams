@@ -356,13 +356,12 @@ impl Composer {
             .and_then(|key| store.draft_saved_at(&key).ok().flatten());
         match self.stored_draft(cx) {
             Some(mut outgoing) => {
-                if let (Some(channel), Some(root), Some(reply)) =
-                    (&self.conversation_id, &self.draft_thread, &outgoing.reply)
-                    && !store
-                        .message_in_thread(channel, root, &reply.message_id)
-                        .unwrap_or(false)
-                {
-                    outgoing.reply = None;
+                if let (Some(channel), Some(root)) = (&self.conversation_id, &self.draft_thread) {
+                    outgoing.replies.retain(|reply| {
+                        store
+                            .message_in_thread(channel, root, &reply.message_id)
+                            .unwrap_or(false)
+                    });
                 }
                 self.restore(&outgoing, window, cx);
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
@@ -371,7 +370,7 @@ impl Composer {
             None => {
                 self.mention_inputs.clear();
                 self.link.reset();
-                self.reply = None;
+                self.replies.clear();
                 self.reset_importance();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);

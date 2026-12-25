@@ -267,6 +267,7 @@ impl AppState {
             quality: self.call_video_quality,
         });
         self.new_chat = false;
+        self.sync_video_wants();
         cx.notify();
     }
 

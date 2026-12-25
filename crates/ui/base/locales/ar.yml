@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "تمت إضافة روبوت"
     user_joined: "انضم مستخدم"
 shortcuts:
+  edit: "تحرير الاختصار"
+  press_keys: "اكتب اختصارًا مخصصًا"
+  not_set: "غير معيّن"
+  reserved: "هذا الاختصار محجوز. اختر اختصارًا آخر."
+  needs_modifier: "أضف مفتاحًا مثل Ctrl أو Alt."
+  in_use: "مستخدم بالفعل لـ: %{name}. إذا حفظت، فستتم إزالته من هناك."
+  reset: "إعادة التعيين إلى الافتراضي"
+  reset_all: "إعادة تعيين الكل إلى الافتراضي"
   search: "البحث حسب الإجراء أو المفاتيح"
   empty: "لا توجد اختصارات مطابقة"
   title: اختصارات لوحة المفاتيح
@@ -1736,9 +1744,22 @@ shortcuts:
   group:
     general: عام
     navigation: التنقل
+    calendar: التقويم
     composer: الرسائل والمحرر
     calls: المكالمات
   label:
+    create_a_new_event: "إنشاء حدث جديد"
+    go_to_next_time_period: "الانتقال إلى الفترة الزمنية التالية"
+    go_to_previous_time_period: "الانتقال إلى الفترة الزمنية السابقة"
+    go_to_the_next_month: "الانتقال إلى الشهر التالي"
+    go_to_the_next_week: "الانتقال إلى الأسبوع التالي"
+    go_to_the_previous_month: "الانتقال إلى الشهر السابق"
+    go_to_the_previous_week: "الانتقال إلى الأسبوع السابق"
+    go_to_today: "الانتقال إلى اليوم"
+    open_day_view: "فتح عرض اليوم"
+    open_month_view: "فتح عرض الشهر"
+    open_week_view: "فتح عرض الأسبوع"
+    open_work_week_view: "فتح عرض أسبوع العمل"
     accept_audio_call: "قبول مكالمة صوتية"
     accept_video_call: "قبول مكالمة فيديو"
     bold: "عريض"
@@ -2005,6 +2026,7 @@ conversation:
     not_uploaded: "لم يتم رفع %{name}"
   jump_to_newest: "الانتقال إلى الأحدث"
   select_chat: "اختر محادثة أو قناة"
+  too_many_quotes: "يمكن إضافة ما يصل إلى %{count} من الردود المقتبسة في المرة الواحدة."
   loading_older: "جارٍ تحميل الرسائل الأقدم"
   loading_newer: "جارٍ تحميل الرسائل الأحدث"
   beginning: "هذه بداية المحادثة"
@@ -2887,6 +2909,8 @@ profile_card:
 quick_view:
   complete: "إكمال"
   reminder_due: "مستحق"
+  reminder_upcoming: "القادمة"
+  reminder_completed: "مكتملة"
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
   saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."
@@ -2936,7 +2960,7 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
-  bulk_retry_session: "تغيرت جلسة التنزيل. حدد الملف في المكتبة مرة أخرى."
+  bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
   bulk_download: "تنزيل (%{count})"
   bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."
   bulk_unavailable: "يتعذر تنزيل الملفات المحددة بأمان."

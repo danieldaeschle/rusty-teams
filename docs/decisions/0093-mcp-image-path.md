@@ -4,7 +4,7 @@ date: 2026-12-25
 superseded-by:
 ---
 
-# ADR 0092: MCP `write_message.images` accepts a local file path
+# ADR 0093: MCP `write_message.images` accepts a local file path
 
 ## Context
 

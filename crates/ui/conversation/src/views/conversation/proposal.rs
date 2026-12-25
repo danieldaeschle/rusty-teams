@@ -482,9 +482,14 @@ impl ConversationView {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
+        let quoted = reply_to
+            .and_then(|message_id| self.reply_target(message_id, cx))
+            .map(|(_, preview)| preview);
         composer.update(cx, |composer, cx| {
-            if reply_to.is_none() {
-                composer.set_reply(None, cx);
+            // A proposal answers its own message only.
+            composer.retain_replies(|_| false, cx);
+            if let Some(quoted) = quoted {
+                composer.add_reply(quoted, cx);
             }
             // A revision is dismissed once loaded: keep it unless everything fits.
             if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
@@ -765,7 +770,7 @@ mod tests {
                     draft: Draft::plain(""),
                     subject: None,
                     mentions: Vec::new(),
-                    reply: None,
+                    replies: Vec::new(),
                     edit: None,
                     images: Vec::new(),
                     files: Vec::new(),

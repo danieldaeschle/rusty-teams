@@ -68,7 +68,7 @@ use crate::active_locale::{ActiveLocale, follow_placeholder};
 use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
-pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
+pub use crate::outgoing::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 #[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
@@ -237,7 +237,7 @@ pub struct Composer {
     prefetched_channel: Option<String>,
     draft_thread: Option<String>,
     inline: bool,
-    reply: Option<ReplyPreview>,
+    replies: Vec<ReplyPreview>,
     editing: Option<EditPreview>,
     /// The text the edit started from.
     edited_text: Option<String>,
@@ -399,7 +399,7 @@ impl Composer {
             prefetched_channel: None,
             draft_thread: None,
             inline: false,
-            reply: None,
+            replies: Vec::new(),
             editing: None,
             edited_text: None,
             mention_inputs: HashMap::new(),
@@ -1279,7 +1279,7 @@ impl Composer {
             };
             self.discard_uploaded(dropped, cx);
             self.remove_orphan_image_tokens(window, cx);
-            self.reply = None;
+            self.replies.clear();
             self.link.reset();
             if self.editing.take().is_some() {
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);
@@ -1306,17 +1306,34 @@ impl Composer {
 
     /// The draft's images follow the user into this chat; any other switch clears the tray.
 
-    pub fn set_reply(&mut self, reply: Option<ReplyPreview>, cx: &mut Context<Self>) {
-        self.reply = reply;
-        if self.reply.is_some() {
-            self.editing = None;
+    /// Quotes one more message after the others. `false` when Teams allows no further quote.
+    pub fn add_reply(&mut self, reply: ReplyPreview, cx: &mut Context<Self>) -> bool {
+        self.editing = None;
+        let known = self.quotes(&reply.message_id);
+        let fits = known || self.replies.len() < MAX_REPLIES;
+        if fits && !known {
+            self.replies.push(reply);
+            self.schedule_draft_save(cx);
         }
+        cx.notify();
+        fits
+    }
+
+    /// Drops the quotes `keep` says no to.
+    pub fn retain_replies(&mut self, keep: impl Fn(&str) -> bool, cx: &mut Context<Self>) {
+        self.replies.retain(|reply| keep(&reply.message_id));
         self.schedule_draft_save(cx);
         cx.notify();
     }
 
-    pub fn reply_target_id(&self) -> Option<&str> {
-        self.reply.as_ref().map(|reply| reply.message_id.as_str())
+    pub fn quotes(&self, message_id: &str) -> bool {
+        self.replies
+            .iter()
+            .any(|reply| reply.message_id == message_id)
+    }
+
+    pub fn has_replies(&self) -> bool {
+        !self.replies.is_empty()
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
@@ -1462,7 +1479,7 @@ impl Composer {
             draft,
             subject: self.post_subject_text(cx),
             mentions,
-            reply: self.reply.clone(),
+            replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
                 post: edit.post && self.post_layout(),
@@ -1617,7 +1634,7 @@ impl Composer {
             self.tray.clear();
             self.clear_stored_draft(cx);
         }
-        self.reply = None;
+        self.replies.clear();
         self.editing = None;
         self.link.reset();
         self.close_popup();
@@ -1688,7 +1705,7 @@ impl Composer {
         }
         let content = self.with_mention_tokens(content, &outgoing.draft, &outgoing.mentions);
         self.load_draft(outgoing.draft.clone(), content, window, cx);
-        self.reply = outgoing.reply.clone();
+        self.replies = outgoing.replies.clone();
         self.editing = outgoing.edit.clone();
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());

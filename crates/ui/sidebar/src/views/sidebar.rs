@@ -29,7 +29,9 @@ use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
 use super::section_icon::section_icon_picture;
-use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
+use super::shortcuts::{
+    COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label, with_current_keys,
+};
 use super::widgets::{
     count_badge, icon, menu_hint_row, menu_icon, page_header, page_header_with_note, symbol,
     unread_marker,
@@ -1091,7 +1093,11 @@ impl SidebarView {
             .when(active, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
             .tooltip(|window, cx| {
-                Tooltip::new(tr_shortcut("sidebar.new_chat_shortcut")).build(window, cx)
+                Tooltip::new(with_current_keys(
+                    tr_shortcut("sidebar.new_chat_shortcut"),
+                    "New chat",
+                ))
+                .build(window, cx)
             })
             .child(icon(IconName::Pencil, 16., theme::text_soft()))
             .on_click(cx.listener(|this, _, _, cx| {

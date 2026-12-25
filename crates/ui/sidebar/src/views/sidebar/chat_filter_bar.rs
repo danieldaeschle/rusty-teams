@@ -15,6 +15,7 @@ use crate::chat_filter::{
 };
 use crate::i18n::{platform_keys, tr_args};
 use crate::theme;
+use crate::views::shortcuts::with_current_keys;
 use crate::views::widgets::icon;
 
 pub const FILTER_TAG: &str = "shell/islands/sidebar/chat-filter";
@@ -107,7 +108,10 @@ impl SidebarView {
         };
         let mut args = std::collections::HashMap::new();
         args.insert("label".to_owned(), label.clone());
-        let hint = platform_keys(&tr_args("sidebar.filter.show_shortcut", &args));
+        let hint = with_current_keys(
+            platform_keys(&tr_args("sidebar.filter.show_shortcut", &args)),
+            "Open filter",
+        );
         filter_button("chat-filter-toggle", IconName::Funnel, active, label)
             .tooltip(hint)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_box(window, cx)))

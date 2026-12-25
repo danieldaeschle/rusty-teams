@@ -372,7 +372,7 @@ pub fn outgoing_for(
         draft: Draft::from_markdown(&markdown),
         subject: entry.proposal.subject.clone(),
         mentions: mentions(entry),
-        reply,
+        replies: reply.into_iter().collect(),
         edit: None,
         images,
         files: Vec::new(),

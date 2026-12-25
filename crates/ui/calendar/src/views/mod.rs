@@ -15,4 +15,4 @@ pub mod rsvp_menu;
 
 pub(crate) use app_people::views::{new_chat, new_meeting_dialog};
 pub(crate) use app_ui_kit::{image_memory, scroll_edge, widgets};
-pub(crate) use app_widgets::views::{avatar, meeting_options, proposal_parts};
+pub(crate) use app_widgets::views::{avatar, meeting_options, proposal_parts, shortcuts};

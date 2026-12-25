@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::FormatState;
 
-use super::shortcuts::keys_for_label;
+use super::shortcuts::{keys_for_label, with_current_keys};
 use super::widgets::{icon, symbol};
 use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::theme::{self, ElevatedSurface as _};
@@ -231,9 +231,13 @@ impl ButtonState {
 impl FormatButton {
     fn tooltip(self) -> String {
         match self {
-            FormatButton::Bold => tr_shortcut("composer.format.bold"),
-            FormatButton::Italic => tr_shortcut("composer.format.italic"),
-            FormatButton::Underline => tr_shortcut("composer.format.underline"),
+            FormatButton::Bold => with_current_keys(tr_shortcut("composer.format.bold"), "Bold"),
+            FormatButton::Italic => {
+                with_current_keys(tr_shortcut("composer.format.italic"), "Italic")
+            }
+            FormatButton::Underline => {
+                with_current_keys(tr_shortcut("composer.format.underline"), "Underline")
+            }
             FormatButton::Strike => tr("composer.format.strike"),
             FormatButton::Superscript => tr("composer.format.superscript"),
             FormatButton::Subscript => tr("composer.format.subscript"),
@@ -241,7 +245,9 @@ impl FormatButton {
             FormatButton::SizeNormal => tr("composer.format.size_normal"),
             FormatButton::SizeLarge => tr("composer.format.size_large"),
             FormatButton::Code => tr("composer.format.code"),
-            FormatButton::Link => tr_shortcut("composer.format.link"),
+            FormatButton::Link => {
+                with_current_keys(tr_shortcut("composer.format.link"), "Insert link")
+            }
             FormatButton::Bulleted => tr("composer.format.bulleted"),
             FormatButton::Numbered => tr("composer.format.numbered"),
             FormatButton::Quote => tr("composer.format.quote"),

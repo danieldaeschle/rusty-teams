@@ -87,7 +87,7 @@ impl Composer {
             Some(tr("composer.schedule.blocked_editing"))
         } else if outgoing.has_attachments() || self.has_attachments(cx) {
             Some(tr("composer.schedule.blocked_files"))
-        } else if self.reply.is_some() {
+        } else if self.has_replies() {
             Some(tr("composer.schedule.blocked_replies"))
         } else if self.current_draft(cx).is_blank() {
             Some(tr("composer.schedule.blocked_blank"))
@@ -304,7 +304,7 @@ impl Composer {
         self.mention_inputs.clear();
         self.tray.clear();
         self.clear_stored_draft(cx);
-        self.reply = None;
+        self.replies.clear();
         self.reset_importance();
         self.close_popup();
         if self.preserve_stored_draft.is_some() {

@@ -32,7 +32,7 @@ pub use repeat::{MonthDay, Repeat, week_of_month};
 pub use schedule::{
     Attendee, CreatedEvent, EventOptions, NewEvent, Reply, event_update_body, graph_zone,
     new_event_body, new_event_body_with_join, parse_created_event, reusable_event_text,
-    split_event_body,
+    series_move_body, split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
