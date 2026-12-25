@@ -157,15 +157,17 @@ pub fn conflicts(shortcut: &Shortcut, keys: &str) -> Vec<&'static Shortcut> {
         .collect()
 }
 
-/// The compose box, another text field and the rest of the window.
-fn places(scope: Scope) -> [bool; 3] {
+/// The compose box, another text field, the calendar and the rest of the window. The calendar's own
+/// shortcuts go first there, as in Teams, so they are not in the way of the general ones.
+fn places(scope: Scope) -> [bool; 4] {
     match scope {
-        Scope::Global | Scope::GlobalOverTextFields => [true, true, true],
-        Scope::OutsideComposer => [false, true, true],
-        Scope::OutsideTextFields => [false, false, true],
-        Scope::OutsideMacTextFields if cfg!(target_os = "macos") => [false, false, true],
-        Scope::OutsideMacTextFields => [true, true, true],
-        Scope::Composer => [true, false, false],
+        Scope::Global | Scope::GlobalOverTextFields => [true, true, false, true],
+        Scope::OutsideComposer => [false, true, false, true],
+        Scope::OutsideTextFields => [false, false, false, true],
+        Scope::OutsideMacTextFields if cfg!(target_os = "macos") => [false, false, false, true],
+        Scope::OutsideMacTextFields => [true, true, false, true],
+        Scope::Calendar => [false, false, true, false],
+        Scope::Composer => [true, false, false, false],
     }
 }
 
@@ -257,6 +259,8 @@ mod tests {
         assert_eq!(labels("Go to search", "ctrl-shift-m"), ["Mute or unmute"]);
         assert_eq!(labels("Insert link", "ctrl-b"), ["Bold"]);
         assert_eq!(labels("Search and switch chats", "ctrl-b"), [""; 0]);
+        assert_eq!(labels("Previous chat or channel", "alt-up"), [""; 0]);
+        assert_eq!(labels("Go to today", "alt-n"), ["Create a new event"]);
         // Also the second keys of a shortcut.
         assert_eq!(labels("Go to search", "ctrl-tab"), ["Next chat or channel"]);
     }

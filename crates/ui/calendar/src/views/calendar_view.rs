@@ -1835,7 +1835,12 @@ impl Render for CalendarView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, _: &MouseDownEvent, window, cx| view.focus(window, cx)),
+                cx.listener(|view, _: &MouseDownEvent, window, cx| {
+                    // The hour grid took it for this press, so that Escape reaches the grid.
+                    if !view.grid_focus.is_focused(window) {
+                        view.focus(window, cx);
+                    }
+                }),
             )
             .on_action(cx.listener(|view, _: &CalendarToToday, window, cx| {
                 view.run_shortcut(window, cx, |view, _, cx| {
