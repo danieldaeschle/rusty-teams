@@ -38,6 +38,7 @@ pub struct RecordingStatus {
     active: bool,
     transcribing: bool,
     consent_required: bool,
+    consent_asked: bool,
     consent_given: bool,
     consent_in_roster: bool,
     sequence: u64,
@@ -63,12 +64,18 @@ impl RecordingStatus {
         self.consent_required = false;
     }
 
-    /// The roster decides about later recordings, as in Teams.
-    pub fn follow_roster_consent(&mut self, consented: bool) {
+    /// The roster decides about later recordings, as in Teams. Returns a changed requirement.
+    pub fn follow_roster_consent(&mut self, consented: bool) -> Option<bool> {
         self.consent_in_roster = consented;
-        if consented {
-            self.consent_required = false;
-        }
+        self.changed_requirement()
+    }
+
+    fn changed_requirement(&mut self) -> Option<bool> {
+        let required = self.consent_asked && !self.consent_given && !self.consent_in_roster;
+        (required != self.consent_required).then(|| {
+            self.consent_required = required;
+            required
+        })
     }
 
     fn newer_state(body: &Value, key: &str, last_sequence: &mut u64) -> Option<bool> {
@@ -101,12 +108,9 @@ impl RecordingStatus {
         if let Some(asked) = find_key(body, CONSENT_DETAILS)
             .and_then(|details| details["consentActivelyRequired"].as_bool())
         {
+            self.consent_asked = asked;
             self.consent_given &= asked;
-            let required = asked && !self.consent_given && !self.consent_in_roster;
-            if required != self.consent_required {
-                self.consent_required = required;
-                change.consent_required = Some(required);
-            }
+            change.consent_required = self.changed_requirement();
         }
         change
     }
@@ -375,6 +379,16 @@ mod tests {
         status.follow_roster_consent(false);
         assert!(status.apply(&consent(false)).is_empty());
         assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+    }
+
+    #[test]
+    fn a_consent_dropped_after_the_request_is_asked_for_at_once() {
+        let mut status = RecordingStatus::default();
+        assert_eq!(status.follow_roster_consent(true), None);
+        assert!(status.apply(&consent(true)).is_empty());
+        assert_eq!(status.follow_roster_consent(false), Some(true));
+        assert_eq!(status.follow_roster_consent(false), None);
+        assert_eq!(status.follow_roster_consent(true), Some(false));
     }
 
     #[test]

@@ -1114,7 +1114,11 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         },
         hand: published_state(participant, &endpoints, RAISE_HANDS),
         spotlight: published_state(participant, &endpoints, SPOTLIGHT),
-        consented_to_recording: published_state(participant, &endpoints, CONSENT_STATE).is_some(),
+        consented_to_recording: if !has_endpoints && participant.get("publishedStates").is_none() {
+            previous.is_some_and(|member| member.consented_to_recording)
+        } else {
+            published_state(participant, &endpoints, CONSENT_STATE).is_some()
+        },
         organizer: role == Some(MeetingRole::Organizer),
         role,
         limits: AttendeeLimits {
@@ -2108,6 +2112,14 @@ mod tests {
         assert!(roster.consented_to_recording("8:orgid:a"));
         assert!(!roster.consented_to_recording("8:orgid:b"));
         assert!(!roster.consented_to_recording("8:orgid:c"));
+
+        let reduced = json!({"version": 2, "state": "active", "details": {"displayName": "Ana"}});
+        roster.apply(&delta(json!({"8:orgid:a": reduced})));
+        assert!(roster.consented_to_recording("8:orgid:a"));
+        roster.apply(&delta(
+            json!({"8:orgid:a": participant("Ana", 3, "active", false, 201)}),
+        ));
+        assert!(!roster.consented_to_recording("8:orgid:a"));
     }
 
     #[test]

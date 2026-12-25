@@ -1646,7 +1646,7 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
-                follow_roster_consent(s, control);
+                follow_roster_consent(s, live, control);
                 let own_server_muted = s
                     .roster
                     .members()
@@ -2098,12 +2098,27 @@ pub(super) async fn on_callback(
 }
 
 /// The user can have consented before a rejoin or on another device.
-fn follow_roster_consent(s: &mut DriveState, control: &CallControl) {
+fn follow_roster_consent(s: &mut DriveState, live: &Live, control: &CallControl) {
     let consented = s.roster.consented_to_recording(&s.own_mri);
-    s.recording_status.follow_roster_consent(consented);
-    if consented && s.consent_pending {
-        s.consent_pending = false;
-        control.send(CallUpdate::ConsentRequired(false));
+    if let Some(required) = s.recording_status.follow_roster_consent(consented) {
+        require_consent(s, live, control, required);
+    }
+}
+
+fn require_consent(s: &mut DriveState, live: &Live, control: &CallControl, required: bool) {
+    s.consent_pending = required;
+    control.send(CallUpdate::ConsentRequired(required));
+    if required {
+        // A camera queued to start once media connects would only be refused later.
+        s.start_camera_pending = false;
+        withhold_media(
+            &mut s.muted,
+            live.audio.as_ref().expect("audio set in prepare"),
+            s.software_audio.as_ref(),
+            &s.remote,
+            &mut s.local_video,
+            control,
+        );
     }
 }
 
@@ -2124,7 +2139,7 @@ pub(super) fn apply_conversation_update(
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }
-    follow_roster_consent(s, control);
+    follow_roster_consent(s, live, control);
     let change = s.recording_status.apply(body);
     if let Some(on) = change.recording {
         control.send(CallUpdate::Recording(on));
@@ -2141,20 +2156,7 @@ pub(super) fn apply_conversation_update(
         }
     }
     if let Some(required) = change.consent_required {
-        s.consent_pending = required;
-        control.send(CallUpdate::ConsentRequired(required));
-        if required {
-            // A camera queued to start once media connects would only be refused later.
-            s.start_camera_pending = false;
-            withhold_media(
-                &mut s.muted,
-                live.audio.as_ref().expect("audio set in prepare"),
-                s.software_audio.as_ref(),
-                &s.remote,
-                &mut s.local_video,
-                control,
-            );
-        }
+        require_consent(s, live, control, required);
     }
     if !s.main_meeting_sent
         && let Some(main) = breakout::main_meeting_target(body)
