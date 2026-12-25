@@ -4,7 +4,7 @@ use calling::MeetingTarget;
 use calling::meeting::LiveMeeting;
 pub use chatsvc::format_meeting_id;
 use chatsvc::{CalendarEvent, DialIn, join_info_text_with_details, normalize_join_url};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 const CHANNEL_THREAD_SUFFIX: &str = "@thread.tacv2";
 
@@ -21,7 +21,8 @@ pub struct MeetingInfo {
     pub dial_in: Option<DialIn>,
     pub start: Option<DateTime<Utc>>,
     pub end: Option<DateTime<Utc>>,
-    pub all_day: bool,
+    /// The first day of an all-day meeting. A day has no time zone, unlike `start`.
+    pub all_day: Option<NaiveDate>,
     pub location: Option<String>,
     pub organizer: Option<String>,
 }
@@ -87,7 +88,9 @@ impl MeetingInfo {
             dial_in,
             start: event.map(|event| event.start),
             end: event.map(|event| event.end),
-            all_day: event.is_some_and(|event| event.all_day),
+            all_day: event
+                .filter(|event| event.all_day)
+                .map(|event| chatsvc::all_day_date(event, event.start, &chrono::Local)),
             location,
             organizer,
         }
@@ -205,7 +208,7 @@ impl MeetingInfo {
             }),
             start: Some(start),
             end: Some(end),
-            all_day: false,
+            all_day: None,
             location: Some("Microsoft Teams Meeting".to_owned()),
             organizer: Some("Mara Lindqvist".to_owned()),
         }
@@ -346,6 +349,19 @@ mod tests {
                 "passcode": "kP9x2M"
             })),
         }
+    }
+
+    #[test]
+    fn an_all_day_meeting_keeps_its_date_in_every_time_zone() {
+        let start = Utc.with_ymd_and_hms(2026, 12, 25, 0, 0, 0).unwrap();
+        let event = CalendarEvent {
+            start,
+            end: start + chrono::Duration::days(1),
+            all_day: true,
+            ..Default::default()
+        };
+        let info = MeetingInfo::from_sources(None, Some(&event), None, None);
+        assert_eq!(info.all_day, NaiveDate::from_ymd_opt(2026, 12, 25));
     }
 
     #[test]

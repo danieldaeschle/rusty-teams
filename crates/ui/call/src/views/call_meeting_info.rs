@@ -139,18 +139,18 @@ pub fn meeting_info_panel(
 
 fn format_schedule(info: &MeetingInfo) -> Option<String> {
     let (start, end) = (info.start?, info.end?);
+    if let Some(first_day) = info.all_day {
+        let day = app_base::format::weekday_date_label(first_day);
+        return Some(format!("{day} · {}", tr("calendar.peek.all_day")));
+    }
     let local_start = start.with_timezone(&chrono::Local);
     let local_end = end.with_timezone(&chrono::Local);
     let day = app_base::format::weekday_date_label(local_start.date_naive());
-    if info.all_day {
-        Some(format!("{day} · {}", tr("calendar.peek.all_day")))
-    } else {
-        Some(format!(
-            "{day} · {} - {}",
-            app_base::format::clock_label(&local_start),
-            app_base::format::clock_label(&local_end)
-        ))
-    }
+    Some(format!(
+        "{day} · {} - {}",
+        app_base::format::clock_label(&local_start),
+        app_base::format::clock_label(&local_end)
+    ))
 }
 
 fn section_card(title: String) -> Div {
