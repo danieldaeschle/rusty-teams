@@ -32,6 +32,7 @@ const KEYS: &[&str] = &[
     "office_files_open_in",
     "prejoin_options",
     "regional.format",
+    "shortcuts",
     "sidebar.quick_view.drafts",
     "sidebar.quick_view.mentions",
     "sidebar.quick_view.saved",

@@ -84,8 +84,8 @@ pub use calendar::{
     event_update_body, format_meeting_id, graph_zone, join_info_text, join_info_text_with_details,
     meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
     new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
-    parse_graph_events, reusable_event_text, same_meeting, split_event_body, strip_html,
-    truncate_preview, week_of_month,
+    parse_graph_events, reusable_event_text, same_meeting, series_move_body, split_event_body,
+    strip_html, truncate_preview, week_of_month,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{

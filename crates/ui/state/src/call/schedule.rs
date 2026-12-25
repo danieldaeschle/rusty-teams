@@ -184,22 +184,23 @@ fn timed(
     // The event goes out as wall-clock time in the mailbox zone. When the computer is in
     // another zone, the typed time has to be moved into that zone first, or the meeting
     // lands hours off (#882).
-    let in_mailbox_zone = |moment: DateTime<Utc>| {
-        let name = time_zone_name?;
-        teams_core::local_time(name, moment)
-            .map(|local| local.naive_local())
-            // IANA names and Windows zones the table above does not list.
-            .or_else(|| {
-                chatsvc::ical::resolve_tzid(name)
-                    .map(|zone| moment.with_timezone(&zone).naive_local())
-            })
-    };
     Ok(EventTimes {
         start,
         end,
-        local_start: in_mailbox_zone(start).unwrap_or(date.and_time(values.start)),
-        local_end: in_mailbox_zone(end).unwrap_or(date.and_time(values.end)),
+        local_start: in_mailbox_zone(time_zone_name, start).unwrap_or(date.and_time(values.start)),
+        local_end: in_mailbox_zone(time_zone_name, end).unwrap_or(date.and_time(values.end)),
     })
+}
+
+/// The wall-clock time of `moment` in the mailbox zone named `name`.
+pub(super) fn in_mailbox_zone(name: Option<&str>, moment: DateTime<Utc>) -> Option<NaiveDateTime> {
+    let name = name?;
+    teams_core::local_time(name, moment)
+        .map(|local| local.naive_local())
+        // IANA names and Windows zones the table above does not list.
+        .or_else(|| {
+            chatsvc::ical::resolve_tzid(name).map(|zone| moment.with_timezone(&zone).naive_local())
+        })
 }
 
 /// The optional people who are not in the required field too: nobody is invited twice.

@@ -1715,6 +1715,14 @@ sidebar:
     bot_added: "已添加机器人"
     user_joined: "用户已加入"
 shortcuts:
+  edit: "编辑快捷键"
+  press_keys: "输入自定义快捷键"
+  not_set: "未设置"
+  reserved: "此快捷键已保留。请选择其他快捷键。"
+  needs_modifier: "请添加 Ctrl 或 Alt 等按键。"
+  in_use: "已用于：%{name}。保存后将从该处移除。"
+  reset: "重置为默认值"
+  reset_all: "全部重置为默认值"
   search: "按操作或按键搜索"
   empty: "未找到匹配的键盘快捷方式"
   title: 键盘快捷方式
@@ -1736,9 +1744,22 @@ shortcuts:
   group:
     general: 常规
     navigation: 导航
+    calendar: 日历
     composer: 消息和撰写框
     calls: 通话
   label:
+    create_a_new_event: "新建事件"
+    go_to_next_time_period: "转到下一个时间段"
+    go_to_previous_time_period: "转到上一个时间段"
+    go_to_the_next_month: "转到下个月"
+    go_to_the_next_week: "转到下一周"
+    go_to_the_previous_month: "转到上个月"
+    go_to_the_previous_week: "转到上一周"
+    go_to_today: "转到今天"
+    open_day_view: "打开日视图"
+    open_month_view: "打开月视图"
+    open_week_view: "打开周视图"
+    open_work_week_view: "打开工作周视图"
     accept_audio_call: "接听音频来电"
     accept_video_call: "接听视频来电"
     bold: "粗体"
