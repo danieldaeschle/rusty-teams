@@ -39,7 +39,7 @@ pub(super) struct StatsSnapshot {
     pub(super) inbound_audio_streams: Vec<u64>,
     /// All packets the transport received (RTP, RTCP, DTLS), before any stream demux.
     pub(super) transport_packets_received: u64,
-    /// Each inbound video line that decoded a frame, cameras and shared screen.
+    /// Each inbound video line, cameras and shared screen.
     pub(super) video_decodes: Vec<VideoDecode>,
     pub(super) audio: AudioCounters,
     pub(super) collected: bool,
@@ -54,6 +54,8 @@ pub(super) struct VideoDecode {
     /// Seconds, summed over every decoded frame.
     pub(super) total_decode_time: f64,
     pub(super) decoder: String,
+    pub(super) packets: u64,
+    pub(super) codec: String,
 }
 
 /// Per inbound video line over the last interval: the size the mixer sends, the frames decoded
@@ -61,9 +63,46 @@ pub(super) struct VideoDecode {
 #[derive(Debug, Default)]
 pub(super) struct VideoReceiveLog {
     last: std::collections::HashMap<String, (u32, f64)>,
+    last_packets: std::collections::HashMap<String, u64>,
 }
 
 impl VideoReceiveLog {
+    /// Pictures the user should see that did not come in the last interval: nothing arrives, or
+    /// it does not decode. Call it before `line`, which moves on to the next interval.
+    pub(super) fn missing(&mut self, asked: &[String], streams: &[VideoDecode]) -> Option<String> {
+        if streams.is_empty() {
+            return None;
+        }
+        let before = std::mem::take(&mut self.last_packets);
+        self.last_packets = streams
+            .iter()
+            .map(|stream| (stream.mid.clone(), stream.packets))
+            .collect();
+        let missing: Vec<String> = asked
+            .iter()
+            .filter_map(|mid| {
+                let Some(stream) = streams.iter().find(|stream| &stream.mid == mid) else {
+                    return Some(format!("mid {mid} no packets"));
+                };
+                let frames = self.last.get(mid).map_or(0, |(frames, _)| *frames);
+                if stream.frames_decoded != frames {
+                    return None;
+                }
+                let packets = stream
+                    .packets
+                    .saturating_sub(before.get(mid).copied().unwrap_or_default());
+                Some(match packets {
+                    0 => format!("mid {mid} no packets"),
+                    packets => format!(
+                        "mid {mid} {packets} packets, none decoded, {}",
+                        stream.codec
+                    ),
+                })
+            })
+            .collect();
+        (!missing.is_empty()).then(|| missing.join("; "))
+    }
+
     pub(super) fn line(
         &mut self,
         streams: &[VideoDecode],
@@ -312,16 +351,16 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                         bytes_received: inbound.inbound.bytes_received,
                     });
                 }
-                if inbound.inbound.frames_decoded > 0 {
-                    snapshot.video_decodes.push(VideoDecode {
-                        mid: inbound.inbound.mid.clone(),
-                        width: inbound.inbound.frame_width,
-                        height: inbound.inbound.frame_height,
-                        frames_decoded: inbound.inbound.frames_decoded,
-                        total_decode_time: inbound.inbound.total_decode_time,
-                        decoder: inbound.inbound.decoder_implementation.clone(),
-                    });
-                }
+                snapshot.video_decodes.push(VideoDecode {
+                    mid: inbound.inbound.mid.clone(),
+                    width: inbound.inbound.frame_width,
+                    height: inbound.inbound.frame_height,
+                    frames_decoded: inbound.inbound.frames_decoded,
+                    total_decode_time: inbound.inbound.total_decode_time,
+                    decoder: inbound.inbound.decoder_implementation.clone(),
+                    packets: inbound.received.packets_received,
+                    codec: codec_text(&stats, &inbound.stream.codec_id),
+                });
                 snapshot.video.inbound_frames_decoded += u64::from(inbound.inbound.frames_decoded);
                 snapshot.video.inbound_width = snapshot
                     .video
@@ -624,7 +663,35 @@ mod tests {
             frames_decoded: frames,
             total_decode_time: decode_seconds,
             decoder: "FFmpeg".into(),
+            packets: u64::from(frames) * 2,
+            codec: "video/H264 107".into(),
         }
+    }
+
+    #[test]
+    fn a_picture_that_does_not_show_says_whether_it_arrives() {
+        let mut log = VideoReceiveLog::default();
+        let asked = ["2".to_owned(), "3".to_owned(), "4".to_owned()];
+        let undecodable = VideoDecode {
+            packets: 120,
+            ..inbound("3", 0, 0, 0.)
+        };
+        let streams = [inbound("2", 640, 300, 1.5), undecodable.clone()];
+        assert_eq!(
+            log.missing(&asked, &streams).unwrap(),
+            "mid 3 120 packets, none decoded, video/H264 107; mid 4 no packets"
+        );
+        log.line(&streams, 30., |_| None);
+        assert_eq!(
+            log.missing(&asked[..2], &streams).unwrap(),
+            "mid 2 no packets; mid 3 no packets",
+            "both stalled in the second interval"
+        );
+        assert_eq!(log.missing(&asked, &[]), None, "a failed read");
+        assert_eq!(
+            log.missing(&asked[..1], &[inbound("2", 640, 600, 3.)]),
+            None
+        );
     }
 
     #[test]
