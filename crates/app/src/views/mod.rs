@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod account_tabs_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod manage_team_page;
@@ -40,4 +42,6 @@ pub(crate) use app_ui_kit::widgets;
 pub(crate) use app_ui_kit::{reaction_proposal_pill, settings_rows};
 pub(crate) use app_viewers::views::{image_viewer, lightbox, text_viewer};
 pub(crate) use app_widgets::loaded_accounts::{ACCOUNT_TABS_FLAG, enable_account_tabs};
-pub(crate) use app_widgets::views::{actions, app_hooks, avatar, shortcuts, title_bar};
+pub(crate) use app_widgets::views::{
+    account_tabs, actions, app_hooks, avatar, shortcuts, title_bar,
+};

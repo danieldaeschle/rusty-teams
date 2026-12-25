@@ -158,6 +158,8 @@ struct TitleBarRow {
     menu: Option<AnyElement>,
     app_icon: AppIcon,
     mode_label: Option<String>,
+    /// The experimental account tabs, mounted even while they show nothing.
+    tabs: Option<AnyElement>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
@@ -171,6 +173,7 @@ pub fn render_title_bar(
     menu: Option<AnyElement>,
     app_icon: AppIcon,
     mode_label: Option<String>,
+    tabs: Option<AnyElement>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -179,6 +182,7 @@ pub fn render_title_bar(
         menu,
         app_icon,
         mode_label,
+        tabs,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
         on_close: Rc::new(on_close),
@@ -273,7 +277,8 @@ impl RenderOnce for TitleBarRow {
                         .child(app_base::APP_NAME),
                 )
             })
-            .children(self.mode_label.map(mode_pill));
+            .children(self.mode_label.map(mode_pill))
+            .children(self.tabs.map(outside_caption));
         let trailing = h_flex()
             .debug_selector(|| "shell/title-bar/trailing".into())
             .flex_none()
@@ -373,6 +378,7 @@ mod tests {
                     None,
                     AppIcon::ALL[0],
                     Some(tr("title_bar.demo")),
+                    None,
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
                             restarts.set(restarts.get() + 1)

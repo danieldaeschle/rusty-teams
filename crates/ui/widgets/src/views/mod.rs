@@ -1,3 +1,4 @@
+pub mod account_tabs;
 pub mod actions;
 pub mod app_hooks;
 pub mod avatar;

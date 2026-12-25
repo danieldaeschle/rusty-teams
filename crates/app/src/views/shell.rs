@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::component::{elevation, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::account_tabs::AccountTabsBar;
 use super::actions::{NewChat, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
 use super::app_hooks::{AppHooks, UserInputHandle};
@@ -279,6 +280,8 @@ pub struct AppShell {
     state: Entity<AppState>,
     meeting_banner: Entity<meeting_banner::MeetingBanner>,
     rail: Entity<RailView>,
+    /// The experimental account tabs in the title bar; it shows nothing while they are off.
+    account_tabs: Entity<AccountTabsBar>,
     /// The rail opened from the menu button while a narrow window has folded it away.
     rail_flyout: bool,
     /// Whether the flyout was open when the menu button was pressed, so the click closes it
@@ -558,6 +561,7 @@ impl AppShell {
         .detach();
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
         let rail_subscription = Self::close_rail_flyout_on_pick(&rail, cx);
+        let account_tabs = cx.new(|cx| AccountTabsBar::new(cx));
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
@@ -666,6 +670,7 @@ impl AppShell {
             meeting_banner: cx.new(|cx| meeting_banner::MeetingBanner::new(state.clone(), cx)),
             state,
             rail,
+            account_tabs,
             rail_flyout: false,
             rail_flyout_at_press: false,
             sidebar,
@@ -1713,6 +1718,7 @@ impl Render for AppShell {
             show_apps,
             crate::active_appearance::current(cx).app_icon,
             mode_label(state.mode),
+            Some(self.account_tabs.clone().into_any_element()),
             [
                 update_button(
                     &self.update,
