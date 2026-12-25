@@ -3606,6 +3606,7 @@ mod tests {
                 download_url: None,
                 parent_item_id: None,
                 e_tag: None,
+                folder_color: None,
             }]);
         });
         let open = |cx: &mut TestAppContext, name: &str, message_key: &str| {

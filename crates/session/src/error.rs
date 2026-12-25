@@ -2,6 +2,8 @@ use serde_json::Value;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+pub(crate) const NATIVE_TIMEOUT_PREFIX: &str = "request timed out: ";
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("no browser on {endpoint}: {reason}")]
@@ -37,6 +39,32 @@ impl Error {
             message,
             body: Box::new(body),
         }
+    }
+
+    /// A native per-request timeout after the connection phase, or the native
+    /// redirect-chain deadline. Does not classify connection or other status-0 errors.
+    pub fn is_native_request_timeout(&self) -> bool {
+        let Self::Api {
+            status: 0, body, ..
+        } = self
+        else {
+            return false;
+        };
+        body.as_str().is_some_and(|message| {
+            message
+                .strip_prefix(NATIVE_TIMEOUT_PREFIX)
+                .is_some_and(|reason| !reason.is_empty())
+                || message
+                    .strip_prefix("no answer within ")
+                    .and_then(|seconds| seconds.strip_suffix(" s"))
+                    .and_then(|seconds| {
+                        seconds
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|value| value.to_string() == seconds)
+                    })
+                    .is_some()
+        })
     }
 
     /// The browser waits on the Microsoft sign-in page for the user.

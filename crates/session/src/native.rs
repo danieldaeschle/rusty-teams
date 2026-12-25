@@ -10,6 +10,7 @@ use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 
 use crate::app::{App, is_on_origin};
+use crate::error::NATIVE_TIMEOUT_PREFIX;
 use crate::request::{ApiResponse, Method, Request};
 use crate::scope::Scope;
 use crate::session::Session;
@@ -469,9 +470,12 @@ impl NativeHttp {
                     self.mark_down(&request.url);
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
+                let timed_out = error.is_timeout() && !never_sent;
                 let error = error.without_url();
                 let mut reason = if never_sent {
                     format!("{NOT_CONNECTED}: {error}")
+                } else if timed_out {
+                    format!("{NATIVE_TIMEOUT_PREFIX}{error}")
                 } else {
                     error.to_string()
                 };
@@ -935,6 +939,36 @@ mod tests {
         let (answer, again) = post_to(address).await;
         assert_eq!(answer.status, 0);
         assert!(again, "{:?}", answer.body);
+    }
+
+    #[tokio::test]
+    async fn native_request_timeout_is_classified_without_replaying_a_write() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+            // Keep the accepted request open past the per-hop timeout.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(1), 1024).unwrap();
+        let mut request = Request::get(format!("http://{address}/"));
+        request.method = Method::Post;
+        let answer = http.execute(&request, None).await;
+        server.abort();
+        assert_eq!(answer.status, 0);
+        assert!(
+            answer
+                .body
+                .as_str()
+                .is_some_and(|reason| reason.starts_with(NATIVE_TIMEOUT_PREFIX)),
+            "{:?}",
+            answer.body
+        );
+        assert!(!page_may_retry(&request, &answer));
+        let error = crate::Error::api(answer.status, &request.url, answer.body);
+        assert!(error.is_native_request_timeout());
     }
 
     #[tokio::test]
