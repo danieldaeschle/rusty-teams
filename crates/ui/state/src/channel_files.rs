@@ -255,16 +255,7 @@ impl SharedItem {
         }
         let allowed = match &self.content {
             SharedContent::Link(_) => teams_core::is_public_link(raw),
-            SharedContent::File(_) => {
-                let host = parsed.host_str()?;
-                parsed.scheme() == "https"
-                    && raw
-                        .get(..8)
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-                    && ["sharepoint.com", "onedrive.com", "1drv.ms"]
-                        .iter()
-                        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
-            }
+            SharedContent::File(_) => teams_core::is_cloud_file_link(raw),
         };
         allowed.then_some(raw)
     }
