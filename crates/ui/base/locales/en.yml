@@ -589,6 +589,8 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  up_next: "Up next"
+  now: "Now"
   back_to_meeting: Back to meeting
   open: Open
   quit: Quit

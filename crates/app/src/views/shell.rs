@@ -109,6 +109,13 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
     cx.set_global(AppHooks {
+        raise_meeting: |state, cx| {
+            if let Some(windows) = call_windows(cx)
+                && windows.read(cx).app() == state
+            {
+                windows.update(cx, |windows, cx| windows.return_to_call(cx));
+            }
+        },
         pop_out: chat_pop_out::pop_out,
         loaded_orgs: |cx| {
             crate::loaded_orgs::handle(cx)
