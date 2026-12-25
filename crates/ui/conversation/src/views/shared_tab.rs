@@ -860,9 +860,15 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::{cell::RefCell, rc::Rc};
 
-    use super::*;
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div,
+    };
+    use teams_core::DriveEntry;
+
+    use super::{SharedCommand, SharedRun, entry_row};
 
     struct RowHarness {
         entry: DriveEntry,
