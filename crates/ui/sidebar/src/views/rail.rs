@@ -20,7 +20,6 @@ const ITEM_RADIUS: f32 = 8.;
 const ICON_SIZE: f32 = 20.;
 /// The bar beside the open entry, as in Teams.
 const OPEN_BAR: (f32, f32) = (4., 24.);
-const ORDER_META_KEY: &str = "appearance.rail_order";
 pub const RAIL_OPEN_BAR_TAG: &str = "shell/islands/rail/open-bar";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,8 +259,17 @@ impl RailView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut observations = vec![
-            cx.subscribe(&state, |_, _, event: &AppEvent, cx| {
-                if rail_event(event) {
+            cx.subscribe(&state, |rail, state, event: &AppEvent, cx| {
+                if matches!(event, AppEvent::RailOrder) {
+                    let saved = state
+                        .read(cx)
+                        .store
+                        .meta(teams_core::META_RAIL_ORDER)
+                        .ok()
+                        .flatten();
+                    rail.order = order_from(&saved.unwrap_or_default());
+                    cx.notify();
+                } else if rail_event(event) {
                     cx.notify();
                 }
             }),
@@ -272,7 +280,12 @@ impl RailView {
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
         }
-        let saved = state.read(cx).store.meta(ORDER_META_KEY).ok().flatten();
+        let saved = state
+            .read(cx)
+            .store
+            .meta(teams_core::META_RAIL_ORDER)
+            .ok()
+            .flatten();
         RailView {
             order: order_from(&saved.unwrap_or_default()),
             menu_open: false,
@@ -297,7 +310,11 @@ impl RailView {
         }
         self.order = order;
         let text = order_text(&self.order);
-        let _ = self.state.read(cx).store.set_meta(ORDER_META_KEY, &text);
+        let _ = self
+            .state
+            .read(cx)
+            .store
+            .set_meta(teams_core::META_RAIL_ORDER, &text);
         cx.notify();
     }
 

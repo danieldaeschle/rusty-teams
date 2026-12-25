@@ -552,6 +552,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
+        let at_root = self
+            .shared
+            .path
+            .as_ref()
+            .is_none_or(|path| path.crumbs().len() == 1);
         if demo {
             self.load_demo_library(&channel_id, folder.is_none());
             return;
@@ -570,7 +575,13 @@ impl ConversationView {
                     (Some(root), target)
                 }
             };
-            let entries = engine.library_children(&target).await?;
+            let entries = if at_root {
+                engine
+                    .channel_library_children(&channel_id, &target)
+                    .await?
+            } else {
+                engine.library_children(&target).await?
+            };
             Ok::<_, teams_core::Error>((root, entries))
         });
         cx.spawn(async move |this, cx| {

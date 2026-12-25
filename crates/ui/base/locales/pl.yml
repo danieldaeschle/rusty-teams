@@ -152,6 +152,8 @@ settings:
     third_party: "Powiadomienia dotyczące innych firm"
     third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
+    app_bar: "PASEK APLIKACJI"
+    quick_views: "SZYBKIE WIDOKI"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
+    app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
+    app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     meeting_section: "Pokazuj czaty spotkań we własnej sekcji"
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
+    quick_mentions: "Wiadomości, w których ktoś o Tobie wspomina"
+    quick_drafts: "Wiadomości rozpoczęte i niewysłane"
+    quick_saved: "Wiadomości zapisane na później"
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
@@ -1565,6 +1572,10 @@ sidebar:
   syncing: "Synchronizacja %{done} z %{total}"
   pinned: Przypięte
   quick_views: Szybkie widoki
+  show_quick_view: "Pokaż"
+  quick_view_always: "Zawsze pokazuj"
+  quick_view_unread: "Gdy są nieprzeczytane"
+  quick_view_hide: "Ukryj"
   teams: Zespoły
   proposal_from: "Propozycja od: %{agent}"
   show_message_previews: Pokazuj podglądy wiadomości
@@ -1597,6 +1608,7 @@ sidebar:
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
   new_channel: Nowy kanał
+  join_team: "Dołącz do zespołu"
   new_message: Nowa wiadomość
   new_items: Nowe elementy
   notifications: Powiadomienia
@@ -2542,6 +2554,9 @@ state:
   team:
     not_connected: "Jeszcze brak połączenia"
     members_failed: "Nie udało się wczytać członków. Spróbuj ponownie później."
+    not_added: "Liczba osób, których nie udało się dodać: %{count}"
+    last_owner: "Zespół musi mieć co najmniej jednego właściciela. Najpierw ustaw inną osobę jako właściciela."
+    change_failed: "Coś poszło nie tak. Spróbuj ponownie."
   card:
     not_connected: "Brak połączenia"
     read_only: "Tryb tylko do odczytu"
@@ -2890,7 +2905,26 @@ switcher:
   more_messages_for: "Zobacz więcej wiadomości dla"
   placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
+join_team:
+  loading: "Wczytywanie zespołów..."
+  discover: "Odkrywaj"
+  search: "Szukaj zespołów"
+  search_results: "Wyniki wyszukiwania"
+  teams_for_you: "Zespoły dla Ciebie"
+  with_code: "Dołącz do zespołu za pomocą kodu"
+  enter_code: "Wprowadź kod"
+  code_failed: "Nie można dołączyć do zespołu za pomocą tego kodu. Sprawdź kod lub spróbuj innego."
+  join: "Dołącz do zespołu"
+  joining: "Dołączanie..."
+  joined: "Dołączono"
+  failed: "Coś poszło nie tak. Spróbuj dołączyć do zespołu później."
+  public: "Publiczny"
+  load_failed: "Nie można wczytać zespołów. Spróbuj ponownie później."
+  none_suggested: "Obecnie nie ma publicznych zespołów do zaproponowania."
+  no_match: "Nie znaleziono żadnych wyników."
 team_page:
+  add_member: "Dodaj członka"
+  add_to_team: "Dodaj członków do zespołu %{team}"
   loading: "Wczytywanie członków..."
   member: "Członek"
   members: "Członkowie"
@@ -2900,6 +2934,8 @@ team_page:
   owner: "Właściciel"
   owners: "Właściciele"
   search_placeholder: "Szukaj członków"
+  guest: "Gość"
+  remove: "Usuń: %{name}"
 title_bar:
   back: "Wstecz"
   demo: "Demo"

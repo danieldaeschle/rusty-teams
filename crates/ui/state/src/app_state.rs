@@ -180,6 +180,7 @@ pub enum AppEvent {
     CallTone(chatsvc::sounds::CallTone),
     SoundSettings,
     ChatSettings,
+    RailOrder,
     FollowedStatus {
         user_id: String,
         text: String,
@@ -341,6 +342,7 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub join_teams: Option<crate::join_teams::JoinTeams>,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
@@ -437,6 +439,9 @@ pub struct AppState {
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
     pub status_icons: crate::chat_settings_actions::StatusIcons,
+    pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
+    /// The app bar is folded into the menu button at every window width.
+    pub app_bar_auto_collapse: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -603,6 +608,35 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
+        cx.spawn(async move |this, cx| {
+            let changed = match read.await {
+                Ok(Ok(Some(_))) => true,
+                Ok(Ok(None)) => false,
+                Ok(Err(error)) => {
+                    log::warn!("app bar order not read: {error}");
+                    return;
+                }
+                Err(_) => return,
+            };
+            if changed {
+                this.update(cx, |_, cx| {
+                    cx.emit(AppEvent::RailOrder);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
@@ -615,6 +649,13 @@ impl AppState {
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
+        let quick_view_displays = crate::quick_view_display::QuickViewDisplays::stored(&store);
+        let app_bar_auto_collapse =
+            crate::chat_settings_actions::stored_app_bar_auto_collapse(&store);
+        // The cache of a guest org does not know the setting yet, so it must not unfold the bar.
+        if app_bar_auto_collapse {
+            app_ui_kit::layout::set_rail_auto_collapse(true);
+        }
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
@@ -707,6 +748,7 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            join_teams: None,
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
@@ -786,6 +828,8 @@ impl AppState {
             channel_post_order,
             marking_channels_read: false,
             status_icons,
+            quick_view_displays,
+            app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,
@@ -1724,8 +1768,9 @@ impl AppState {
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
+        let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
-        left_quick_view || left_manage_team || left_search_page
+        left_quick_view || left_manage_team || left_join_teams || left_search_page
     }
 
     fn on_done(
@@ -3079,6 +3124,7 @@ impl AppState {
                 self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
+                self.refresh_app_bar_order(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();

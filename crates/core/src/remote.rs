@@ -7,9 +7,9 @@ use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
 };
 use chatsvc::{
-    ActivityFeed, ActivitySnapshot, AppConsumptionHorizon, ChatNotificationMode,
+    ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
@@ -256,6 +256,10 @@ pub trait Remote {
 
     async fn list_children(&self, _folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Err(Error::Unsupported("a folder listing"))
+    }
+
+    async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
+        Err(Error::Unsupported("a folder by its address"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -630,6 +634,10 @@ pub trait Remote {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Err(Error::Unsupported("app bar pinned apps"))
     }
 
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
@@ -1250,6 +1258,10 @@ impl Remote for Graph {
         Ok(Graph::list_children(self, folder).await?)
     }
 
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
+        Ok(Graph::drive_entry_by_url(self, web_url).await?)
+    }
+
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
@@ -1723,6 +1735,10 @@ impl Remote for Graph {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session()).read().await?)
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session()).pinned_apps().await?)
     }
 
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {

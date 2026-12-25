@@ -152,6 +152,8 @@ settings:
     third_party: "Aviso de terceiros"
     third_party_detail: "As licenças do código, das fontes e das imagens deste aplicativo"
   caption:
+    app_bar: "BARRA DE APLICATIVOS"
+    quick_views: "ACESSO RÁPIDO"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CAIXA DE COMPOSIÇÃO
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
   appearance:
+    app_bar_auto_collapse: "Recolher a barra de aplicativos automaticamente"
+    app_bar_auto_collapse_detail: "A barra de aplicativos é recolhida depois que você seleciona um aplicativo. O botão de menu no canto superior esquerdo a abre."
     color_scheme: Esquema de cores
     color_scheme_detail: As cores a serem usadas no Rusty Teams
     color_scheme_detail_custom: "As cores a serem usadas no Rusty Teams. Adicione as suas como arquivos .toml em %{path}"
@@ -416,6 +420,9 @@ settings:
     message_actions: Mostrar ações da mensagem ao clicar com o botão direito
     meeting_section: "Mostrar chats de reunião em uma seção própria"
     muted_section: Mostrar itens silenciados em uma seção própria
+    quick_mentions: "Mensagens em que alguém menciona você"
+    quick_drafts: "Mensagens iniciadas e não enviadas"
+    quick_saved: "Mensagens salvas para depois"
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
     markdown: Formatar mensagens usando Markdown
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
@@ -1565,6 +1572,10 @@ sidebar:
   syncing: "Sincronizando %{done} de %{total}"
   pinned: Fixado
   quick_views: Acesso rápido
+  show_quick_view: "Mostrar"
+  quick_view_always: "Mostrar sempre"
+  quick_view_unread: "Quando houver não lidas"
+  quick_view_hide: "Ocultar"
   teams: Equipes
   proposal_from: "Proposta de %{agent}"
   show_message_previews: Mostrar prévias das mensagens
@@ -1597,6 +1608,7 @@ sidebar:
   delete_section_title: "Excluir seção \"%{name}\"?"
   delete_section_detail: Os chats nela voltarão para Chats.
   new_channel: Novo canal
+  join_team: "Ingressar em uma equipe"
   new_message: Nova mensagem
   new_items: Novos itens
   notifications: Notificações
@@ -2542,6 +2554,9 @@ state:
   team:
     not_connected: "Ainda não conectado"
     members_failed: "Não foi possível carregar os membros. Tente novamente mais tarde."
+    not_added: "Pessoas que não puderam ser adicionadas: %{count}"
+    last_owner: "Uma equipe precisa de pelo menos um proprietário. Primeiro, torne outra pessoa proprietária."
+    change_failed: "Algo deu errado. Tente novamente."
   card:
     not_connected: "Não conectado"
     read_only: "Modo somente leitura"
@@ -2890,7 +2905,26 @@ switcher:
   more_messages_for: "Ver mais mensagens para"
   placeholder: "Procure pessoas, mensagens, arquivos e muito mais"
   unknown_sender: "Desconhecido"
+join_team:
+  loading: "Carregando equipes..."
+  discover: "Descobrir"
+  search: "Pesquisar equipes"
+  search_results: "Resultados da pesquisa"
+  teams_for_you: "Equipes para você"
+  with_code: "Ingressar em uma equipe com um código"
+  enter_code: "Digite o código"
+  code_failed: "Não foi possível ingressar na equipe com esse código. Verifique o código ou tente outro."
+  join: "Ingressar na equipe"
+  joining: "Ingressando..."
+  joined: "Ingressou"
+  failed: "Algo deu errado. Tente ingressar na equipe mais tarde."
+  public: "Pública"
+  load_failed: "Não foi possível carregar as equipes. Tente novamente mais tarde."
+  none_suggested: "No momento, não há equipes públicas para sugerir."
+  no_match: "Nenhum resultado encontrado."
 team_page:
+  add_member: "Adicionar membro"
+  add_to_team: "Adicionar membros a %{team}"
   loading: "Carregando membros..."
   member: "Membro"
   members: "Membros"
@@ -2900,6 +2934,8 @@ team_page:
   owner: "Proprietário"
   owners: "Proprietários"
   search_placeholder: "Pesquisar membros"
+  guest: "Convidado"
+  remove: "Remover %{name}"
 title_bar:
   back: "Voltar"
   demo: "Demonstração"

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, LeaveTeamOutcome, Mailbox, NewChannel,
+    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, LeaveTeamOutcome, Mailbox,
+    NewChannel, TeamMemberChange, TeamMemberOutcome,
 };
 use chrono::{Duration, Utc};
 
@@ -157,6 +158,63 @@ impl<R: Remote> SyncEngine<R> {
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         Ok(outcome)
+    }
+
+    pub async fn change_team_member(
+        &self,
+        team_id: &str,
+        user_id: &str,
+        change: TeamMemberChange,
+    ) -> Result<TeamMemberOutcome> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .change_team_member(&team_thread_id, team_id, user_id, change)
+            .await
+    }
+
+    /// Returns how many of them Teams did not take.
+    pub async fn add_team_members(&self, team_id: &str, user_ids: &[String]) -> Result<usize> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .add_team_members(&team_thread_id, team_id, user_ids)
+            .await
+    }
+
+    pub async fn joinable_teams(&self, query: Option<&str>) -> Result<Vec<JoinableTeam>> {
+        self.folder_source()?.joinable_teams(query).await
+    }
+
+    pub async fn join_team(&self, group_id: &str) -> Result<()> {
+        self.folder_source()?.join_team(group_id).await?;
+        self.show_joined_team(Some(group_id)).await
+    }
+
+    /// The thread of the joined team, which is its General channel too. `None`: unknown code.
+    pub async fn join_team_by_code(&self, code: &str) -> Result<Option<String>> {
+        let Some(joined) = self.folder_source()?.join_team_by_code(code).await? else {
+            return Ok(None);
+        };
+        self.show_joined_team(joined.group_id.as_deref()).await?;
+        Ok(Some(joined.team_thread_id))
+    }
+
+    /// A team left a moment ago is hidden from the list, also after joining it again.
+    async fn show_joined_team(&self, group_id: Option<&str>) -> Result<()> {
+        let mut left = self.left_team_ids();
+        if group_id.is_some_and(|group_id| left.remove(group_id).is_some()) {
+            let text = serde_json::to_string(&left).unwrap_or_default();
+            self.store.set_meta(META_LEFT_TEAMS, &text)?;
+        }
+        if let Err(error) = self.refresh_sidebar_full().await {
+            log::warn!("join team: the list did not refresh: {error}");
+        }
+        Ok(())
+    }
+
+    fn team_thread(&self, team_id: &str) -> Result<String> {
+        self.store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))
     }
 
     /// Teams left here a moment ago, which the services still list.

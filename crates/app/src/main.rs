@@ -49,8 +49,8 @@ use app_widgets::{
 use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
-    connection_banner, data, demo, directory_stills, external_browser, manage_team, notice,
-    org_actions, settings_section, sidebar_model,
+    connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
+    notice, org_actions, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};

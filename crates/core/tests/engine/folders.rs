@@ -409,6 +409,20 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::LinkedFolder>>> {
+        Box::pin(async move {
+            Ok(["Class Materials", "Gone"]
+                .map(|title| chatsvc::LinkedFolder {
+                    title: title.to_owned(),
+                    web_url: format!("https://contoso.sharepoint.com/sites/Biology/{title}"),
+                })
+                .to_vec())
+        })
+    }
+
     fn leave_team<'a>(
         &'a self,
         team_thread_id: &'a str,

@@ -2344,3 +2344,93 @@ async fn a_muted_chat_stays_muted_when_the_next_states_cannot_be_read() {
     engine.refresh_sidebar().await.unwrap();
     assert!(engine.store().chat(CHAT).unwrap().unwrap().muted);
 }
+
+#[tokio::test]
+async fn the_app_bar_follows_the_account_only_when_the_order_changed_there() {
+    use chatsvc::app_bar::{
+        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, TEAMS_APP_ID,
+    };
+
+    let pinned = |ids: [&str; 5]| -> Vec<chatsvc::PinnedApp> {
+        (1..)
+            .zip(ids)
+            .map(|(order, app_id)| chatsvc::PinnedApp {
+                app_id: app_id.to_owned(),
+                order: f64::from(order),
+            })
+            .collect()
+    };
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = pinned([
+        CALLS_APP_ID,
+        ACTIVITY_APP_ID,
+        CHAT_APP_ID,
+        TEAMS_APP_ID,
+        CALENDAR_APP_ID,
+    ]);
+    let engine = engine_with(&fake, SyncConfig::default());
+    let stored = || engine.store().meta(teams_core::META_RAIL_ORDER).unwrap();
+
+    assert_eq!(
+        engine.refresh_app_bar_order().await.unwrap().as_deref(),
+        Some("calls,activity,chat,teams,calendar,agents"),
+        "nothing was sorted here yet"
+    );
+
+    let sorted_here = "activity,agents,chat,teams,calendar,calls";
+    engine
+        .store()
+        .set_meta(teams_core::META_RAIL_ORDER, sorted_here)
+        .unwrap();
+    assert_eq!(engine.refresh_app_bar_order().await.unwrap(), None);
+    assert_eq!(stored().as_deref(), Some(sorted_here));
+
+    *fake.app_bar_pinned.lock().unwrap() = pinned([
+        CHAT_APP_ID,
+        CALLS_APP_ID,
+        ACTIVITY_APP_ID,
+        TEAMS_APP_ID,
+        CALENDAR_APP_ID,
+    ]);
+    let changed = "chat,agents,calls,activity,teams,calendar";
+    assert_eq!(
+        engine.refresh_app_bar_order().await.unwrap().as_deref(),
+        Some(changed)
+    );
+
+    *fake.app_bar_pinned_fail.lock().unwrap() = true;
+    assert!(engine.refresh_app_bar_order().await.is_err());
+    assert_eq!(stored().as_deref(), Some(changed));
+}
+
+#[tokio::test]
+async fn an_order_sorted_here_before_the_first_read_stays() {
+    use chatsvc::app_bar::{ACTIVITY_APP_ID, CHAT_APP_ID};
+
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = vec![
+        chatsvc::PinnedApp {
+            app_id: ACTIVITY_APP_ID.to_owned(),
+            order: 1.,
+        },
+        chatsvc::PinnedApp {
+            app_id: CHAT_APP_ID.to_owned(),
+            order: 2.,
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    let sorted_here = "chat,activity,teams,calendar,calls,agents";
+    engine
+        .store()
+        .set_meta(teams_core::META_RAIL_ORDER, sorted_here)
+        .unwrap();
+    assert_eq!(engine.refresh_app_bar_order().await.unwrap(), None);
+    assert_eq!(
+        engine
+            .store()
+            .meta(teams_core::META_RAIL_ORDER)
+            .unwrap()
+            .as_deref(),
+        Some(sorted_here)
+    );
+}

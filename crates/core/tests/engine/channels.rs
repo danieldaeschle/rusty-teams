@@ -718,3 +718,26 @@ async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn folders_linked_to_a_channel_show_next_to_its_own_files() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(FakeFolders::new());
+    let root = graph::DriveFolder {
+        drive_id: "drive-1".into(),
+        item_id: "root".into(),
+    };
+    let entries = engine
+        .channel_library_children(CHANNEL, &root)
+        .await
+        .unwrap();
+    let shown: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.drive_id.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Homework", "drive-1"), ("Class Materials", "drive-2")],
+        "a folder that does not open is left out"
+    );
+}

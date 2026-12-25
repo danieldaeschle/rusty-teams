@@ -152,6 +152,8 @@ settings:
     third_party: "Üçüncü taraf bildirimi"
     third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
+    app_bar: "UYGULAMA ÇUBUĞU"
+    quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU
@@ -364,6 +366,8 @@ settings:
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
   appearance:
+    app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
+    app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
@@ -416,6 +420,9 @@ settings:
     message_actions: İleti eylemlerini sağ tıklamada göster
     meeting_section: "Toplantı sohbetlerini kendi bölümlerinde göster"
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster
+    quick_mentions: "Birinin sizden bahsettiği iletiler"
+    quick_drafts: "Başlayıp göndermediğiniz iletiler"
+    quick_saved: "Daha sonrası için kaydettiğiniz iletiler"
     enter_to: İleti yazarken Enter tuşuna basınca
     markdown: İletileri markdown ile biçimlendir
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
@@ -1565,6 +1572,10 @@ sidebar:
   syncing: "Eşitleniyor: %{done} / %{total}"
   pinned: Sabitlenmiş
   quick_views: Hızlı görünümler
+  show_quick_view: "Göster"
+  quick_view_always: "Her zaman göster"
+  quick_view_unread: "Okunmamış olduğunda"
+  quick_view_hide: "Gizle"
   teams: Ekipler
   proposal_from: "%{agent} önerisi"
   show_message_previews: İleti önizlemelerini göster
@@ -1597,6 +1608,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
   notifications: Bildirimler
@@ -2542,6 +2554,9 @@ state:
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
+    not_added: "Eklenemeyen kişi sayısı: %{count}"
+    last_owner: "Bir ekibin en az bir sahibi olmalı. Önce başka birini sahip yapın."
+    change_failed: "Bir sorun oluştu. Yeniden deneyin."
   card:
     not_connected: Bağlı değil
     read_only: Salt okunur mod
@@ -2890,7 +2905,26 @@ switcher:
   more_messages_for: "Şunun için daha fazla ileti göster"
   placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
+join_team:
+  loading: "Ekipler yükleniyor..."
+  discover: "Keşfet"
+  search: "Ekip ara"
+  search_results: "Arama sonuçları"
+  teams_for_you: "Sizin için ekipler"
+  with_code: "Bir ekibe kodla katıl"
+  enter_code: "Kodu girin"
+  code_failed: "Bu kodla ekibe katılamadınız. Kodu kontrol edin veya başka bir kod deneyin."
+  join: "Ekibe katıl"
+  joining: "Katılınıyor..."
+  joined: "Katıldınız"
+  failed: "Bir sorun oluştu. Ekibe daha sonra katılmayı deneyin."
+  public: "Genel"
+  load_failed: "Ekipler yüklenemedi. Daha sonra yeniden deneyin."
+  none_suggested: "Şu anda önerilecek genel ekip yok."
+  no_match: "Eşleşme bulunamadı."
 team_page:
+  add_member: "Üye ekle"
+  add_to_team: "%{team} ekibine üye ekle"
   loading: Üyeler yükleniyor...
   member: Üye
   members: Üyeler
@@ -2900,6 +2934,8 @@ team_page:
   owner: Sahip
   owners: Sahipler
   search_placeholder: Üye ara
+  guest: "Konuk"
+  remove: "Kaldır: %{name}"
 title_bar:
   back: "Geri"
   demo: Demo
