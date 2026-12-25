@@ -176,6 +176,7 @@ settings:
     out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
+    captions: "ALTYAZILAR VE DÖKÜMLER"
     server: SUNUCU
     teams_and_channels: EKİPLER VE KANALLAR
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
   calls:
     ringtones: Zil sesleri
+    identify_me_in_captions: "Canlı altyazılarda ve dökümlerde beni otomatik olarak tanımla"
+    identify_me_in_captions_detail: "Canlı altyazılarda ve dökümlerde söylediklerinizin yanında adınız görünür. Teams genelinde adınızı gizlemek için kapatın."
+    identify_me_loading: "Teams hesabınızdan yükleniyor..."
+    identify_me_unavailable: "Bu ayar Teams hesabınızdan okunamadı."
   about:
     build: Derleme
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: Test araması başlatılamadı
     captions_join_failed: Altyazı hizmeti katılamadı
     caption_language_failed: Konuşma dili değiştirilemedi
+    caption_attribution_save_failed: "Altyazılarda konuşmacı kimliği güncellenemedi"
     camera_start: "Kamera başlatılamadı: %{detail}"
     camera_restart: "Kamera yeniden başlatılamadı: %{detail}"
     sharing_start: "Paylaşım başlatılamadı: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: Dökümü göster
     size: Boyut
     spoken_language: Konuşma dili
+    speaker_name: "Konuşmacı adı"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
   stage:
     bring_back: Geri getir

@@ -176,6 +176,7 @@ settings:
     out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
+    captions: "SOTTOTITOLI E TRASCRIZIONI"
     server: SERVER
     teams_and_channels: TEAM E CANALI
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
   calls:
     ringtones: Suonerie
+    identify_me_in_captions: "Identificami automaticamente nei sottotitoli in tempo reale e nelle trascrizioni"
+    identify_me_in_captions_detail: "Il tuo nome appare accanto a ciò che dici nei sottotitoli in tempo reale e nelle trascrizioni. Disattiva per nascondere il tuo nome in Teams."
+    identify_me_loading: "Caricamento dal tuo account Teams..."
+    identify_me_unavailable: "Impossibile leggere questa impostazione dal tuo account Teams."
   about:
     build: Build
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: Impossibile avviare la chiamata di prova
     captions_join_failed: Il servizio dei sottotitoli non è riuscito a partecipare
     caption_language_failed: Impossibile modificare la lingua parlata
+    caption_attribution_save_failed: "Impossibile aggiornare l'identificazione nei sottotitoli"
     camera_start: "Impossibile avviare la fotocamera: %{detail}"
     camera_restart: "Impossibile riavviare la fotocamera: %{detail}"
     sharing_start: "Impossibile avviare la condivisione: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: Mostra trascrizione
     size: Dimensione
     spoken_language: Lingua parlata
+    speaker_name: "Nome del relatore"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina

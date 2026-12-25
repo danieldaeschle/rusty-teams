@@ -176,6 +176,7 @@ settings:
     out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
+    captions: "LEGENDAS E TRANSCRIÇÕES"
     server: "SERVIDOR"
     teams_and_channels: "EQUIPES E CANAIS"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "Informe às pessoas quando você viu as mensagens delas e saiba quando elas viram as suas. Feche e reabra as janelas de chat para que a configuração entre em vigor nesses chats."
   calls:
     ringtones: Toques
+    identify_me_in_captions: "Identificar-me automaticamente em legendas ao vivo e transcrições"
+    identify_me_in_captions_detail: "Seu nome aparece ao lado do que você diz nas legendas ao vivo e transcrições. Desative para ocultar seu nome no Teams."
+    identify_me_loading: "Carregando da sua conta do Teams..."
+    identify_me_unavailable: "Não foi possível ler esta configuração da sua conta do Teams."
   about:
     build: "Compilação"
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: A chamada de teste não pôde ser iniciada
     captions_join_failed: O serviço de legendas não conseguiu entrar
     caption_language_failed: Não foi possível alterar o idioma falado
+    caption_attribution_save_failed: "Não foi possível atualizar a identificação nas legendas"
     camera_start: "Não foi possível iniciar a câmera: %{detail}"
     camera_restart: "Não foi possível reiniciar a câmera: %{detail}"
     sharing_start: "Não foi possível iniciar o compartilhamento: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: "Mostrar transcrição"
     size: "Tamanho"
     spoken_language: "Idioma falado"
+    speaker_name: "Nome do locutor"
     stop_detail: "O arquivo é salvo no OneDrive do organizador e o link chega no chat da reunião."
   stage:
     bring_back: "Trazer de volta"

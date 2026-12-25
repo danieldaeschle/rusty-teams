@@ -176,6 +176,7 @@ settings:
     out_of_office: "부재 중"
     people: "사용자"
     ringtones: "벨소리"
+    captions: "캡션 및 대화 내용 기록"
     server: "서버"
     teams_and_channels: "Teams 및 채널"
   calendar:
@@ -436,6 +437,10 @@ settings:
     read_receipts_detail: "사람들에게 그들의 메시지를 언제 보았는지, 그리고 그들이 사용자의 메시지를 언제 보았는지 알립니다. 설정이 해당 채팅에 적용되도록 채팅 창을 닫았다가 다시 엽니다."
   calls:
     ringtones: "벨소리"
+    identify_me_in_captions: "라이브 캡션 및 대화 내용 기록에서 내 이름 자동 표시"
+    identify_me_in_captions_detail: "라이브 캡션 및 대화 내용 기록에서 내가 말한 내용 옆에 이름이 표시됩니다. Teams 전체에서 이름을 숨기려면 끄세요."
+    identify_me_loading: "Teams 계정에서 불러오는 중..."
+    identify_me_unavailable: "Teams 계정에서 이 설정을 읽을 수 없습니다."
   about:
     build: "빌드"
   account:
@@ -707,6 +712,7 @@ calls:
     echo_test_failed: "테스트 통화를 시작하지 못했습니다"
     captions_join_failed: "캡션 서비스가 참가하지 못했습니다"
     caption_language_failed: "음성 언어를 변경하지 못했습니다"
+    caption_attribution_save_failed: "캡션의 화자 표시 설정을 업데이트할 수 없습니다"
     camera_start: "카메라를 시작하지 못했습니다: %{detail}"
     camera_restart: "카메라를 다시 시작하지 못했습니다: %{detail}"
     sharing_start: "공유를 시작하지 못했습니다: %{detail}"
@@ -1210,6 +1216,7 @@ calls:
     show_transcript: "대화 기록 표시"
     size: "크기"
     spoken_language: "음성 언어"
+    speaker_name: "화자 이름"
     stop_detail: "파일은 이끌이의 OneDrive에 저장되며 링크는 모임 채팅에 게시됩니다."
   stage:
     bring_back: "다시 가져오기"
