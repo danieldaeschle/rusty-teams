@@ -259,11 +259,12 @@ impl AppState {
         self.update_meeting(edit, moved, cx)
     }
 
-    /// Moves the time of day of the whole series `master_id` by `shift`.
+    /// Moves the series `master_id` to `to`'s time of day, dragged there from its occurrence at `from`.
     pub fn move_series(
         &mut self,
         master_id: String,
-        shift: chrono::Duration,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         if self.mode.demo {
@@ -275,7 +276,7 @@ impl AppState {
             "calls.meeting.err_edit_read_only",
             move |launcher| async move {
                 launcher
-                    .move_series(&master_id, shift)
+                    .move_series(&master_id, from, to)
                     .await
                     .map(|()| None)
             },

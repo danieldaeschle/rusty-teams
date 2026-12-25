@@ -797,7 +797,8 @@ impl CallLauncher {
     pub async fn move_series(
         &self,
         master_id: &str,
-        shift: chrono::Duration,
+        from: chrono::DateTime<chrono::Utc>,
+        to: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), String> {
         let session = self.ready_engine().await?.session();
         let calendar = chatsvc::Calendar::new(&session);
@@ -805,7 +806,7 @@ impl CallLauncher {
             .event_for_update(master_id, None)
             .await
             .map_err(|error| error.to_string())?;
-        let patch = chatsvc::series_move_body(&master, shift)
+        let patch = chatsvc::series_move_body(&master, from, to)
             .ok_or_else(|| app_base::ui_locale::tr("calendar.actions.err_failed"))?;
         calendar
             .update_event(&graph_id, patch)

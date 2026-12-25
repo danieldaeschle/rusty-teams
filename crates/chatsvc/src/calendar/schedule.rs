@@ -771,22 +771,24 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
     Some(patch)
 }
 
-/// Graph PATCH body that moves a series' time of day by `shift`, written in the series' own zone so
-/// it keeps its wall-clock time across clock changes. None when the master cannot be read or the
-/// series would start on another day, which its pattern does not allow.
-pub fn series_move_body(master: &Value, shift: chrono::Duration) -> Option<Value> {
+/// Graph PATCH body for a series whose occurrence at `from` was dragged to `to`: the master keeps its
+/// date and takes `to`'s time of day in the series' own zone, so it keeps its wall-clock time across
+/// clock changes. None when the master cannot be read or `to` is another day in that zone, which the
+/// series pattern does not allow.
+pub fn series_move_body(master: &Value, from: DateTime<Utc>, to: DateTime<Utc>) -> Option<Value> {
     let name = master.get("originalStartTimeZone")?.as_str()?;
     let zone = crate::ical::resolve_tzid(name)?;
     let mut read = super::CalendarEvent::default();
     super::apply_event_schedule(&mut read, master);
-    if read.end <= read.start {
+    let to = to.with_timezone(&zone).naive_local();
+    if read.end <= read.start || to.date() != from.with_timezone(&zone).date_naive() {
         return None;
     }
-    let old = read.start.with_timezone(&zone).naive_local();
-    let new = old + shift;
-    if new.date() != old.date() {
-        return None;
-    }
+    let new = read
+        .start
+        .with_timezone(&zone)
+        .date_naive()
+        .and_time(to.time());
     let time = |local: NaiveDateTime| json!({"dateTime": local.format(GRAPH_TIME_FORMAT).to_string(), "timeZone": name});
     Some(json!({"start": time(new), "end": time(new + (read.end - read.start))}))
 }
@@ -1566,22 +1568,24 @@ mod tests {
     }
 
     #[test]
-    fn a_series_move_keeps_the_zone_and_the_day_of_its_start() {
+    fn a_series_move_takes_the_targets_time_on_the_masters_date() {
         let master = json!({
             "originalStartTimeZone": "W. Europe Standard Time",
-            "start": {"dateTime": "2026-07-15T07:00:00.0000000", "timeZone": "UTC"},
-            "end": {"dateTime": "2026-07-15T07:30:00.0000000", "timeZone": "UTC"},
+            "start": {"dateTime": "2026-07-15T08:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-15T08:30:00.0000000", "timeZone": "UTC"},
         });
-        let moved = series_move_body(&master, chrono::Duration::hours(2)).unwrap();
+        let at = |day, hour| Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
+        // An occurrence moved on its own to 15:00, dragged to 16:00, in winter time.
+        let moved = series_move_body(&master, at(16, 14), at(16, 15)).unwrap();
         let zone = "W. Europe Standard Time";
         assert_eq!(
             moved,
             json!({
-                "start": {"dateTime": "2026-07-15T11:00:00", "timeZone": zone},
-                "end": {"dateTime": "2026-07-15T11:30:00", "timeZone": zone},
+                "start": {"dateTime": "2026-07-15T16:00:00", "timeZone": zone},
+                "end": {"dateTime": "2026-07-15T16:30:00", "timeZone": zone},
             })
         );
-        assert_eq!(series_move_body(&master, chrono::Duration::hours(16)), None);
+        assert_eq!(series_move_body(&master, at(16, 14), at(16, 23)), None);
     }
 
     #[test]

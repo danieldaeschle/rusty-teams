@@ -185,8 +185,6 @@ impl CalendarState {
             return;
         };
         let master = event.series_master_id.clone().filter(|_| series);
-        let wall = |moment: DateTime<Utc>| moment.with_timezone(&Local).naive_local();
-        let shift = wall(start) - wall(event.start);
         let mut before = vec![(event.object_id.clone(), event.start, event.end)];
         if master.is_some() {
             let agenda = &app.read(cx).calendar_events;
@@ -206,17 +204,25 @@ impl CalendarState {
         {
             return;
         }
-        let moved = if master.is_some() {
-            shift
-        } else {
-            start - event.start
-        };
-        for (id, from, to) in &before {
+        // A series takes the target's time of day on each occurrence's own date.
+        let time = start.with_timezone(&Local).time();
+        let after: Vec<_> = before
+            .iter()
+            .map(|(id, from, to)| {
+                let new = match master {
+                    Some(_) => utc_of(&Local, from.with_timezone(&Local).date_naive(), time),
+                    None => Some(start),
+                }
+                .unwrap_or(*from);
+                (id.clone(), new, new + (*to - *from))
+            })
+            .collect();
+        for (id, from, to) in &after {
             self.calendar_changes_in_flight.insert(id.clone());
-            self.set_event_times(id, *from + moved, *to + moved, cx);
+            self.set_event_times(id, *from, *to, cx);
         }
         let saved = app.update(cx, |app, cx| match master {
-            Some(master) => app.move_series(master, shift, cx),
+            Some(master) => app.move_series(master, event.start, start, cx),
             None => app.move_meeting(event, start, cx),
         });
         cx.spawn(async move |this, cx| {
@@ -233,8 +239,8 @@ impl CalendarState {
                     state.raise_notice(app_base::ui_locale::tr("calendar.actions.err_failed"), cx);
                 } else {
                     // A load that ran while the move was on its way may have put the old time back.
-                    for (id, from, to) in &before {
-                        state.set_event_times(id, *from + moved, *to + moved, cx);
+                    for (id, from, to) in &after {
+                        state.set_event_times(id, *from, *to, cx);
                     }
                     state.refresh_calendar(cx);
                 }
@@ -399,6 +405,32 @@ mod tests {
         assert_eq!(
             starts(&calendar, cx),
             [events[0].start + hour, events[1].start + hour]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_series_move_gives_every_occurrence_the_same_time(cx: &mut TestAppContext) {
+        let hour = chrono::Duration::hours(1);
+        let mut moved_alone = own_occurrence("tuesday", 15);
+        moved_alone.start += hour * 5;
+        moved_alone.end += hour * 5;
+        let events = [own_occurrence("monday", 14), moved_alone];
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (_app, calendar) = loaded(&events, mode, cx);
+        let to = events[1].start + hour;
+        calendar.update(cx, |state, cx| {
+            state.move_calendar_event(&events[1], to, true, cx)
+        });
+        let local = |moment: DateTime<Utc>| moment.with_timezone(&Local);
+        let moved = starts(&calendar, cx);
+        assert_eq!(moved[1], to);
+        assert_eq!(local(moved[0]).time(), local(to).time());
+        assert_eq!(
+            local(moved[0]).date_naive(),
+            local(events[0].start).date_naive()
         );
     }
 
