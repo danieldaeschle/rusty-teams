@@ -442,10 +442,13 @@ pub(super) async fn on_command(
                 .members()
                 .iter()
                 .any(|member| member.mri == s.own_mri && member.server_muted);
-            if !mute.target(s.muted) && own_server_muted {
+            let mic_wanted = !mute.target(s.muted);
+            let must_accept_first = s.consent.is_pending() && mic_wanted;
+            s.consent.choose(mic_wanted);
+            if mic_wanted && own_server_muted && !must_accept_first {
                 s.server_mute_cleared = true;
             }
-            if s.consent_pending && !mute.target(s.muted) {
+            if must_accept_first {
                 control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
             } else {
                 s.muted = apply_mute(
@@ -632,7 +635,7 @@ pub(super) async fn on_command(
             s.local_video.stop_camera();
             control.send(CallUpdate::Camera(false));
         }
-        Some(CallCommand::SetCamera(true)) if s.consent_pending => {
+        Some(CallCommand::SetCamera(true)) if s.consent.is_pending() => {
             s.start_camera_pending = false;
             drop_camera_preview(&mut s.local_video, control);
             control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
@@ -1418,6 +1421,10 @@ pub(super) async fn on_command(
                     &s.links,
                 )
                 .await;
+            if result.is_err() {
+                let mris = callees.into_iter().map(|callee| callee.mri).collect();
+                control.send(CallUpdate::InviteFailed(mris));
+            }
             report_organizer_result(
                 result,
                 "invite",
@@ -1571,6 +1578,8 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(CAPTION_LANGUAGE_FAILED_NOTICE.into()));
             }
         }
+        // The second click of a double click.
+        Some(CallCommand::ConsentToRecording) if !s.consent.is_pending() => {}
         Some(CallCommand::ConsentToRecording) => {
             match s
                 .remote
@@ -1579,8 +1588,7 @@ pub(super) async fn on_command(
                 .await
             {
                 Ok(_) => {
-                    s.consent_pending = false;
-                    control.send(CallUpdate::ConsentRequired(false));
+                    consent::accept(s, control, timeline);
                 }
                 Err(error) => {
                     timeline.record("recording consent failed", error.to_string());
@@ -1690,6 +1698,39 @@ pub(super) async fn on_command(
             {
                 timeline.record("reaction failed", error.to_string());
                 control.send(CallUpdate::Notice(REACTION_FAILED_NOTICE.into()));
+            }
+        }
+        Some(CallCommand::MeetingTimer(action)) => {
+            if !s.is_meeting {
+                return Ok(DriveStep::Stay);
+            }
+            let Some(next) = meeting_timer::apply_action(
+                s.meeting_timer.current(),
+                action,
+                s.meeting_timer.next_sequence(),
+                meeting_timer::now_epoch_ms(),
+            ) else {
+                return Ok(DriveStep::Stay);
+            };
+            match s
+                .remote
+                .signaling
+                .update_meeting_timer(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &next,
+                    &s.links,
+                )
+                .await
+            {
+                Ok(operation_id) => {
+                    s.meeting_timer.record_local(operation_id, next.clone());
+                    control.send(CallUpdate::MeetingTimer(next));
+                }
+                Err(error) => {
+                    timeline.record("meeting timer failed", error.to_string());
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
             }
         }
         Some(CallCommand::EndMeeting) => {

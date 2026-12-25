@@ -80,6 +80,7 @@ pub struct FolderRecord {
     pub kind: String,
     pub expanded: bool,
     pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     pub emoji: Option<String>,
 }
@@ -205,6 +206,21 @@ impl MessageImportance {
 pub struct RecentScope {
     pub conversation_id: String,
     pub after: DateTime<Utc>,
+}
+
+/// A local "Remind me" on one message. `notified` is set once the reminder has come due and shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderRecord {
+    pub conversation_id: String,
+    pub message_id: String,
+    /// The channel post a reply belongs to; `None` for chat messages and posts.
+    pub root_id: Option<String>,
+    pub author_id: Option<String>,
+    pub author_name: Option<String>,
+    pub preview: String,
+    pub remind_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub notified: bool,
 }
 
 /// The last read position of one conversation member, as chatsvc reports it.
@@ -333,11 +349,14 @@ pub struct TeamRights {
     pub add_private_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
+    pub leave: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayoutRecord {
     pub team_id: String,
+    /// Its label forbids copying. Kept beside the table, see `copy_restriction` in the core.
+    pub copy_blocked: bool,
     pub hidden: bool,
     pub rights: TeamRights,
     pub channels: Vec<ChannelLayoutRecord>,

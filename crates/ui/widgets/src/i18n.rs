@@ -1,4 +1,4 @@
-pub use app_base::ui_locale::{tr, tr_args, tr_with};
+pub use app_base::ui_locale::{platform_keys, tr, tr_args, tr_shortcut, tr_with};
 
 /// Serialises tests that set the UI language and keeps that language on the test thread.
 #[doc(hidden)]

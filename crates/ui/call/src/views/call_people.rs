@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -5,7 +7,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    switch::Switch,
     tooltip::Tooltip,
     v_flex,
 };
@@ -13,21 +14,21 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_text, call_banner};
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
-use super::call_view::BANNER_HEIGHT;
 use super::camera_menu::MENU_WIDTH;
+use super::meeting_options::{EditOptions, meeting_options_body};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_count, people_sections,
+    ActiveCall, CallModel, PeopleSections, PersonRow, people_count, people_sections,
 };
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
-use calling::MeetingOptions;
 
 const HEADER_HEIGHT: f32 = 48.;
 const PEOPLE_SCROLL_DIVIDER: &str = "shell/islands/main/call-people/divider-scroll";
@@ -39,8 +40,6 @@ const NAME_LIMIT: usize = 26;
 const STATE_ICON: f32 = 15.;
 const DIALOG_WIDTH: f32 = 460.;
 const DIALOG_BACKDROP: f32 = 0.55;
-const FIELD_HEIGHT: f32 = 36.;
-const DROPDOWN_WIDTH: f32 = 210.;
 const HANDS_BADGE_RISE: f32 = 9.;
 
 fn dark_text() -> Hsla {
@@ -105,20 +104,8 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
     }
     let app = app.clone();
     Some(
-        h_flex()
-            .id("call-lock-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::surface_raised())
-            .text_color(theme::text())
-            .text_size(theme::text_label())
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tr("calls.people.locked_detail"))
+        call_banner("call-lock-banner", theme::surface_raised(), theme::text())
+            .child(banner_text(tr("calls.people.locked_detail")))
             .child(
                 pill("call-lock-unlock", tr("calls.people.unlock"), false).on_click(
                     move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),
@@ -595,190 +582,13 @@ pub fn people_panel(
     )
 }
 
-/// The calling crate keeps English choice labels; the label doubles as the lookup key.
-fn choice_text(label: &str) -> String {
-    let slug = label
-        .to_lowercase()
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    tr(&format!("calls.options.choice.{slug}"))
-}
-
-fn choice_label(choices: &[(&str, &str)], value: &str) -> String {
-    choices
-        .iter()
-        .find(|(wire, _)| *wire == value)
-        .map_or_else(|| value.to_owned(), |(_, label)| choice_text(label))
-}
-
-fn choice_dropdown(
-    id: &'static str,
-    app: &Entity<AppState>,
-    choices: &'static [(&'static str, &'static str)],
-    current: &str,
-    edit: fn(&mut MeetingOptions, &str),
-) -> AnyElement {
-    let app = app.clone();
-    let current = current.to_owned();
-    Button::new(id)
-        .label(choice_label(choices, &current))
-        .icon(IconName::ChevronDown)
-        .ghost()
-        .h(px(FIELD_HEIGHT))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            let mut popup = popup.min_w(px(DROPDOWN_WIDTH));
-            if !choices.iter().any(|(wire, _)| *wire == current) {
-                popup = popup.item(PopupMenuItem::new(current.clone()).checked(true));
-            }
-            for (wire, label) in choices {
-                let app = app.clone();
-                popup = popup.item(
-                    PopupMenuItem::new(choice_text(label))
-                        .checked(*wire == current)
-                        .on_click(move |_, _, cx| {
-                            app.update(cx, |state, cx| {
-                                state.edit_meeting_options(|options| edit(options, wire), cx)
-                            })
-                        }),
-                );
-            }
-            popup
-        })
-        .into_any_element()
-}
-
-fn switch_field(
-    id: &'static str,
-    app: &Entity<AppState>,
-    on: bool,
-    edit: fn(&mut MeetingOptions, bool),
-) -> AnyElement {
-    let app = app.clone();
-    Switch::new(id)
-        .checked(on)
-        .on_click(move |checked, _, cx| {
-            let checked = *checked;
-            app.update(cx, |state, cx| {
-                state.edit_meeting_options(|options| edit(options, checked), cx)
-            })
-        })
-        .into_any_element()
-}
-
-fn option_row(label: String, control: AnyElement) -> Div {
-    h_flex()
-        .w_full()
-        .min_h(px(FIELD_HEIGHT))
-        .gap(px(12.))
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(theme::text_body())
-                .child(label),
-        )
-        .child(control)
-}
-
-fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
-    use calling::meeting_options::{BYPASS_CHOICES, CHAT_CHOICES, PRESENTER_CHOICES};
-    v_flex()
-        .w_full()
-        .gap(px(6.))
-        .child(option_row(
-            tr("calls.options.bypass_lobby"),
-            choice_dropdown(
-                "options-bypass",
-                app,
-                &BYPASS_CHOICES,
-                &options.bypass_lobby,
-                |options, value| options.bypass_lobby = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.presenters"),
-            choice_dropdown(
-                "options-present",
-                app,
-                &PRESENTER_CHOICES,
-                &options.presenters,
-                |options, value| options.presenters = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.attendee_mic"),
-            switch_field("options-mic", app, options.attendee_mic, |options, on| {
-                options.attendee_mic = on
-            }),
-        ))
-        .child(option_row(
-            tr("calls.options.attendee_camera"),
-            switch_field(
-                "options-camera",
-                app,
-                options.attendee_camera,
-                |options, on| options.attendee_camera = on,
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.chat"),
-            choice_dropdown(
-                "options-chat",
-                app,
-                &CHAT_CHOICES,
-                &options.meeting_chat,
-                |options, value| options.meeting_chat = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.reactions"),
-            switch_field(
-                "options-reactions",
-                app,
-                options.reactions,
-                |options, on| options.reactions = on,
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.record"),
-            switch_field(
-                "options-record",
-                app,
-                options.record_automatically,
-                |options, on| options.record_automatically = on,
-            ),
-        ))
-}
-
-fn dialog_body(app: &Entity<AppState>, dialog: &OptionsDialog) -> Div {
-    let body = v_flex().w_full().gap(px(12.));
-    let body = match &dialog.draft {
-        Some(draft) => body.child(options_fields(app, draft)),
-        None if dialog.is_loading() => body.child(
-            div()
-                .text_size(theme::text_label())
-                .text_color(theme::text_muted())
-                .child(tr("calls.options.loading")),
-        ),
-        None => body,
-    };
-    body.children(dialog.error.as_ref().map(|error| {
-        div()
-            .id("options-error")
-            .w_full()
-            .text_size(theme::text_label())
-            .text_color(theme::red())
-            .child(error.clone())
-    }))
-}
-
 pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
     let dialog = call.options_dialog.as_ref()?;
     let (close_app, cancel_app, save_app) = (app.clone(), app.clone(), app.clone());
+    let edit_app = app.clone();
+    let edit_options: EditOptions = Rc::new(move |edit, cx| {
+        edit_app.update(cx, |state, cx| state.edit_meeting_options(edit, cx))
+    });
     let can_save = dialog.can_save();
     let save = Button::new("options-save")
         .label(if dialog.saving {
@@ -832,7 +642,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr("calls.options.title")),
                     )
-                    .child(dialog_body(app, dialog))
+                    .child(meeting_options_body(&edit_options, dialog))
                     .child(
                         h_flex()
                             .w_full()

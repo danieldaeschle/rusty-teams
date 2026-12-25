@@ -11,20 +11,20 @@
 
 /// Default and smallest width of one side panel.
 pub const SIDE_PANEL_WIDTH: f32 = 320.;
-/// The stage width that panels at [`SIDE_PANEL_WIDTH`] must leave to sit
-/// beside the stage. A narrower row lays them over the stage. A dragged
-/// panel may take the stage below this.
-pub const STAGE_MIN_WIDTH: f32 = 720.;
+/// The narrowest stage beside the panels: one column of tiles. Panels that
+/// do not leave it at their default width lie over the stage.
+pub const STAGE_MIN_WIDTH: f32 = 240.;
 /// The share of the row all side panels, with their gaps, may take.
 pub const SIDE_PANELS_MAX_SHARE: f32 = 0.8;
 
 /// The widest one panel may be when `panels` panels sit beside the stage in
 /// a row `row_width` wide, each with `gap` in front of it: together they
-/// take at most [`SIDE_PANELS_MAX_SHARE`] of the row. Never below
-/// [`SIDE_PANEL_WIDTH`].
+/// take at most [`SIDE_PANELS_MAX_SHARE`] of the row and leave the stage
+/// [`STAGE_MIN_WIDTH`]. Never below [`SIDE_PANEL_WIDTH`].
 pub fn side_panel_max_width(row_width: f32, panels: usize, gap: f32) -> f32 {
     let panels = panels.max(1) as f32;
-    (row_width * SIDE_PANELS_MAX_SHARE / panels - gap).max(SIDE_PANEL_WIDTH)
+    let taken = (row_width * SIDE_PANELS_MAX_SHARE).min(row_width - STAGE_MIN_WIDTH);
+    (taken / panels - gap).max(SIDE_PANEL_WIDTH)
 }
 
 /// The width one panel gets: the user's width, held between the default and
@@ -95,9 +95,9 @@ mod tests {
 
     #[test]
     fn panels_over_the_stage_keep_the_default_width() {
-        assert!(!side_panels_inline(1000., 1, GAP));
-        assert_eq!(side_panel_width(700., 1000., 1, GAP), SIDE_PANEL_WIDTH);
-        assert_eq!(side_panel_width(700., 1600., 3, GAP), SIDE_PANEL_WIDTH);
+        assert!(!side_panels_inline(560., 1, GAP));
+        assert_eq!(side_panel_width(700., 560., 1, GAP), SIDE_PANEL_WIDTH);
+        assert_eq!(side_panel_width(700., 1200., 3, GAP), SIDE_PANEL_WIDTH);
     }
 
     #[test]
@@ -105,8 +105,9 @@ mod tests {
         assert_eq!(side_panel_max_width(300., 1, GAP), SIDE_PANEL_WIDTH);
         assert_eq!(side_panel_max_width(1000., 3, GAP), SIDE_PANEL_WIDTH);
         assert!(!side_panel_resizable(400., 1, GAP));
-        assert!(!side_panel_resizable(1000., 1, GAP));
-        assert!(!side_panel_resizable(1600., 3, GAP));
+        assert!(!side_panel_resizable(566., 1, GAP));
+        assert!(side_panel_resizable(1000., 1, GAP));
+        assert!(!side_panel_resizable(1200., 3, GAP));
         assert!(side_panel_resizable(1280., 1, GAP));
     }
 
@@ -125,12 +126,14 @@ mod tests {
     #[test]
     fn panels_dragged_to_the_maximum_leave_the_stage_a_fifth() {
         for panels in 1..=3 {
-            let mut row = 720. + 326. * panels as f32;
+            let mut row = STAGE_MIN_WIDTH + 326. * panels as f32;
             while row < 4000. {
                 let width = side_panel_width(f32::MAX, row, panels, GAP);
                 assert!(side_panels_inline(row, panels, GAP), "{panels} @ {row}");
                 let stage = row - (width + GAP) * panels as f32;
-                assert!(stage >= row * 0.2 - 0.01, "{panels} @ {row}: {stage}");
+                let widened = width > SIDE_PANEL_WIDTH;
+                let least = STAGE_MIN_WIDTH.max(if widened { row * 0.2 } else { 0. });
+                assert!(stage >= least - 0.01, "{panels} @ {row}: {stage}");
                 row += 0.37;
             }
         }
@@ -138,11 +141,10 @@ mod tests {
 
     #[test]
     fn panels_float_when_the_default_width_does_not_fit() {
-        assert!(!side_panels_inline(1000., 1, GAP));
-        assert!(side_panels_inline(720. + 326., 1, GAP));
-        assert!(!side_panels_inline(720. + 325., 1, GAP));
-        assert!(!side_panels_inline(1600., 3, GAP));
-        assert!(side_panels_inline(720. + 3. * 326., 3, GAP));
+        assert!(side_panels_inline(240. + 326., 1, GAP));
+        assert!(!side_panels_inline(240. + 325., 1, GAP));
+        assert!(!side_panels_inline(1200., 3, GAP));
+        assert!(side_panels_inline(240. + 3. * 326., 3, GAP));
         assert!(!side_panels_inline(1600., 0, GAP));
     }
 }

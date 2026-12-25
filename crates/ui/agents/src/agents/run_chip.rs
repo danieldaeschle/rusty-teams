@@ -12,11 +12,16 @@ use crate::i18n::tr;
 use crate::theme;
 use crate::views::widgets::icon;
 
+pub const RUN_CHIP_TAG: &str = "agent-run-chip";
+pub const DONE_RUN_DISMISS_TAG: &str = "agent-run-chip/done/dismiss";
+pub const FAILED_RUN_TAG: &str = "agent-run-chip/failed";
+pub const FAILED_RUN_DISMISS_TAG: &str = "agent-run-chip/failed/dismiss";
 const CHIP_HEIGHT: f32 = 28.;
 const CHIP_MAX_WIDTH: f32 = 310.;
-const BUTTON_HEIGHT: f32 = 22.;
+const BUTTON_HEIGHT: f32 = 24.;
 const STATUS_ICON: f32 = 12.;
 const STEP_TIME_WIDTH: f32 = 30.;
+const STEP_MIN_WIDTH: f32 = 60.;
 
 fn with_runs(cx: &mut App, change: impl FnOnce(&mut AgentRuns, &mut Context<AgentRuns>)) {
     cx.global::<AgentRunsHandle>().0.clone().update(cx, change);
@@ -64,7 +69,12 @@ fn dismiss_button(run_id: u64) -> Stateful<Div> {
 }
 
 fn label(text: String, color: Hsla) -> Div {
-    div().flex_none().text_color(color).child(text)
+    div()
+        .min_w_0()
+        .max_w_full()
+        .truncate()
+        .text_color(color)
+        .child(text)
 }
 
 fn step_text(text: String) -> Div {
@@ -82,14 +92,28 @@ fn elapsed_text(run: &AgentRun) -> Div {
         .child(run.elapsed_text())
 }
 
+/// The buttons of a run that has ended go on in the next line where they don't fit.
+/// Without a fixed width the height would count a second line for a step that is cut short.
+fn wrap_buttons(row: Stateful<Div>) -> Stateful<Div> {
+    row.w(px(CHIP_MAX_WIDTH))
+        .h_auto()
+        .py(px((CHIP_HEIGHT - BUTTON_HEIGHT) / 2.))
+        .flex_wrap()
+}
+
+fn ended_step_text(text: String) -> Div {
+    step_text(text).flex_1().min_w(px(STEP_MIN_WIDTH))
+}
+
 fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
     let run_id = run.id;
     let step = run.shown_step();
     let session_id = run.session_id.clone();
     let row = h_flex()
         .id(("agent-chip", run_id as usize))
+        .debug_selector(|| RUN_CHIP_TAG.into())
         .h(px(CHIP_HEIGHT))
-        .max_w(px(CHIP_MAX_WIDTH))
+        .max_w_full()
         .pl(px(10.))
         .pr(px(4.))
         .gap(px(8.))
@@ -127,10 +151,10 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
                         theme::text_faint(),
                     )),
             ),
-        RunState::Done => row
+        RunState::Done => wrap_buttons(row)
             .child(icon(IconName::Check, STATUS_ICON, theme::accent_text()))
             .child(label(action_label, theme::text_soft()))
-            .child(step_text(run.shown_step()))
+            .child(ended_step_text(run.shown_step()))
             .child(elapsed_text(run))
             .when(!session_id.is_empty(), |row| {
                 row.child(
@@ -145,11 +169,13 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
                     }),
                 )
             })
-            .child(dismiss_button(run_id)),
+            .child(dismiss_button(run_id).debug_selector(|| DONE_RUN_DISMISS_TAG.into())),
         RunState::Failed { .. } => {
-            row.child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
+            wrap_buttons(row)
+                .debug_selector(|| FAILED_RUN_TAG.into())
+                .child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
                 .child(label(tr("agents.run.failed"), theme::red_tint()))
-                .child(step_text(run.shown_step()))
+                .child(ended_step_text(run.shown_step()))
                 .child(
                     chip_button(format!("agent-log-{run_id}"), tr("agents.run.log"), false)
                         .on_click(move |_, _, cx| {
@@ -177,12 +203,12 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
                         }),
                     )
                 })
-                .child(dismiss_button(run_id))
+                .child(dismiss_button(run_id).debug_selector(|| FAILED_RUN_DISMISS_TAG.into()))
         }
-        RunState::Stopped => row
+        RunState::Stopped => wrap_buttons(row)
             .child(icon(IconName::Square, STATUS_ICON, theme::text_faint()))
             .child(label(action_label, theme::text_soft()))
-            .child(step_text(tr("agents.run.stopped")))
+            .child(ended_step_text(tr("agents.run.stopped")))
             .child(elapsed_text(run))
             .when(!session_id.is_empty(), |row| {
                 row.child(
@@ -238,6 +264,7 @@ fn stop_row(run_id: u64) -> Div {
 fn detail_panel(run: &AgentRun, fill: Hsla) -> Div {
     let panel = v_flex()
         .w(px(CHIP_MAX_WIDTH))
+        .max_w_full()
         .py(px(8.))
         .px(px(10.))
         .gap(px(6.))
@@ -273,10 +300,11 @@ fn detail_panel(run: &AgentRun, fill: Hsla) -> Div {
 }
 
 pub fn run_chip(run: &AgentRun, fill: Hsla) -> AnyElement {
-    v_flex()
+    let column = v_flex()
+        .max_w(px(CHIP_MAX_WIDTH))
         .gap(px(4.))
         .items_start()
         .child(chip_row(run, fill))
-        .when(run.expanded, |column| column.child(detail_panel(run, fill)))
-        .into_any_element()
+        .when(run.expanded, |column| column.child(detail_panel(run, fill)));
+    div().max_w_full().child(column).into_any_element()
 }

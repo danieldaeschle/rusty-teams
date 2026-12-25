@@ -3,6 +3,16 @@ use gpui_kit::Context;
 
 use crate::app_state::{AppEvent, AppState};
 
+/// A chat or channel the command line opens, at the start or in the running app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    /// The chat at this place by newest message, from 0.
+    Chat(usize),
+    Channel(usize),
+    /// A chat or channel by id; waits until a sync has brought it into the sidebar.
+    Conversation(String),
+}
+
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgRequest {
@@ -11,6 +21,8 @@ pub enum OrgRequest {
         org: Org,
         open_conversation: Option<String>,
     },
+    /// Open the target in the org that knows it.
+    Open(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
     Refused(String),
     /// The guest org removed the account: close it if it is open, and drop it from the list.
@@ -143,8 +155,8 @@ impl AppState {
         let Some(org) = self.orgs.list.iter().find(|org| org.id == tenant_id) else {
             return;
         };
-        // Only Linux and macOS open the guest org's own sign-in before leaving it.
-        let key = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Linux, macOS, and Windows open the guest org's own sign-in before leaving it.
+        let key = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             "notice.refused_org"
         } else {
             "notice.refused_org_no_sign_in"
@@ -152,6 +164,19 @@ impl AppState {
         let text = app_base::ui_locale::tr(key).replace("%{name}", &org.name);
         self.raise_notice(text, None, cx);
         cx.emit(AppEvent::Status);
+    }
+
+    /// The window stays where it is, because the org's cache cannot be opened.
+    pub fn announce_unopened_org(
+        &mut self,
+        org: &Org,
+        error: &store::Error,
+        cx: &mut Context<Self>,
+    ) {
+        let error = crate::notice::errors::describe_store(error);
+        let detail = format!("{}: {error}", org.name);
+        let text = app_base::ui_locale::tr_with("notice.generic_detail", &[("detail", &detail)]);
+        self.raise_notice(text, None, cx);
     }
 
     /// Marks this state as the one the window shows, and remembers its org for the next start.
@@ -163,8 +188,13 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
-            self.reload_status_icons(cx);
+            self.reload_chat_settings(cx);
+            self.refresh_caption_attribution(cx);
+            self.reload_spellcheck_settings(cx);
+            self.reload_rail_order(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
         }
     }
 

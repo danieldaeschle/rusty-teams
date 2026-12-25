@@ -160,7 +160,7 @@ impl AppShell {
     }
 
     /// Saved, drafts, mentions, a new chat, Manage team or the search results are open on top of the place.
-    fn transient_open(&self, cx: &App) -> bool {
+    pub(super) fn transient_open(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
         state.quick_view.is_some()
             || state.new_chat
@@ -215,10 +215,10 @@ impl AppShell {
     }
 
     /// Shows the place once the view on top has closed: Back returns to the place it covered (Saved
-    /// opens in Chats, closing a new chat over Calendar leaves Calendar), Forward to the next one.
-    /// The close's own reactions are deferred, some twice (the selection event, then the tab change
-    /// that leaves Calendar), so the place is shown two turns later, after them, and nothing is
-    /// recorded until then. A place that is gone by then leaves the history at what is shown.
+    /// opens in Chats), Forward to the next one. The close's own reactions are deferred, some twice
+    /// (the selection event, then the tab change), so the place is shown two turns later, after
+    /// them, and nothing is recorded until then. A place that is gone by then leaves the history at
+    /// what is shown.
     fn show_after_close(
         &mut self,
         place: Option<Place>,

@@ -5,13 +5,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::section_icon::section_icon_picture;
 use super::widgets::icon;
-use crate::app_state::AppState;
-use crate::data::section_icon;
+use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::emoticons;
 use crate::i18n::tr;
@@ -23,6 +23,7 @@ const EMOJI_COLUMNS: usize = 8;
 const EMOJI_CELL: f32 = 32.;
 const EMOJI_GRID_HEIGHT: f32 = 224.;
 const ICON_SIZE: f32 = 18.;
+const CHOICE_SIZE: f32 = 20.;
 
 #[derive(Clone)]
 pub enum SectionNameTarget {
@@ -62,31 +63,51 @@ pub fn clean_section_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn emoji_choices(query: &str) -> Vec<&'static str> {
-    let query = query.trim();
-    let found: Vec<&'static str> = if query.is_empty() {
-        emoji::glyphs().collect()
-    } else {
-        emoji::search(query, &[], usize::MAX)
-            .into_iter()
-            .map(|found| found.glyph)
-            .collect()
-    };
+/// What the picker shows: the Teams emoji, or the org emoji on their own tab. A search finds both,
+/// in the order of the reaction picker.
+fn icon_choices(query: &str, custom: &[String], custom_tab: bool) -> Vec<String> {
+    let query = query.trim().trim_matches(':');
+    if query.is_empty() {
+        return if custom_tab {
+            custom.to_vec()
+        } else {
+            teams_choices(emoji::glyphs())
+        };
+    }
+    let found = emoji::suggestions(query, &[], custom, usize::MAX, EMOJI_COLUMNS);
     let mut seen = HashSet::new();
     found
         .into_iter()
-        .filter(|glyph| chatsvc::emotion_key(glyph).is_some())
-        .filter(|glyph| seen.insert(*glyph))
+        .filter_map(|found| match found {
+            emoji::Suggestion::BuiltIn(found) => chatsvc::emotion_key(found.glyph)
+                .is_some()
+                .then(|| found.glyph.to_owned()),
+            emoji::Suggestion::Custom { key, .. } => Some(key),
+        })
+        .filter(|choice| seen.insert(choice.clone()))
         .collect()
 }
 
+fn teams_choices(glyphs: impl Iterator<Item = &'static str>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    glyphs
+        .filter(|glyph| chatsvc::emotion_key(glyph).is_some())
+        .filter(|glyph| seen.insert(*glyph))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The id Teams stores for a picked icon. An org emoji is stored under its own key.
 fn team_emoji_id(glyph: &str) -> Option<String> {
+    if chatsvc::custom_emoji(glyph).is_some() {
+        return Some(glyph.to_owned());
+    }
     chatsvc::emotion_key(glyph)
         .map(str::to_owned)
         .or_else(|| emoticons::resolve(None, glyph).map(|resolved| resolved.emoticon.id.to_owned()))
 }
 
-fn emoji_rows(choices: Vec<&'static str>) -> Vec<Vec<&'static str>> {
+fn emoji_rows(choices: Vec<String>) -> Vec<Vec<String>> {
     choices
         .chunks(EMOJI_COLUMNS)
         .map(|row| row.to_vec())
@@ -100,7 +121,8 @@ struct SectionNameForm {
     emoji: Option<String>,
     picker_open: bool,
     query: Entity<InputState>,
-    rows: Vec<Vec<&'static str>>,
+    rows: Vec<Vec<String>>,
+    custom_tab: bool,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -126,6 +148,12 @@ impl SectionNameForm {
         let subscriptions = vec![
             cx.subscribe_in(&name, window, Self::on_enter),
             cx.subscribe_in(&query, window, Self::on_query),
+            cx.subscribe(&state, |form, _, event: &AppEvent, cx| match event {
+                AppEvent::CustomEmoji => form.refresh_rows(cx),
+                AppEvent::Images(_) => cx.notify(),
+                AppEvent::EngineReady => form.request_icon(cx),
+                _ => {}
+            }),
         ];
         let emoji = target.emoji();
         SectionNameForm {
@@ -135,7 +163,8 @@ impl SectionNameForm {
             emoji,
             picker_open: false,
             query,
-            rows: emoji_rows(emoji_choices("")),
+            rows: emoji_rows(icon_choices("", &[], false)),
+            custom_tab: false,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -162,11 +191,33 @@ impl SectionNameForm {
     ) {
         match event {
             InputEvent::Change => {
-                self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
+                self.refresh_rows(cx);
                 self.reset_scroll();
-                cx.notify();
             }
             _ => {}
+        }
+    }
+
+    fn refresh_rows(&mut self, cx: &mut Context<Self>) {
+        let custom = &self.state.read(cx).custom_emoji;
+        self.custom_tab &= !custom.is_empty();
+        let choices = icon_choices(&self.query.read(cx).value(), custom, self.custom_tab);
+        self.rows = emoji_rows(choices);
+        cx.notify();
+    }
+
+    fn show_tab(&mut self, custom: bool, cx: &mut Context<Self>) {
+        self.custom_tab = custom;
+        self.refresh_rows(cx);
+        self.reset_scroll();
+    }
+
+    /// The picture of the chosen org emoji, when it is not in yet.
+    fn request_icon(&self, cx: &mut Context<Self>) {
+        if let Some(emoji) = &self.emoji {
+            self.state.update(cx, |state, cx| {
+                state.request_custom_emoji_images(std::slice::from_ref(emoji), cx)
+            });
         }
     }
 
@@ -185,27 +236,28 @@ impl SectionNameForm {
             return;
         }
         self.picker_open = true;
-        self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
+        self.state.update(cx, AppState::load_custom_emoji);
+        self.refresh_rows(cx);
         self.reset_scroll();
         self.query.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
     }
 
     fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker_open = false;
-        self.rows = emoji_rows(emoji_choices(""));
-        self.reset_scroll();
+        self.custom_tab = false;
         self.query
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.refresh_rows(cx);
+        self.reset_scroll();
         self.name.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
     }
 
-    fn choose_emoji(&mut self, glyph: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_emoji(&mut self, glyph: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = team_emoji_id(glyph) else {
             return;
         };
         self.emoji = Some(id);
+        self.request_icon(cx);
         self.close_picker(window, cx);
     }
 
@@ -242,9 +294,13 @@ impl SectionNameForm {
         true
     }
 
-    fn icon_button(&self, form: Entity<Self>) -> impl IntoElement {
+    fn icon_button(&self, form: Entity<Self>, cx: &App) -> impl IntoElement {
         let has_emoji = self.emoji.as_deref().is_some_and(|id| !id.is_empty());
-        let glyph = section_icon(self.emoji.as_deref());
+        let picture = section_icon_picture(
+            self.emoji.as_deref(),
+            ICON_SIZE,
+            &self.state.read(cx).directory,
+        );
         let tooltip = if has_emoji {
             tr("section_dialog.icon_menu_header")
         } else {
@@ -256,20 +312,14 @@ impl SectionNameForm {
             .size(px(ICON_BUTTON))
             .p_0()
             .tooltip(tooltip)
-            .child(if let Some(glyph) = glyph {
-                div()
-                    .text_size(px(ICON_SIZE))
-                    .font_family(theme::EMOJI_FONT_FAMILY)
-                    .child(emoticons::picture(glyph, ICON_SIZE))
-                    .into_any_element()
-            } else {
+            .child(picture.unwrap_or_else(|| {
                 icon(
                     IconName::FaceSlightlySmiling,
                     ICON_SIZE,
                     theme::text_muted(),
                 )
                 .into_any_element()
-            })
+            }))
             .dropdown_menu(move |menu, _, _| {
                 let mut menu =
                     menu.item(PopupMenuItem::label(tr("section_dialog.icon_menu_header")));
@@ -295,20 +345,91 @@ impl SectionNameForm {
             })
     }
 
+    /// A Teams emoji, or the picture of an org emoji with its name as the tooltip.
+    fn icon_choice(&self, cell: Stateful<Div>, glyph: &str, cx: &App) -> Stateful<Div> {
+        let Some(emoji) = chatsvc::custom_emoji(glyph) else {
+            return cell.child(emoticons::picture(glyph, CHOICE_SIZE));
+        };
+        let label = format!(":{}:", emoji.name);
+        let directory = &self.state.read(cx).directory;
+        cell.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .child(
+                section_icon_picture(Some(glyph), CHOICE_SIZE, directory).unwrap_or_else(|| {
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(theme::text_caption())
+                        .child(emoji.name.to_owned())
+                        .into_any_element()
+                }),
+            )
+    }
+
+    /// "All emojis" and "Custom", as in the reaction picker. `None` without org emoji or in a search.
+    fn tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let shown = self
+            .query
+            .read(cx)
+            .value()
+            .trim()
+            .trim_matches(':')
+            .is_empty()
+            && !self.state.read(cx).custom_emoji.is_empty();
+        let tab = |custom: bool, cx: &mut Context<Self>| {
+            div()
+                .id(("section-emoji-tab", usize::from(custom)))
+                .debug_selector(move || format!("section-emoji-tab-{custom}"))
+                .cursor_pointer()
+                .when(self.custom_tab == custom, |tab| {
+                    tab.text_color(theme::accent_text())
+                })
+                .hover(|tab| tab.text_color(theme::text()))
+                .child(tr(if custom {
+                    "fun_picker.custom"
+                } else {
+                    "fun_picker.all_emojis"
+                }))
+                .on_click(cx.listener(move |form, _, _, cx| form.show_tab(custom, cx)))
+        };
+        shown.then(|| {
+            h_flex()
+                .gap(px(12.))
+                .text_size(theme::text_caption())
+                .text_color(theme::text_muted())
+                .child(tab(false, cx))
+                .child(tab(true, cx))
+        })
+    }
+
     fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = self.tabs(cx);
         let empty = self.rows.is_empty();
         let grid = uniform_list(
             "section-emoji-grid",
             self.rows.len(),
             cx.processor(
                 |this, range: std::ops::Range<usize>, _: &mut Window, cx| -> Vec<Div> {
+                    let org_emoji: Vec<String> = this.rows[range.clone()]
+                        .iter()
+                        .flatten()
+                        .filter(|key| chatsvc::custom_emoji(key).is_some())
+                        .cloned()
+                        .collect();
+                    if !org_emoji.is_empty() {
+                        let app = this.state.clone();
+                        cx.defer(move |cx| {
+                            app.update(cx, |state, cx| {
+                                state.request_custom_emoji_images(&org_emoji, cx)
+                            })
+                        });
+                    }
                     range
                         .map(|row_index| {
                             let cells = this.rows[row_index]
                                 .iter()
                                 .enumerate()
                                 .map(|(column, glyph)| {
-                                    let glyph = *glyph;
+                                    let picked = glyph.clone();
                                     let index = row_index * EMOJI_COLUMNS + column;
                                     div()
                                         .id(("section-emoji-cell", index))
@@ -318,13 +439,13 @@ impl SectionNameForm {
                                         .items_center()
                                         .justify_center()
                                         .rounded(px(6.))
-                                        .text_size(px(20.))
+                                        .text_size(px(CHOICE_SIZE))
                                         .font_family(theme::EMOJI_FONT_FAMILY)
                                         .cursor_pointer()
                                         .hover(|cell| cell.bg(theme::popup_hover()))
-                                        .child(emoticons::picture(glyph, 20.))
+                                        .map(|cell| this.icon_choice(cell, glyph, cx))
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.choose_emoji(glyph, window, cx)
+                                            this.choose_emoji(&picked, window, cx)
                                         }))
                                 })
                                 .collect::<Vec<_>>();
@@ -351,8 +472,8 @@ impl SectionNameForm {
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(|form, _: &Enter, window, cx| {
-                if let Some(glyph) = form.rows.first().and_then(|row| row.first()).copied() {
-                    form.choose_emoji(glyph, window, cx);
+                if let Some(glyph) = form.rows.first().and_then(|row| row.first()).cloned() {
+                    form.choose_emoji(&glyph, window, cx);
                 }
                 cx.stop_propagation();
             }))
@@ -388,6 +509,7 @@ impl SectionNameForm {
                     .bg(theme::popup_hover())
                     .child(Input::new(&self.query).appearance(false).bordered(false)),
             )
+            .children(tabs)
             .when(empty, |panel| {
                 panel.child(
                     div()
@@ -396,7 +518,11 @@ impl SectionNameForm {
                         .justify_center()
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
-                        .child(tr("fun_picker.no_emoji_found")),
+                        .child(tr(if self.state.read(cx).custom_emoji_loading() {
+                            "new_chat.searching"
+                        } else {
+                            "fun_picker.no_emoji_found"
+                        })),
                 )
             })
             .when(!empty, |panel| panel.child(grid))
@@ -406,7 +532,7 @@ impl SectionNameForm {
 impl Render for SectionNameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = cx.entity();
-        let icon_button = self.icon_button(form);
+        let icon_button = self.icon_button(form, cx);
         v_flex()
             .gap(px(8.))
             .child(
@@ -428,6 +554,7 @@ pub fn open_section_name_dialog(
 ) {
     let (title, confirm_label) = (target.title(), target.confirm_label());
     let form = cx.new(|cx| SectionNameForm::new(state, target, window, cx));
+    form.update(cx, |form, cx| form.request_icon(cx));
     let field = form.read(cx).name.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         let submit_form = form.clone();
@@ -463,7 +590,17 @@ pub fn open_section_name_dialog(
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_section_name, emoji_choices, emoji_rows, team_emoji_id};
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use super::super::section_icon::ORG_EMOJI_TAG;
+    use super::{
+        SectionNameForm, SectionNameTarget, clean_section_name, emoji_rows, icon_choices,
+        team_emoji_id,
+    };
+    use crate::app_state::{AppEvent, AppState, Mode};
 
     #[test]
     fn section_names_are_trimmed_and_never_empty() {
@@ -476,22 +613,90 @@ mod tests {
         assert_eq!(team_emoji_id("\u{1f44d}").as_deref(), Some("like"));
         assert_eq!(team_emoji_id("\u{1f44b}").as_deref(), Some("hi"));
         assert_eq!(team_emoji_id("\u{1f680}").as_deref(), Some("launch"));
+        let org_emoji = "team-party;0-demo-abc";
+        assert_eq!(team_emoji_id(org_emoji).as_deref(), Some(org_emoji));
+    }
+
+    #[test]
+    fn org_emoji_have_their_own_tab_and_do_not_hide_teams_emoji_in_a_search() {
+        let custom =
+            ["kickstarter;0-demo-1", "party;0-demo-star", "star;0-demo-2"].map(str::to_owned);
+        assert_eq!(icon_choices("", &custom, true), custom);
+        let all = icon_choices("", &custom, false);
+        assert!(all.iter().all(|choice| !custom.contains(choice)));
+        for tab in [false, true] {
+            let found = icon_choices(":star:", &custom, tab);
+            assert_eq!(found[0], custom[2], "the exact name");
+            assert!(chatsvc::custom_emoji(&found[1]).is_none());
+            assert!(found.contains(&custom[0]));
+            assert!(!found.contains(&custom[1]), "the object id is no name");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_org_emoji_is_stored_under_its_key_and_shows(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let target = SectionNameTarget::Rename {
+            folder_id: "folder".into(),
+            name: "Work".into(),
+            emoji: None,
+        };
+        let state = app.clone();
+        let (form, cx) =
+            cx.add_window_view(|window, cx| SectionNameForm::new(state, target, window, cx));
+        let key = "party;0-demo-abc";
+        cx.update(|window, cx| form.update(cx, |form, cx| form.open_picker(window, cx)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("section-emoji-tab-true").is_none());
+
+        // The organization's emoji arrive while the picker is open.
+        cx.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.custom_emoji = vec![key.to_owned()];
+                cx.emit(AppEvent::CustomEmoji);
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("section-emoji-tab-true").is_some());
+        cx.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.show_tab(true, cx);
+                assert_eq!(form.rows, [[key]]);
+                form.choose_emoji(key, window, cx);
+                assert_eq!(form.emoji.as_deref(), Some(key));
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds(ORG_EMOJI_TAG).is_none(), "not loaded yet");
+
+        let picture = tempfile::NamedTempFile::new().unwrap();
+        let url = chatsvc::custom_emoji(key).unwrap().image_url();
+        cx.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.directory.set_image(&url, picture.path());
+                cx.emit(AppEvent::Images(vec![url]));
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds(ORG_EMOJI_TAG).is_some());
     }
 
     #[test]
     fn emoji_choices_keep_only_teams_icons_without_duplicates() {
-        let choices = emoji_choices("");
+        let choices = icon_choices("", &[], false);
         assert!(!choices.is_empty());
         assert!(choices.iter().any(|glyph| *glyph == "🚀"));
-        let unique: std::collections::HashSet<_> = choices.iter().copied().collect();
+        let unique: std::collections::HashSet<_> = choices.iter().collect();
         assert_eq!(unique.len(), choices.len());
     }
 
     #[test]
     fn emoji_search_finds_icons_by_name_and_the_grid_has_eight_columns() {
-        let choices = emoji_choices("rocket");
+        let choices = icon_choices("rocket", &[], false);
         assert!(choices.iter().any(|glyph| *glyph == "🚀"));
-        let rows = emoji_rows(vec!["🚀"; 10]);
+        let rows = emoji_rows(vec!["🚀".to_owned(); 10]);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), 8);
         assert_eq!(rows[1].len(), 2);

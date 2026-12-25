@@ -80,6 +80,52 @@ pub fn suggested_rooms(
     ranked.into_iter().take(limit).cloned().collect()
 }
 
+/// Rooms shown in the pre-join "Room audio" picker: filtered by query (matching name, address,
+/// or building) and ordered with exact/prefix name matches first when searching, then available
+/// rooms before unknown availability and unavailable rooms.
+pub fn filter_prejoin_rooms(
+    rooms: &[MeetingRoom],
+    statuses: &RoomStatuses,
+    query: &str,
+) -> Vec<MeetingRoom> {
+    let needle = query.trim().to_lowercase();
+    let mut matched: Vec<&MeetingRoom> = rooms
+        .iter()
+        .filter(|room| {
+            needle.is_empty()
+                || room.name.to_lowercase().contains(&needle)
+                || room.address.to_lowercase().contains(&needle)
+                || room
+                    .building
+                    .as_deref()
+                    .is_some_and(|building| building.to_lowercase().contains(&needle))
+        })
+        .collect();
+    matched.sort_by_cached_key(|room| {
+        let name_rank = if needle.is_empty() {
+            0
+        } else {
+            let lower_name = room.name.to_lowercase();
+            if lower_name == needle {
+                0
+            } else if lower_name.starts_with(&needle) {
+                1
+            } else if lower_name.contains(&needle) {
+                2
+            } else {
+                3
+            }
+        };
+        let status_rank = match statuses.get(&room.address.to_lowercase()) {
+            Some(RoomStatus::Available) => 0,
+            None => 1,
+            Some(RoomStatus::Unavailable) => 2,
+        };
+        (name_rank, status_rank)
+    });
+    matched.into_iter().cloned().collect()
+}
+
 impl AppState {
     pub fn meeting_rooms(&self) -> oneshot::Receiver<Result<Vec<MeetingRoom>, String>> {
         let (sender, receiver) = oneshot::channel();
@@ -93,6 +139,52 @@ impl AppState {
         };
         runtime::spawn(async move {
             let _ = sender.send(launcher.meeting_rooms().await);
+        });
+        receiver
+    }
+
+    pub fn room_user_id(&self, address: String) -> oneshot::Receiver<Option<String>> {
+        let (sender, receiver) = oneshot::channel();
+        let trimmed = address.trim();
+        let valid_address = trimmed.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !trimmed.chars().any(char::is_whitespace)
+        });
+        if !valid_address {
+            let _ = sender.send(None);
+            return receiver;
+        }
+        if self.mode.demo {
+            let slug: String = trimmed
+                .chars()
+                .map(|character| {
+                    if character.is_ascii_alphanumeric() {
+                        character.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let _ = sender.send(Some(format!("demo-room-{slug}")));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(None);
+            return receiver;
+        };
+        let address = trimmed.to_owned();
+        runtime::spawn(async move {
+            let resolved = match launcher.room_user_id(&address).await {
+                Ok(Some(id)) => Some(id),
+                Ok(None) => {
+                    crate::diagnostics::record("rooms: user id not found in directory");
+                    None
+                }
+                Err(_) => {
+                    crate::diagnostics::record("rooms: user id lookup failed");
+                    None
+                }
+            };
+            let _ = sender.send(resolved);
         });
         receiver
     }
@@ -205,5 +297,32 @@ mod tests {
             .map(|room| room.name)
             .collect();
         assert_eq!(names, ["fits", "unsized", "small", "unread"]);
+    }
+
+    #[test]
+    fn prejoin_room_filter_matches_name_address_or_building_with_available_first() {
+        let mut boardroom = room("Boardroom", Some(12));
+        boardroom.building = Some("North Wing".into());
+        let mut studio = room("Studio A", Some(6));
+        studio.building = Some("North Wing".into());
+        let mut huddle = room("Huddle", Some(4));
+        huddle.building = Some("South Wing".into());
+        let rooms = [boardroom, studio, huddle];
+        let found = RoomStatuses::from([
+            ("boardroom@example.com".into(), RoomStatus::Unavailable),
+            ("studio a@example.com".into(), RoomStatus::Available),
+        ]);
+
+        let all_names: Vec<String> = filter_prejoin_rooms(&rooms, &found, "")
+            .into_iter()
+            .map(|room| room.name)
+            .collect();
+        assert_eq!(all_names, ["Studio A", "Huddle", "Boardroom"]);
+
+        let north_names: Vec<String> = filter_prejoin_rooms(&rooms, &found, "north")
+            .into_iter()
+            .map(|room| room.name)
+            .collect();
+        assert_eq!(north_names, ["Studio A", "Boardroom"]);
     }
 }

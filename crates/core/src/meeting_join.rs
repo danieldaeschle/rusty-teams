@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use graph::Chat;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
@@ -132,6 +132,41 @@ fn meeting_code(url: &Url, segments: &[&str]) -> Option<MeetingCode> {
         passcode,
         url: url.to_string(),
     })
+}
+
+/// Reconstructs a standard Teams `/l/meetup-join/...` link from thread, tenant, and organizer IDs
+/// when no explicit invitation URL is available.
+/// RFC 3986 unreserved characters (`-`, `.`, `_`, `~`) stay unencoded in Teams join URLs so
+/// reconstructed links match Graph calendar `joinUrl` values under `normalize_join_url`.
+const UNRESERVED_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+pub fn meetup_join_url(
+    thread_id: &str,
+    message_id: Option<&str>,
+    tenant_id: &str,
+    organizer_id: &str,
+) -> Option<String> {
+    let thread_id = thread_id.trim();
+    let tenant_id = tenant_id.trim();
+    let organizer_id = organizer_id.trim();
+    if !thread_id.starts_with(THREAD_PREFIX) || tenant_id.is_empty() || organizer_id.is_empty() {
+        return None;
+    }
+    let message_id = message_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("0");
+    let context = json!({ "Tid": tenant_id, "Oid": organizer_id }).to_string();
+    Some(format!(
+        "https://{WORK_DOMAIN}/l/{MEETUP_SEGMENT}/{}/{}?{CONTEXT_KEY}={}",
+        utf8_percent_encode(thread_id, UNRESERVED_ENCODE_SET),
+        utf8_percent_encode(message_id, UNRESERVED_ENCODE_SET),
+        utf8_percent_encode(&context, UNRESERVED_ENCODE_SET),
+    ))
 }
 
 pub fn parse_meeting_link(text: &str) -> Option<MeetingLink> {

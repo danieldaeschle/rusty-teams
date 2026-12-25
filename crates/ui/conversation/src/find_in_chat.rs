@@ -192,8 +192,7 @@ fn mentions_user(record: &MessageRecord, my_id: Option<&str>) -> bool {
     };
     teams_core::mentions(record).iter().any(|mention| {
         mention
-            .user_id
-            .as_deref()
+            .mentioned_user()
             .is_some_and(|user_id| same_user(user_id, my_id))
     })
 }

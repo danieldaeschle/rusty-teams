@@ -16,6 +16,7 @@ impl AppState {
         if call.people_open {
             call.chat_open = false;
             call.transcript_open = false;
+            call.meeting_info_open = false;
             self.transcript_panel = None;
         }
         cx.emit(AppEvent::Call);

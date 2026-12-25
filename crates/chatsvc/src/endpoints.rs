@@ -216,6 +216,7 @@ struct DiscoveredFields {
     presence: Option<PresenceEndpoint>,
     trouter_host: Option<String>,
     authz_origin: Option<String>,
+    copilot_licence: Option<bool>,
 }
 
 impl DiscoveredFields {
@@ -261,6 +262,7 @@ impl DiscoveredFields {
             presence: previous.presence.clone().or(self.presence),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
             authz_origin: previous.authz_origin.clone().or(self.authz_origin),
+            copilot_licence: self.copilot_licence.or(previous.copilot_licence),
         }
     }
 
@@ -361,6 +363,14 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     endpoints
 }
 
+/// Whether the user's licence in this session's tenant includes Copilot, from the answer that
+/// also names the endpoints. `None` when Teams did not say.
+pub async fn copilot_licence(session: &Session) -> Option<bool> {
+    resolve(session).await;
+    let known = ENDPOINTS.lock().await;
+    known.get(&endpoint_key(session))?.fields.copilot_licence
+}
+
 /// Sets the presence route of this session, used when the proxy refuses and presence goes to
 /// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
 pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
@@ -383,10 +393,7 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
         .get("origin")
         .and_then(Value::as_str)
         .and_then(|raw| clean_origin_url(raw, &TEAMS_FRONT_HOSTS));
-    if let Some(gtms) = answer.get("regionGtms")
-        && let Some(mut discovered) = discover_from_region_gtms(gtms)
-    {
-        discovered.authz_origin = origin;
+    if let Some(discovered) = discover_from_authz(&answer, origin) {
         return Some(discovered);
     }
     // Fallback only for commercial-origin tabs on network/CORS (status 0) or 401
@@ -405,9 +412,24 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
     if !fallback.is_success() {
         return None;
     }
-    let mut discovered = discover_from_region_gtms(fallback.body.get("regionGtms")?)?;
-    discovered.authz_origin = Some("https://teams.microsoft.com".to_owned());
-    Some(discovered)
+    discover_from_authz(
+        &fallback.body,
+        Some("https://teams.microsoft.com".to_owned()),
+    )
+}
+
+fn discover_from_authz(answer: &Value, origin: Option<String>) -> Option<DiscoveredFields> {
+    let discovered = discover_from_region_gtms(answer.get("regionGtms")?)?;
+    Some(DiscoveredFields {
+        authz_origin: origin,
+        copilot_licence: licence_includes_copilot(answer),
+        ..discovered
+    })
+}
+
+/// Only a real yes or no counts as an answer.
+fn licence_includes_copilot(answer: &Value) -> Option<bool> {
+    answer.get("licenseDetails")?.get("isCopilot")?.as_bool()
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
@@ -566,6 +588,7 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         presence,
         trouter_host,
         authz_origin: None,
+        copilot_licence: None,
     };
     (!fields.is_empty()).then_some(fields)
 }
@@ -948,6 +971,54 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn the_authz_answer_says_whether_the_licence_includes_copilot() {
+        let gtms = json!({ "middleTier": "https://teams.microsoft.com/api/mt/emea" });
+        for (licence, expected) in [
+            (
+                json!({ "isFreemium": false, "isCopilot": true }),
+                Some(true),
+            ),
+            (
+                json!({ "isFreemium": false, "isCopilot": false }),
+                Some(false),
+            ),
+            (json!({ "isFreemium": false }), None),
+            (json!({ "isCopilot": null }), None),
+            (json!({ "isCopilot": "false" }), None),
+            (json!({}), None),
+            (Value::Null, None),
+        ] {
+            let answer = json!({ "regionGtms": gtms, "licenseDetails": licence });
+            let discovered = discover_from_authz(&answer, None).unwrap();
+            assert_eq!(discovered.copilot_licence, expected, "{licence}");
+        }
+        let without = discover_from_authz(&json!({ "regionGtms": gtms }), None).unwrap();
+        assert_eq!(without.copilot_licence, None);
+        assert!(DISCOVER_BODY.contains("licenseDetails: answer.licenseDetails"));
+    }
+
+    #[test]
+    fn a_retry_that_does_not_name_the_licence_keeps_the_known_one() {
+        let named = |copilot_licence| DiscoveredFields {
+            copilot_licence,
+            ..DiscoveredFields::default()
+        };
+        for (new, previous, expected) in [
+            (None, Some(true), Some(true)),
+            (None, Some(false), Some(false)),
+            (Some(true), Some(false), Some(true)),
+            (Some(false), Some(true), Some(false)),
+            (None, None, None),
+        ] {
+            let merged = named(new).merge_over(&named(previous));
+            assert_eq!(
+                merged.copilot_licence, expected,
+                "{new:?} over {previous:?}"
+            );
+        }
     }
 
     #[test]

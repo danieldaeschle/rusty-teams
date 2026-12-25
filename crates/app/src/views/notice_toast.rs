@@ -4,8 +4,8 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::i18n::tr_with;
-use crate::notice::Notice;
+use crate::i18n::{tr, tr_with};
+use crate::notice::{Notice, error_details};
 
 struct NoticeToast;
 struct UpdateFailedToast;
@@ -57,6 +57,15 @@ impl NoticeToasts {
                     .label(label.clone())
                     .on_click(move |_, _, cx| {
                         app.update(cx, |state, cx| state.run_notice_action(cx))
+                    })
+            });
+        } else if let Some(details) = error_details(&notice.text) {
+            toast = toast.action(move |_, _, _| {
+                let details = details.clone();
+                Button::new("notice-toast-copy")
+                    .label(tr("common.copy"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
                     })
             });
         }

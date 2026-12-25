@@ -49,6 +49,15 @@ enum DraftWrite {
 }
 
 impl DraftWrite {
+    fn saved_at(&self) -> Option<i64> {
+        match self {
+            DraftWrite::Text(record) | DraftWrite::Full(record) => {
+                Some(record.updated_at.timestamp_millis())
+            }
+            DraftWrite::Delete(_) => None,
+        }
+    }
+
     fn apply(&self, store: &Store) -> bool {
         match self {
             Self::Text(record) => store.save_draft_text(record).is_ok(),
@@ -104,10 +113,11 @@ impl Composer {
                 this.update(cx, |composer, cx| {
                     let (write, fingerprint) = composer.pending_draft_write(cx)?;
                     composer.synced_draft = None;
+                    let saved_at = write.saved_at();
                     Some((
                         write,
                         fingerprint,
-                        content_without_card(composer.storable_draft(cx)),
+                        (content_without_card(composer.storable_draft(cx)), saved_at),
                         composer.app.read(cx).store.clone(),
                         composer.draft_writes.landed.clone(),
                         composer.draft_writes.next(),
@@ -132,7 +142,9 @@ impl Composer {
                 }
                 if saved && composer.draft_writes.issued == sequence {
                     composer.draft_save = None;
+                    let (content, saved_at) = content;
                     composer.synced_draft = Some(content);
+                    composer.synced_at = saved_at;
                 }
                 if DraftWrites::latest(&check, sequence) {
                     composer
@@ -178,6 +190,13 @@ impl Composer {
 
     /// Another view of the chat stored a newer draft, and nothing was changed here since.
     fn holds_older_draft(&self, cx: &App) -> bool {
+        // Reading the stored pictures again takes long, so first ask whether anyone saved since.
+        let saved_at = self
+            .draft_key()
+            .and_then(|key| self.app.read(cx).store.draft_saved_at(&key).ok().flatten());
+        if saved_at == self.synced_at {
+            return false;
+        }
         let own = content_without_card(self.storable_draft(cx));
         self.synced_draft.as_ref() == Some(&own)
             && own != content_without_card(self.stored_draft(cx))
@@ -188,6 +207,11 @@ impl Composer {
         if self.holds_older_draft(cx) {
             self.draft_save = None;
             return None;
+        }
+        let store = &self.app.read(cx).store;
+        let saved_at = store.draft_saved_at(&conversation_id).ok().flatten();
+        if saved_at.is_some() && saved_at != self.synced_at {
+            let _ = store.note_draft_conflict(&conversation_id);
         }
         let stored = self
             .storable_draft(cx)
@@ -226,11 +250,13 @@ impl Composer {
         let Some((write, fingerprint)) = self.pending_draft_write(cx) else {
             return true;
         };
+        let saved_at = write.saved_at();
         let saved = self.write_draft_now(write, cx);
         self.saved_images = fingerprint.filter(|_| saved);
         if saved {
             self.draft_save = None;
             self.synced_draft = Some(content_without_card(self.storable_draft(cx)));
+            self.synced_at = saved_at;
         }
         saved
     }
@@ -244,6 +270,7 @@ impl Composer {
         };
         if self.write_draft_now(DraftWrite::Delete(conversation_id), cx) {
             self.synced_draft = Some(None);
+            self.synced_at = None;
         }
     }
 
@@ -323,15 +350,18 @@ impl Composer {
         self.preserve_stored_draft = None;
         self.saved_images = None;
         let store = &self.app.read(cx).store;
+        // Before the draft: one saved in between then counts as newer.
+        self.synced_at = self
+            .draft_key()
+            .and_then(|key| store.draft_saved_at(&key).ok().flatten());
         match self.stored_draft(cx) {
             Some(mut outgoing) => {
-                if let (Some(channel), Some(root), Some(reply)) =
-                    (&self.conversation_id, &self.draft_thread, &outgoing.reply)
-                    && !store
-                        .message_in_thread(channel, root, &reply.message_id)
-                        .unwrap_or(false)
-                {
-                    outgoing.reply = None;
+                if let (Some(channel), Some(root)) = (&self.conversation_id, &self.draft_thread) {
+                    outgoing.replies.retain(|reply| {
+                        store
+                            .message_in_thread(channel, root, &reply.message_id)
+                            .unwrap_or(false)
+                    });
                 }
                 self.restore(&outgoing, window, cx);
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
@@ -340,7 +370,7 @@ impl Composer {
             None => {
                 self.mention_inputs.clear();
                 self.link.reset();
-                self.reply = None;
+                self.replies.clear();
                 self.reset_importance();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);

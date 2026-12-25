@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -86,19 +87,40 @@ pub fn live_session_names(sessions_dir: &Path) -> HashMap<String, Option<String>
         .collect()
 }
 
+/// The process ids of this machine, for macOS, which has no `/proc`.
+fn listed_processes() -> Option<HashSet<String>> {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid="])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let ids: HashSet<String> = String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
 fn running_sessions_in(sessions_dir: &Path, proc_root: Option<&Path>) -> Vec<RunningSession> {
     let Ok(entries) = std::fs::read_dir(sessions_dir) else {
         return Vec::new();
     };
     let checkable_root = proc_root.filter(|root| root.is_dir());
+    let listed = cfg!(target_os = "macos").then(listed_processes).flatten();
+    let alive = |process_id: &OsStr| match (checkable_root, &listed) {
+        (Some(root), _) => root.join(process_id).exists(),
+        (None, Some(listed)) => process_id
+            .to_str()
+            .is_some_and(|process_id| listed.contains(process_id)),
+        (None, None) => true,
+    };
     entries
         .flatten()
         .filter(|entry| {
             let path = entry.path();
             path.extension()
                 .is_some_and(|extension| extension == "json")
-                && checkable_root
-                    .is_none_or(|root| path.file_stem().is_some_and(|pid| root.join(pid).exists()))
+                && path.file_stem().is_some_and(alive)
         })
         .filter_map(|entry| {
             let value: serde_json::Value =

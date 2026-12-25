@@ -2,6 +2,7 @@ pub mod body;
 pub mod bridge;
 mod demo;
 pub mod extras;
+pub mod files;
 pub mod image_scale;
 pub mod meetings;
 pub mod pending;
@@ -21,10 +22,10 @@ use mcp::{
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
-use crate::backend::Engine;
 use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
+use state::account_context::TeamsContext;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
@@ -43,6 +44,8 @@ pub struct Thumbnail {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProposalPicture {
     pub name: String,
+    /// Where the app read it. None when the agent sent the bytes itself.
+    pub path: Option<String>,
     pub bytes: Arc<Vec<u8>>,
     pub thumbnail: Option<Thumbnail>,
 }
@@ -81,6 +84,7 @@ pub struct AgentApi {
     demo: bool,
     announced_meetings: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
+    personal_messages: bridge::PersonalMessages,
 }
 
 struct AgentApiHandle(Entity<AgentApi>);
@@ -194,6 +198,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         demo,
         announced_meetings: HashSet::new(),
         revision_watchers: HashMap::new(),
+        personal_messages: bridge::PersonalMessages::from_now(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -213,15 +218,10 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    if let Some(engine) = app.read(cx).engine.clone() {
-        engine_ready(engine, cx);
-    }
+    engine_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => {
-            if let Some(engine) = app.read(cx).engine.clone() {
-                engine_ready(engine, cx);
-            }
-        }
+        AppEvent::EngineReady => engine_ready(&app, cx),
+        AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -229,12 +229,31 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn engine_ready(engine: Arc<Engine>, cx: &mut App) {
+fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+    if app.read(cx).mode.context != TeamsContext::Personal {
+        return;
+    }
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    api.update(cx, |api, _| {
+        let my_id = mcp::TeamsSource::me_id(api.source.as_ref());
+        api.personal_messages
+            .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
+    });
+}
+
+fn engine_ready(app: &Entity<AppState>, cx: &mut App) {
+    let state = app.read(cx);
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    let files_folder = files::folder(&state.account, state.database.as_deref());
     let Some(api) = handle(cx) else {
         return;
     };
     let api = api.read(cx);
-    if api.source.set_engine(engine.clone()) {
+    if api.source.set_engine(engine.clone(), files_folder) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }
 }

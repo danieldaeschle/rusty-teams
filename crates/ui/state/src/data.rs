@@ -48,6 +48,8 @@ pub struct FolderInfo {
     pub expanded: Option<bool>,
     /// Section menu > Sort. Only Favorites and custom sections offer it.
     pub sort: FolderSort,
+    /// Section menu > View: only the unread chats are listed.
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
     pub emoji: Option<String>,
 }
@@ -164,6 +166,8 @@ pub struct Directory {
     pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
+    /// When each avatar was last asked for: a shown one is checked again after a day.
+    pub(crate) avatars_asked: HashMap<String, Instant>,
     /// Avatars that need a backend fetch once the engine or personal session connects.
     pub avatars_waiting_refresh: HashSet<String>,
     pub(crate) avatar_generation: u64,
@@ -175,6 +179,7 @@ pub struct Directory {
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);
+const AVATAR_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// An address nobody had, or whose lookup failed, is asked for again after this long.
 const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
@@ -289,7 +294,15 @@ impl Directory {
             .avatars_failed
             .get(user_id)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
-        !self.avatars.contains_key(user_id) && !failed_recently
+        let settled = match self.avatars.get(user_id) {
+            None => false,
+            Some(AvatarState::Pending) => true,
+            Some(_) => self
+                .avatars_asked
+                .get(user_id)
+                .is_none_or(|asked| asked.elapsed() < AVATAR_CHECK_EVERY),
+        };
+        !settled && !failed_recently
     }
 
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -354,6 +367,7 @@ impl Directory {
 
     pub fn mark_avatars_pending(&mut self, user_ids: &[String]) {
         for user_id in user_ids {
+            self.avatars_asked.insert(user_id.clone(), Instant::now());
             self.avatars
                 .entry(user_id.clone())
                 .or_insert(AvatarState::Pending);
@@ -483,29 +497,19 @@ impl Directory {
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
-        let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
-            "Teams is off".to_owned()
-        } else {
-            match self.activity.get(user_id) {
-                Some(activity) if matches!(presence, Presence::Live(_)) => {
-                    activity_label(*activity)
-                }
-                _ => presence.kind().label(),
-            }
+        let base = match self.activity.get(user_id) {
+            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
+            _ => presence.kind().label(),
         };
-        if presence.kind() != PresenceKind::Available
-            && let Some(when) = self
-                .last_active
-                .get(user_id)
-                .and_then(|iso| format_last_seen(iso))
-        {
-            if base.is_empty() {
-                format!("Last seen {when}")
-            } else {
-                format!("{base} · Last seen {when}")
-            }
-        } else {
-            base
+        let last_seen = self
+            .last_active
+            .get(user_id)
+            .filter(|_| presence.kind() != PresenceKind::Available)
+            .and_then(|at| last_seen_label(at));
+        match last_seen {
+            Some(last_seen) if base.is_empty() => last_seen,
+            Some(last_seen) => format!("{base} · {last_seen}"),
+            None => base,
         }
     }
 
@@ -756,6 +760,7 @@ impl Directory {
                         kind: FolderKind::UserCreated,
                         expanded: None,
                         sort: FolderSort::Custom,
+                        unread_only: false,
                         conversation_ids: Vec::new(),
                         emoji: emoji
                             .as_deref()
@@ -799,6 +804,14 @@ impl Directory {
             FolderChange::Sort { folder_id, sort } => {
                 if let Some(index) = position(&self.folders, folder_id) {
                     self.folders[index].sort = *sort;
+                }
+            }
+            FolderChange::View {
+                folder_id,
+                unread_only,
+            } => {
+                if let Some(index) = position(&self.folders, folder_id) {
+                    self.folders[index].unread_only = *unread_only;
                 }
             }
         }
@@ -926,6 +939,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
             kind: folder_kind(&record.kind),
             expanded: Some(record.expanded),
             sort: FolderSort::of(record.sort_type.as_deref()),
+            unread_only: record.unread_only,
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
@@ -941,6 +955,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         kind: FolderKind::Favorites,
         expanded: None,
         sort: FolderSort::Custom,
+        unread_only: false,
         conversation_ids: Vec::new(),
         emoji: None,
     }]
@@ -1010,24 +1025,13 @@ pub fn unread_importance(
         .collect()
 }
 
-fn format_last_seen(iso: &str) -> Option<String> {
-    let parsed = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
-    let elapsed = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
-    let secs = elapsed.num_seconds();
-    if secs < 0 {
-        return None;
-    }
-    if secs < 60 {
-        Some("just now".to_owned())
-    } else if secs < 3600 {
-        Some(format!("{}m ago", secs / 60))
-    } else if secs < 86_400 {
-        Some(format!("{}h ago", secs / 3600))
-    } else if secs < 172_800 {
-        Some("yesterday".to_owned())
-    } else {
-        Some(parsed.format("%b %-d").to_string())
-    }
+/// "Last seen 14:02", or the date before today.
+fn last_seen_label(at: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?.to_utc();
+    let today = chrono::Local::now().date_naive();
+    let when = crate::format::list_time_label(at, today, crate::format::Zone::Local);
+    (at <= chrono::Utc::now())
+        .then(|| app_base::ui_locale::tr_with("state.presence.last_seen", &[("time", &when)]))
 }
 
 pub fn presence_kind_of(availability: Availability) -> PresenceKind {
@@ -1375,6 +1379,7 @@ mod tests {
             kind,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             emoji: None,
         }
@@ -1613,6 +1618,23 @@ mod tests {
         directory.mark_avatars_pending(&wanted);
         assert!(directory.missing_avatars(["x".to_owned()]).is_empty());
         assert_eq!(directory.pending_avatars().len(), 2);
+    }
+
+    #[test]
+    fn a_shown_avatar_is_checked_again_after_a_day_and_stays_visible() {
+        let mut directory = Directory::default();
+        let user = "a".to_owned();
+        directory.mark_avatars_pending(std::slice::from_ref(&user));
+        directory.set_avatar(&user, AvatarState::Missing);
+        assert!(directory.missing_avatars([user.clone()]).is_empty());
+        let Some(yesterday) = Instant::now().checked_sub(AVATAR_CHECK_EVERY) else {
+            return;
+        };
+        directory.avatars_asked.insert(user.clone(), yesterday);
+        assert_eq!(directory.missing_avatars([user.clone()]), ["a"]);
+        directory.mark_avatars_pending(std::slice::from_ref(&user));
+        assert!(matches!(directory.avatars[&user], AvatarState::Missing));
+        assert!(directory.missing_avatars([user]).is_empty());
     }
 
     #[test]

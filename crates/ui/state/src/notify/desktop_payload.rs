@@ -98,12 +98,14 @@ pub fn message_payload(
     };
     let summary = if let Some(agent) = &model.agent {
         if agent.title.is_empty() {
-            text.title.clone()
+            text.title
         } else {
             agent.title.clone()
         }
+    } else if model.status_change {
+        text.title
     } else {
-        text.title.clone()
+        summary_with_count(text.title, model.count)
     };
     let mention = model.mentions_me;
     let timeout_ms = if mention {
@@ -118,13 +120,13 @@ pub fn message_payload(
     };
     let mut actions = Vec::new();
     // A status change has no buttons, as on its in-app card: its chat holds no message to read.
-    if !model.status_change && !model.watched() {
+    if !model.status_change && !model.reminder && !model.watched() {
         actions.push(DesktopAction {
             id: action::MARK_READ,
             label: labels.mark_read.clone(),
         });
     }
-    if model.agent.is_none() && !model.status_change && !model.watched() {
+    if model.agent.is_none() && !model.status_change && !model.reminder && !model.watched() {
         actions.push(DesktopAction {
             id: action::REPLY,
             label: labels.reply.clone(),
@@ -146,11 +148,25 @@ pub fn message_payload(
     }
 }
 
+fn summary_with_count(summary: String, count: u32) -> String {
+    if count <= 1 {
+        return summary;
+    }
+    let trimmed = summary.trim_end();
+    if trimmed.is_empty() {
+        format!("({count})")
+    } else {
+        format!("{trimmed} ({count})")
+    }
+}
+
 fn message_replace_key(model: &ToastModel) -> String {
     if model.agent.is_some() {
         format!("agent:{}", model.id)
     } else if model.status_change {
         format!("status:{}", model.id)
+    } else if model.reminder {
+        format!("reminder:{}", model.id)
     } else {
         format!("conversation:{}", model.conversation_id)
     }
@@ -275,6 +291,7 @@ mod tests {
             id: 7,
             conversation_id: "chat-a".into(),
             message_id: "m1".into(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: String::new(),
             sender_id: Some("u1".into()),
@@ -285,6 +302,7 @@ mod tests {
             timer: ToastTimer::new(Instant::now(), mention),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: String::new(),
             queued: false,
@@ -292,6 +310,7 @@ mod tests {
             fade: Fade::shown(Instant::now()),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent,
             org: None,
             source: None,
@@ -402,6 +421,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reminder_offers_no_actions_and_keeps_its_own_banner() {
+        let mut model = toast(false, false, Preview::Text("hi".into()));
+        model.reminder = true;
+        let payload = message_payload(&model, true, &message_labels());
+        assert!(payload.actions.is_empty());
+        assert_eq!(payload.replace_key, format!("reminder:{}", model.id));
+    }
+
+    #[test]
     fn message_offers_mark_read_and_reply() {
         let model = toast(false, false, Preview::Text("hi".into()));
         let payload = message_payload(&model, true, &message_labels());
@@ -508,6 +536,109 @@ mod tests {
         assert_eq!(
             b.actions.iter().map(|a| a.id).collect::<Vec<_>>(),
             vec![action::JOIN]
+        );
+    }
+
+    #[test]
+    fn summary_shows_message_count_only_above_one() {
+        let mut model = toast(false, false, Preview::Text("hi".into()));
+        model.sender_name = "Anna".into();
+        for (count, expected) in [(0, "Anna"), (1, "Anna"), (2, "Anna (2)"), (3, "Anna (3)")] {
+            model.count = count;
+            let payload = message_payload(&model, true, &message_labels());
+            assert_eq!(payload.summary, expected);
+        }
+        model.sender_name = "Anna  ".into();
+        assert_eq!(
+            message_payload(&model, true, &message_labels()).summary,
+            "Anna (3)"
+        );
+
+        model.sender_name = "A&B <team>".into();
+        model.count = 2;
+        assert_eq!(
+            message_payload(&model, true, &message_labels()).summary,
+            "A&B <team> (2)"
+        );
+    }
+
+    #[test]
+    fn bundled_group_channel_urgent_and_hidden_preview_show_count() {
+        let mut group = toast(false, false, Preview::Text("hi".into()));
+        group.kind = ChatKind::Group { member_count: 4 };
+        group.chat_title = "Design (EU)".into();
+        group.count = 3;
+        assert_eq!(
+            message_payload(&group, true, &message_labels()).summary,
+            "Design (EU) (3)"
+        );
+
+        let mut empty_group = group.clone();
+        empty_group.chat_title = "   ".into();
+        assert_eq!(
+            message_payload(&empty_group, true, &message_labels()).summary,
+            "(3)"
+        );
+
+        let mut channel = toast(false, false, Preview::Text("deploy".into()));
+        channel.kind = ChatKind::Channel {
+            team: "Platform".into(),
+            channel: "Releases".into(),
+        };
+        channel.sender_name = "王小明".into();
+        channel.count = 2;
+        assert_eq!(
+            message_payload(&channel, true, &message_labels()).summary,
+            "王小明 (2)"
+        );
+
+        let mut urgent = toast(false, true, Preview::Text("down".into()));
+        urgent.sender_name = "Anna".into();
+        urgent.count = 2;
+        assert_eq!(
+            message_payload(&urgent, true, &message_labels()).summary,
+            "Anna sent an urgent message (2)"
+        );
+
+        let mut hidden = toast(false, false, Preview::Text("secret".into()));
+        hidden.sender_name = "Anna".into();
+        hidden.count = 4;
+        let payload = message_payload(&hidden, false, &message_labels());
+        assert_eq!(payload.summary, "Anna (4)");
+        assert_eq!(payload.body, "New message");
+    }
+
+    #[test]
+    fn agent_and_status_change_titles_omit_message_count() {
+        let mut status = toast(false, false, Preview::Text("away".into()));
+        status.sender_name = "Anna".into();
+        status.status_change = true;
+        status.count = 3;
+        assert_eq!(
+            message_payload(&status, true, &message_labels()).summary,
+            "Anna"
+        );
+
+        let mut agent = toast(false, false, Preview::Text("done".into()));
+        agent.sender_name = "Anna".into();
+        agent.agent = Some(crate::notify::stack::AgentToast {
+            kind: crate::notify::stack::AgentToastKind::Proposal {
+                proposal_id: "p1".into(),
+            },
+            header: "Agent".into(),
+            title: "Draft ready".into(),
+            body: "Review draft".into(),
+        });
+        agent.count = 2;
+        assert_eq!(
+            message_payload(&agent, true, &message_labels()).summary,
+            "Draft ready"
+        );
+
+        agent.agent.as_mut().unwrap().title.clear();
+        assert_eq!(
+            message_payload(&agent, true, &message_labels()).summary,
+            "Anna"
         );
     }
 }

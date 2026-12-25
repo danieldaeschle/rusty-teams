@@ -29,6 +29,10 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn is_not_found(&self) -> bool {
+        crate::engine::error_status(self) == Some(404)
+    }
+
     pub fn is_missing_thread(&self) -> bool {
         matches!(
             self,

@@ -21,6 +21,7 @@ use super::ring_view::toast_radius;
 use super::rules::ChatKind;
 use super::stack::{ReplyState, ToastModel};
 use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe, mention_ranges};
+use crate::active_locale::follow_placeholder;
 use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
@@ -29,7 +30,7 @@ use crate::views::shortcuts::display_keys;
 use crate::views::submitted_text::submitted_text;
 use crate::views::widgets::symbol;
 
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
 
 pub struct ToastView {
     center: Entity<NotificationCenter>,
@@ -67,6 +68,7 @@ impl ToastView {
                 },
             ),
             cx.observe(&center, |_, _, cx| cx.notify()),
+            follow_placeholder(&input, || tr("notify.reply_placeholder"), window, cx),
         ];
         ToastView {
             center,
@@ -610,9 +612,10 @@ impl Render for ToastView {
                         .child(self.avatar(&model, fill, cx))
                         .child(self.body(&model, &text, hovered, cx)),
                 )
-                .when(!model.status_change && !model.watched(), |content| {
-                    content.child(self.action_row(mention, cx))
-                }),
+                .when(
+                    !model.status_change && !model.reminder && !model.watched(),
+                    |content| content.child(self.action_row(mention, cx)),
+                ),
         };
         let center = self.center.clone();
         let hover_center = self.center.clone();
@@ -710,7 +713,7 @@ mod tests {
         TestAppContext, Window, div, point, px,
     };
 
-    use super::keep_clicks_in_toast;
+    use super::{NotificationCenter, ToastView, keep_clicks_in_toast};
 
     struct ToastHarness {
         input: Entity<TextareaState>,
@@ -730,6 +733,47 @@ mod tests {
                         .child(Textarea::new(&self.input)),
                 )
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_reply_field_follows_the_language_and_keeps_its_text(cx: &mut TestAppContext) {
+        use std::sync::Arc;
+
+        use app_base::ui_locale::LocalePreference;
+        use store::Store;
+
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::{AppState, Mode};
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let window = cx.add_empty_window();
+        let toast = window.update(|window, cx| {
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(app, activity, window, cx));
+            let toast = cx.new(|cx| ToastView::new(center, 1, window, cx));
+            let input = toast.read(cx).input.clone();
+            input.update(cx, |input, cx| input.set_value("half a reply", window, cx));
+            toast
+        });
+        let mut shown_in = |language| {
+            window.update(|_, cx| {
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx)
+            });
+            window.update(|_, cx| {
+                let input = toast.read(cx).input.read(cx);
+                assert_eq!(input.value().as_ref(), "half a reply");
+                input.presentation().placeholder().to_string()
+            })
+        };
+        assert_eq!(shown_in("de"), "Antworten ...");
+        assert_eq!(shown_in("en"), "Reply ...");
     }
 
     #[gpui_kit::test]

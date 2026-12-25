@@ -1,16 +1,17 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use rustls_platform_verifier::ConfigVerifierExt as _;
 use serde_json::{Map, Value, json};
 use session::{App, Method, Request, Session};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
 
 use super::RealtimeConfig;
 use super::callback::{CallbackReply, decode_callback};
@@ -46,6 +47,8 @@ const CALLBACK_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer than the wait for a token, which is part of a registration.
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(75);
+/// A lookup in a browser that stopped answering never ends by itself.
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(75);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 const CALLBACK_PREFIX: &str = "callAgent/";
@@ -524,7 +527,11 @@ impl NativeTrouter {
             self.host = host;
             self.registrar = registrar;
         }
-        let token = match self.token().await {
+        let Ok(token) = timeout(TOKEN_TIMEOUT, self.token()).await else {
+            self.forward(&status_payload("disconnected", "token_failed: timed out"));
+            return Err(ConnectStop::Retry);
+        };
+        let token = match token {
             Ok(token) => token,
             Err(error) => {
                 let auth_refused =
@@ -1003,6 +1010,22 @@ impl NativeTrouter {
     }
 }
 
+/// The operating system judges the certificate, as in a browser and in the other requests of the
+/// app. A company proxy that opens TLS often has a certificate that only the system can check.
+fn system_trust() -> Option<Connector> {
+    static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            session::ensure_crypto_provider();
+            rustls::ClientConfig::with_platform_verifier()
+                .inspect_err(|error| log::warn!("live connection: no system verifier: {error}"))
+                .ok()
+                .map(Arc::new)
+        })
+        .clone()
+        .map(Connector::Rustls)
+}
+
 /// IPv4 first: on some networks the IPv6 address of the Trouter host takes longer than the whole connect budget to fail.
 async fn open_socket(
     host: &str,
@@ -1015,7 +1038,8 @@ async fn open_socket(
     for address in addresses {
         match timeout(ADDRESS_TIMEOUT, TcpStream::connect(address)).await {
             Ok(Ok(stream)) => {
-                let (socket, _) = client_async_tls_with_config(url, stream, None, None).await?;
+                let (socket, _) =
+                    client_async_tls_with_config(url, stream, None, system_trust()).await?;
                 return Ok(socket);
             }
             Ok(Err(error)) => last_error = error,
@@ -1481,6 +1505,44 @@ mod tests {
                 .await
                 .expect("run exited promptly");
             assert!(joined.is_ok(), "run must not panic: {joined:?}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_token_lookup_that_never_ends_is_tried_again() {
+            let entered = Arc::new(Notify::new());
+            let session = Session::with_transport(
+                Arc::new(StuckBrowser {
+                    entered: entered.clone(),
+                }),
+                SessionConfig::default(),
+            )
+            .await
+            .unwrap();
+            let (output, mut events) = mpsc::unbounded_channel();
+            let (callback_output, _callbacks) = mpsc::unbounded_channel();
+            let (_replies_sender, replies) = mpsc::unbounded_channel();
+            let (_activity_sender, activity) = watch::channel(true);
+            let trouter = NativeTrouter::new(
+                session,
+                RealtimeConfig::default(),
+                "127.0.0.1:0".to_owned(),
+                String::new(),
+                output,
+                CallbackPipes {
+                    output: callback_output,
+                    replies,
+                },
+                activity,
+                Arc::new(Notify::new()),
+                Liveness::checked(),
+            );
+            let (_stop_sender, stop_receiver) = oneshot::channel();
+            let _task = tokio::spawn(trouter.run(stop_receiver));
+            entered.notified().await;
+            timeout(TOKEN_TIMEOUT + MAX_BACKOFF, entered.notified())
+                .await
+                .expect("a second lookup");
+            assert!(events.try_recv().is_ok(), "the app hears about the failure");
         }
 
         /// Refuses every token lookup and counts them.
@@ -2028,6 +2090,11 @@ mod tests {
         assert_eq!(payload["senderId"], "0a1b2c3d-0000-0000-0000-000000000000");
         assert_eq!(payload["senderName"], "Ada");
         assert!(payload["messageId"].is_null());
+    }
+
+    #[test]
+    fn the_system_judges_the_certificate_of_the_live_connection() {
+        assert!(matches!(system_trust(), Some(Connector::Rustls(_))));
     }
 
     #[test]

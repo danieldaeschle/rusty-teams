@@ -197,6 +197,18 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0047_folder_emoji.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0048_folder_unread_only.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0049_leave_team.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0050_message_reminders.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

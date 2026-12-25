@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 211] = symbols![
+const SYMBOLS: [(&str, &[u8]); 212] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -155,6 +155,7 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "play_arrow",
     "power",
     "present_to_all",
+    "print",
     "priority_high",
     "progress_activity",
     "radio_button_checked",
@@ -222,7 +223,7 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "zoom_out",
 ];
 
-const LUCIDE_AS_MATERIAL: [(&str, &str); 160] = [
+const LUCIDE_AS_MATERIAL: [(&str, &str); 161] = [
     ("icons/alarm-clock.svg", "symbols/alarm.svg"),
     ("icons/app-window.svg", "symbols/web_asset.svg"),
     ("icons/arrow-down.svg", "symbols/arrow_downward.svg"),
@@ -353,6 +354,7 @@ const LUCIDE_AS_MATERIAL: [(&str, &str); 160] = [
     ("icons/play.svg", "symbols/play_arrow.svg"),
     ("icons/plug.svg", "symbols/power.svg"),
     ("icons/plus.svg", "symbols/add.svg"),
+    ("icons/printer.svg", "symbols/print.svg"),
     ("icons/refresh-cw.svg", "symbols/refresh.svg"),
     ("icons/replace.svg", "symbols/find_replace.svg"),
     ("icons/reply.svg", "symbols/reply.svg"),

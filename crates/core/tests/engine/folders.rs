@@ -44,6 +44,7 @@ impl FakeFolders {
             kind,
             expanded: true,
             sort_type: None,
+            unread_only: false,
             conversation_ids: ids(items),
             emoji: None,
         };
@@ -239,6 +240,7 @@ impl FolderSource for FakeFolders {
                     kind: FolderKind::UserCreated,
                     expanded: true,
                     sort_type: None,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
                     emoji,
                 }),
@@ -279,6 +281,16 @@ impl FolderSource for FakeFolders {
                         .find(|folder| folder.id == folder_id)
                         .unwrap()
                         .sort_type = Some(sort.server_value().to_owned());
+                }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .unread_only = unread_only;
                 }
             }
             if self
@@ -394,6 +406,38 @@ impl FolderSource for FakeFolders {
                 channel.team_thread_id, channel.channel_id
             ));
             Ok(())
+        })
+    }
+
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::LinkedFolder>>> {
+        Box::pin(async move {
+            Ok(["Class Materials", "Gone"]
+                .map(|title| chatsvc::LinkedFolder {
+                    title: title.to_owned(),
+                    web_url: format!("https://contoso.sharepoint.com/sites/Biology/{title}"),
+                })
+                .to_vec())
+        })
+    }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<chatsvc::LeaveTeamOutcome>> {
+        Box::pin(async move {
+            let mut calls = self.calls.lock().unwrap();
+            let refused = !calls.iter().any(|call| call.starts_with("leave"));
+            calls.push(format!("leave {team_thread_id} {group_id} {my_user_id}"));
+            Ok(if refused {
+                chatsvc::LeaveTeamOutcome::LastOwner
+            } else {
+                chatsvc::LeaveTeamOutcome::Left
+            })
         })
     }
 }
@@ -617,6 +661,7 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
         notifications: Default::default(),
     };
     vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -679,6 +724,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -751,6 +797,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -804,6 +851,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -1095,6 +1143,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
     let source_mut = Arc::get_mut(&mut source).unwrap();
     source_mut.folders_fail = true;
     source_mut.layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,

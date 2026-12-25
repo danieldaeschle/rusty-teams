@@ -21,7 +21,7 @@ const THUMB_MIN_HEIGHT: f32 = 48.;
 const THUMB_MAX_HEIGHT: f32 = 112.;
 const THUMB_RADIUS: f32 = 6.;
 const CLOSE_SIZE: f32 = 28.;
-const JOIN_CHIP_HEIGHT: f32 = 24.;
+const JOIN_CHIP_HEIGHT: f32 = 28.;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 

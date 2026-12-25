@@ -16,6 +16,7 @@ mod event_change;
 mod merge;
 mod other_calendars;
 mod reminders;
+mod repeat;
 mod schedule;
 
 pub use all_day::all_day_date;
@@ -27,10 +28,11 @@ pub use other_calendars::{
     parse_mailbox_calendars,
 };
 pub use reminders::{Reminder, parse_reminders};
+pub use repeat::{MonthDay, Repeat, week_of_month};
 pub use schedule::{
-    Attendee, CreatedEvent, EventOptions, NewEvent, Repeat, Reply, all_day_zone, event_update_body,
+    Attendee, CreatedEvent, EventOptions, NewEvent, Reply, event_update_body, graph_zone,
     new_event_body, new_event_body_with_join, parse_created_event, reusable_event_text,
-    split_event_body,
+    series_move_body, split_event_body,
 };
 
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
@@ -234,30 +236,157 @@ impl Default for CalendarEvent {
 pub struct DialIn {
     pub toll_number: String,
     pub conference_id: String,
+    #[serde(default)]
+    pub toll_free_number: Option<String>,
+    #[serde(default)]
+    pub dialin_url: Option<String>,
 }
 
 const JOIN_INFO_TITLE: &str = "Microsoft Teams meeting";
 
+/// Formats a numeric Teams meeting ID into space-separated groups of three digits as in Teams
+/// (`234567890123` -> `234 567 890 123`), leaving already-formatted or non-digit IDs intact.
+pub fn format_meeting_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let digits: String = trimmed
+        .chars()
+        .filter(|character| !character.is_whitespace() && *character != '-')
+        .collect();
+    if digits.len() >= 9 && digits.chars().all(|character| character.is_ascii_digit()) {
+        digits
+            .as_bytes()
+            .chunks(3)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn valid_https_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 /// The plain text Teams puts on the clipboard for "Copy join info".
 pub fn join_info_text(join_url: &str, dial_in: Option<&DialIn>) -> String {
-    let mut lines = vec![JOIN_INFO_TITLE.to_owned(), format!("Join: {join_url}")];
-    if let Some(dial_in) = dial_in {
+    join_info_text_with_details(Some(join_url), None, None, dial_in)
+        .unwrap_or_else(|| format!("{JOIN_INFO_TITLE}\nJoin: {join_url}"))
+}
+
+/// Formats "Copy join info" clipboard text from whichever join link, meeting ID/passcode, and
+/// phone dial-in details are available. Returns `None` when none of those fields are present.
+pub fn join_info_text_with_details(
+    join_url: Option<&str>,
+    meeting_code: Option<&str>,
+    passcode: Option<&str>,
+    dial_in: Option<&DialIn>,
+) -> Option<String> {
+    let join_url = join_url.map(str::trim).filter(|value| !value.is_empty());
+    let meeting_code = meeting_code
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let passcode = passcode.map(str::trim).filter(|value| !value.is_empty());
+    let dial_in = dial_in.and_then(|dial_in| {
+        let toll_number = dial_in.toll_number.trim();
+        let conference_id = dial_in.conference_id.trim();
+        if toll_number.is_empty() || conference_id.is_empty() {
+            return None;
+        }
+        let toll_free_number = dial_in
+            .toll_free_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let dialin_url = dial_in.dialin_url.as_deref().and_then(valid_https_url);
+        Some((toll_number, conference_id, toll_free_number, dialin_url))
+    });
+    if join_url.is_none() && meeting_code.is_none() && dial_in.is_none() {
+        return None;
+    }
+    let mut lines = vec![JOIN_INFO_TITLE.to_owned()];
+    if let Some(join_url) = join_url {
+        lines.push(format!("Join: {join_url}"));
+    }
+    if let Some(meeting_code) = meeting_code {
+        lines.push(format!("Meeting ID: {}", format_meeting_id(meeting_code)));
+        if let Some(passcode) = passcode {
+            lines.push(format!("Passcode: {passcode}"));
+        }
+    }
+    if let Some((toll_number, conference_id, toll_free_number, dialin_url)) = dial_in {
         lines.push(String::new());
         lines.push("Dial in by phone".to_owned());
-        lines.push(format!(
-            "{},,{}#",
-            dial_in.toll_number, dial_in.conference_id
-        ));
-        lines.push(format!("Phone conference ID: {}#", dial_in.conference_id));
+        lines.push(format!("{toll_number},,{conference_id}#"));
+        if let Some(toll_free) = toll_free_number {
+            lines.push(format!("{toll_free},,{conference_id}#"));
+        }
+        lines.push(format!("Phone conference ID: {conference_id}#"));
+        if let Some(dialin_url) = dialin_url {
+            lines.push(format!("Find a local number: {dialin_url}"));
+        }
     }
-    lines.join("\n")
+    Some(lines.join("\n"))
+}
+
+fn trimmed_field(entry: &Value, key: &str) -> Option<String> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn trimmed_pointer(entry: &Value, pointer: &str) -> Option<String> {
+    entry
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 fn dial_in(entry: &Value) -> Option<DialIn> {
+    let toll_number = trimmed_field(entry, "onlineMeetingTollNumber")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollNumber"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollNumber"))?;
+    let conference_id = trimmed_field(entry, "onlineMeetingConferenceId")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/conferenceId"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/conferenceId"))?;
+    let toll_free_number = trimmed_field(entry, "onlineMeetingTollFreeNumber")
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollFreeNumber"))
+        .or_else(|| trimmed_pointer(entry, "/onlineMeeting/tollFreeNumbers/0"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollFreeNumber"))
+        .or_else(|| trimmed_pointer(entry, "/audioConferencing/tollFreeNumbers/0"));
+    let dialin_url = trimmed_field(entry, "onlineMeetingDialInUrl")
+        .and_then(|value| valid_https_url(&value))
+        .or_else(|| trimmed_field(entry, "dialinUrl").and_then(|value| valid_https_url(&value)))
+        .or_else(|| {
+            trimmed_pointer(entry, "/onlineMeeting/dialinUrl")
+                .and_then(|value| valid_https_url(&value))
+        })
+        .or_else(|| {
+            trimmed_pointer(entry, "/audioConferencing/dialinUrl")
+                .and_then(|value| valid_https_url(&value))
+        });
     Some(DialIn {
-        toll_number: text(entry, "onlineMeetingTollNumber").filter(|value| !value.is_empty())?,
-        conference_id: text(entry, "onlineMeetingConferenceId")
-            .filter(|value| !value.is_empty())?,
+        toll_number,
+        conference_id,
+        toll_free_number,
+        dialin_url,
     })
 }
 
@@ -909,6 +1038,19 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
             event.online = true;
         }
     }
+    if let Some(parsed) = dial_in(entry) {
+        match &mut event.dial_in {
+            None => event.dial_in = Some(parsed),
+            Some(existing) => {
+                if existing.toll_free_number.is_none() {
+                    existing.toll_free_number = parsed.toll_free_number;
+                }
+                if existing.dialin_url.is_none() {
+                    existing.dialin_url = parsed.dialin_url;
+                }
+            }
+        }
+    }
 }
 
 /// Title and times of an event read from Graph. The calendar grid takes them from the listing, a
@@ -995,6 +1137,26 @@ mod tests {
             join_info_text("https://x", None),
             "Microsoft Teams meeting\nJoin: https://x"
         );
+        let with_all = serde_json::json!({
+            "onlineMeetingTollNumber": "+1 555-010-2020",
+            "onlineMeetingTollFreeNumber": "+1 800-555-0199",
+            "onlineMeetingConferenceId": "482 910 334",
+            "onlineMeetingDialInUrl": "https://dialin.teams.microsoft.com/example"
+        });
+        let full_dial_in = dial_in(&with_all).expect("full dial in");
+        assert_eq!(
+            join_info_text_with_details(
+                Some("https://teams.microsoft.com/meet/234567890123"),
+                Some("234567890123"),
+                Some("kP9x2M"),
+                Some(&full_dial_in)
+            )
+            .as_deref(),
+            Some(
+                "Microsoft Teams meeting\nJoin: https://teams.microsoft.com/meet/234567890123\nMeeting ID: 234 567 890 123\nPasscode: kP9x2M\n\nDial in by phone\n+1 555-010-2020,,482 910 334#\n+1 800-555-0199,,482 910 334#\nPhone conference ID: 482 910 334#\nFind a local number: https://dialin.teams.microsoft.com/example"
+            )
+        );
+        assert_eq!(join_info_text_with_details(None, None, None, None), None);
     }
 
     #[test]
@@ -1658,5 +1820,81 @@ mod tests {
             "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z"
         );
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[test]
+    fn format_meeting_id_groups_digits_and_handles_dashes_and_unicode_spaces() {
+        assert_eq!(format_meeting_id("234567890123"), "234 567 890 123");
+        assert_eq!(format_meeting_id("234-567-890-123"), "234 567 890 123");
+        assert_eq!(
+            format_meeting_id("234\u{00a0}567 890 123"),
+            "234 567 890 123"
+        );
+        assert_eq!(format_meeting_id("12345"), "12345");
+        assert_eq!(format_meeting_id("abc-def-ghi-jkl"), "abc-def-ghi-jkl");
+    }
+
+    #[test]
+    fn dial_in_trims_fallbacks_validates_https_and_merges_event_details() {
+        let entry = serde_json::json!({
+            "onlineMeetingTollNumber": "   ",
+            "onlineMeetingConferenceId": "  ",
+            "onlineMeetingDialInUrl": "http://insecure.example/dialin",
+            "onlineMeeting": {
+                "tollNumber": " +49 30 5550100 ",
+                "conferenceId": " 111 222 333 ",
+                "tollFreeNumbers": [" +49 800 5550199 "],
+                "dialinUrl": "https://dialin.teams.microsoft.com/abc"
+            }
+        });
+        let parsed = dial_in(&entry).expect("graph fallback dial-in");
+        assert_eq!(parsed.toll_number, "+49 30 5550100");
+        assert_eq!(parsed.conference_id, "111 222 333");
+        assert_eq!(parsed.toll_free_number.as_deref(), Some("+49 800 5550199"));
+        assert_eq!(
+            parsed.dialin_url.as_deref(),
+            Some("https://dialin.teams.microsoft.com/abc")
+        );
+
+        // Hostless https:// URL is rejected.
+        let bad_url = serde_json::json!({
+            "onlineMeetingTollNumber": "+1 555-0100",
+            "onlineMeetingConferenceId": "999 000",
+            "onlineMeetingDialInUrl": "https://"
+        });
+        assert!(dial_in(&bad_url).unwrap().dialin_url.is_none());
+
+        // Empty DialIn fields do not emit broken clipboard lines.
+        let empty = DialIn {
+            toll_number: "   ".into(),
+            conference_id: "".into(),
+            toll_free_number: None,
+            dialin_url: None,
+        };
+        assert_eq!(
+            join_info_text_with_details(None, None, None, Some(&empty)),
+            None
+        );
+
+        // apply_event_details fills missing optional fields on an existing DialIn.
+        let mut event = CalendarEvent {
+            dial_in: Some(DialIn {
+                toll_number: "+49 30 5550100".into(),
+                conference_id: "111 222 333".into(),
+                toll_free_number: None,
+                dialin_url: None,
+            }),
+            ..Default::default()
+        };
+        apply_event_details(&mut event, &entry);
+        let enriched = event.dial_in.unwrap();
+        assert_eq!(
+            enriched.toll_free_number.as_deref(),
+            Some("+49 800 5550199")
+        );
+        assert_eq!(
+            enriched.dialin_url.as_deref(),
+            Some("https://dialin.teams.microsoft.com/abc")
+        );
     }
 }
