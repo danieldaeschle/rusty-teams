@@ -662,6 +662,66 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let draft = app_widgets::views::proposal_parts::sample_entry(
+            "@Ann ask @Ann Lee and @Bo",
+            &[("u1", "Ann"), ("u2", "Ann Lee"), ("u3", "Bo")],
+            &[],
+        );
+        let cases = [
+            (
+                "@Bo, **please** ask @Ann Lee. Thanks, @Ann!",
+                "<p>@Bo, <b>please</b> ask @Ann Lee. Thanks, @Ann!</p>",
+                vec![("u3", "Bo"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            (
+                "@Ann, please ask Ann Lee.",
+                "<p>@Ann, please ask Ann Lee.</p>",
+                vec![("u1", "Ann")],
+            ),
+            (
+                "@Ann Lee, please check. Thanks, @Ann Lee and @Ann",
+                "<p>@Ann Lee, please check. Thanks, @Ann Lee and @Ann</p>",
+                vec![("u2", "Ann Lee"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            ("Please ask.", "<p>Please ask.</p>", vec![]),
+        ];
+        for (answer, html, named) in cases {
+            load(&mut typist, &draft);
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.replace_with_answer(answer, window, cx)
+                })
+            });
+            let outgoing = typist.outgoing();
+            assert_eq!(outgoing.html(), html);
+            let (_, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            let targets: Vec<_> = mentions.into_iter().map(|mention| mention.target).collect();
+            let expected: Vec<_> = named
+                .into_iter()
+                .map(|(id, name)| teams_core::MentionInput::user(id, name).target)
+                .collect();
+            assert_eq!(targets, expected, "{answer}");
+        }
+
+        // Emptied while the answer was on its way.
+        load(&mut typist, &draft);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_answer("@Bo, please check.", cx);
+                composer
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                composer.replace_with_rewrite(window, cx);
+            })
+        });
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = app_widgets::views::proposal_parts::sample_entry(
