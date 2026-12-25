@@ -10,10 +10,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::{RAIL_BADGE, badge_pill};
+use crate::app_state::AppState;
 use crate::format;
 use crate::loaded_accounts::{
-    AccountModuleCounts, AccountRow, account_tabs_on, accounts_with_orgs, module_counts, observe,
-    rows, show_account,
+    AccountModuleCounts, AccountRow, account_tabs_on, accounts_with_orgs, homes, module_counts,
+    observe, rows, show_account,
 };
 use crate::theme;
 
@@ -57,6 +58,10 @@ fn snapshot(cx: &App) -> Vec<AccountTab> {
 /// re-renders by itself when the loaded accounts or the setting change: it observes them, as
 /// the account rail does.
 pub struct AccountTabsBar {
+    /// The home orgs the `_home_observations` watch, so they are re-subscribed only when the
+    /// loaded accounts change.
+    watched_homes: Vec<Entity<AppState>>,
+    _home_observations: Vec<Subscription>,
     _observations: Vec<Subscription>,
 }
 
@@ -65,13 +70,30 @@ impl AccountTabsBar {
         // The loaded accounts change: rows come and go, unread counts move, and the setting
         // turns on and off.
         Self {
+            watched_homes: Vec::new(),
+            _home_observations: Vec::new(),
             _observations: observe(cx).into_iter().collect(),
         }
+    }
+
+    /// Re-renders when an account's home org changes: the display name the initials and the
+    /// label show lives there, as the rail's `watch_homes` says.
+    fn watch_homes(&mut self, cx: &mut Context<Self>) {
+        let homes = homes(cx);
+        if homes == self.watched_homes {
+            return;
+        }
+        self._home_observations = homes
+            .iter()
+            .map(|home| cx.observe(home, |_, _, cx| cx.notify()))
+            .collect();
+        self.watched_homes = homes;
     }
 }
 
 impl Render for AccountTabsBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_homes(cx);
         let tabs = snapshot(cx);
         h_flex()
             .debug_selector(|| "shell/title-bar/account-tabs".into())
@@ -125,7 +147,9 @@ fn tab_element(tab: &AccountTab, index: usize) -> AnyElement {
                 .text_color(color)
                 .child(label.clone()),
         )
-        .children((tab.row.unread > 0).then(|| {
+        // The rail leaves the badge off the shown account: its unread is already visible in
+        // its app items.
+        .children((!active && tab.row.unread > 0).then(|| {
             let unread = tab.row.unread.min(u32::MAX as usize) as u32;
             badge_pill(unread, RAIL_BADGE, theme::accent(), theme::on_accent()).debug_selector(
                 move || format!("shell/title-bar/account-tabs/badge-{index}").into(),

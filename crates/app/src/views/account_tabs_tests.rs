@@ -24,7 +24,7 @@ fn main_window(first: &Entity<AppState>, cx: &mut TestAppContext) -> AnyWindowHa
 }
 
 fn context(window: AnyWindowHandle, cx: &mut TestAppContext) -> VisualTestContext {
-    let mut visual = VisualTestContext::from_window(window, cx);
+    let visual = VisualTestContext::from_window(window, cx);
     visual.run_until_parked();
     visual
 }
@@ -101,19 +101,19 @@ fn four_account_tabs_leave_room_for_the_search_and_the_controls(cx: &mut TestApp
     // the search lands where it belongs a frame after the tabs render.
     let mut search = None;
     let mut trailing = None;
-    for _ in 0..10 {
+    let mut tabs_end = 0.;
+    for _ in 0..3 {
         visual.update(|window, cx| window.render_frame(cx));
-        let tabs_end = f32::from(tab_bounds(&mut visual, 3).right());
+        tabs_end = f32::from(tab_bounds(&mut visual, 3).right());
         search = visual.debug_bounds("shell/title-bar/search");
         trailing = visual.debug_bounds("shell/title-bar/trailing");
-        if search.is_some_and(|search| f32::from(search.left()) >= tabs_end)
-            && trailing.is_some_and(|trailing| f32::from(trailing.right()) <= width)
-        {
-            break;
-        }
     }
     let search = search.expect("the search stays visible beside the tabs");
     let trailing = trailing.expect("the controls stay visible beside the tabs");
+    assert!(
+        f32::from(search.left()) >= tabs_end,
+        "the search overlaps the tabs: {search:?} starts before they end at {tabs_end}"
+    );
     assert!(
         f32::from(trailing.right()) <= width,
         "the controls leave the window: {trailing:?}"
