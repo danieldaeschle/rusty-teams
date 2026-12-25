@@ -31,6 +31,7 @@ pub struct CallNotification {
     pub is_multi_party: bool,
     pub subject: Option<String>,
     pub thread_id: Option<String>,
+    pub message_id: Option<String>,
     pub video: bool,
 }
 
@@ -103,6 +104,7 @@ fn read_all(reader: impl Read) -> Option<String> {
 fn text_of(value: &Value) -> Option<String> {
     value
         .as_str()
+        .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }
@@ -154,6 +156,7 @@ fn notification_from(payload: &Value, evt: i64) -> Result<CallNotification> {
         is_multi_party: invitation["isMultiParty"].as_bool().unwrap_or(false),
         subject: text_of(&invitation["subject"]),
         thread_id: text_of(&payload["groupChat"]["threadId"]),
+        message_id: crate::signaling::valid_message_id(payload["groupChat"]["messageId"].as_str()),
         video: evt == EVT_GROUP_VIDEO_CALL || modalities_have_video || offer_has_video,
     })
 }
@@ -180,6 +183,24 @@ mod tests {
             "groupChat": {"threadId": "19:a_b@unq.gbl.spaces"},
             "debugContent": {"callId": "call-1", "participantId": "participant-1"},
         })
+    }
+
+    #[test]
+    fn channel_meeting_ring_carries_group_chat_message_id() {
+        let mut body = payload();
+        body["conversationInvitation"]["isMultiParty"] = json!(true);
+        body["groupChat"] = json!({
+            "threadId": "19:channel@thread.tacv2",
+            "messageId": "1735100000000"
+        });
+        let PushEvent::IncomingCall(notification) = decode_push(&gp_body(&body)).unwrap() else {
+            panic!("expected incoming call");
+        };
+        assert_eq!(
+            notification.thread_id.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(notification.message_id.as_deref(), Some("1735100000000"));
     }
 
     fn base64_of(bytes: &[u8]) -> String {

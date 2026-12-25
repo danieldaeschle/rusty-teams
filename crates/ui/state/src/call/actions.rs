@@ -63,7 +63,10 @@ pub struct CallChatTarget<'a> {
 
 impl<'a> CallChatTarget<'a> {
     pub(super) fn resolve(call: &'a ActiveCall, sidebar: &store::Sidebar) -> Option<Self> {
-        let id = call.chat_thread()?;
+        let id = call.chat_thread()?.trim();
+        if id.is_empty() {
+            return None;
+        }
         // Signaling can replace the channel with a separate, flat meeting chat.
         let channel = !id.starts_with("19:meeting_")
             && (id.ends_with("@thread.tacv2")
@@ -73,15 +76,23 @@ impl<'a> CallChatTarget<'a> {
                     .flat_map(|team| &team.channels)
                     .any(|channel| channel.id == id));
         let thread_root = if channel {
-            let target = call
+            let valid_root = |raw: &'a str| {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty() && trimmed != "0").then_some(trimmed)
+            };
+            let from_target = call
                 .meeting_target
                 .as_ref()
-                .filter(|target| target.thread_id == id)?;
-            let root = target.message_id.as_deref()?.trim();
-            if root.is_empty() || root == "0" {
-                return None;
-            }
-            Some(root)
+                .filter(|target| target.thread_id == id)
+                .and_then(|target| target.message_id.as_deref())
+                .and_then(valid_root);
+            let from_signaling = call
+                .model
+                .meeting_chat_post
+                .as_ref()
+                .filter(|(thread_id, _)| thread_id == id)
+                .and_then(|(_, message_id)| valid_root(message_id.as_str()));
+            Some(from_target.or(from_signaling)?)
         } else {
             None
         };
@@ -2194,15 +2205,32 @@ impl AppState {
         if entry.ring.is_group {
             model.kind = CallKind::Group;
         }
+        if let (Some(thread_id), Some(message_id)) = (&entry.ring.thread_id, &entry.ring.message_id)
+        {
+            let thread_id = thread_id.trim();
+            let message_id = message_id.trim();
+            if !thread_id.is_empty()
+                && conversation_id.as_deref() == Some(thread_id)
+                && !message_id.is_empty()
+                && message_id != "0"
+            {
+                model.meeting_chat_post = Some((thread_id.to_owned(), message_id.to_owned()));
+            }
+        }
         (conversation_id, model)
     }
 
     fn conversation_of_ring(&self, ring: &calling::IncomingRing) -> Option<String> {
-        ring.thread_id.clone().or_else(|| {
-            (!ring.is_group)
-                .then(|| self.one_on_one_chat_with_mri(&ring.caller.mri))
-                .flatten()
-        })
+        ring.thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|thread| !thread.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                (!ring.is_group)
+                    .then(|| self.one_on_one_chat_with_mri(&ring.caller.mri))
+                    .flatten()
+            })
     }
 
     fn one_on_one_chat_with_mri(&self, mri: &str) -> Option<String> {
@@ -4140,6 +4168,118 @@ mod tests {
                 state.toggle_call_chat(cx);
                 assert_eq!(state.call_chat_thread().as_deref(), Some(chat));
                 assert_eq!(state.call_chat_target().unwrap().thread_root, None);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn incoming_channel_ring_uses_signaled_post_anchor_and_hides_missing_zero_or_mismatched_ids(
+        cx: &mut TestAppContext,
+    ) {
+        let channel = "19:channel@thread.tacv2";
+        let other_channel = "19:other@thread.tacv2";
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                // Incoming ring with threadId + messageId opens replies to that exact post.
+                let ring = calling::IncomingRing {
+                    ring_id: 20,
+                    is_group: true,
+                    thread_id: Some(channel.into()),
+                    message_id: Some("1735100000000".into()),
+                    ..demo_ring()
+                };
+                state.push_ring(ring, false, cx);
+                let entry = state.rings.get(20).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let target = state.call_chat_target().expect("anchored channel chat");
+                assert_eq!(target.conversation_id, channel);
+                assert_eq!(target.thread_root, Some("1735100000000"));
+
+                // Separate meeting chat from signaling clears the channel post anchor and stays flat.
+                let call_id = state.call.as_ref().unwrap().id;
+                let separate = "19:meeting_separate@thread.v2";
+                state.apply_call_update(call_id, CallUpdate::MeetingChat(separate.into()), cx);
+                let separate_target = state.call_chat_target().expect("separate meeting chat");
+                assert_eq!(separate_target.conversation_id, separate);
+                assert_eq!(separate_target.thread_root, None);
+
+                // Incoming ring without messageId keeps Chat hidden until conversationUpdate supplies
+                // a matching non-zero messageId (ignoring zero or mismatched threadId).
+                let ring_without_post = calling::IncomingRing {
+                    ring_id: 21,
+                    is_group: true,
+                    thread_id: Some(channel.into()),
+                    message_id: None,
+                    ..demo_ring()
+                };
+                state.push_ring(ring_without_post, false, cx);
+                let entry = state.rings.get(21).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let call_id = state.call.as_ref().unwrap().id;
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: channel.into(),
+                        message_id: "0".into(),
+                    },
+                    cx,
+                );
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: other_channel.into(),
+                        message_id: "1735999999999".into(),
+                    },
+                    cx,
+                );
+                assert!(state.call_chat_target().is_none());
+
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: channel.into(),
+                        message_id: "1735200000000".into(),
+                    },
+                    cx,
+                );
+                let resolved = state.call_chat_target().expect("late post anchor");
+                assert_eq!(resolved.conversation_id, channel);
+                assert_eq!(resolved.thread_root, Some("1735200000000"));
+
+                // A later mismatched MeetingChatPost does not clobber the valid post anchor.
+                state.apply_call_update(call_id, CallUpdate::MeetingChat(channel.into()), cx);
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::MeetingChatPost {
+                        thread_id: other_channel.into(),
+                        message_id: "1735999999999".into(),
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1735200000000")
+                );
+
+                // Placeholder "0" in meeting_target does not shadow a valid signaling post anchor.
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: channel.into(),
+                    message_id: Some("0".into()),
+                    ..main_target()
+                });
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1735200000000")
+                );
             })
         });
     }

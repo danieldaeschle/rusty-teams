@@ -194,8 +194,8 @@ pub fn chat_thread<'a>(
     conversation_id: Option<&'a str>,
 ) -> Option<&'a str> {
     match kind {
-        CallKind::Meeting => meeting_chat.or(conversation_id),
-        CallKind::Test | CallKind::Direct | CallKind::Group => conversation_id,
+        CallKind::Meeting | CallKind::Group => meeting_chat.or(conversation_id),
+        CallKind::Test | CallKind::Direct => conversation_id,
     }
 }
 
@@ -378,6 +378,8 @@ pub struct CallModel {
     pub reactions: Vec<ReactionChip>,
     reaction_serial: u64,
     pub meeting_chat: Option<String>,
+    /// Channel post anchor `(thread_id, message_id)` reported by signaling (`activeModalities.groupChat`).
+    pub meeting_chat_post: Option<(String, String)>,
     pub view: ViewSettings,
     pub gallery_page: usize,
     rotation: VisibleRotation,
@@ -455,6 +457,7 @@ impl CallModel {
             reactions: Vec::new(),
             reaction_serial: 0,
             meeting_chat: None,
+            meeting_chat_post: None,
             view: ViewSettings::default(),
             gallery_page: 0,
             rotation: VisibleRotation::default(),
@@ -603,7 +606,37 @@ impl CallModel {
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
             }
-            CallUpdate::MeetingChat(thread) => self.meeting_chat = Some(thread),
+            CallUpdate::MeetingChat(thread) => {
+                let trimmed = thread.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                if self
+                    .meeting_chat_post
+                    .as_ref()
+                    .is_some_and(|(post_thread, _)| post_thread != trimmed)
+                {
+                    self.meeting_chat_post = None;
+                }
+                self.meeting_chat = Some(trimmed.to_owned());
+            }
+            CallUpdate::MeetingChatPost {
+                thread_id,
+                message_id,
+            } => {
+                let thread_id = thread_id.trim();
+                let message_id = message_id.trim();
+                if !thread_id.is_empty()
+                    && !message_id.is_empty()
+                    && message_id != "0"
+                    && self
+                        .meeting_chat
+                        .as_deref()
+                        .is_none_or(|current| current == thread_id)
+                {
+                    self.meeting_chat_post = Some((thread_id.to_owned(), message_id.to_owned()));
+                }
+            }
             CallUpdate::Captions(state) => {
                 if state != CaptionState::On {
                     self.caption_lines.clear();
@@ -2413,7 +2446,42 @@ mod tests {
             chat_thread(CallKind::Group, None, Some("19:group")),
             Some("19:group")
         );
+        assert_eq!(
+            chat_thread(CallKind::Group, Some("19:meeting_x"), Some("19:channel")),
+            Some("19:meeting_x")
+        );
         assert_eq!(chat_thread(CallKind::Test, None, None), None);
+    }
+
+    #[test]
+    fn meeting_chat_post_stays_paired_with_active_meeting_chat() {
+        let mut model = CallModel::incoming("Standup", "8:orgid:caller", "Cara");
+        model.kind = CallKind::Group;
+
+        // Post arriving before MeetingChat for the same thread is preserved.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:channel@thread.tacv2".into(),
+            message_id: "1735100000000".into(),
+        });
+        model.apply(CallUpdate::MeetingChat("19:channel@thread.tacv2".into()));
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Mismatched MeetingChatPost does not clobber the valid anchor.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:other@thread.tacv2".into(),
+            message_id: "1735999999999".into(),
+        });
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Switching to a separate meeting chat clears the old channel post anchor.
+        model.apply(CallUpdate::MeetingChat("19:meeting_sep@thread.v2".into()));
+        assert_eq!(model.meeting_chat_post, None);
     }
 
     #[test]
