@@ -82,7 +82,7 @@ pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc:
         })
         .collect()
 }
-pub(crate) type ScheduledCall = (String, String, DateTime<Utc>, String);
+pub(crate) type ScheduledCall = (String, String, serde_json::Value, DateTime<Utc>, String);
 /// A chat picture as sent: chat id, JPEG.
 pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
@@ -1467,12 +1467,14 @@ impl Remote for Handle {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<chatsvc::ScheduledDraft> {
         self.scheduled.lock().unwrap().push((
             inner_thread_id.to_owned(),
             html.to_owned(),
+            properties.clone(),
             send_at,
             display_name.to_owned(),
         ));
@@ -1485,6 +1487,7 @@ impl Remote for Handle {
             inner_thread_id: inner_thread_id.to_owned(),
             send_at,
             html: html.to_owned(),
+            properties: properties.clone(),
             delivery_state: None,
         })
     }

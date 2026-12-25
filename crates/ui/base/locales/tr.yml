@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: Henüz zamanlanacak bir şey yok
     blocked_editing: Düzenlerken zamanlanamaz
     blocked_files: Resim veya dosya içeren iletiler henüz zamanlanamıyor
-    blocked_mentions: Bahsetme içeren iletiler henüz zamanlanamıyor
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod

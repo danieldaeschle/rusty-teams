@@ -157,7 +157,9 @@ pub use chatsvc::{
     parse_language_settings, target_patch,
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
-pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
+pub use compose_drafts::{
+    ComposeContent, compose_content, compose_draft_record, scheduled_draft_record,
+};
 pub use copy_restriction::copy_blocked;
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,

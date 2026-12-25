@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "尚無可排程的內容"
     blocked_editing: "編輯訊息時無法排程"
     blocked_files: "目前尚未支援排程含圖片或檔案的訊息"
-    blocked_mentions: "目前尚未支援排程含 @提及 的訊息"
     blocked_new_chat: "尚未支援在新建聊天中排程"
     blocked_notes: "您的私人空間不支援排程傳送"
     blocked_read_only: "唯讀模式"

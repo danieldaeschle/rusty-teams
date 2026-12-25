@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Noch nichts zu planen"
     blocked_editing: "Beim Bearbeiten kann nichts geplant werden"
     blocked_files: "Nachrichten mit Bildern oder Dateien können noch nicht geplant werden"
-    blocked_mentions: "Nachrichten mit Erwähnungen können noch nicht geplant werden"
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
     blocked_notes: "In Ihren Notizen nicht verfügbar"
     blocked_read_only: "Schreibgeschützter Modus"

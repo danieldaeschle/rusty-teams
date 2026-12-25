@@ -1,9 +1,12 @@
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
+use store::MessageImportance;
 
-use crate::actions::RecoveredChat;
+use crate::actions::{RecoveredChat, is_meeting_thread};
+use crate::compose_drafts::{ComposeContent, compose_content};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
+use crate::mentions::{MentionInput, ensure_allowed_in_chat};
 use crate::remote::Remote;
 
 pub const NOTES_CHAT_ID: &str = "48:notes";
@@ -14,9 +17,10 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         thread_root_id: Option<&str>,
         html: &str,
+        mentions: &[MentionInput],
         send_at: DateTime<Utc>,
     ) -> Result<ScheduledDraft> {
-        self.schedule_message_with_rekey(conversation_id, thread_root_id, html, send_at)
+        self.schedule_message_with_rekey(conversation_id, thread_root_id, html, mentions, send_at)
             .await
             .map(|(draft, _)| draft)
     }
@@ -26,13 +30,17 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         thread_root_id: Option<&str>,
         html: &str,
+        mentions: &[MentionInput],
         send_at: DateTime<Utc>,
     ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
         let attempt = match self.inner_thread_id(conversation_id, thread_root_id) {
-            Ok(id) => {
+            Ok((id, conversation)) => {
+                let content = self
+                    .scheduled_content(conversation_id, &conversation, html, mentions)
+                    .await?;
                 let name = self.display_name().await?;
                 self.remote
-                    .create_scheduled(&id, html, send_at, &name)
+                    .create_scheduled(&id, &content.html, &content.properties, send_at, &name)
                     .await
             }
             Err(error) => Err(error),
@@ -41,10 +49,19 @@ impl<R: Remote> SyncEngine<R> {
             Ok(draft) => Ok((draft, None)),
             Err(error) if thread_root_id.is_none() => {
                 let chat = self.recover_one_on_one(conversation_id, error).await?;
+                let content = self
+                    .scheduled_content(&chat.conversation_id, &Conversation::Chat, html, mentions)
+                    .await?;
                 let name = self.display_name().await?;
                 let draft = self
                     .remote
-                    .create_scheduled(&chat.conversation_id, html, send_at, &name)
+                    .create_scheduled(
+                        &chat.conversation_id,
+                        &content.html,
+                        &content.properties,
+                        send_at,
+                        &name,
+                    )
                     .await?;
                 Ok((draft, Some(chat)))
             }
@@ -62,10 +79,28 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        mentions: &[MentionInput],
     ) -> Result<ScheduledDraft> {
+        let conversation_id = draft
+            .inner_thread_id
+            .split_once(";messageid=")
+            .map_or(draft.inner_thread_id.as_str(), |(id, _)| id);
+        let conversation = match self.resolve_stored(conversation_id) {
+            Ok(Conversation::Channel { .. })
+                if !draft.inner_thread_id.contains(";messageid=")
+                    && is_meeting_thread(conversation_id) =>
+            {
+                Conversation::Chat
+            }
+            Ok(resolved) => resolved,
+            Err(_) => Conversation::Chat,
+        };
+        let content = self
+            .scheduled_content(conversation_id, &conversation, html, mentions)
+            .await?;
         let display_name = self.display_name().await?;
         self.remote
-            .update_scheduled(draft, html, &display_name)
+            .update_scheduled(draft, &content.html, &content.properties, &display_name)
             .await
     }
 
@@ -73,15 +108,35 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.cancel_scheduled(draft_id).await
     }
 
+    async fn scheduled_content(
+        &self,
+        conversation_id: &str,
+        conversation: &Conversation,
+        html: &str,
+        mentions: &[MentionInput],
+    ) -> Result<ComposeContent> {
+        let mentions = match conversation {
+            Conversation::Chat => {
+                ensure_allowed_in_chat(mentions)?;
+                self.with_bot_app_ids(conversation_id, mentions).await
+            }
+            Conversation::Channel { .. } => self.with_chatsvc_ids(mentions)?,
+        };
+        compose_content(html, &mentions, MessageImportance::Normal).ok_or(Error::Unsupported(
+            "a team or tag mention in a scheduled message",
+        ))
+    }
+
     fn inner_thread_id(
         &self,
         conversation_id: &str,
         thread_root_id: Option<&str>,
-    ) -> Result<String> {
+    ) -> Result<(String, Conversation)> {
         if conversation_id == NOTES_CHAT_ID {
             return Err(Error::Unsupported("schedule send in the notes chat"));
         }
-        let conversation = match (self.resolve_stored(conversation_id)?, thread_root_id) {
+        let resolved = self.resolve_stored(conversation_id)?;
+        let conversation = match (&resolved, thread_root_id) {
             (Conversation::Chat, None) => ConversationRef::chat(conversation_id),
             (Conversation::Channel { .. }, None) => ConversationRef::channel_root(conversation_id),
             (Conversation::Channel { .. }, Some(root_id)) => {
@@ -91,7 +146,13 @@ impl<R: Remote> SyncEngine<R> {
                 return Err(Error::Unsupported("a thread reply in a chat"));
             }
         };
-        Ok(conversation.conversation_id())
+        let effective = match (resolved, thread_root_id) {
+            (Conversation::Channel { .. }, None) if is_meeting_thread(conversation_id) => {
+                Conversation::Chat
+            }
+            (other, _) => other,
+        };
+        Ok((conversation.conversation_id(), effective))
     }
 
     pub(crate) async fn display_name(&self) -> Result<String> {

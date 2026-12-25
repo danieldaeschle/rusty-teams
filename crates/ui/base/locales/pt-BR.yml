@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Nada para agendar ainda"
     blocked_editing: "Não é possível agendar durante a edição"
     blocked_files: "Ainda não é possível agendar mensagens com imagens ou arquivos"
-    blocked_mentions: "Ainda não é possível agendar mensagens com menções"
     blocked_new_chat: "Ainda não disponível em um novo chat"
     blocked_notes: "Não disponível nas suas anotações"
     blocked_read_only: "Modo somente leitura"

@@ -2159,7 +2159,6 @@ composer:
     blocked_blank: "Rien à planifier pour le moment"
     blocked_editing: "Impossible de planifier pendant la modification"
     blocked_files: "Impossible de planifier des messages contenant des images ou des fichiers pour le moment"
-    blocked_mentions: "Impossible de planifier des messages contenant des mentions pour le moment"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"
     blocked_notes: "Indisponible dans vos notes"
     blocked_read_only: "Mode lecture seule"

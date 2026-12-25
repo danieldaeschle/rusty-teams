@@ -1921,7 +1921,6 @@ composer:
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
     blocked_files: "画像やファイルを含むメッセージはまだスケジュールできません"
-    blocked_mentions: "メンションを含むメッセージはまだスケジュールできません"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
     blocked_read_only: "読み取り専用モード"
