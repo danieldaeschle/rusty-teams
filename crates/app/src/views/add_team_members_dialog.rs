@@ -29,6 +29,7 @@ pub fn open_add_team_members(app: &Entity<AppState>, window: &mut Window, cx: &m
     let people = cx.new(|cx| {
         NewChatDraft::new(draft_app, window, cx)
             .compact()
+            .people_only()
             .excluding(members)
     });
     let (app, dialog_people) = (app.clone(), people.clone());
