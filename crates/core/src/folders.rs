@@ -10,8 +10,8 @@ use chatsvc::settings::{
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
     ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, Mailbox, NewChannel, Pins, TeamAdmin, TeamMemberChange,
-    TeamMemberOutcome, UserSettings, pins::SessionTransport,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, Pins, TeamAdmin,
+    TeamMemberChange, TeamMemberOutcome, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -211,6 +211,12 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
         Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
     }
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     fn joinable_teams<'a>(
         &'a self,
         _query: Option<&'a str>,
@@ -373,6 +379,13 @@ impl FolderSource for ChatsvcFolderSource {
                 .change_team_member(team_thread_id, group_id, user_id, change)
                 .await?)
         })
+    }
+
+    fn linked_folders<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async move { Ok(self.team_admin.linked_folders(channel_id).await?) })
     }
 
     fn joinable_teams<'a>(

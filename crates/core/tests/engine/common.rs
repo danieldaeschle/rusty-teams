@@ -301,7 +301,26 @@ impl chatsvc::messages::MessageTransport for &Handle {
     }
 }
 
+pub(crate) fn drive_folder(id: &str, drive_id: &str, name: &str) -> graph::DriveEntry {
+    serde_json::from_value(json!({
+        "id": id, "name": name, "webUrl": format!("https://contoso.sharepoint.com/{id}"),
+        "parentReference": {"driveId": drive_id}, "folder": {"childCount": 3},
+    }))
+    .unwrap()
+}
+
 impl Remote for Handle {
+    async fn list_children(&self, folder: &graph::DriveFolder) -> Result<Vec<graph::DriveEntry>> {
+        Ok(vec![drive_folder("own", &folder.drive_id, "Homework")])
+    }
+
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<graph::DriveEntry> {
+        if web_url.ends_with("/Gone") {
+            return Err(Error::Unsupported("a folder that is gone"));
+        }
+        Ok(drive_folder("linked", "drive-2", "root"))
+    }
+
     async fn server_suggestions(
         &self,
         identity: &substrate_search::SearchIdentity,

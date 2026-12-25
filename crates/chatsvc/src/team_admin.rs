@@ -95,6 +95,38 @@ fn refused_users(answer: &Value) -> usize {
         .count()
 }
 
+/// A SharePoint folder that shows next to the channel's own files: "Class Materials" of a class
+/// team, or one that somebody added to the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedFolder {
+    pub title: String,
+    pub web_url: String,
+}
+
+fn linked_folders(answer: &Value) -> Vec<LinkedFolder> {
+    let folder = |entry: &Value| {
+        let folder = &entry["object"];
+        if !folder["type"].as_str()?.eq_ignore_ascii_case("sharepoint") {
+            return None;
+        }
+        let path = folder["serverRelativeUrl"].as_str()?;
+        let mut url = url::Url::parse(folder["siteUrl"].as_str()?).ok()?;
+        if url.scheme() != "https" || path.is_empty() {
+            return None;
+        }
+        // The path comes decoded and starts at the host, not at the site.
+        url.set_path(path);
+        url.set_query(None);
+        url.set_fragment(None);
+        Some(LinkedFolder {
+            title: folder["title"].as_str().unwrap_or_default().to_owned(),
+            web_url: url.into(),
+        })
+    };
+    let entries = answer.as_array().or_else(|| answer["value"].as_array());
+    entries.into_iter().flatten().filter_map(folder).collect()
+}
+
 /// A public team the user can join without asking its owners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinableTeam {
@@ -316,6 +348,19 @@ impl<T: CsaTransport> TeamAdmin<T> {
     ) -> Result<TeamMemberOutcome> {
         self.update_membership(team_thread_id, group_id, user_id, change.update_type())
             .await
+    }
+
+    pub async fn linked_folders(&self, channel_id: &str) -> Result<Vec<LinkedFolder>> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::get(format!(
+                "https://teams.cloud.microsoft/api/mt/{}/beta/channels/{}/documentlibraries",
+                self.region,
+                encode(channel_id)
+            ))))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(linked_folders(&answer.body))
     }
 
     /// Suggested teams, or those that match `query`.
@@ -613,6 +658,28 @@ mod tests {
             requests[1].body.as_ref().unwrap(),
             &json!({"users": [{"mri": "8:orgid:user-25", "role": 0}], "groupId": "group-1"})
         );
+    }
+
+    #[test]
+    fn folders_linked_to_a_channel_get_their_address() {
+        let answer = json!([
+            {"id": "1", "type": "sharepoint", "object": {
+                "type": "sharepoint", "title": "Class Materials", "libraryType": "classMaterials",
+                "siteUrl": "https://contoso.sharepoint.com/sites/Biology",
+                "serverRelativeUrl": "/sites/Biology/Class Materials"}},
+            {"id": "2", "type": "box", "object": {"type": "box", "title": "Elsewhere"}},
+            {"id": "3", "object": {"type": "sharepoint", "siteUrl": "http://contoso.example",
+                "serverRelativeUrl": "/a"}},
+        ]);
+        assert_eq!(
+            linked_folders(&answer),
+            [LinkedFolder {
+                title: "Class Materials".into(),
+                web_url: "https://contoso.sharepoint.com/sites/Biology/Class%20Materials".into(),
+            }]
+        );
+        assert!(linked_folders(&json!([])).is_empty());
+        assert!(linked_folders(&Value::Null).is_empty());
     }
 
     #[test]

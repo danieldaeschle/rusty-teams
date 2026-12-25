@@ -163,7 +163,7 @@ pub use substrate_search::{
 };
 pub use team_admin::{
     ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
-    Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
+    LinkedFolder, Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
