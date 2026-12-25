@@ -1409,7 +1409,7 @@ mod tests {
             commands.borrow().is_empty(),
             "opening the menu must not also open the message item"
         );
-        cx.simulate_keystrokes("down enter");
+        cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
         assert_eq!(
             &*commands.borrow(),
