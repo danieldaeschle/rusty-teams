@@ -34,6 +34,7 @@ common:
   open_link: リンクを開く
   copy_link: リンクをコピー
   preview: "プレビュー"
+  stop_preview: "プレビューを停止"
   search: "検索"
   unknown: "不明"
 notice:

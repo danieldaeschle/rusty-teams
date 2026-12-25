@@ -37,6 +37,7 @@ common:
   open_in_app: "在桌面应用中打开"
   open_in_browser: "在浏览器中打开"
   preview: "试听"
+  stop_preview: "停止试听"
   search: "搜索"
   unknown: "未知"
 notice:

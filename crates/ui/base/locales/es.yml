@@ -37,6 +37,7 @@ common:
   open_in_app: Abrir en la aplicación de escritorio
   open_in_browser: Abrir en el navegador
   preview: Vista previa
+  stop_preview: "Detener vista previa"
   search: Buscar
   unknown: Desconocido
 notice:

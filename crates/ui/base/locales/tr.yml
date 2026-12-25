@@ -37,6 +37,7 @@ common:
   open_in_app: "Masaüstü uygulamasında aç"
   open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
+  stop_preview: "Önizlemeyi durdur"
   search: "Ara..."
   unknown: Bilinmiyor
 notice:

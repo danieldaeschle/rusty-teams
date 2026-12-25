@@ -37,6 +37,7 @@ common:
   open_link: "Abrir link"
   copy_link: "Copiar link"
   preview: "Ouvir"
+  stop_preview: "Parar"
   search: "Pesquisar"
   unknown: "Desconhecido"
 notice:

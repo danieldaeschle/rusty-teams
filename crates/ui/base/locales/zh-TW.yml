@@ -37,6 +37,7 @@ common:
   open_in_app: "在傳統型應用程式中開啟"
   open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
+  stop_preview: "停止預覽"
   search: "搜尋"
   unknown: "未知"
 notice:
