@@ -30,7 +30,7 @@ use crate::call::calendar_now::{
     now_scroll_offset_y, offset_differs, shows_hour_grid, work_start_scroll_offset_y,
 };
 use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
-use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
+use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at};
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
     calendar_index, event_look, hour_label, month_shown, week_days,
@@ -115,13 +115,12 @@ struct SlotDrag {
 struct EventDrag {
     event: CalendarEvent,
     color: Hsla,
+    /// Where the press was on the grid's content, so scrolling counts as travel.
     pressed: Point<Pixels>,
-    /// Grid step the press was on.
-    grabbed: i64,
     moved: bool,
-    /// The day under the pointer; `None` outside the user's own columns, where a release cancels.
-    date: Option<NaiveDate>,
-    start_minute: i64,
+    /// Day and start minute under the pointer; `None` outside the user's own columns, where a
+    /// release cancels.
+    target: Option<(NaiveDate, i64)>,
 }
 
 impl EventDrag {
@@ -129,10 +128,16 @@ impl EventDrag {
         (self.event.end - self.event.start).num_minutes()
     }
 
-    /// The new start, `None` when it was dropped where it started.
+    fn origin(&self) -> (NaiveDate, i64) {
+        let date = self.event.start.with_timezone(&Local).date_naive();
+        (date, minute_of_day(self.event.start))
+    }
+
+    /// The new start, `None` when it was dropped where it started or outside.
     fn new_start(&self) -> Option<DateTime<Utc>> {
-        let time = NaiveTime::from_num_seconds_from_midnight_opt(self.start_minute as u32 * 60, 0)?;
-        utc_of(&Local, self.date?, time).filter(|start| *start != self.event.start)
+        let (date, minute) = self.target.filter(|target| *target != self.origin())?;
+        let time = NaiveTime::from_num_seconds_from_midnight_opt(minute as u32 * 60, 0)?;
+        utc_of(&Local, date, time)
     }
 }
 
@@ -390,13 +395,17 @@ impl CalendarView {
         60 / self.steps_per_hour.max(1) as i64
     }
 
-    /// Grid step under a window position; the day's columns scroll together, so the
-    /// scroll container's top plus its offset is where midnight sits.
+    /// A window position with its height measured from midnight: the day's columns scroll
+    /// together, so the scroll container's top plus its offset is where midnight sits.
+    fn content_position(&self, position: Point<Pixels>) -> Point<Pixels> {
+        let content_top = self.scroll.bounds().top() + scroll_offset(&self.scroll).y;
+        point(position.x, position.y - content_top)
+    }
+
+    /// Grid step under a window position.
     fn minute_at_position(&self, position: Point<Pixels>) -> i64 {
-        let content_top =
-            f32::from(self.scroll.bounds().top()) + f32::from(scroll_offset(&self.scroll).y);
         minute_at(
-            f32::from(position.y) - content_top,
+            f32::from(self.content_position(position).y),
             self.hour_height,
             self.step_minutes(),
         )
@@ -454,26 +463,25 @@ impl CalendarView {
         &mut self,
         event: CalendarEvent,
         color: Hsla,
-        day: NaiveDate,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.clear_slot_selection(cx);
-        self.event_drag = Some(EventDrag {
-            grabbed: self.minute_at_position(position),
-            pressed: position,
+        let mut drag = EventDrag {
+            pressed: self.content_position(position),
             moved: false,
-            date: Some(day),
-            start_minute: minute_of_day(event.start),
+            target: None,
             event,
             color,
-        });
+        };
+        drag.target = Some(drag.origin());
+        self.event_drag = Some(drag);
         cx.notify();
     }
 
     fn drag_event_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let minute = self.minute_at_position(position);
-        let step = self.step_minutes();
+        let content = self.content_position(position);
+        let (hour_height, step) = (self.hour_height, self.step_minutes());
         // Columns run on under the grid's edges and the pinned hour labels.
         let panels = self.panel_scroll.bounds();
         let visible = self.scroll.bounds().contains(&position)
@@ -490,24 +498,19 @@ impl CalendarView {
         let Some(drag) = &mut self.event_drag else {
             return;
         };
-        let away = position - drag.pressed;
+        let away = content - drag.pressed;
         drag.moved |= f32::from(away.x).abs().max(f32::from(away.y).abs()) > DRAG_THRESHOLD;
         if !drag.moved {
             return;
         }
-        let origin = minute_of_day(drag.event.start);
-        let shifted = minute - drag.grabbed;
-        // Lands on the grid's steps like a picked block, and stays inside one day.
-        let last = (24 * 60 - 1 - drag.duration_minutes()) / step * step;
-        drag.start_minute = if shifted == 0 {
-            origin
-        } else {
-            ((origin + shifted).div_euclid(step) * step).clamp(0, last.max(0))
-        };
-        drag.date = date;
-        if date.is_none() {
-            drag.start_minute = origin;
-        }
+        drag.target = drop_slot(
+            date,
+            minute_of_day(drag.event.start),
+            drag.duration_minutes(),
+            f32::from(away.y),
+            hour_height,
+            step,
+        );
         cx.notify();
     }
 
@@ -1212,7 +1215,7 @@ impl CalendarView {
                     if movable {
                         // So Escape reaches the grid.
                         window.focus(&view.grid_focus, cx);
-                        view.press_event(drag_event.clone(), color, day, press.position, cx);
+                        view.press_event(drag_event.clone(), color, press.position, cx);
                     }
                 }),
             )
@@ -1450,16 +1453,16 @@ impl CalendarView {
                                     )
                                     .children(
                                         drag.filter(|drag| {
-                                            let origin = drag.event.start.with_timezone(&Local);
-                                            own && drag.date.unwrap_or(origin.date_naive())
+                                            // Outside the columns the meeting waits where it was.
+                                            own && drag.target.unwrap_or(drag.origin()).0
                                                 == day.date
                                         })
                                         .map(|drag| {
+                                            let minute = drag.target.unwrap_or(drag.origin()).1;
                                             let block = WeekBlock {
                                                 event_index: 0,
-                                                start_minute: drag.start_minute,
-                                                end_minute: drag.start_minute
-                                                    + drag.duration_minutes(),
+                                                start_minute: minute,
+                                                end_minute: minute + drag.duration_minutes(),
                                                 lane: 0,
                                                 lanes: 1,
                                             };
