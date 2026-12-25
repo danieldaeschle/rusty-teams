@@ -1578,10 +1578,8 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(CAPTION_LANGUAGE_FAILED_NOTICE.into()));
             }
         }
-        // The second click of a double click.
-        Some(CallCommand::ConsentToRecording) if !s.consent.is_pending() => {}
-        // Teams stopped asking before the click got here. A consent sent now would cover the next
-        // recording without a question.
+        // The second click of a double click, or Teams stopped asking before the click got here. A
+        // consent sent now would cover the next recording without a question.
         Some(CallCommand::ConsentToRecording) if !s.consent.is_pending() => {}
         Some(CallCommand::ConsentToRecording) => {
             match s
