@@ -60,13 +60,15 @@ impl RecordingStatus {
 
     /// Covers the running recording until the roster shows the consent.
     pub fn give_consent(&mut self) {
-        self.consent_given = true;
+        self.consent_given = self.consent_asked && !self.consent_in_roster;
         self.consent_required = false;
     }
 
-    /// The roster decides about later recordings, as in Teams. Returns a changed requirement.
+    /// Once the roster showed the consent, only the roster decides, as in Teams. Returns a changed
+    /// requirement.
     pub fn follow_roster_consent(&mut self, consented: bool) -> Option<bool> {
         self.consent_in_roster = consented;
+        self.consent_given &= !consented;
         self.changed_requirement()
     }
 
@@ -375,10 +377,30 @@ mod tests {
         let mut status = RecordingStatus::default();
         status.apply(&consent(true));
         status.give_consent();
-        status.follow_roster_consent(true);
-        status.follow_roster_consent(false);
-        assert!(status.apply(&consent(false)).is_empty());
+        assert_eq!(status.follow_roster_consent(false), None);
+        assert_eq!(status.follow_roster_consent(true), None);
+        assert_eq!(status.follow_roster_consent(false), Some(true));
+        assert!(status.apply(&consent(true)).is_empty());
+        assert_eq!(status.apply(&consent(false)).consent_required, Some(false));
         assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+    }
+
+    #[test]
+    fn an_answer_that_lands_after_the_request_ended_does_not_cover_the_next_one() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        status.apply(&consent(false));
+        status.give_consent();
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+    }
+
+    #[test]
+    fn a_consent_in_the_roster_before_the_answer_can_be_dropped_too() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        assert_eq!(status.follow_roster_consent(true), Some(false));
+        status.give_consent();
+        assert_eq!(status.follow_roster_consent(false), Some(true));
     }
 
     #[test]
