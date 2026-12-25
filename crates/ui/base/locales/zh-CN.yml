@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  sort: "排序"
+  sort_type: "类型"
+  filter_folder: "筛选此文件夹"
+  filter_loaded: "筛选已加载的共享项目"
+  refresh: "刷新文件夹"
+  sort_ascending: "升序"
+  sort_descending: "降序"
   change_running: "正在应用其他更改，请稍后重试"
   rename: "重命名"
   delete_title: "删除“%{name}”？"

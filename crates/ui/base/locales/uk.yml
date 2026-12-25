@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  sort: "Сортувати"
+  sort_type: "Тип"
+  filter_folder: "Фільтрувати цю папку"
+  filter_loaded: "Фільтрувати завантажені спільні елементи"
+  refresh: "Оновити папку"
+  sort_ascending: "За зростанням"
+  sort_descending: "За спаданням"
   change_running: "Інша зміна ще триває, спробуйте за мить"
   rename: "Перейменувати"
   delete_title: "Видалити «%{name}»?"

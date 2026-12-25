@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Не скрывать панель"
   unpin: "Открепить панель"
 shared_tab:
+  sort: "Сортировка"
+  sort_type: "Тип"
+  filter_folder: "Фильтр этой папки"
+  filter_loaded: "Фильтр загруженных общих элементов"
+  refresh: "Обновить папку"
+  sort_ascending: "По возрастанию"
+  sort_descending: "По убыванию"
   change_running: "Другое изменение ещё выполняется, повторите чуть позже"
   rename: "Переименовать"
   delete_title: "Удалить «%{name}»?"

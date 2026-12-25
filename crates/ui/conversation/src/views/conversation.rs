@@ -2583,14 +2583,20 @@ impl Render for ConversationView {
                             .child(panel)
                     })),
             )
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
+                    cx.stop_propagation();
+                } else if this.close_shared_search_on_escape(window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.draft_active {
+                // A marked filter can finish its IME cancellation and bubble
+                // Escape. Do not let it cancel an unrelated library edit.
+                if this.shared_search_has_focus(window, cx) {
+                    cx.stop_propagation();
+                } else if this.draft_active {
                     if this.draft.read(cx).has_focus(window, cx) {
                         this.draft.update(cx, |draft, cx| draft.escape(cx));
                     }

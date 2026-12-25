@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta pasta"
+  filter_loaded: "Filtrar itens compartilhados carregados"
+  refresh: "Atualizar pasta"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
   change_running: "Outra alteração ainda está em andamento, tente novamente em instantes"
   rename: "Renomear"
   delete_title: "Excluir “%{name}”?"

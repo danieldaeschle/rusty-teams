@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  sort: "Ordina"
+  sort_type: "Tipo"
+  filter_folder: "Filtra questa cartella"
+  filter_loaded: "Filtra gli elementi condivisi caricati"
+  refresh: "Aggiorna cartella"
+  sort_ascending: "Crescente"
+  sort_descending: "Decrescente"
   change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
   rename: "Rinomina"
   delete_title: "Eliminare «%{name}»?"

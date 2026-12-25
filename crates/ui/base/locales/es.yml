@@ -972,6 +972,13 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  sort: "Ordenar"
+  sort_type: "Tipo"
+  filter_folder: "Filtrar esta carpeta"
+  filter_loaded: "Filtrar elementos compartidos cargados"
+  refresh: "Actualizar carpeta"
+  sort_ascending: "Ascendente"
+  sort_descending: "Descendente"
   change_running: "Otro cambio sigue en curso, inténtalo dentro de un momento"
   rename: "Cambiar nombre"
   delete_title: "¿Eliminar «%{name}»?"

@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  sort: "Tri"
+  sort_type: "Type"
+  filter_folder: "Filtrer ce dossier"
+  filter_loaded: "Filtrer les éléments partagés chargés"
+  refresh: "Actualiser le dossier"
+  sort_ascending: "Croissant"
+  sort_descending: "Décroissant"
   change_running: "Une autre modification est encore en cours, réessayez dans un instant"
   rename: "Renommer"
   delete_title: "Supprimer « %{name} » ?"

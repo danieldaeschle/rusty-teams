@@ -2912,6 +2912,13 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  sort: "Sắp xếp"
+  sort_type: "Loại"
+  filter_folder: "Lọc thư mục này"
+  filter_loaded: "Lọc mục chia sẻ đã tải"
+  refresh: "Làm mới thư mục"
+  sort_ascending: "Tăng dần"
+  sort_descending: "Giảm dần"
   change_running: "Một thay đổi khác vẫn đang được thực hiện, hãy thử lại sau giây lát"
   rename: "Đổi tên"
   delete_title: "Xóa “%{name}”?"
