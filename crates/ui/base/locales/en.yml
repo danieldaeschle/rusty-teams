@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Holidays"
   general:
     auto_start: Auto-start Teams
+    os_sso: "Sign in with the Windows account"
+    os_sso_detail: "Off: Microsoft asks which account to use. Applies to the next sign-in"
     open_in_background: Open application in background
     reopen_last_view: "Reopen where you left off"
     reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"

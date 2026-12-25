@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Sviatky"
   general:
     auto_start: Automaticky spúšťať Teams
+    os_sso: "Prihlásiť sa kontom systému Windows"
+    os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."

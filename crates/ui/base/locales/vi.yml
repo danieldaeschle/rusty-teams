@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Ngày lễ"
   general:
     auto_start: "Tự khởi động Teams"
+    os_sso: "Đăng nhập bằng tài khoản Windows"
+    os_sso_detail: "Tắt: Microsoft hỏi dùng tài khoản nào. Áp dụng từ lần đăng nhập tiếp theo"
     open_in_background: "Mở ứng dụng ở chế độ nền"
     reopen_last_view: "Mở lại nơi bạn đã dừng"
     reopen_last_view_detail: "Mở cuộc trò chuyện, kênh hoặc màn hình gần nhất khi ứng dụng khởi động. Khi tắt, ứng dụng mở vào Trò chuyện. Chỉ áp dụng cho tổ chức này"

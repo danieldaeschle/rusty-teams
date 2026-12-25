@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "휴일"
   general:
     auto_start: "Teams 자동 시작"
+    os_sso: "Windows 계정으로 로그인"
+    os_sso_detail: "끄면 Microsoft에서 사용할 계정을 묻습니다. 다음 로그인부터 적용됩니다"
     open_in_background: "백그라운드에서 응용 프로그램 열기"
     reopen_last_view: "마지막으로 보던 화면 다시 열기"
     reopen_last_view_detail: "앱을 시작할 때 마지막 채팅, 채널 또는 보기를 엽니다. 끄면 채팅에서 시작합니다. 이 조직에만 적용됩니다"

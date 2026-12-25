@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Jours fériés"
   general:
     auto_start: Démarrer l'application automatiquement
+    os_sso: "Se connecter avec le compte Windows"
+    os_sso_detail: "Désactivé : Microsoft demande quel compte utiliser. S'applique à la prochaine connexion"
     open_in_background: "Ouvrir l'application en arrière-plan"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"

@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: Festività
   general:
     auto_start: Avvia automaticamente Teams
+    os_sso: "Accedi con l'account Windows"
+    os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"

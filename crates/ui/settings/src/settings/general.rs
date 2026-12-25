@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::account_context;
 use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
@@ -98,6 +99,7 @@ pub fn render(
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
+        .when(cfg!(windows), |rows| rows.child(os_sso_row(app, cx)))
         .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
@@ -480,6 +482,25 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
         )
         .into_any_element(),
     ]
+}
+
+fn os_sso_row(app: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let account = app.read(cx).account.clone();
+    let on = account_context::os_sso_wanted(&account);
+    let app = app.clone();
+    toggle_row(
+        "settings-os-sso",
+        tr("settings.general.os_sso"),
+        tr("settings.general.os_sso_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        if let Err(error) = account_context::set_os_sso_wanted(&account, !on) {
+            app_base::diagnostics::record(format!("os sso: choice not saved: {error}"));
+        }
+        app.update(cx, |_, cx| cx.notify());
+    })
 }
 
 fn external_browser_rows(

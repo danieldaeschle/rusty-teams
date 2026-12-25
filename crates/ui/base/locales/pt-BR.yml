@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Feriados"
   general:
     auto_start: Iniciar o Teams automaticamente
+    os_sso: "Entrar com a conta do Windows"
+    os_sso_detail: "Desativado: a Microsoft pergunta qual conta usar. Vale a partir do próximo login"
     open_in_background: Abrir aplicativo em segundo plano
     reopen_last_view: "Continuar de onde parou"
     reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"

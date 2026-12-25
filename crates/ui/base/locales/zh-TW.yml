@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "國定假日"
   general:
     auto_start: 自動啟動 Teams
+    os_sso: "使用 Windows 帳戶登入"
+    os_sso_detail: "關閉後，Microsoft 會詢問要使用哪個帳戶。從下次登入起生效"
     open_in_background: 在背景中開啟應用程式
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
