@@ -27,6 +27,7 @@ use super::call_extras::{
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
+use super::call_meeting_info::meeting_info_panel;
 use super::call_mic_meter::{MicLevelMeter, mic_level_item};
 use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
@@ -1781,6 +1782,7 @@ pub fn render_call_view(
                 .map(IntoElement::into_any_element),
         )
         .chain(people_panel(app, state, call))
+        .chain(meeting_info_panel(app, call, now))
         .collect();
     // The row below the toolbar is as wide as the call.
     let row_width = call_width;
@@ -1989,8 +1991,12 @@ pub fn side_panel(
                 .pr(px(12.))
                 .items_center()
                 .justify_between()
+                .gap(px(8.))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
@@ -1998,6 +2004,7 @@ pub fn side_panel(
                 .child(
                     div()
                         .id(ElementId::Name(format!("{panel_id}-close").into()))
+                        .flex_none()
                         .size(px(28.))
                         .flex()
                         .items_center()

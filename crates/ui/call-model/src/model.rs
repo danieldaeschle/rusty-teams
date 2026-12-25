@@ -17,6 +17,7 @@ use super::background::BackgroundPick;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
+use super::meeting_info::MeetingInfo;
 use super::options_dialog::OptionsDialog;
 use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
@@ -73,6 +74,11 @@ pub struct ActiveCall {
     pub transcript_open: bool,
     pub people_open: bool,
     pub people_scroll: gpui_kit::ScrollHandle,
+    pub meeting_info_open: bool,
+    pub meeting_info_scroll: gpui_kit::ScrollHandle,
+    pub explicit_join_url: Option<String>,
+    pub meeting_info: MeetingInfo,
+    pub join_info_copied_at: Option<Instant>,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
     /// Room `(address, display_name)` selected on the pre-join screen to invite once connected.
@@ -90,6 +96,7 @@ pub struct PendingMove {
     pub target: MeetingTarget,
     pub title: String,
     pub breakout: Option<BreakoutState>,
+    pub explicit_join_url: Option<String>,
 }
 
 pub struct ConsultCall {
@@ -171,6 +178,11 @@ impl ActiveCall {
             transcript_open: false,
             people_open: false,
             people_scroll: gpui_kit::ScrollHandle::new(),
+            meeting_info_open: false,
+            meeting_info_scroll: gpui_kit::ScrollHandle::new(),
+            explicit_join_url: None,
+            meeting_info: MeetingInfo::default(),
+            join_info_copied_at: None,
             options_dialog: None,
             meeting_target: None,
             pending_room: None,

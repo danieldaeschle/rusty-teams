@@ -513,6 +513,7 @@ impl AppState {
         let join = MeetingJoin {
             organizer: is_organizer(&meeting, self.directory.me.as_ref()),
             conversation_id: Some(conversation_id.to_owned()),
+            join_url: None,
             target,
             title,
             demo,
@@ -1054,6 +1055,7 @@ impl AppState {
             call.chat_open = true;
             call.transcript_open = false;
             call.people_open = false;
+            call.meeting_info_open = false;
             self.transcript_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
@@ -1498,10 +1500,114 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             call.people_open = false;
+            call.meeting_info_open = false;
         }
         self.note_call_feature("chat", chat_state.to_owned());
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    pub(super) fn build_meeting_info(
+        &self,
+        explicit_join_url: Option<&str>,
+        target: Option<&MeetingTarget>,
+        conversation_id: Option<&str>,
+    ) -> super::MeetingInfo {
+        let now = chrono::Utc::now();
+        let thread_id = target
+            .map(|target| target.thread_id.as_str())
+            .or(conversation_id);
+        let event = super::meeting_info::find_matching_event(
+            self.calendar_events
+                .iter()
+                .chain(self.grid_events.events.iter()),
+            thread_id,
+            explicit_join_url,
+            now,
+        );
+        let live = thread_id
+            .and_then(|id| self.running_meeting(id))
+            .filter(|live| target.is_none_or(|target| live_matches_target(live, target)));
+        let mut info = super::MeetingInfo::from_sources(explicit_join_url, event, live, target);
+        if self.mode.demo && info.dial_in.is_none() {
+            info.fill_missing(super::MeetingInfo::demo(now));
+        }
+        info
+    }
+
+    pub fn toggle_call_meeting_info(&mut self, cx: &mut Context<Self>) {
+        let Some((kind, was_open, explicit_join_url, target, conversation_id)) =
+            self.call.as_ref().map(|call| {
+                let effective_target = call
+                    .model
+                    .breakout
+                    .as_ref()
+                    .and_then(|room| room.main.clone())
+                    .or_else(|| call.meeting_target.clone());
+                let effective_conversation = effective_target
+                    .as_ref()
+                    .map(|target| target.thread_id.clone())
+                    .or_else(|| call.conversation_id.clone());
+                (
+                    call.model.kind,
+                    call.meeting_info_open,
+                    call.explicit_join_url.clone(),
+                    effective_target,
+                    effective_conversation,
+                )
+            })
+        else {
+            return;
+        };
+        if kind != CallKind::Meeting {
+            return;
+        }
+        let open = !was_open;
+        let fresh = open.then(|| {
+            self.build_meeting_info(
+                explicit_join_url.as_deref(),
+                target.as_ref(),
+                conversation_id.as_deref(),
+            )
+        });
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.meeting_info_open = open;
+        if let Some(fresh) = fresh {
+            call.meeting_info.merge(fresh);
+            call.chat_open = false;
+            call.people_open = false;
+            call.transcript_open = false;
+            self.transcript_panel = None;
+        }
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
+    pub fn mark_call_join_info_copied(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let call_id = call.id;
+        let copied_at = Instant::now();
+        call.join_info_copied_at = Some(copied_at);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::meeting_info::JOIN_INFO_COPIED_DURATION)
+                .await;
+            this.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut().filter(|call| {
+                    call.id == call_id && call.join_info_copied_at == Some(copied_at)
+                }) {
+                    call.join_info_copied_at = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn call_chat_target(&self) -> Option<CallChatTarget<'_>> {
@@ -2036,6 +2142,10 @@ impl AppState {
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
             });
+            call.meeting_info = super::MeetingInfo::demo(chrono::Utc::now());
+            if scene == DemoScene::MeetingInfo {
+                call.meeting_info_open = true;
+            }
         }
         if scene.minimized() {
             self.show_call(false, cx);
@@ -2454,20 +2564,43 @@ impl AppState {
         else {
             return;
         };
-        let Some(target) = self
+        let anchored = self
             .call
             .iter_mut()
             .chain(self.held_call.iter_mut())
-            .filter_map(|call| call.meeting_target.as_mut())
-            .find(|target| {
-                target.thread_id == conversation_id
-                    && target.message_id.is_none()
-                    && organized_by(meeting, &target.organizer_id)
+            .find(|call| {
+                call.meeting_target.as_ref().is_some_and(|target| {
+                    target.thread_id == conversation_id
+                        && target.message_id.is_none()
+                        && organized_by(meeting, &target.organizer_id)
+                })
             })
-        else {
+            .and_then(|call| {
+                let target = call.meeting_target.as_mut()?;
+                target.message_id = Some(message_id.to_owned());
+                Some((
+                    call.id,
+                    call.explicit_join_url.clone(),
+                    target.clone(),
+                    call.conversation_id.clone(),
+                ))
+            });
+        let Some((anchored_id, explicit_join_url, target, conv_id)) = anchored else {
             return;
         };
-        target.message_id = Some(message_id.to_owned());
+        let fresh = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            Some(&target),
+            conv_id.as_deref(),
+        );
+        if let Some(call) = self
+            .call
+            .iter_mut()
+            .chain(self.held_call.iter_mut())
+            .find(|call| call.id == anchored_id)
+        {
+            call.meeting_info.merge(fresh);
+        }
         cx.emit(AppEvent::Call);
         cx.notify();
     }
@@ -2475,6 +2608,37 @@ impl AppState {
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.refresh_live_meeting(conversation_id, cx);
     }
+}
+
+fn live_matches_target(live: &LiveMeeting, target: &MeetingTarget) -> bool {
+    if live.thread_id != target.thread_id {
+        return false;
+    }
+    if let (Some(live_msg), Some(target_msg)) = (
+        live.message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0"),
+        target
+            .message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0"),
+    ) && live_msg != target_msg
+    {
+        return false;
+    }
+    if let Some(live_org) = live.organizer_id.as_deref()
+        && !live_org.eq_ignore_ascii_case(&target.organizer_id)
+    {
+        return false;
+    }
+    if let Some(live_tenant) = live.tenant_id.as_deref()
+        && !live_tenant.eq_ignore_ascii_case(&target.tenant_id)
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -5273,6 +5437,72 @@ mod tests {
                 *home_rx.borrow_and_update(),
                 chatsvc::EndpointPresence::Available
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn meeting_info_panel_toggles_exclusively_and_refreshes_calendar_dial_in(
+        cx: &mut TestAppContext,
+    ) {
+        let app = app_with_chats(cx);
+        let (handle, _control) = calling::call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let model = CallModel::meeting("Sprint sync", true);
+                state.begin_call(handle, model, Some("19:meeting_sync@thread.v2".into()), cx);
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: "19:meeting_sync@thread.v2".into(),
+                    message_id: None,
+                    tenant_id: "tenant-1".into(),
+                    organizer_id: "org-1".into(),
+                    meeting_data: Some(serde_json::json!({
+                        "meetingCode": "987654321000",
+                        "passcode": "abc123"
+                    })),
+                });
+                state.mode.demo = false;
+                state.calendar_events.push(chatsvc::CalendarEvent {
+                    object_id: "evt-sync".into(),
+                    subject: "Sprint sync".into(),
+                    thread_id: Some("19:meeting_sync@thread.v2".into()),
+                    join_url: Some("https://teams.microsoft.com/meet/987654321000?p=abc123".into()),
+                    organizer_name: Some("Jonas Ortega".into()),
+                    location: Some("Conf Room B".into()),
+                    dial_in: Some(chatsvc::DialIn {
+                        toll_number: "+49 30 5550100".into(),
+                        conference_id: "111 222 333".into(),
+                        toll_free_number: Some("+49 800 5550199".into()),
+                        dialin_url: Some("https://dialin.teams.microsoft.com/sync".into()),
+                    }),
+                    ..Default::default()
+                });
+
+                // Open people first, then open meeting info: people must close.
+                state.toggle_call_people(cx);
+                assert!(state.call.as_ref().unwrap().people_open);
+
+                state.toggle_call_meeting_info(cx);
+                let call = state.call.as_ref().unwrap();
+                assert!(call.meeting_info_open);
+                assert!(!call.people_open);
+                assert!(!call.chat_open);
+                assert_eq!(call.meeting_info.organizer.as_deref(), Some("Jonas Ortega"));
+                assert_eq!(call.meeting_info.location.as_deref(), Some("Conf Room B"));
+                assert_eq!(
+                    call.meeting_info.meeting_code.as_deref(),
+                    Some("987654321000")
+                );
+                assert_eq!(call.meeting_info.passcode.as_deref(), Some("abc123"));
+                let copy = call.meeting_info.copy_text().expect("copy text");
+                assert!(copy.contains("+49 30 5550100,,111 222 333#"));
+                assert!(copy.contains("+49 800 5550199,,111 222 333#"));
+
+                // Reopening people closes meeting info.
+                state.toggle_call_people(cx);
+                let call = state.call.as_ref().unwrap();
+                assert!(call.people_open);
+                assert!(!call.meeting_info_open);
+            });
         });
     }
 }

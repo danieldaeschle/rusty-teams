@@ -12,6 +12,7 @@ pub mod fullscreen;
 pub mod health;
 pub mod i18n;
 pub mod media;
+pub mod meeting_info;
 pub mod mic;
 pub mod mic_meter;
 pub mod model;

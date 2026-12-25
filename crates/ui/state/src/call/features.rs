@@ -25,14 +25,15 @@ pub fn room_closed_move(call: &ActiveCall, reason: &EndReason) -> Option<Pending
     if *reason != EndReason::Remote(EndKind::RoomClosed) {
         return None;
     }
-    Some(return_move(room))
+    Some(return_move(room, call.explicit_join_url.clone()))
 }
 
-fn return_move(room: &BreakoutState) -> PendingMove {
+fn return_move(room: &BreakoutState, explicit_join_url: Option<String>) -> PendingMove {
     PendingMove {
         target: room.main.clone().expect("a room with a way back"),
         title: room.main_title.clone(),
         breakout: None,
+        explicit_join_url,
     }
 }
 
@@ -70,6 +71,7 @@ impl AppState {
         };
         call.chat_open = false;
         call.people_open = false;
+        call.meeting_info_open = false;
         call.transcript_open = true;
         let captions_off = !call.model.captions_on();
         if captions_off {
@@ -272,11 +274,13 @@ impl AppState {
             ),
             None => (call.meeting_target.clone(), call.model.title.clone()),
         };
+        let explicit_join_url = call.explicit_join_url.clone();
         let pending = if moved.returning {
             PendingMove {
                 target: moved.target,
                 title: main_title,
                 breakout: None,
+                explicit_join_url,
             }
         } else {
             let breakout = BreakoutState {
@@ -288,6 +292,7 @@ impl AppState {
                 target: moved.target,
                 title: moved.room_name.clone(),
                 breakout: Some(breakout),
+                explicit_join_url,
             }
         };
         let notice = if moved.returning {
@@ -319,7 +324,8 @@ impl AppState {
         else {
             return;
         };
-        call.pending_move = Some(return_move(room));
+        let explicit_join_url = call.explicit_join_url.clone();
+        call.pending_move = Some(return_move(room, explicit_join_url));
         self.send_call_command(CallCommand::Hangup);
     }
 
@@ -337,11 +343,25 @@ impl AppState {
         ) else {
             return;
         };
+        let info_target = moved
+            .breakout
+            .as_ref()
+            .and_then(|room| room.main.as_ref())
+            .unwrap_or(&moved.target)
+            .clone();
+        let explicit_join_url = moved.explicit_join_url;
         let mut model = CallModel::meeting(&moved.title, false);
         model.breakout = moved.breakout;
         self.begin_call(handle, model, Some(moved.target.thread_id.clone()), cx);
+        let info = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            Some(&info_target),
+            Some(&info_target.thread_id),
+        );
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(moved.target);
+            call.explicit_join_url = explicit_join_url;
+            call.meeting_info = info;
         }
     }
 }

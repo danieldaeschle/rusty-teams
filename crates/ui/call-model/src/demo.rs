@@ -108,6 +108,7 @@ pub enum DemoScene {
     Consult,
     MeetingHold,
     MeetingHeld,
+    MeetingInfo,
     Breakout,
     Whiteboard,
     Document,
@@ -135,6 +136,7 @@ impl DemoScene {
             "consult" => DemoScene::Consult,
             "meeting-hold" => DemoScene::MeetingHold,
             "meeting-held" => DemoScene::MeetingHeld,
+            "meeting-info" => DemoScene::MeetingInfo,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
             "document" => DemoScene::Document,
@@ -571,6 +573,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Consult
         | DemoScene::MeetingHold
         | DemoScene::MeetingHeld
+        | DemoScene::MeetingInfo
         | DemoScene::Breakout
         | DemoScene::Whiteboard
         | DemoScene::Document

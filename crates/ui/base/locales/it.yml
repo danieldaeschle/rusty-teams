@@ -981,6 +981,19 @@ calls:
     series_no_end: "Si ripete %{pattern}, dalle %{start} alle %{end}, dal %{date}"
     series_all_day_until: "Si ripete %{pattern}, dal %{date} al %{until}"
     series_all_day_no_end: "Si ripete %{pattern}, dal %{date}"
+  meeting_info:
+    menu: "Informazioni sulla riunione"
+    title: "Informazioni sulla riunione"
+    close: "Chiudi informazioni sulla riunione"
+    copied: "Copiato negli appunti"
+    organizer: "Organizzatore: %{name}"
+    join_by_id: "Partecipa con un ID riunione"
+    dial_in: "Partecipa telefonicamente"
+    toll_number: "Numero a pagamento"
+    toll_free_number: "Numero verde"
+    conference_id: "ID conferenza telefonica"
+    find_local_number: "Trova un numero locale"
+    no_details: "Nessun link di partecipazione o numero telefonico incluso in questa riunione."
   model:
     respond: Rispondi
     size_small: Piccola
