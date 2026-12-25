@@ -11,8 +11,8 @@ use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, SavedFile, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    PersonAvailability, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError, SourceFuture,
+    TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -91,6 +91,37 @@ impl TeamsSource for AppSource {
             }
         }
         extras
+    }
+
+    fn refresh_receipts<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            engine
+                .refresh_receipts(conversation_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn read_receipt(&self, message: &MessageRecord) -> Option<ReadReceiptInfo> {
+        let engine = self.engine().ok()?;
+        match engine.receipt_state_for(message) {
+            teams_core::ReceiptState::Sent => Some(ReadReceiptInfo::Sent),
+            teams_core::ReceiptState::Read {
+                readers,
+                total_others,
+            } => Some(ReadReceiptInfo::Read {
+                readers: readers
+                    .into_iter()
+                    .map(|reader| ReceiptReaderInfo {
+                        name: reader.name,
+                        at: reader.at.to_rfc3339(),
+                    })
+                    .collect(),
+                total_others,
+            }),
+            teams_core::ReceiptState::Unknown => None,
+        }
     }
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
