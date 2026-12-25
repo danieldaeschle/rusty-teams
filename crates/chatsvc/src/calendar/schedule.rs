@@ -771,6 +771,26 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
     Some(patch)
 }
 
+/// Graph PATCH body that moves a series' time of day by `shift`, written in the series' own zone so
+/// it keeps its wall-clock time across clock changes. None when the master cannot be read or the
+/// series would start on another day, which its pattern does not allow.
+pub fn series_move_body(master: &Value, shift: chrono::Duration) -> Option<Value> {
+    let name = master.get("originalStartTimeZone")?.as_str()?;
+    let zone = crate::ical::resolve_tzid(name)?;
+    let mut read = super::CalendarEvent::default();
+    super::apply_event_schedule(&mut read, master);
+    if read.end <= read.start {
+        return None;
+    }
+    let old = read.start.with_timezone(&zone).naive_local();
+    let new = old + shift;
+    if new.date() != old.date() {
+        return None;
+    }
+    let time = |local: NaiveDateTime| json!({"dateTime": local.format(GRAPH_TIME_FORMAT).to_string(), "timeZone": name});
+    Some(json!({"start": time(new), "end": time(new + (read.end - read.start))}))
+}
+
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
     Some(CreatedEvent {
         id: body.get("id")?.as_str()?.to_owned(),
@@ -1543,6 +1563,25 @@ mod tests {
         assert_eq!(new_event_body(&tentative)["showAs"], "tentative");
         assert!(crate::GoogleEventDraft::from(&free).transparent);
         assert!(!crate::GoogleEventDraft::from(&away).transparent);
+    }
+
+    #[test]
+    fn a_series_move_keeps_the_zone_and_the_day_of_its_start() {
+        let master = json!({
+            "originalStartTimeZone": "W. Europe Standard Time",
+            "start": {"dateTime": "2026-07-15T07:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-15T07:30:00.0000000", "timeZone": "UTC"},
+        });
+        let moved = series_move_body(&master, chrono::Duration::hours(2)).unwrap();
+        let zone = "W. Europe Standard Time";
+        assert_eq!(
+            moved,
+            json!({
+                "start": {"dateTime": "2026-07-15T11:00:00", "timeZone": zone},
+                "end": {"dateTime": "2026-07-15T11:30:00", "timeZone": zone},
+            })
+        );
+        assert_eq!(series_move_body(&master, chrono::Duration::hours(16)), None);
     }
 
     #[test]
