@@ -58,8 +58,13 @@ def delete_nightly(repository: str, tag: str) -> None:
     try:
         release = json.loads(gh_api("GET", f"repos/{repository}/releases/tags/{urllib.parse.quote(tag)}"))
         gh_api("DELETE", f"repos/{repository}/releases/{release['id']}")
-    except subprocess.CalledProcessError:
-        pass
+    except subprocess.CalledProcessError as error:
+        # Only a missing release (HTTP 404) may be skipped. Any other failure stops the
+        # run before the tag is deleted: previously a transient error silently deleted
+        # the tag while its release stayed orphaned, and no later run ever retried it.
+        # Now the run fails loudly and the tag stays for a person to clean up.
+        if "HTTP 404" not in (error.stderr or ""):
+            raise
     run("git", "push", "--delete", "origin", tag)
 
 
