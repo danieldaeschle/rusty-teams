@@ -28,6 +28,7 @@ pub mod native_dumps;
 pub mod open_link;
 pub mod orgs;
 pub mod os_version;
+pub mod print_page;
 pub mod regional;
 pub mod release_feed;
 pub mod release_signature;

@@ -999,6 +999,10 @@ calls:
     series_no_end: "Koná sa %{pattern}, od %{start} do %{end}, začiatok %{date}"
     series_all_day_until: "Koná sa %{pattern}, začiatok %{date}, koniec %{until}"
     series_all_day_no_end: "Koná sa %{pattern}, začiatok %{date}"
+    print: "Tlačiť"
+    print_all_people: "Zobraziť všetkých účastníkov"
+    print_more: "+%{count} ďalších"
+    print_failed: "Stránku na tlač sa nepodarilo otvoriť."
   meeting_info:
     menu: "Informácie o schôdzi"
     title: "Informácie o schôdzi"
