@@ -575,7 +575,7 @@ sign_out:
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
   other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
-  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
+  custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database, --endpoint o --chrome-approval."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."
   given_up: La disconnessione non è stata completata. Disconnettiti di nuovo per rimuovere ciò che resta.
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Impossibile raggiungere Teams, nuovo tentativo in corso"
     personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
   banner:
+    other_account: "Il browser ha eseguito l'accesso con un account diverso da quello di questa app. Non viene sincronizzato nulla finché non torni a quello."
     connecting: Connessione in corso...
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.

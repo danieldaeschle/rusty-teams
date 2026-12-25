@@ -575,7 +575,7 @@ sign_out:
   in_call: "Bạn vẫn đang trong cuộc gọi. Đăng xuất sẽ gác máy."
   other_account: "Đăng nhập bằng %{typed} sẽ đăng xuất %{signed_in} khỏi thiết bị này trước."
   demo: "Không đăng xuất được trong chế độ demo."
-  custom_session: "Không đăng xuất được khi ứng dụng chạy với --database hoặc --endpoint."
+  custom_session: "Không đăng xuất được khi ứng dụng chạy với --database, --endpoint hoặc --chrome-approval."
   incomplete: "Chưa hoàn tất đăng xuất. Khởi động lại ứng dụng để thử lại."
   given_up: "Chưa hoàn tất đăng xuất. Đăng xuất lại để xóa phần còn sót."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Không kết nối được với Teams, đang thử lại"
     personal_account_unsupported: "Bạn đã đăng nhập bằng tài khoản Microsoft cá nhân. Ứng dụng đang tìm phiên Teams Free của tài khoản đó. Bạn cũng có thể đăng nhập bằng tài khoản cơ quan hoặc trường học."
   banner:
+    other_account: "Trình duyệt đang đăng nhập bằng tài khoản khác với ứng dụng này. Không có gì được đồng bộ cho đến khi bạn chuyển lại."
     connecting: "Đang kết nối..."
     reconnecting: "Đang kết nối lại..."
     offline: "Đã xảy ra lỗi khi kết nối với Teams. Hãy kết nối lại để tiếp tục trò chuyện."

@@ -575,7 +575,7 @@ sign_out:
   in_call: "아직 통화 중입니다. 로그아웃하면 통화가 끊깁니다."
   other_account: "%{typed}(으)로 로그인하면 먼저 이 장치에서 %{signed_in} 계정이 로그아웃됩니다."
   demo: "데모 모드에서는 로그아웃할 수 없습니다."
-  custom_session: "앱을 --database 또는 --endpoint 옵션으로 실행한 경우에는 로그아웃할 수 없습니다."
+  custom_session: "앱을 --database, --endpoint 또는 --chrome-approval 옵션으로 실행한 경우에는 로그아웃할 수 없습니다."
   incomplete: "로그아웃을 완료하지 못했습니다. 앱을 다시 시작하여 다시 시도하세요."
   given_up: "로그아웃을 완료하지 못했습니다. 남은 항목을 제거하려면 다시 로그아웃하세요."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Teams에 연결할 수 없습니다. 다시 시도 중"
     personal_account_unsupported: "개인 Microsoft 계정으로 로그인했습니다. 앱이 Teams Free 세션을 찾고 있습니다. 회사 또는 학교 계정으로 로그인할 수도 있습니다."
   banner:
+    other_account: "브라우저가 이 앱과 다른 계정으로 로그인되어 있습니다. 원래 계정으로 돌아갈 때까지 아무것도 동기화되지 않습니다."
     connecting: "연결 중..."
     reconnecting: "다시 연결 중..."
     offline: "Teams에 연결하는 동안 문제가 발생했습니다. 대화를 계속하려면 다시 연결하세요."

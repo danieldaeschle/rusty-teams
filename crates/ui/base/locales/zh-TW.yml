@@ -575,7 +575,7 @@ sign_out:
   in_call: "您仍在通話中，登出將會掛斷通話。"
   other_account: "以 %{typed} 登入時，會先將 %{signed_in} 從這台裝置登出。"
   demo: "示範模式下無法登出。"
-  custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
+  custom_session: "使用 --database、--endpoint 或 --chrome-approval 參數啟動時無法登出。"
   incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
   given_up: "登出未完成。請再次登出以清除殘留資料。"
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "無法連線至 Teams，正在重試"
     personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
   banner:
+    other_account: "瀏覽器登入的帳戶與此應用程式不同。切換回原帳戶之前不會同步任何內容。"
     connecting: 連線中...
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。

@@ -575,7 +575,7 @@ sign_out:
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
-  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
+  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database, --endpoint lub --chrome-approval."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
   given_up: "Wylogowanie nie zostało dokończone. Wyloguj się ponownie, aby usunąć to, co zostało."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Nie można połączyć się z Teams, ponawianie"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
   banner:
+    other_account: "Przeglądarka jest zalogowana na inne konto niż ta aplikacja. Nic nie zostanie zsynchronizowane, dopóki nie wrócisz do właściwego konta."
     connecting: Łączenie...
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.

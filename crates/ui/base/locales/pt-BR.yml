@@ -575,7 +575,7 @@ sign_out:
   in_call: "Você ainda está em uma chamada. Sair encerrará a chamada."
   other_account: "Ao entrar como %{typed}, %{signed_in} será desconectado deste dispositivo primeiro."
   demo: "Sair não está disponível no modo de demonstração."
-  custom_session: "Sair não está disponível quando o app é executado com --database ou --endpoint."
+  custom_session: "Sair não está disponível quando o app é executado com --database, --endpoint ou --chrome-approval."
   incomplete: "A saída não foi concluída. Reinicie o app para tentar novamente."
   given_up: "A saída não foi concluída. Saia novamente para remover o que restou."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Não foi possível conectar ao Teams, tentando novamente"
     personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
   banner:
+    other_account: "O navegador está conectado com uma conta diferente da deste app. Nada é sincronizado até você voltar para ela."
     connecting: Conectando...
     reconnecting: Reconectando...
     offline: Algo deu errado ao conectar ao Teams. Reconecte para continuar a conversa.

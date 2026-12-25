@@ -575,7 +575,7 @@ sign_out:
   in_call: "Stále ste v hovore. Odhlásením sa hovor ukončí."
   other_account: "Ak sa prihlásite ako %{typed}, %{signed_in} sa najprv odhlási z tohto zariadenia."
   demo: "V demo režime sa nemožno odhlásiť."
-  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database alebo --endpoint."
+  custom_session: "Odhlásenie nie je dostupné, keď aplikácia beží s parametrom --database, --endpoint alebo --chrome-approval."
   incomplete: "Odhlásenie sa nedokončilo. Reštartujte aplikáciu a skúste to znova."
   given_up: "Odhlásenie sa nedokončilo. Znova sa odhláste, aby sa odstránil zvyšok údajov."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Nedá sa spojiť s Teams, skúša sa znova"
     personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
   banner:
+    other_account: "Prehliadač je prihlásený iným účtom ako táto aplikácia. Nič sa nesynchronizuje, kým sa naň nevrátite."
     connecting: Pripája sa...
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.

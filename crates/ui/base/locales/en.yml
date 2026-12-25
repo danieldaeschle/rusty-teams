@@ -575,7 +575,7 @@ sign_out:
   in_call: "You are still in a call. Signing out hangs up."
   other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
-  custom_session: "Signing out is not available when the app runs with --database or --endpoint."
+  custom_session: "Signing out is not available when the app runs with --database, --endpoint or --chrome-approval."
   incomplete: "Signing out did not finish. Restart the app to try again."
   given_up: "Signing out did not finish. Sign out again to remove what is left."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: "Cannot reach Teams, trying again"
     personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
   banner:
+    other_account: "The browser is signed in with a different account than this app. Nothing is synced until you switch back to it."
     connecting: Connecting...
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.

@@ -55,6 +55,11 @@ impl Error {
         matches!(self, Error::NoFreshToken { detail, .. } if detail.contains("AADSTS50020"))
     }
 
+    /// The browser is signed in as somebody else than [`crate::Transport::expected_user`].
+    pub fn other_account(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if is_other_account(detail))
+    }
+
     /// Every refresh token in Teams web has expired (`fetch.js`). Unlike a refusal by Microsoft,
     /// Teams web keeps renewing in a hidden frame on its own, and that can still work: the sign-in
     /// cookie of login.microsoftonline.com outlives the refresh tokens.
@@ -121,6 +126,13 @@ pub fn text_network_failed(text: &str) -> bool {
     text.contains("HTTP 0:") || text.contains("Failed to fetch")
 }
 
+/// The reason `fetch.js` gives when another account is signed in.
+const OTHER_ACCOUNT: &str = "other_account: the browser is signed in with another account";
+
+pub(crate) fn is_other_account(reason: &str) -> bool {
+    reason.contains(OTHER_ACCOUNT)
+}
+
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
 }
@@ -167,6 +179,11 @@ mod tests {
     #[test]
     fn the_proxy_reason_is_the_one_fetch_js_gives() {
         assert!(crate::session::FETCH_SCRIPT.contains(PROXY_BLOCKS_TOKENS));
+    }
+
+    #[test]
+    fn the_other_account_reason_is_the_one_fetch_js_gives() {
+        assert!(crate::session::FETCH_SCRIPT.contains(OTHER_ACCOUNT));
     }
 
     #[test]

@@ -575,7 +575,7 @@ sign_out:
   in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
   other_account: "Si vous vous connectez en tant que %{typed}, %{signed_in} est d'abord déconnecté de cet appareil."
   demo: "La déconnexion n'est pas disponible en mode démo."
-  custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database ou --endpoint."
+  custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database, --endpoint ou --chrome-approval."
   incomplete: "La déconnexion ne s'est pas terminée. Redémarrez l'application pour réessayer."
   given_up: "La déconnexion ne s'est pas terminée. Déconnectez-vous à nouveau pour supprimer ce qui reste."
 quit:
@@ -1504,6 +1504,7 @@ auth:
     cannot_reach: Impossible de joindre Teams, nouvel essai
     personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
   banner:
+    other_account: "Le navigateur est connecté avec un autre compte que cette application. Rien n'est synchronisé tant que vous n'y revenez pas."
     connecting: Connexion…
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
