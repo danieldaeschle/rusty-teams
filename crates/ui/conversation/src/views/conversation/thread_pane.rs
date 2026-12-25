@@ -10,6 +10,7 @@ use super::ConversationView;
 use crate::app_state::Selection;
 use crate::i18n::tr;
 use crate::rows::{Row, reply_excerpt};
+use crate::sidebar_model::ChannelKind;
 use crate::theme;
 use crate::views::widgets::icon;
 
@@ -23,6 +24,10 @@ const MIN_TIMELINE_WIDTH: f32 = 360.;
 /// The grip on the pane's left edge, wider than the line it draws.
 const HANDLE_WIDTH: f32 = 8.;
 const META_THREAD_PANE_WIDTH: &str = "ui.thread_pane_width";
+/// The thread that was open in a channel, per channel, so the channel opens on it again.
+fn open_thread_key(channel_id: &str) -> String {
+    format!("ui.thread_pane.{channel_id}")
+}
 
 /// A drag of the pane's left edge in progress.
 pub(super) struct PaneResize;
@@ -122,6 +127,7 @@ impl ConversationView {
             },
         );
         view.update(cx, |view, cx| view.focus_composer(window, cx));
+        self.remember_open_thread(Some(&root_id), cx);
         self.thread_pane = Some(ThreadPane {
             root_id,
             view,
@@ -130,20 +136,69 @@ impl ConversationView {
         cx.notify();
     }
 
-    /// Keeps what was typed in the pane, which comes back when the thread is opened again.
+    /// The user is done with the thread: the channel will not open on it again.
     pub(super) fn close_thread_pane(
         &mut self,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.thread_pane.take() else {
-            return;
-        };
-        pane.view.update(cx, |view, cx| view.save_draft_now(cx));
+        if self.leave_thread_pane(cx) {
+            self.remember_open_thread(None, cx);
+        }
         if let Some(window) = window {
             window.focus(&self.focus_handle, cx);
         }
+    }
+
+    /// Takes the pane away, as when another channel opens, and keeps what was typed in it,
+    /// which comes back when the thread is opened again. The channel still opens on it.
+    pub(super) fn leave_thread_pane(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.thread_pane.take() else {
+            return false;
+        };
+        pane.view.update(cx, |view, cx| view.save_draft_now(cx));
         cx.notify();
+        true
+    }
+
+    fn remember_open_thread(&self, root_id: Option<&str>, cx: &App) {
+        let Some(channel_id) = self.conversation_id() else {
+            return;
+        };
+        let store = &self.app.read(cx).store;
+        if let Err(error) = store.set_meta(&open_thread_key(&channel_id), root_id.unwrap_or("")) {
+            log::warn!("open thread not saved: {error}");
+        }
+    }
+
+    /// A channel opens on the thread that was open in it last time, if it is still there.
+    pub(super) fn reopen_thread_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned
+            || self.pinned_thread.is_some()
+            || self.in_pane
+            || self.thread_pane.is_some()
+            || !self.in_feed()
+            || self.channel_kind(cx) != ChannelKind::Threads
+        {
+            return;
+        }
+        let Some(channel_id) = self.conversation_id() else {
+            return;
+        };
+        let store = self.app.read(cx).store.clone();
+        let Some(root_id) = store
+            .meta(&open_thread_key(&channel_id))
+            .ok()
+            .flatten()
+            .filter(|root_id| !root_id.is_empty())
+        else {
+            return;
+        };
+        let ids = [root_id.clone()];
+        let cached = store.messages_by_id(&channel_id, &ids);
+        if cached.is_ok_and(|found| found.contains_key(&root_id)) {
+            self.open_thread_pane(root_id, window, cx);
+        }
     }
 
     /// The pane to the right of the channel's posts, with the grip on its left edge.
@@ -511,6 +566,71 @@ mod tests {
             assert!(pane.in_pane);
             assert_eq!(pane.mode_thread_root().as_deref(), Some(root.as_str()));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_opens_on_the_thread_that_was_open_in_it(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        let (threads, posts) = (
+            Selection::Channel(CHANNEL.into()),
+            Selection::Channel(OTHER_CHANNEL.into()),
+        );
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root.clone(), window, cx);
+                view.open(posts.clone(), window, cx);
+                assert!(view.thread_pane.is_none(), "another channel has no pane");
+                view.open(threads.clone(), window, cx);
+                assert_eq!(view.pane_root(), Some(root.as_str()));
+
+                // What the user closed stays closed.
+                assert!(view.on_escape(window, cx));
+                view.open(posts.clone(), window, cx);
+                view.open(threads.clone(), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_open_thread_of_a_channel_is_kept_for_the_next_run(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        // A view of a later run, with the same store, opens the channel on the thread.
+        let app = s.app.clone();
+        let (_, later) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        later.read_with(cx, |view, _| {
+            assert_eq!(view.pane_root(), Some(root.as_str()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_is_gone_does_not_reopen(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.store
+            .set_meta("ui.thread_pane.demo-channel-1-2", "no-such-post")
+            .unwrap();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                view.open(Selection::Channel(CHANNEL.into()), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

@@ -60,7 +60,7 @@ impl ConversationView {
         self.composer.update(cx, |composer, cx| {
             composer.leave_conversation(&next_conversation_id, cx)
         });
-        self.close_thread_pane(None, cx);
+        self.leave_thread_pane(cx);
         self.close_new_post(cx);
         self.feed_stash = None;
         self.feed_at_top = true;
@@ -163,6 +163,7 @@ impl ConversationView {
         }
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
+        self.reopen_thread_pane(window, cx);
         app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
     }
     /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
