@@ -470,7 +470,7 @@ pub(super) async fn on_command(
                     control,
                 );
                 silence_for_hold(
-                    s.local_hold || s.hold_asked(),
+                    s.local_hold || s.switch_held || s.hold_asked(),
                     s.muted,
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),

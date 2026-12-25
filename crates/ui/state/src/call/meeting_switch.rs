@@ -18,12 +18,14 @@ pub(crate) struct PendingOutgoing {
     pub conversation_id: Option<String>,
     pub user_ids: Vec<String>,
     pub demo_video: bool,
+    /// The user had not put the active call on hold before; the switch did.
+    pub hold_is_ours: bool,
 }
 
 pub(crate) struct PendingIncoming {
     pub ring_id: u64,
     pub mode: AcceptMode,
-    pub was_active: bool,
+    pub hold_is_ours: bool,
 }
 
 /// The destination must not open its microphone until the current media loop
@@ -38,7 +40,7 @@ pub(crate) enum MeetingSwitch {
     },
     Resume {
         id: u64,
-        was_active: bool,
+        hold_is_ours: bool,
     },
 }
 
@@ -148,7 +150,20 @@ impl AppState {
         self.switch_meeting(MeetingSwitch::Join(join, options), cx);
     }
 
-    pub(super) fn hold_for_outgoing(&mut self, pending: PendingOutgoing, cx: &mut Context<Self>) {
+    /// Whether a hold for a switch would be the only hold of this side. The other side holding
+    /// the call does not change that.
+    fn switch_adds_hold(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.model.hold != HoldState::Local)
+    }
+
+    pub(super) fn hold_for_outgoing(
+        &mut self,
+        mut pending: PendingOutgoing,
+        cx: &mut Context<Self>,
+    ) {
+        pending.hold_is_ours = self.switch_adds_hold();
         self.switch_meeting(MeetingSwitch::Outgoing(pending), cx);
     }
 
@@ -158,15 +173,12 @@ impl AppState {
         mode: AcceptMode,
         cx: &mut Context<Self>,
     ) {
-        let was_active = self
-            .call
-            .as_ref()
-            .is_some_and(|call| call.model.hold == HoldState::Active);
+        let hold_is_ours = self.switch_adds_hold();
         self.switch_meeting(
             MeetingSwitch::Incoming(PendingIncoming {
                 ring_id,
                 mode,
-                was_active,
+                hold_is_ours,
             }),
             cx,
         );
@@ -182,11 +194,8 @@ impl AppState {
 
     pub fn resume_meeting(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.can_resume_meeting(id) {
-            let was_active = self
-                .call
-                .as_ref()
-                .is_some_and(|call| call.model.hold == HoldState::Active);
-            self.switch_meeting(MeetingSwitch::Resume { id, was_active }, cx);
+            let hold_is_ours = self.switch_adds_hold();
+            self.switch_meeting(MeetingSwitch::Resume { id, hold_is_ours }, cx);
         }
     }
 
@@ -233,15 +242,11 @@ impl AppState {
         drop_stopped_media(&mut call, cx);
         call.viewing = true;
         let meeting = call.model.kind == CallKind::Meeting;
-        if meeting {
-            self.call_background = call.model.background.clone();
-            self.call_video_quality = call.model.video_quality;
-        }
+        self.call_background = call.model.background.clone();
+        self.call_video_quality = call.model.video_quality;
         self.call = Some(call);
-        if meeting {
-            self.follow_system_mic(cx);
-        } else {
-            self.follow_headset(cx);
+        self.follow_system_mic(cx);
+        if !meeting {
             // Only the consult call received mic settings changed during the consult.
             self.send_call_command(CallCommand::SetMicSettings(self.call_mic));
         }
@@ -266,7 +271,7 @@ impl AppState {
             MeetingSwitch::Incoming(pending) => {
                 let Some(entry) = self.rings.get(pending.ring_id).cloned() else {
                     // The incoming call ended while the active call was holding.
-                    if pending.was_active {
+                    if pending.hold_is_ours {
                         self.send_call_command(CallCommand::Hold(false));
                     }
                     return;
@@ -282,7 +287,7 @@ impl AppState {
                     entry,
                     pending.mode,
                     true,
-                    pending.was_active,
+                    pending.hold_is_ours,
                     cx,
                 );
             }
@@ -290,11 +295,11 @@ impl AppState {
                 // Re-arming the guard is only for awaiting accept_ring; never consume it here.
                 self.meeting_switch = Some(destination);
             }
-            MeetingSwitch::Resume { id, was_active } => {
+            MeetingSwitch::Resume { id, hold_is_ours } => {
                 let Some(next) = self.held_call.take_if(|held| held.id == id) else {
                     // The destination ended while the source was silencing its media.
                     // Consume this hold acknowledgement before allowing another switch.
-                    if was_active {
+                    if hold_is_ours {
                         self.send_call_command(CallCommand::Hold(false));
                     }
                     return;
@@ -1115,6 +1120,90 @@ mod tests {
             state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call.as_ref().unwrap().id, 1);
             assert!(state.held_call.is_none());
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
+        });
+    }
+
+    /// The other side holds the call, and the switch adds a hold of ours. It ends again when the
+    /// second call does not come about.
+    #[gpui_kit::test]
+    fn a_switch_that_fails_leaves_no_hold_of_ours(cx: &mut TestAppContext) {
+        for (prior, resumed) in [
+            (HoldState::Active, true),
+            (HoldState::Remote, true),
+            (HoldState::Local, false),
+        ] {
+            for ring in [true, false] {
+                let (app, mut first) = in_meeting(cx);
+                app.update(cx, |state, cx| {
+                    let call = state.call.as_mut().unwrap();
+                    call.model.kind = CallKind::Direct;
+                    call.meeting_target = None;
+                    state.apply_call_update(1, CallUpdate::Hold(prior), cx);
+                    if ring {
+                        let ring = calling::IncomingRing {
+                            ring_id: 89,
+                            ..crate::call::demo::demo_ring()
+                        };
+                        state.push_ring(ring, true, cx);
+                        state.accept_ring(89, calling::AcceptMode::Audio, cx);
+                        state.decline_ring(89, cx);
+                    } else {
+                        state.start_test_call(cx);
+                        state.call_elsewhere = true;
+                    }
+                    assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
+                    state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+                    state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+                    assert_eq!(state.call.as_ref().unwrap().id, 1);
+                    assert_eq!(
+                        first.try_recv_command(),
+                        resumed.then_some(CallCommand::Hold(false)),
+                        "{prior:?}, ring: {ring}"
+                    );
+                });
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_direct_call_comes_back_with_its_own_camera_settings_and_the_system_mute(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut first) = in_meeting(cx);
+        let (handle, _second) = call_channel();
+        app.update(cx, |state, cx| {
+            let call = state.call.as_mut().unwrap();
+            call.model.kind = CallKind::Direct;
+            call.meeting_target = None;
+            state.apply_call_update(1, CallUpdate::Muted(false), cx);
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            let id = state.prejoin.as_ref().unwrap().id;
+            state.pick_camera_background(Some(id), BackgroundPick::Blur, cx);
+            state.pick_camera_quality(Some(id), VideoQuality::P1080, cx);
+            join_preview(state, cx);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            state.apply_call_update(2, connected(), cx);
+            assert_eq!(state.call_background, BackgroundPick::Blur);
+            state.apply_system_mic(true, true);
+            while first.try_recv_command().is_some() {}
+
+            state.resume_meeting(1, cx);
+            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call.as_ref().unwrap().id, 1);
+            assert_eq!(state.call_background, BackgroundPick::None);
+            assert_eq!(state.call_video_quality, VideoQuality::Auto);
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::Mute(calling::MuteCommand::Mute))
+            );
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::SetMicSettings(state.call_mic))
+            );
             assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
         });
     }

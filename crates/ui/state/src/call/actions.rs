@@ -357,6 +357,7 @@ impl AppState {
             conversation_id: None,
             user_ids: Vec::new(),
             demo_video: false,
+            hold_is_ours: false,
         };
         if self.call.is_some() {
             if self.can_place_call(cx) {
@@ -477,6 +478,7 @@ impl AppState {
             conversation_id: Some(conversation_id.to_owned()),
             user_ids,
             demo_video: with_video && self.mode.demo,
+            hold_is_ours: false,
         };
         if self.call.is_some() {
             if self.can_place_call(cx) {
@@ -493,6 +495,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let Some(handle) = self.place_call(pending.spec, pending.demo, pending.camera, cx) else {
+            if pending.hold_is_ours && self.call.is_some() {
+                self.send_call_command(CallCommand::Hold(false));
+            }
             return;
         };
         if !pending.user_ids.is_empty() {
@@ -2378,7 +2383,7 @@ impl AppState {
         entry: super::ring::RingEntry,
         mode: AcceptMode,
         park_previous: bool,
-        was_active: bool,
+        hold_is_ours: bool,
         cx: &mut Context<Self>,
     ) {
         let previous_call_id = self.call.as_ref().map(|call| call.id);
@@ -2404,7 +2409,7 @@ impl AppState {
         let Some(launcher) = self.call_launcher.clone() else {
             if park_previous {
                 self.meeting_switch = None;
-                if was_active {
+                if hold_is_ours {
                     self.send_call_command(CallCommand::Hold(false));
                 }
             }
@@ -2482,7 +2487,7 @@ impl AppState {
                         state.begin_call(handle, model, conversation_id, cx);
                     }
                     None => {
-                        if park_previous && was_active && state.call.is_some() {
+                        if park_previous && hold_is_ours && state.call.is_some() {
                             state.send_call_command(CallCommand::Hold(false));
                         }
                         state.raise_notice(
@@ -4417,7 +4422,7 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.meeting_switch = Some(crate::call::meeting_switch::MeetingSwitch::Resume {
                     id: 8,
-                    was_active: true,
+                    hold_is_ours: true,
                 });
                 state.apply_call_update(7, CallUpdate::BreakoutMove(room_move(false)), cx);
                 assert!(state.call.as_ref().unwrap().pending_move.is_none());

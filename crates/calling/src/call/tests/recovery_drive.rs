@@ -3975,21 +3975,62 @@ async fn direct_hold_for_switch_keeps_local_isolation_until_resumed() {
     .await;
 }
 
+/// The user resumes the call and switches to another one before the resume is answered.
 #[tokio::test]
 async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {
-    run_meeting_share_scenario(false, |s, _, _, _, _| {
-        make_direct(s);
-        // Resume was sent, then the user switched to another call.
-        s.local_hold = true;
-        s.switch_held = true;
-        s.direct_hold_answered(false);
-        assert!(!s.local_hold);
-        assert!(s.switch_held, "the parked call stays silent");
-        // The hold offer that follows is accepted.
-        s.direct_hold_answered(true);
-        assert!(s.local_hold);
-        assert!(!s.switch_held);
-        true
+    let mut phase = 0u8;
+    run_meeting_share_scenario(false, |s, callbacks, commands, updates, _| {
+        match phase {
+            0 => {
+                make_direct(s);
+                commands
+                    .send(CallCommand::Mute(MuteCommand::Unmute))
+                    .unwrap();
+                phase = 1;
+            }
+            1 if s.track.enabled() => {
+                commands.send(CallCommand::Hold(true)).unwrap();
+                phase = 2;
+            }
+            2 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                accept_the_offer(s, callbacks);
+                phase = 3;
+            }
+            3 if s.local_hold && s.same_peer.is_none() => {
+                commands.send(CallCommand::Hold(false)).unwrap();
+                phase = 4;
+            }
+            4 if change_in_flight(s) == Some(&Change::Resume) => {
+                commands.send(CallCommand::HoldForSwitch).unwrap();
+                phase = 5;
+            }
+            5 if updates.contains(&CallUpdate::HeldForSwitch) => {
+                assert!(!s.track.enabled());
+                accept_the_offer(s, callbacks);
+                phase = 6;
+            }
+            6 if !s.local_hold => {
+                assert!(!s.track.enabled(), "the parked call stays silent");
+                assert!(s.switch_held);
+                // A mute and an unmute of the parked call do not open it either.
+                commands
+                    .send(CallCommand::Mute(MuteCommand::Unmute))
+                    .unwrap();
+                phase = 7;
+            }
+            7 if matches!(change_in_flight(s), Some(Change::Hold { .. })) => {
+                assert!(!s.track.enabled());
+                accept_the_offer(s, callbacks);
+                phase = 8;
+            }
+            8 if s.local_hold => {
+                assert!(!s.track.enabled());
+                assert!(!s.switch_held, "the accepted hold took over");
+                return true;
+            }
+            _ => {}
+        }
+        false
     })
     .await;
 }
@@ -4044,7 +4085,7 @@ async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
     let mut finished = false;
     let mut updates = Vec::new();
     let commands = handle.commands.clone();
-    let before_tick = |s: &mut setup::DriveState, _: &CallState| {
+    let before_tick = |s: &mut setup::DriveState, _: &CallState, _: &mut CallControl| {
         while let Ok(update) = handle.updates.try_recv() {
             updates.push(update);
         }
