@@ -38,6 +38,9 @@ const META_TENANT_ID: &str = "me_home_tenant_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
 const META_UPN: &str = "me_upn";
+/// Older pages one [`SyncEngine::fill_channel`] loads: two are enough unless many of their posts
+/// are events, which are not stored.
+const MAX_FILL_PAGES: usize = 5;
 
 /// The user whose chats `store` holds; `None` before the first sync.
 pub fn cached_user_id(store: &Store) -> Option<String> {
@@ -319,11 +322,7 @@ impl<R: Remote> SyncEngine<R> {
         if self.store.channel(conversation_id)?.is_none() {
             return Ok(());
         }
-        let pages = self
-            .config
-            .page_size
-            .div_ceil(self.config.channel_first_page_size.max(1));
-        for _ in 1..pages {
+        for _ in 0..MAX_FILL_PAGES {
             if self.store.post_count(conversation_id)? >= self.config.page_size
                 || self.load_older(conversation_id).await?.is_empty()
             {

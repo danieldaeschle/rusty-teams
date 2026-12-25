@@ -815,6 +815,22 @@ async fn a_failed_delta_of_a_cached_channel_asks_for_a_full_page() {
 }
 
 #[tokio::test]
+async fn a_fill_goes_on_over_pages_with_few_posts_up_to_a_limit() {
+    for (posts_per_page, expected) in [(10, 50), (5, 30)] {
+        let fake = Arc::new(Fake::default());
+        let engine = unread_channel(&fake, 90).await;
+        let posts: Vec<_> = fake.channel_pages.lock().unwrap().concat();
+        *fake.channel_pages.lock().unwrap() = posts
+            .chunks(posts_per_page)
+            .map(<[Message]>::to_vec)
+            .collect();
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+        engine.fill_channel(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().post_count(CHANNEL).unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
     let fake = Arc::new(Fake::default());
     let engine = unread_channel(&fake, 90).await;
