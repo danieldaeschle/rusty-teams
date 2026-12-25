@@ -17,9 +17,9 @@ superseded-by:
 - `Event` records `pub(crate) received_at: tokio::time::Instant` (skipped by serde) so quiet windows use local monotonic receipt time instead of skewed server timestamps (`created_at`).
 - Only `new_message`, `user_typing`, and `user_sent` defer for `quiet_seconds`. Control events (`proposal_resolved`, `proposal_held`, `reaction_resolved`, `message_change_resolved`, `reaction_changed`, `free_writing_changed`, `meeting_resolved`) and ready `unseen` outcomes return immediately without dropping held events.
 - `quiet_seconds` is capped at `50` seconds (`0` or omitted keeps immediate behavior). Callers should keep `quiet_seconds` less than `timeout_seconds`.
-- Quietness is tracked per conversation: for each conversation, the newest `received_at` resets that conversation's quiet timer, and the pending batch is returned as soon as **any** strictly allowed conversation in the batch has been quiet for `quiet_seconds`. This avoids starving a quiet 1:1 chat behind a busy group chat while preserving the single linear cursor.
-- Eligibility for the quiet deadline uses the strict per-kind check (`visible_to_events` / `conversation_access`), not the legacy union filter used for immediate `wait_for_event` delivery. Events denied by `Ok(false)` (for example an unselected chat when `channels` is `All`) never extend or shorten another conversation's quiet window; lookup errors (`Err(())`) stay pending like `EventVisibility::Unknown`. If every pending deferring event is `Ok(false)`, the batch returns immediately to match existing union delivery.
-- If `timeout_seconds` expires before any eligible conversation is quiet, `wait_for_event` returns `{"events": [], "next": <unchanged cursor>}`. Follow-up calls reuse each event's original `received_at` rather than restarting the quiet wait from scratch.
+- Quietness is tracked per conversation: for each conversation, the newest `received_at` resets that conversation's quiet timer, and the pending batch is returned as soon as **any** conversation in the batch has been quiet for `quiet_seconds`. This avoids starving a quiet 1:1 chat behind a busy group chat while preserving the single linear cursor.
+- Only events the agent may see count. Activity in a conversation that is not allowed never extends or shortens a wait.
+- If `timeout_seconds` expires before any conversation is quiet, `wait_for_event` returns `{"events": [], "next": <unchanged cursor>}`. Follow-up calls reuse each event's original `received_at` rather than restarting the quiet wait from scratch.
 
 ## Consequences
 

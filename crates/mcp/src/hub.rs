@@ -2015,7 +2015,7 @@ impl AgentHub {
             && !events.is_empty()
             && events.iter().all(|event| event.kind.defers_for_quiet())
         {
-            earliest_conversation_quiet_base(&events, &self.store, &policy)
+            earliest_conversation_quiet_base(&events)
         } else {
             None
         };
@@ -2255,22 +2255,12 @@ fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
     });
 }
 
-/// Computes the earliest per-conversation latest `received_at` among deferring events that are
-/// strictly allowed (or whose lookup failed, kept pending like `EventVisibility::Unknown`).
-/// Events denied by the strict per-kind check (`Ok(false)`) neither extend nor shorten waits.
-fn earliest_conversation_quiet_base(
-    events: &[Event],
-    store: &Store,
-    policy: &AgentPolicy,
-) -> Option<tokio::time::Instant> {
+/// When the conversation that has been quiet the longest had its last event.
+fn earliest_conversation_quiet_base(events: &[Event]) -> Option<tokio::time::Instant> {
     let mut latest_by_conversation: HashMap<&str, tokio::time::Instant> = HashMap::new();
     for event in events {
-        if matches!(event.kind.visible_to_events(store, policy), Ok(false)) {
-            continue;
-        }
-        let conversation_id = event.kind.conversation_id();
         latest_by_conversation
-            .entry(conversation_id)
+            .entry(event.kind.conversation_id())
             .and_modify(|latest| *latest = (*latest).max(event.received_at))
             .or_insert(event.received_at);
     }
