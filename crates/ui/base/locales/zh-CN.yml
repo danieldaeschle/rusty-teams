@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
   notifications: 通知
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "查看更多消息"
   placeholder: "查找人员、消息、文件等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在加载团队..."
+  discover: "发现"
+  search: "搜索团队"
+  search_results: "搜索结果"
+  teams_for_you: "为你推荐的团队"
+  with_code: "使用代码加入团队"
+  enter_code: "输入代码"
+  code_failed: "无法使用该代码加入团队。请检查代码或尝试其他代码。"
+  join: "加入团队"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "出现问题。请稍后再尝试加入团队。"
+  public: "公共"
+  load_failed: "无法加载团队。请稍后重试。"
+  none_suggested: "目前没有可推荐的公共团队。"
+  no_match: "未找到匹配项。"
 team_page:
   add_member: "添加成员"
   add_to_team: "将成员添加到 %{team}"

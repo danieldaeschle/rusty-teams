@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "Eliminare la sezione \"%{name}\"?"
   delete_section_detail: Le chat contenute tornano in Chat.
   new_channel: Nuovo canale
+  join_team: "Partecipa a un team"
   new_message: Nuovo messaggio
   new_items: Nuovi elementi
   notifications: Notifiche
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "Visualizza altri messaggi per"
   placeholder: "Ricerca persone, messaggi, file e altro"
   unknown_sender: Sconosciuto
+join_team:
+  loading: "Caricamento dei team..."
+  discover: "Scopri"
+  search: "Cerca team"
+  search_results: "Risultati della ricerca"
+  teams_for_you: "Team per te"
+  with_code: "Partecipa a un team con un codice"
+  enter_code: "Immetti il codice"
+  code_failed: "Non è possibile partecipare al team con questo codice. Controllalo o provane un altro."
+  join: "Partecipa al team"
+  joining: "Partecipazione in corso..."
+  joined: "Iscritto"
+  failed: "Si è verificato un errore. Prova a partecipare al team più tardi."
+  public: "Pubblico"
+  load_failed: "Impossibile caricare i team. Riprova più tardi."
+  none_suggested: "Al momento non ci sono team pubblici da suggerire."
+  no_match: "Nessun risultato trovato."
 team_page:
   add_member: "Aggiungi membro"
   add_to_team: "Aggiungi membri a %{team}"

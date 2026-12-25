@@ -341,6 +341,7 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub join_teams: Option<crate::join_teams::JoinTeams>,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
@@ -707,6 +708,7 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            join_teams: None,
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
@@ -1724,8 +1726,9 @@ impl AppState {
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
+        let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
-        left_quick_view || left_manage_team || left_search_page
+        left_quick_view || left_manage_team || left_join_teams || left_search_page
     }
 
     fn on_done(

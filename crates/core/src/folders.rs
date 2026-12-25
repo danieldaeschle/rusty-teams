@@ -9,9 +9,9 @@ use chatsvc::settings::{
 };
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
-    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, LeaveTeamOutcome,
-    Mailbox, NewChannel, Pins, TeamAdmin, TeamMemberChange, TeamMemberOutcome, UserSettings,
-    pins::SessionTransport,
+    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, Mailbox, NewChannel, Pins, TeamAdmin, TeamMemberChange,
+    TeamMemberOutcome, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -211,6 +211,21 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
         Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
     }
+    fn joinable_teams<'a>(
+        &'a self,
+        _query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn join_team<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn join_team_by_code<'a>(
+        &'a self,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
     fn add_team_members<'a>(
         &'a self,
         _team_thread_id: &'a str,
@@ -358,6 +373,24 @@ impl FolderSource for ChatsvcFolderSource {
                 .change_team_member(team_thread_id, group_id, user_id, change)
                 .await?)
         })
+    }
+
+    fn joinable_teams<'a>(
+        &'a self,
+        query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async move { Ok(self.team_admin.joinable_teams(query).await?) })
+    }
+
+    fn join_team<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.join_team(group_id).await?) })
+    }
+
+    fn join_team_by_code<'a>(
+        &'a self,
+        code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async move { Ok(self.team_admin.join_team_by_code(code).await?) })
     }
 
     fn add_team_members<'a>(

@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
   new_channel: Nowy kanał
+  join_team: "Dołącz do zespołu"
   new_message: Nowa wiadomość
   new_items: Nowe elementy
   notifications: Powiadomienia
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "Zobacz więcej wiadomości dla"
   placeholder: "Wyszukaj osoby, wiadomości, pliki i nie tylko"
   unknown_sender: "Nieznany"
+join_team:
+  loading: "Wczytywanie zespołów..."
+  discover: "Odkrywaj"
+  search: "Szukaj zespołów"
+  search_results: "Wyniki wyszukiwania"
+  teams_for_you: "Zespoły dla Ciebie"
+  with_code: "Dołącz do zespołu za pomocą kodu"
+  enter_code: "Wprowadź kod"
+  code_failed: "Nie można dołączyć do zespołu za pomocą tego kodu. Sprawdź kod lub spróbuj innego."
+  join: "Dołącz do zespołu"
+  joining: "Dołączanie..."
+  joined: "Dołączono"
+  failed: "Coś poszło nie tak. Spróbuj dołączyć do zespołu później."
+  public: "Publiczny"
+  load_failed: "Nie można wczytać zespołów. Spróbuj ponownie później."
+  none_suggested: "Obecnie nie ma publicznych zespołów do zaproponowania."
+  no_match: "Nie znaleziono żadnych wyników."
 team_page:
   add_member: "Dodaj członka"
   add_to_team: "Dodaj członków do zespołu %{team}"

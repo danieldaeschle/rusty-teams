@@ -145,8 +145,8 @@ pub use chatsvc::{
     WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, LeaveTeamOutcome, RecordingPolicy,
-    TeamMemberChange, TeamMemberOutcome,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    RecordingPolicy, TeamMemberChange, TeamMemberOutcome,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,

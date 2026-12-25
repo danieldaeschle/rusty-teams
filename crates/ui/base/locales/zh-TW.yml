@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
   new_channel: 新增頻道
+  join_team: "加入團隊"
   new_message: 新訊息
   new_items: 新項目
   notifications: 通知
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "查看關於下列內容的其他訊息"
   placeholder: "尋找人員、訊息、檔案等等"
   unknown_sender: "未知"
+join_team:
+  loading: "正在載入團隊..."
+  discover: "探索"
+  search: "搜尋團隊"
+  search_results: "搜尋結果"
+  teams_for_you: "為您推薦的團隊"
+  with_code: "使用代碼加入團隊"
+  enter_code: "輸入代碼"
+  code_failed: "無法使用該代碼加入團隊。請檢查代碼或嘗試其他代碼。"
+  join: "加入團隊"
+  joining: "正在加入..."
+  joined: "已加入"
+  failed: "發生問題。請稍後再嘗試加入團隊。"
+  public: "公用"
+  load_failed: "無法載入團隊。請稍後再試。"
+  none_suggested: "目前沒有可推薦的公用團隊。"
+  no_match: "找不到相符的項目。"
 team_page:
   add_member: "新增成員"
   add_to_team: "將成員新增至 %{team}"

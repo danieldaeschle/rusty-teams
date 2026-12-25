@@ -165,6 +165,7 @@ impl AppState {
         };
         self.quick_view = None;
         self.search_page = None;
+        self.join_teams = None;
         self.manage_team = Some(ManageTeam {
             team_id: team_id.to_owned(),
             team_name,

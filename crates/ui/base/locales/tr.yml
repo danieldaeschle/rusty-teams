@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
   notifications: Bildirimler
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "Şunun için daha fazla ileti göster"
   placeholder: "Kişileri, iletileri, dosyaları ve daha fazlasını arayın"
   unknown_sender: Bilinmiyor
+join_team:
+  loading: "Ekipler yükleniyor..."
+  discover: "Keşfet"
+  search: "Ekip ara"
+  search_results: "Arama sonuçları"
+  teams_for_you: "Sizin için ekipler"
+  with_code: "Bir ekibe kodla katıl"
+  enter_code: "Kodu girin"
+  code_failed: "Bu kodla ekibe katılamadınız. Kodu kontrol edin veya başka bir kod deneyin."
+  join: "Ekibe katıl"
+  joining: "Katılınıyor..."
+  joined: "Katıldınız"
+  failed: "Bir sorun oluştu. Ekibe daha sonra katılmayı deneyin."
+  public: "Genel"
+  load_failed: "Ekipler yüklenemedi. Daha sonra yeniden deneyin."
+  none_suggested: "Şu anda önerilecek genel ekip yok."
+  no_match: "Eşleşme bulunamadı."
 team_page:
   add_member: "Üye ekle"
   add_to_team: "%{team} ekibine üye ekle"

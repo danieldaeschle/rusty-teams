@@ -3,6 +3,7 @@ pub mod add_team_members_dialog;
 mod chat_list_menu_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
+pub mod join_team_page;
 pub mod manage_team_page;
 #[cfg(test)]
 mod message_context_menu_tests;

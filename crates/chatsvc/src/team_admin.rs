@@ -95,6 +95,38 @@ fn refused_users(answer: &Value) -> usize {
         .count()
 }
 
+/// A public team the user can join without asking its owners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinableTeam {
+    pub group_id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedByCode {
+    pub team_thread_id: String,
+    pub group_id: Option<String>,
+}
+
+fn joinable_teams(answer: &Value) -> Vec<JoinableTeam> {
+    let text = |team: &Value, key: &str| team[key].as_str().unwrap_or_default().to_owned();
+    let teams = answer["value"].as_array().into_iter().flatten();
+    teams
+        // Rules decide who is in a dynamic team, and a private one needs a request to its owners.
+        .filter(|team| {
+            team["accessType"].as_str() == Some("Public")
+                && team["isDynamic"].as_bool() != Some(true)
+        })
+        .map(|team| JoinableTeam {
+            group_id: text(team, "groupId"),
+            name: text(team, "displayName"),
+            description: text(team, "description"),
+        })
+        .filter(|team| !team.group_id.is_empty())
+        .collect()
+}
+
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -286,6 +318,63 @@ impl<T: CsaTransport> TeamAdmin<T> {
             .await
     }
 
+    /// Suggested teams, or those that match `query`.
+    pub async fn joinable_teams(&self, query: Option<&str>) -> Result<Vec<JoinableTeam>> {
+        let path = match query {
+            None => "suggested?accessType=All&enableFallback=true".to_owned(),
+            Some(query) => format!(
+                "find?keywords={}&accessType=All&enableKeywordSearch=true&top=100&skipToken=",
+                encode(query)
+            ),
+        };
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::get(self.teams_url(&path))))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(joinable_teams(&answer.body))
+    }
+
+    pub async fn join_team(&self, group_id: &str) -> Result<()> {
+        let mut request =
+            Request::get(self.teams_url(&format!("joinRequest/{}", encode(group_id))));
+        request.method = Method::Post;
+        let answer = self.middle_tier.send(with_headers(request)).await?;
+        refusal(&answer.body, "join team")?;
+        ensure_success(&answer)
+    }
+
+    /// `None` when Teams does not know the code.
+    pub async fn join_team_by_code(&self, code: &str) -> Result<Option<JoinedByCode>> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                self.teams_url("joinByCode?restrictJoinToPublicTeam=false"),
+                json!(code),
+            )))
+            .await?;
+        if matches!(answer.status, 400 | 403 | 404) {
+            return Ok(None);
+        }
+        ensure_success(&answer)?;
+        let team = &answer.body["value"];
+        Ok(team["skypeThreadId"]
+            .as_str()
+            .filter(|thread_id| !thread_id.is_empty())
+            .map(|thread_id| JoinedByCode {
+                team_thread_id: thread_id.to_owned(),
+                group_id: team["siteInfo"]["groupId"].as_str().map(str::to_owned),
+            }))
+    }
+
+    fn teams_url(&self, path: &str) -> String {
+        format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{path}",
+            self.region
+        )
+    }
+
     /// Adds them as members. The answer counts the people Teams did not take.
     pub async fn add_team_members(
         &self,
@@ -311,12 +400,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
                     json!({"users": users, "groupId": group_id}),
                 )))
                 .await?;
-            if let Some(code) = answer.body["errorCode"]
-                .as_str()
-                .filter(|code| !code.is_empty())
-            {
-                return Err(Error::UnexpectedAnswer(format!("add team members: {code}")));
-            }
+            refusal(&answer.body, "add team members")?;
             ensure_success(&answer)?;
             refused += refused_users(&answer.body);
         }
@@ -377,6 +461,14 @@ impl<T: CsaTransport> TeamAdmin<T> {
             channel.group_id,
             encode(&substrate_channel_id(substrate_group_id, mailbox.tenant_id))
         )
+    }
+}
+
+/// A refusal can also come with status 200 and only the code in the body.
+fn refusal(body: &Value, action: &str) -> Result<()> {
+    match body["errorCode"].as_str().unwrap_or_default() {
+        "" => Ok(()),
+        code => Err(Error::UnexpectedAnswer(format!("{action}: {code}"))),
     }
 }
 
@@ -521,6 +613,51 @@ mod tests {
             requests[1].body.as_ref().unwrap(),
             &json!({"users": [{"mri": "8:orgid:user-25", "role": 0}], "groupId": "group-1"})
         );
+    }
+
+    #[test]
+    fn only_public_teams_without_membership_rules_are_offered() {
+        let answer = json!({"value": [
+            {"groupId": "g1", "displayName": "Cycling", "description": "Rides", "accessType": "Public", "isDynamic": false},
+            {"groupId": "g2", "displayName": "Board", "accessType": "Private"},
+            {"groupId": "g3", "displayName": "Everyone", "accessType": "Public", "isDynamic": true},
+            {"displayName": "No id", "accessType": "Public"},
+        ]});
+        assert_eq!(
+            joinable_teams(&answer),
+            [JoinableTeam {
+                group_id: "g1".into(),
+                name: "Cycling".into(),
+                description: "Rides".into(),
+            }]
+        );
+        assert!(joinable_teams(&Value::Null).is_empty());
+    }
+
+    #[tokio::test]
+    async fn teams_are_found_and_joined_like_in_teams_web() {
+        let middle_tier = Recorder::default();
+        let provisioning = Recorder::default();
+        let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+        admin.joinable_teams(None).await.unwrap();
+        admin.joinable_teams(Some("a & b")).await.unwrap();
+        admin.join_team("group-1").await.unwrap();
+        assert_eq!(admin.join_team_by_code("abc123").await.unwrap(), None);
+        let requests = middle_tier.requests.lock().unwrap();
+        let base = "https://teams.cloud.microsoft/api/mt/emea/beta/teams";
+        let sent: Vec<_> = requests
+            .iter()
+            .map(|request| (request.method, request.url.replace(base, "")))
+            .collect();
+        assert_eq!(sent[0].1, "/suggested?accessType=All&enableFallback=true");
+        assert!(
+            sent[1]
+                .1
+                .starts_with("/find?keywords=a%20%26%20b&accessType=All")
+        );
+        assert_eq!(sent[2], (Method::Post, "/joinRequest/group-1".to_owned()));
+        assert_eq!(sent[3].0, Method::Post);
+        assert_eq!(requests[3].body, Some(json!("abc123")));
     }
 
     #[test]

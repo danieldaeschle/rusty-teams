@@ -3527,6 +3527,36 @@ pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) 
     }
 }
 
+pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
+    [
+        (
+            "cycling",
+            "Cycling club",
+            "Rides after work and on weekends",
+        ),
+        ("photo", "Photography", "Pictures, tips and a monthly walk"),
+        (
+            "accessibility",
+            "Accessibility guild",
+            "Make our products work for everyone",
+        ),
+        (
+            "lunch",
+            "Lunch roulette",
+            "Meet somebody new every Thursday",
+        ),
+        ("books", "Book club", ""),
+    ]
+    .into_iter()
+    .filter(|(_, name, _)| name.to_lowercase().contains(&query.to_lowercase()))
+    .map(|(id, name, description)| teams_core::JoinableTeam {
+        group_id: format!("demo-join-{id}"),
+        name: name.to_owned(),
+        description: description.to_owned(),
+    })
+    .collect()
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(

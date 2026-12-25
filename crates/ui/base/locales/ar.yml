@@ -1597,6 +1597,7 @@ sidebar:
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
   new_channel: قناة جديدة
+  join_team: "الانضمام إلى فريق"
   new_message: رسالة جديدة
   new_items: عناصر جديدة
   notifications: الإشعارات
@@ -2893,6 +2894,23 @@ switcher:
   more_messages_for: "عرض المزيد من الرسائل لـ"
   placeholder: "البحث عن الأشخاص والرسائل والملفات والمزيد"
   unknown_sender: "غير معروف"
+join_team:
+  loading: "جارٍ تحميل الفرق..."
+  discover: "استكشاف"
+  search: "البحث عن الفرق"
+  search_results: "نتائج البحث"
+  teams_for_you: "فرق مقترحة لك"
+  with_code: "الانضمام إلى فريق باستخدام رمز"
+  enter_code: "أدخل الرمز"
+  code_failed: "تعذر الانضمام إلى الفريق بهذا الرمز. تحقق من الرمز أو جرّب رمزًا آخر."
+  join: "الانضمام إلى الفريق"
+  joining: "جارٍ الانضمام..."
+  joined: "تم الانضمام"
+  failed: "حدث خطأ. حاول الانضمام إلى الفريق لاحقًا."
+  public: "عام"
+  load_failed: "تعذر تحميل الفرق. حاول مرة أخرى لاحقًا."
+  none_suggested: "لا توجد فرق عامة لاقتراحها الآن."
+  no_match: "لم يتم العثور على نتائج."
 team_page:
   add_member: "إضافة عضو"
   add_to_team: "إضافة أعضاء إلى %{team}"
