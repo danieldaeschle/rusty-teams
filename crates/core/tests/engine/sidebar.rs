@@ -2434,3 +2434,82 @@ async fn an_order_sorted_here_before_the_first_read_stays() {
         Some(sorted_here)
     );
 }
+
+#[tokio::test]
+async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_moves() {
+    use chatsvc::app_bar::{
+        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, FILES_APP_ID, TEAMS_APP_ID,
+    };
+
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = vec![
+        chatsvc::PinnedApp {
+            app_id: ACTIVITY_APP_ID.to_owned(),
+            order: 1.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: FILES_APP_ID.to_owned(),
+            order: 2.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CHAT_APP_ID.to_owned(),
+            order: 3.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: TEAMS_APP_ID.to_owned(),
+            order: 4.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CALENDAR_APP_ID.to_owned(),
+            order: 5.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CALLS_APP_ID.to_owned(),
+            order: 6.0,
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_app_bar_order().await.unwrap();
+
+    // Moving only Agents does not write to Teams.
+    assert!(
+        !engine
+            .save_app_bar_order("activity,agents,chat,teams,calendar,calls", &[])
+            .await
+            .unwrap()
+    );
+    assert!(fake.saved_app_bar_pinned.lock().unwrap().is_empty());
+
+    // Moving Calls to the front writes all pinned apps, keeping Files in slot 2.
+    assert!(
+        engine
+            .save_app_bar_order("calls,agents,activity,chat,teams,calendar", &[])
+            .await
+            .unwrap()
+    );
+    let saved = fake.saved_app_bar_pinned.lock().unwrap();
+    assert_eq!(saved.len(), 1);
+    let ids: Vec<_> = saved[0].iter().map(|app| app.app_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            CALLS_APP_ID,
+            FILES_APP_ID,
+            ACTIVITY_APP_ID,
+            CHAT_APP_ID,
+            TEAMS_APP_ID,
+            CALENDAR_APP_ID,
+        ]
+    );
+    drop(saved);
+
+    // An incomplete pinned list fails strict read and does not write anything.
+    *fake.app_bar_pinned_strict_fail.lock().unwrap() = true;
+    assert!(
+        engine
+            .save_app_bar_order("activity,chat,teams,calendar,calls,agents", &[])
+            .await
+            .is_err()
+    );
+    assert_eq!(fake.saved_app_bar_pinned.lock().unwrap().len(), 1);
+}
