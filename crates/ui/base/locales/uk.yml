@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Повідомлення, у яких вас згадують"
     quick_drafts: "Повідомлення, які ви почали й не надіслали"
     quick_saved: "Повідомлення, збережені на потім"
+    quick_reminders: "Повідомлення, про які ви просили нагадати"
     enter_to: "Клавіша Enter під час написання повідомлення:"
     markdown: Форматувати повідомлення за допомогою Markdown
     markdown_detail: "Використовуйте мову розмітки Markdown, щоб задати структуру й вигляд повідомлень. Форматування застосується, щойно ви надішлете повідомлення. Коли це ввімкнено, меню параметрів форматування не показується."
@@ -1641,6 +1642,8 @@ sidebar:
     meetings: Чати нарад
     muted: Без звуку
   quick_view:
+    reminders: "Нагадування"
+    reminders_empty: "Немає нагадувань. Скористайтеся пунктом Нагадати в меню ... повідомлення."
     mentions: Згадки
     drafts: Чернетки
     saved: Збережені
@@ -2287,6 +2290,13 @@ base:
   taskbar:
     unread_chats: "Непрочитані чати"
 state:
+  reminder:
+    now: "Зараз"
+    later_today: "Пізніше сьогодні"
+    tomorrow: "Завтра"
+    next_week: "Наступного тижня"
+    toast_subtitle: "Нагадування"
+    toast_hidden: "У вас є нагадування про повідомлення"
   activity:
     filter:
       all: "Усі"
@@ -2772,6 +2782,9 @@ members:
   view_and_add: "Переглянути й додати учасників"
 message_menu:
   read_by: "Прочитали %{count} з %{total}"
+  edit_reminder: "Редагувати нагадування"
+  remind_me: "Нагадати"
+  remove_reminder: "Видалити нагадування"
   agents: "Агенти"
   copy_text: "Копіювати текст"
   copy_blocked: "Ваша організація або організатор не дозволяє тут копіювати"
@@ -2786,6 +2799,7 @@ message_menu:
   unpin: "Відкріпити"
   unsave: "Прибрати зі збережених"
 message_row:
+  reminder_due: "Нагадування: %{time}"
   edited: "Змінено"
   forwarded: "Переслано"
   new: "Нове"
@@ -2828,6 +2842,8 @@ profile_card:
   unknown_person: "Невідома особа"
   video_call_with: "Почати відеовиклик із %{name}"
 quick_view:
+  complete: "Завершити"
+  reminder_due: "Час настав"
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
   saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."

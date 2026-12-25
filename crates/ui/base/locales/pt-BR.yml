@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Mensagens em que alguém menciona você"
     quick_drafts: "Mensagens iniciadas e não enviadas"
     quick_saved: "Mensagens salvas para depois"
+    quick_reminders: "Mensagens sobre as quais você pediu um lembrete"
     enter_to: "Ao escrever uma mensagem, pressionar Enter para"
     markdown: Formatar mensagens usando Markdown
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
@@ -1641,6 +1642,8 @@ sidebar:
     meetings: Chats de reunião
     muted: Silenciado
   quick_view:
+    reminders: "Lembretes"
+    reminders_empty: "Nenhum lembrete. Use Lembrar-me no menu ... de uma mensagem."
     mentions: Menções
     drafts: Rascunhos
     saved: Salvos
@@ -2287,6 +2290,13 @@ base:
   taskbar:
     unread_chats: "Chats não lidos"
 state:
+  reminder:
+    now: "Agora"
+    later_today: "Mais tarde hoje"
+    tomorrow: "Amanhã"
+    next_week: "Próxima semana"
+    toast_subtitle: "Lembrete"
+    toast_hidden: "Você tem um lembrete de uma mensagem"
   activity:
     filter:
       all: "Tudo"
@@ -2771,6 +2781,9 @@ members:
   remove_title: "Remover %{name} da conversa?"
   view_and_add: "Exibir e adicionar participantes"
 message_menu:
+  edit_reminder: "Editar lembrete"
+  remind_me: "Lembrar-me"
+  remove_reminder: "Remover lembrete"
   read_by: "Lido por %{count} de %{total}"
   agents: "Agentes"
   copy_text: "Copiar texto"
@@ -2786,6 +2799,7 @@ message_menu:
   unpin: "Desafixar"
   unsave: "Remover esta mensagem dos salvos"
 message_row:
+  reminder_due: "Lembrete: %{time}"
   edited: "Editada"
   forwarded: "Encaminhada"
   new: "Novo"
@@ -2828,6 +2842,8 @@ profile_card:
   unknown_person: "Pessoa desconhecida"
   video_call_with: "Iniciar uma chamada de vídeo com %{name}"
 quick_view:
+  complete: "Concluir"
+  reminder_due: "Vencido"
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"

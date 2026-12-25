@@ -203,6 +203,7 @@ mod tests {
             fade: super::super::stack::Fade::shown(std::time::Instant::now()),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: false,
             org: None,
             source: None,

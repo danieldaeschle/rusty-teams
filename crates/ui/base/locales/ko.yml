@@ -425,6 +425,7 @@ settings:
     quick_mentions: "누군가 나를 멘션한 메시지"
     quick_drafts: "작성을 시작하고 보내지 않은 메시지"
     quick_saved: "나중에 보려고 저장한 메시지"
+    quick_reminders: "알림을 요청한 메시지"
     enter_to: "메시지를 작성할 때 Enter 키를 눌러"
     markdown: "Markdown을 사용하여 메시지 서식 지정"
     markdown_detail: "Markdown 언어를 사용하여 메시지의 구조와 모양을 정의합니다. 메시지를 보내면 서식이 적용됩니다. 이 기능을 켜면 서식 옵션 메뉴가 표시되지 않습니다."
@@ -1641,6 +1642,8 @@ sidebar:
     meetings: "모임 채팅"
     muted: "음소거됨"
   quick_view:
+    reminders: "미리 알림"
+    reminders_empty: "미리 알림이 없습니다. 메시지의 ... 메뉴에서 알림 설정을 사용하세요."
     mentions: "멘션"
     drafts: "초안"
     saved: "저장됨"
@@ -2287,6 +2290,13 @@ base:
   taskbar:
     unread_chats: "읽지 않은 채팅"
 state:
+  reminder:
+    now: "지금"
+    later_today: "오늘 나중에"
+    tomorrow: "내일"
+    next_week: "다음 주"
+    toast_subtitle: "미리 알림"
+    toast_hidden: "메시지에 대한 미리 알림이 있습니다"
   activity:
     filter:
       all: "모두"
@@ -2772,6 +2782,9 @@ members:
   view_and_add: "참가자 보기 및 추가"
 message_menu:
   read_by: "%{total}명 중 %{count}명 읽음"
+  edit_reminder: "미리 알림 편집"
+  remind_me: "알림 설정"
+  remove_reminder: "미리 알림 제거"
   agents: "에이전트"
   copy_text: "텍스트 복사"
   copy_blocked: "조직 또는 이끌이가 여기에서 복사를 허용하지 않습니다"
@@ -2786,6 +2799,7 @@ message_menu:
   unpin: "고정 해제"
   unsave: "이 메시지 저장 안 함"
 message_row:
+  reminder_due: "미리 알림: %{time}"
   edited: "편집됨"
   forwarded: "전달됨"
   new: "신규"
@@ -2828,6 +2842,8 @@ profile_card:
   unknown_person: "알 수 없는 사용자"
   video_call_with: "%{name}에서 영상 통화 시작"
 quick_view:
+  complete: "완료"
+  reminder_due: "기한"
   unknown_author: "알 수 없음"
   unsave: "저장 취소"
   saved_detail_empty: "저장된 채팅 메시지를 선택하면 여기에 표시됩니다."

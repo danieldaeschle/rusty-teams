@@ -425,6 +425,7 @@ settings:
     quick_mentions: "Les messages où quelqu'un vous mentionne"
     quick_drafts: "Les messages commencés et non envoyés"
     quick_saved: "Les messages enregistrés pour plus tard"
+    quick_reminders: "Les messages pour lesquels vous avez demandé un rappel"
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
     markdown: Mettre en forme les messages avec Markdown
     markdown_detail: "Utilisez le langage Markdown pour définir la structure et l'apparence des messages. La mise en forme s'applique lorsque vous envoyez le message. Lorsque cette option est activée, le menu des options de mise en forme n'est pas visible."
@@ -1641,6 +1642,8 @@ sidebar:
     meetings: Conversations de réunion
     muted: En sourdine
   quick_view:
+    reminders: "Rappels"
+    reminders_empty: "Aucun rappel. Utilisez Me le rappeler dans le menu ... d'un message."
     mentions: Mentions
     drafts: Brouillons
     saved: Enregistrés
@@ -2287,6 +2290,13 @@ base:
   taskbar:
     unread_chats: "Conversations non lues"
 state:
+  reminder:
+    now: "Maintenant"
+    later_today: "Plus tard aujourd'hui"
+    tomorrow: "Demain"
+    next_week: "La semaine prochaine"
+    toast_subtitle: "Rappel"
+    toast_hidden: "Vous avez un rappel pour un message"
   activity:
     filter:
       all: "Tout"
@@ -2772,6 +2782,9 @@ members:
   view_and_add: "Afficher et ajouter des participants"
 message_menu:
   read_by: "Lu par %{count} sur %{total}"
+  edit_reminder: "Modifier le rappel"
+  remind_me: "Me le rappeler"
+  remove_reminder: "Supprimer le rappel"
   agents: "Agents"
   copy_text: "Copier le texte"
   copy_blocked: "La copie n'est pas autorisée ici par votre organisation ou l'organisateur"
@@ -2786,6 +2799,7 @@ message_menu:
   unpin: "Désépingler"
   unsave: "Ne plus enregistrer ce message"
 message_row:
+  reminder_due: "Rappel : %{time}"
   edited: "Modifié"
   forwarded: "Transféré"
   new: "Nouveau"
@@ -2828,6 +2842,8 @@ profile_card:
   unknown_person: "Personne inconnue"
   video_call_with: "Démarrer un appel vidéo avec %{name}"
 quick_view:
+  complete: "Terminer"
+  reminder_due: "Échu"
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
   saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
