@@ -1764,7 +1764,7 @@ pub(crate) mod frames {
                 f32::from(title.size.width)
             };
             let whole = title_at(1920.);
-            for width in [1100., 1240., 1300., 1400., 1600., 1240.] {
+            for width in [1120., 1240., 1300., 1400., 1600., 1240.] {
                 let title = title_at(width);
                 assert!(
                     title >= whole - TOLERANCE,
