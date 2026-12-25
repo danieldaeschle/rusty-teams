@@ -1,6 +1,5 @@
 use chatsvc::{
     ChatNotificationMode, ChatSettingChange, ChatSettingsDocument, DesktopNotifications,
-    TranscriptMeetingSettings,
 };
 use store::Store;
 
@@ -38,25 +37,6 @@ impl<R: Remote> SyncEngine<R> {
         let document = self.remote.save_chat_setting(change).await?;
         store_chat_settings(&self.store, &document)?;
         Ok(document)
-    }
-
-    pub async fn transcript_meeting_settings(&self) -> Result<TranscriptMeetingSettings> {
-        let tenant_id = self.my_tenant_id().await?;
-        let user_id = self.my_user_id().await?;
-        self.remote
-            .transcript_meeting_settings(&tenant_id, &user_id)
-            .await
-    }
-
-    pub async fn save_transcript_meeting_settings(
-        &self,
-        enable_speaker_attribution: bool,
-    ) -> Result<()> {
-        let tenant_id = self.my_tenant_id().await?;
-        let user_id = self.my_user_id().await?;
-        self.remote
-            .save_transcript_meeting_settings(&tenant_id, &user_id, enable_speaker_attribution)
-            .await
     }
 
     pub fn chat_desktop_notifications(&self, chat_id: &str) -> DesktopNotifications {

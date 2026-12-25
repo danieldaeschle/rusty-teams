@@ -3181,6 +3181,7 @@ impl AppState {
                     self.prepare_preview_backgrounds(cx);
                 }
                 self.load_own_time_zone(cx);
+                self.refresh_caption_attribution(cx);
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
@@ -3214,7 +3215,6 @@ impl AppState {
                 self.refresh_copilot_licence(cx);
                 self.refresh_sound_settings(cx);
                 self.refresh_chat_settings(cx);
-                self.refresh_caption_attribution(cx);
                 self.refresh_app_bar_order(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);

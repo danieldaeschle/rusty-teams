@@ -13,21 +13,10 @@ impl AppState {
             let Some(policy) = read.await.ok().flatten() else {
                 return;
             };
-            this.update(cx, |state, cx| {
-                let attribution_policy_changed = state.recording_policy.speaker_attribution_default
-                    != policy.speaker_attribution_default
-                    || state.recording_policy.speaker_attribution_user_override
-                        != policy.speaker_attribution_user_override;
-                let changed = state.recording_policy != policy;
+            this.update(cx, |state, _| {
                 state.recording_policy = policy;
                 if let Some(call) = state.call.as_mut() {
                     call.model.recording_policy = policy;
-                }
-                if attribution_policy_changed {
-                    state.refresh_caption_attribution(cx);
-                }
-                if changed {
-                    cx.notify();
                 }
             })
             .ok();

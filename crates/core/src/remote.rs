@@ -18,9 +18,8 @@ use chatsvc::{
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
     MessageLinks, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState, PresenceLookup,
     PresenceService, PresenceStatus, Receipts, RecordingPolicy, SavedMessage, ScheduledDraft,
-    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranscriptMeetingSettings,
-    TranscriptSettingsClient, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
+    TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -635,23 +634,6 @@ pub trait Remote {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
-    }
-
-    async fn transcript_meeting_settings(
-        &self,
-        _tenant_id: &str,
-        _user_id: &str,
-    ) -> Result<TranscriptMeetingSettings> {
-        Err(Error::Unsupported("transcript meeting settings"))
-    }
-
-    async fn save_transcript_meeting_settings(
-        &self,
-        _tenant_id: &str,
-        _user_id: &str,
-        _enable_speaker_attribution: bool,
-    ) -> Result<()> {
-        Err(Error::Unsupported("transcript meeting settings"))
     }
 
     async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
@@ -1761,27 +1743,6 @@ impl Remote for Graph {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session()).read().await?)
-    }
-
-    async fn transcript_meeting_settings(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-    ) -> Result<TranscriptMeetingSettings> {
-        Ok(TranscriptSettingsClient::new(self.session())
-            .read(tenant_id, user_id)
-            .await?)
-    }
-
-    async fn save_transcript_meeting_settings(
-        &self,
-        tenant_id: &str,
-        user_id: &str,
-        enable_speaker_attribution: bool,
-    ) -> Result<()> {
-        Ok(TranscriptSettingsClient::new(self.session())
-            .write(tenant_id, user_id, enable_speaker_attribution)
-            .await?)
     }
 
     async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {

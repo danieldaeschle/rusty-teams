@@ -279,7 +279,9 @@ fn attribution_section(
                     .child(tr("settings.calls.identify_me_loading")),
             )
             .into_any_element(),
-        CaptionAttribution::Unknown | CaptionAttribution::Unavailable => {
+        CaptionAttribution::Unknown
+        | CaptionAttribution::Unavailable
+        | CaptionAttribution::LockedByPolicy => {
             let retry_app = app.clone();
             h_flex()
                 .w_full()
@@ -348,7 +350,7 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
         let show_attribution = state.can_configure_caption_attribution();
         let attribution = state.caption_attribution;
         let read_only = state.mode.read_only;
-        let connected = state.engine.is_some() || state.mode.demo;
+        let connected = state.call_launcher.is_some() || state.mode.demo;
         let languages = SPOKEN_LANGUAGES
             .iter()
             .map(|(tag, label)| {

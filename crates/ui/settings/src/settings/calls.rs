@@ -25,7 +25,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
     let show_captions = state.can_configure_caption_attribution();
     let attribution = state.caption_attribution;
     let read_only = state.mode.read_only;
-    let connected = state.engine.is_some() || state.mode.demo;
+    let connected = state.call_launcher.is_some() || state.mode.demo;
     v_flex()
         .w_full()
         .child(caption(tr("settings.caption.ringtones")))
@@ -96,7 +96,9 @@ fn caption_attribution_row(
                 theme::text_muted(),
             ))
             .into_any_element(),
-        CaptionAttribution::Unknown | CaptionAttribution::Unavailable => {
+        CaptionAttribution::Unknown
+        | CaptionAttribution::Unavailable
+        | CaptionAttribution::LockedByPolicy => {
             let retry_app = app.clone();
             control_row(
                 title,

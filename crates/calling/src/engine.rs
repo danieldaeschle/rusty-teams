@@ -615,6 +615,10 @@ impl CallEngine {
         self.inner.session.clone()
     }
 
+    pub fn user_id(&self) -> &str {
+        &self.inner.identity.object_id
+    }
+
     pub fn start_call(&self, spec: CallSpec) -> CallHandle {
         self.start_call_with(spec, false, false)
     }

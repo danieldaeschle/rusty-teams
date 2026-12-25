@@ -1,20 +1,24 @@
+use chatsvc::{RecordingPolicy, TranscriptMeetingSettings};
 use gpui_kit::Context;
-use teams_core::TranscriptMeetingSettings;
 
 use crate::app_state::AppState;
 use crate::runtime;
 
 /// Synced Teams account setting for speaker attribution in live captions and transcripts
-/// (`attributionSettings.enableSpeakerAttribution`).
+/// (`attributionSettings.enableSpeakerAttribution`), paired with the home call account's tenant
+/// `meetingPolicy.speakerAttributionMode`.
 ///
-/// Never defaults to a guessed boolean when the account value could not be read, and keeps the
-/// last confirmed server value while a write is in flight, so a user never sees their name shown
-/// as hidden when it is not.
+/// Never defaults to a guessed boolean when either the tenant policy or the account value could
+/// not be read, and keeps the last confirmed server value while a write is in flight, so a user
+/// never sees their name shown as hidden when it is not.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CaptionAttribution {
     #[default]
     Unknown,
     Loading,
+    /// Confirmed by the tenant meeting policy: admin disabled `"UserOverride"`, so Teams hides
+    /// the user toggle.
+    LockedByPolicy,
     Known {
         identify_me: bool,
         saving: bool,
@@ -23,15 +27,15 @@ pub enum CaptionAttribution {
 }
 
 impl AppState {
-    /// Whether this account and tenant meeting policy expose the user-level speaker attribution
-    /// setting (`meetingPolicy.speakerAttributionMode` allows `"UserOverride"`).
+    /// Whether this account and confirmed tenant meeting policy expose the user-level speaker
+    /// attribution setting (`meetingPolicy.speakerAttributionMode` allows `"UserOverride"`).
     pub fn can_configure_caption_attribution(&self) -> bool {
         self.mode.capabilities().teams_and_channels
-            && self.recording_policy.speaker_attribution_user_override
+            && self.caption_attribution != CaptionAttribution::LockedByPolicy
     }
 
     pub fn refresh_caption_attribution(&mut self, cx: &mut Context<Self>) {
-        if !self.can_configure_caption_attribution() || self.mode.demo {
+        if !self.mode.capabilities().teams_and_channels || self.mode.demo {
             return;
         }
         if matches!(
@@ -40,19 +44,19 @@ impl AppState {
         ) {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(launcher) = self.call_launcher.clone() else {
             return;
         };
         self.caption_attribution_generation = self.caption_attribution_generation.wrapping_add(1);
         let generation = self.caption_attribution_generation;
         self.caption_attribution = CaptionAttribution::Loading;
         cx.notify();
-        let read = runtime::spawn(async move { engine.transcript_meeting_settings().await });
+        let read = runtime::spawn(async move { launcher.caption_attribution().await });
         cx.spawn(async move |this, cx| {
             let outcome = read.await;
             this.update(cx, |state, cx| {
                 let result = match outcome {
-                    Ok(result) => result.map_err(|error| error.to_string()),
+                    Ok(result) => result,
                     Err(error) => Err(error.to_string()),
                 };
                 state.finish_caption_attribution_read(generation, result, cx);
@@ -91,7 +95,7 @@ impl AppState {
         if previous == identify_me {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        let Some(launcher) = self.call_launcher.clone() else {
             return;
         };
         self.caption_attribution_generation = self.caption_attribution_generation.wrapping_add(1);
@@ -104,14 +108,12 @@ impl AppState {
         };
         cx.notify();
         let write =
-            runtime::spawn(
-                async move { engine.save_transcript_meeting_settings(identify_me).await },
-            );
+            runtime::spawn(async move { launcher.save_caption_attribution(identify_me).await });
         cx.spawn(async move |this, cx| {
             let outcome = write.await;
             this.update(cx, |state, cx| {
                 let result = match outcome {
-                    Ok(result) => result.map_err(|error| error.to_string()),
+                    Ok(result) => result,
                     Err(error) => Err(error.to_string()),
                 };
                 state.finish_caption_attribution_write(
@@ -130,21 +132,25 @@ impl AppState {
     fn finish_caption_attribution_read(
         &mut self,
         generation: u64,
-        result: Result<TranscriptMeetingSettings, String>,
+        result: Result<(RecordingPolicy, TranscriptMeetingSettings), String>,
         cx: &mut Context<Self>,
     ) {
         if self.caption_attribution_generation != generation {
             return;
         }
         match result {
-            Ok(settings) => {
-                let identify_me = settings
-                    .enable_speaker_attribution
-                    .unwrap_or(self.recording_policy.speaker_attribution_default);
-                self.caption_attribution = CaptionAttribution::Known {
-                    identify_me,
-                    saving: false,
-                };
+            Ok((policy, settings)) => {
+                if !policy.speaker_attribution_user_override {
+                    self.caption_attribution = CaptionAttribution::LockedByPolicy;
+                } else {
+                    let identify_me = settings
+                        .enable_speaker_attribution
+                        .unwrap_or(policy.speaker_attribution_default);
+                    self.caption_attribution = CaptionAttribution::Known {
+                        identify_me,
+                        saving: false,
+                    };
+                }
             }
             Err(error) => {
                 crate::diagnostics::record(format!(
@@ -217,21 +223,25 @@ mod tests {
             state.set_caption_attribution(false, cx);
             assert_eq!(state.caption_attribution, CaptionAttribution::Unknown);
 
-            // A failed read marks the setting unavailable instead of falling back to a default.
+            // A failed policy or setting read marks the setting unavailable instead of falling
+            // back to a default.
             let generation = state.caption_attribution_generation;
-            state.finish_caption_attribution_read(generation, Err("offline".into()), cx);
+            state.finish_caption_attribution_read(generation, Err("policy unread".into()), cx);
             assert_eq!(state.caption_attribution, CaptionAttribution::Unavailable);
 
             // Toggling while unavailable is still ignored.
             state.set_caption_attribution(false, cx);
             assert_eq!(state.caption_attribution, CaptionAttribution::Unavailable);
 
-            // A real account value populates Known.
+            // A confirmed policy + account value populates Known.
             state.finish_caption_attribution_read(
                 generation,
-                Ok(TranscriptMeetingSettings {
-                    enable_speaker_attribution: Some(false),
-                }),
+                Ok((
+                    RecordingPolicy::default(),
+                    TranscriptMeetingSettings {
+                        enable_speaker_attribution: Some(false),
+                    },
+                )),
                 cx,
             );
             assert_eq!(
@@ -242,15 +252,15 @@ mod tests {
                 }
             );
 
-            // A later failed refresh also clears the displayed value to Unavailable so a stale
-            // "hidden" state is never shown if the account could not be read.
+            // A later failed refresh clears the displayed value to Unavailable so a stale
+            // "hidden" state is never shown if the account or policy could not be read.
             state.finish_caption_attribution_read(generation, Err("network".into()), cx);
             assert_eq!(state.caption_attribution, CaptionAttribution::Unavailable);
         });
     }
 
     #[gpui_kit::test]
-    fn unset_account_value_follows_tenant_policy_default_and_locked_policy_hides_setting(
+    fn confirmed_tenant_policy_controls_unset_default_and_locked_visibility(
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_kit::init);
@@ -258,36 +268,57 @@ mod tests {
         let app = cx.new(|_| AppState::new(store, Mode::default()));
 
         app.update(cx, |state, cx| {
-            state.recording_policy.speaker_attribution_default = false;
-            state.recording_policy.speaker_attribution_user_override = true;
-            assert!(state.can_configure_caption_attribution());
-
             let generation = state.caption_attribution_generation;
+            let disabled_override = RecordingPolicy {
+                speaker_attribution_user_override: true,
+                speaker_attribution_default: false,
+                ..RecordingPolicy::default()
+            };
             state.finish_caption_attribution_read(
                 generation,
-                Ok(TranscriptMeetingSettings {
-                    enable_speaker_attribution: None,
-                }),
+                Ok((
+                    disabled_override,
+                    TranscriptMeetingSettings {
+                        enable_speaker_attribution: None,
+                    },
+                )),
+                cx,
+            );
+            assert!(state.can_configure_caption_attribution());
+            assert_eq!(
+                state.caption_attribution,
+                CaptionAttribution::Known {
+                    identify_me: false,
+                    saving: false,
+                }
+            );
+
+            // When the confirmed tenant policy forbids user override, the setting transitions to
+            // LockedByPolicy (hiding the toggle and blocking writes).
+            let locked_policy = RecordingPolicy {
+                speaker_attribution_user_override: false,
+                speaker_attribution_default: true,
+                ..RecordingPolicy::default()
+            };
+            state.finish_caption_attribution_read(
+                generation,
+                Ok((
+                    locked_policy,
+                    TranscriptMeetingSettings {
+                        enable_speaker_attribution: Some(false),
+                    },
+                )),
                 cx,
             );
             assert_eq!(
                 state.caption_attribution,
-                CaptionAttribution::Known {
-                    identify_me: false,
-                    saving: false,
-                }
+                CaptionAttribution::LockedByPolicy
             );
-
-            // When tenant policy forbids user override, the setting is hidden and writes are blocked.
-            state.recording_policy.speaker_attribution_user_override = false;
             assert!(!state.can_configure_caption_attribution());
             state.set_caption_attribution(true, cx);
             assert_eq!(
                 state.caption_attribution,
-                CaptionAttribution::Known {
-                    identify_me: false,
-                    saving: false,
-                }
+                CaptionAttribution::LockedByPolicy
             );
         });
     }
@@ -308,9 +339,12 @@ mod tests {
             // Stale reply from an earlier generation is ignored.
             state.finish_caption_attribution_read(
                 3,
-                Ok(TranscriptMeetingSettings {
-                    enable_speaker_attribution: Some(false),
-                }),
+                Ok((
+                    RecordingPolicy::default(),
+                    TranscriptMeetingSettings {
+                        enable_speaker_attribution: Some(false),
+                    },
+                )),
                 cx,
             );
             assert_eq!(
