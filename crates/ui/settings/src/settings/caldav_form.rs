@@ -1,9 +1,10 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
+use crate::active_locale::localized_input;
 use crate::i18n::tr;
-use crate::views::settings_rows::{control_row, stacked_field, text_button};
+use crate::views::settings_rows::{control_group, control_row, stacked_field, text_button};
 use app_calendar_state::CalendarState;
 
 pub struct CalDavForm {
@@ -51,8 +52,7 @@ impl Render for CalDavForm {
                 .child(control_row(
                     tr("settings.calendar.caldav_title"),
                     tr("settings.calendar.caldav_hint"),
-                    h_flex()
-                        .gap_2()
+                    control_group()
                         .child(
                             text_button(
                                 "settings-caldav-nextcloud",
@@ -111,8 +111,7 @@ impl Render for CalDavForm {
                 .child(control_row(
                     tr("settings.calendar.caldav_title"),
                     "",
-                    h_flex()
-                        .gap_2()
+                    control_group()
                         .child(
                             text_button(
                                 "settings-caldav-connect",
@@ -176,10 +175,7 @@ impl IcsForm {
             url: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://example.com/calendar.ics")
             }),
-            name: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(tr("settings.calendar.ics_name_placeholder"))
-            }),
+            name: localized_input(|| tr("settings.calendar.ics_name_placeholder"), window, cx),
             show_form: false,
         }
     }
@@ -213,8 +209,7 @@ impl Render for IcsForm {
                 .child(control_row(
                     tr("settings.calendar.ics_title"),
                     "",
-                    h_flex()
-                        .gap_2()
+                    control_group()
                         .child(
                             text_button(
                                 "settings-ics-connect",

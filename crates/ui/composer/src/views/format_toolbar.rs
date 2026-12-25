@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Align, Placement as Side, Positioner};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::PopupTriggerTooltip as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -9,9 +10,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::FormatState;
 
-use super::shortcuts::display_keys;
+use super::shortcuts::keys_for_label;
 use super::widgets::{icon, symbol};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::theme::{self, ElevatedSurface as _};
 
 const PADDING: f32 = 4.;
@@ -183,10 +184,8 @@ pub fn toggle_tooltip(open: bool) -> String {
     } else {
         "composer.format.show"
     };
-    tr_args(
-        key,
-        &HashMap::from([("shortcut".to_owned(), display_keys("ctrl-shift-x"))]),
-    )
+    let shortcut = keys_for_label("Expand compose box").unwrap_or_default();
+    tr_args(key, &HashMap::from([("shortcut".to_owned(), shortcut)]))
 }
 
 pub fn toggle_symbol(open: bool) -> &'static str {
@@ -232,9 +231,9 @@ impl ButtonState {
 impl FormatButton {
     fn tooltip(self) -> String {
         match self {
-            FormatButton::Bold => tr("composer.format.bold"),
-            FormatButton::Italic => tr("composer.format.italic"),
-            FormatButton::Underline => tr("composer.format.underline"),
+            FormatButton::Bold => tr_shortcut("composer.format.bold"),
+            FormatButton::Italic => tr_shortcut("composer.format.italic"),
+            FormatButton::Underline => tr_shortcut("composer.format.underline"),
             FormatButton::Strike => tr("composer.format.strike"),
             FormatButton::Superscript => tr("composer.format.superscript"),
             FormatButton::Subscript => tr("composer.format.subscript"),
@@ -242,7 +241,7 @@ impl FormatButton {
             FormatButton::SizeNormal => tr("composer.format.size_normal"),
             FormatButton::SizeLarge => tr("composer.format.size_large"),
             FormatButton::Code => tr("composer.format.code"),
-            FormatButton::Link => tr("composer.format.link"),
+            FormatButton::Link => tr_shortcut("composer.format.link"),
             FormatButton::Bulleted => tr("composer.format.bulleted"),
             FormatButton::Numbered => tr("composer.format.numbered"),
             FormatButton::Quote => tr("composer.format.quote"),
@@ -323,7 +322,7 @@ impl FormatButton {
                 .gap(px(4.))
                 .items_center()
                 .justify_between()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(color)
                 .child(label.unwrap_or_default())
                 .child(icon(IconName::ChevronDown, 12., color))
@@ -432,6 +431,7 @@ pub(super) fn button(
     };
     div()
         .id(ElementId::Name(format!("format-{format:?}").into()))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .w(px(format.width()))
         .h(px(BUTTON))
@@ -468,18 +468,29 @@ pub(super) fn button(
                 })
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, BUTTON + GAP / 2.)))
+        .children(overlay.map(overlay_beside))
 }
 
-fn overlay_below(overlay: AnyElement, offset: f32) -> Div {
-    div().absolute().top(px(offset)).left_0().child(
-        deferred(
-            anchored()
-                .snap_to_window_with_margin(px(GAP))
-                .child(overlay),
-        )
-        .with_priority(2),
+/// The menu of a button: below it, or above it where the window has no room below.
+fn overlay_beside(menu: AnyElement) -> impl IntoElement {
+    canvas(
+        move |button, window, cx| {
+            let mut placed = Positioner::side(button)
+                .placement(Side::Bottom)
+                .align(Align::Start)
+                .offset(px(GAP / 2.))
+                .margin(px(GAP))
+                .child(menu)
+                .into_any_element();
+            placed.layout_as_root(window.viewport_size().into(), window, cx);
+            window.defer_draw(placed, Point::default(), 2, None);
+        },
+        |_, _, _, _| {},
     )
+    .absolute()
+    .size_full()
+    .top_0()
+    .left_0()
 }
 
 fn separator() -> Div {
@@ -521,7 +532,7 @@ fn bar(
     groups_row(&SELECTION_GROUPS, state, on_press, overlay)
 }
 
-/// The format bar inside the composer box. `overlay` hangs a popup under a button; the
+/// The format bar inside the composer box. `overlay` puts a menu beside a button; the
 /// More button's popup is the overflow menu, built with `render_overflow_menu`.
 pub fn render_format_bar(
     fit: &BarFit,
@@ -608,6 +619,7 @@ fn menu_row(
         .id(ElementId::Name(
             format!("format-overflow-{format:?}").into(),
         ))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .mx(px(MENU_PADDING))
         .h(px(MENU_ROW_HEIGHT))
@@ -621,7 +633,7 @@ fn menu_row(
         .child(
             div()
                 .flex_1()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text())
                 .child(format.menu_label()),
         )
@@ -636,7 +648,7 @@ fn menu_row(
                 .hover(|row| row.bg(theme::popup_hover()))
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, MENU_ROW_HEIGHT)))
+        .children(overlay.map(overlay_beside))
 }
 
 fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler) -> Div {
@@ -668,7 +680,7 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
                 .rounded(px(6.))
                 .bg(theme::accent())
                 .text_color(theme::on_accent())
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.9))
@@ -684,7 +696,7 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
             div()
                 .pt(px(4.))
                 .px(px(2.))
-                .text_size(px(11.5))
+                .text_size(theme::text_caption())
                 .text_color(theme::red_soft())
                 .child(tr("composer.format.link_invalid")),
         )
@@ -757,7 +769,8 @@ mod tests {
 
     use super::{
         ARROW_MARGIN, BAR_GROUPS, BUTTON, ButtonState, FormatButton, FormatState, SELECTION_GROUPS,
-        bar_width, fit_groups, groups_width, menu_groups, place, toggle_symbol, toggle_tooltip,
+        bar_width, fit_groups, groups_width, keys_for_label, menu_groups, place, toggle_symbol,
+        toggle_tooltip,
     };
 
     #[test]
@@ -925,15 +938,35 @@ mod tests {
 
     #[test]
     fn the_format_toggle_reads_like_teams() {
-        assert_eq!(
-            toggle_tooltip(false),
-            "Show Formatting options (Ctrl+Shift+X)"
-        );
-        assert_eq!(
-            toggle_tooltip(true),
-            "Hide Formatting options (Ctrl+Shift+X)"
-        );
+        let keys = if cfg!(target_os = "macos") {
+            "Cmd+Shift+X"
+        } else {
+            "Ctrl+Shift+X"
+        };
+        let show = format!("Show Formatting options ({keys})");
+        assert_eq!(toggle_tooltip(false), show);
+        let hide = format!("Hide Formatting options ({keys})");
+        assert_eq!(toggle_tooltip(true), hide);
         assert_ne!(toggle_symbol(false), toggle_symbol(true));
         assert_eq!(FormatButton::Strike.tooltip(), "Strikethrough (Ctrl+Alt+X)");
+    }
+
+    /// Only some of these keys are on Cmd on a Mac.
+    #[test]
+    fn the_tooltips_name_the_keys_that_work_here() {
+        for (button, label) in [
+            (FormatButton::Bold, "Bold"),
+            (FormatButton::Italic, "Italic"),
+            (FormatButton::Underline, "Underline"),
+            (FormatButton::Strike, "Strikethrough"),
+            (FormatButton::Code, "Code"),
+            (FormatButton::Link, "Insert link"),
+            (FormatButton::Quote, "Quote"),
+            (FormatButton::CodeBlock, "Code block"),
+        ] {
+            let keys = keys_for_label(label).unwrap();
+            let tooltip = button.tooltip();
+            assert!(tooltip.ends_with(&format!("({keys})")), "{tooltip}: {keys}");
+        }
     }
 }

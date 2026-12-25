@@ -57,7 +57,7 @@ pub fn parse_multistatus(xml: &str) -> Vec<PropfindResponse> {
         }
         match event {
             Ok(Event::Start(e)) => {
-                let local = local_name(&e.name().as_ref());
+                let local = local_name(e.name().as_ref());
                 path.push(local.clone());
                 if local == "response" {
                     in_response = true;
@@ -80,7 +80,7 @@ pub fn parse_multistatus(xml: &str) -> Vec<PropfindResponse> {
                 }
             }
             Ok(Event::Empty(e)) => {
-                let local = local_name(&e.name().as_ref());
+                let local = local_name(e.name().as_ref());
                 if local == "calendar" && path.iter().any(|p| p == "resourcetype") {
                     current.resource_type_calendar = true;
                 }
@@ -103,7 +103,7 @@ pub fn parse_multistatus(xml: &str) -> Vec<PropfindResponse> {
                 }
             }
             Ok(Event::End(e)) => {
-                let local = local_name(&e.name().as_ref());
+                let local = local_name(e.name().as_ref());
                 if local == "response" && in_response {
                     responses.push(std::mem::take(&mut current));
                     in_response = false;
@@ -147,7 +147,7 @@ pub fn parse_calendar_query(xml: &str) -> Vec<(String, Option<String>, String)> 
         }
         match event {
             Ok(Event::Start(e)) => {
-                let local = local_name(&e.name().as_ref());
+                let local = local_name(e.name().as_ref());
                 path.push(local.clone());
                 if local == "response" {
                     in_response = true;
@@ -158,11 +158,11 @@ pub fn parse_calendar_query(xml: &str) -> Vec<(String, Option<String>, String)> 
             }
             Ok(Event::CData(t)) => {
                 if path.last().map(|s| s.as_str()) == Some("calendar-data") {
-                    data.push_str(&String::from_utf8_lossy(&t));
+                    data.push_str(&t);
                 }
             }
             Ok(Event::End(e)) => {
-                let local = local_name(&e.name().as_ref());
+                let local = local_name(e.name().as_ref());
                 if local == "response" && in_response {
                     if !data.is_empty() {
                         out.push((href.clone(), etag.clone(), data.clone()));
@@ -197,7 +197,7 @@ impl TextRun {
     /// processing instruction inside a text is skipped without ending it.
     fn extend(&mut self, event: &quick_xml::Result<Event>) -> bool {
         match event {
-            Ok(Event::Text(text)) => self.push_text(&text.decode().unwrap_or_default()),
+            Ok(Event::Text(text)) => self.push_text(text.as_ref()),
             Ok(Event::GeneralRef(reference)) => self.push_reference(reference),
             Ok(Event::Comment(_) | Event::PI(_)) => {}
             _ => return false,
@@ -231,7 +231,7 @@ impl TextRun {
             self.text.push(character);
             return;
         }
-        let name = reference.decode().unwrap_or_default();
+        let name = reference.as_ref();
         match resolve_predefined_entity(&name) {
             Some(value) => self.text.push_str(value),
             None => {
@@ -256,9 +256,8 @@ fn is_xml_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\r' | '\n')
 }
 
-fn local_name(name: &[u8]) -> String {
-    let full = String::from_utf8_lossy(name);
-    let after_ns = full.rsplit('}').next().unwrap_or(&full);
+fn local_name(name: &str) -> String {
+    let after_ns = name.rsplit('}').next().unwrap_or(name);
     after_ns
         .rsplit(':')
         .next()

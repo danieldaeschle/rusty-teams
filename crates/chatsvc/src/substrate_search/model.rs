@@ -1,9 +1,17 @@
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const READ_FLAG: &str = "IsRead";
 const MESSAGE_ID_MARKER: &str = ";messageid=";
+
+pub const PEOPLE_GROUP: &str = "People";
+pub const CHAT_GROUP: &str = "Chat";
+pub const CHANNEL_GROUP: &str = "Channel";
+const MESSAGE_GROUP: &str = "Message";
+const EXTENSION: &str = "SkypeSpaces_ConversationPost_Extension_";
+const IMAGE_OBJECTS: &str = "https://as-prod.asyncgw.teams.microsoft.com/v1/objects";
+const IMAGE_TYPES: [&str; 7] = ["tiff", "jpg", "gif", "tif", "jpeg", "png", "tga"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Suggestions {
@@ -18,6 +26,25 @@ pub struct Suggestions {
     pub best_matches: Vec<BestMatch>,
 }
 
+impl Suggestions {
+    /// Within each group, the ones that Teams names as its best matches lead.
+    pub fn put_best_matches_first(&mut self) {
+        let best = &self.best_matches;
+        let place = |group: &str, reference_id: &Option<String>| {
+            let is_best = |best: &BestMatch| best.is(group, reference_id.as_deref());
+            best.iter().position(is_best).unwrap_or(best.len())
+        };
+        self.people
+            .sort_by_key(|person| place(PEOPLE_GROUP, &person.reference_id));
+        self.chats
+            .sort_by_key(|chat| place(CHAT_GROUP, &chat.reference_id));
+        self.channels
+            .sort_by_key(|channel| place(CHANNEL_GROUP, &channel.reference_id));
+        self.messages
+            .sort_by_key(|message| place(MESSAGE_GROUP, &message.reference_id));
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryResults {
     pub messages: ResultPage<SearchMessage>,
@@ -25,6 +52,7 @@ pub struct QueryResults {
     pub chats: ResultPage<SearchChat>,
     pub channels: ResultPage<SearchChannel>,
     pub files: ResultPage<SearchFile>,
+    pub events: ResultPage<SearchEvent>,
     pub search_terms: Vec<String>,
 }
 
@@ -51,7 +79,14 @@ pub struct BestMatch {
     pub reference_id: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl BestMatch {
+    pub fn is(&self, group: &str, reference_id: Option<&str>) -> bool {
+        self.group == group && reference_id == Some(self.reference_id.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchPerson {
     pub reference_id: Option<String>,
     pub user_id: Option<String>,
@@ -121,9 +156,19 @@ pub struct SearchMessage {
     pub is_read: Option<bool>,
     pub is_mentioned: bool,
     pub has_attachments: bool,
+    pub pictures: Vec<SearchPicture>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchPicture {
+    /// Pasted into the message: the address of the picture itself.
+    Inline { url: String },
+    /// Attached: the address of the file in OneDrive or SharePoint.
+    File { name: String, url: String },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchFile {
     pub reference_id: Option<String>,
     pub name: String,
@@ -147,7 +192,8 @@ pub struct SearchEvent {
     pub web_link: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchText {
     pub reference_id: Option<String>,
     pub text: String,
@@ -246,19 +292,19 @@ pub fn parse_suggestions(body: &Value) -> Suggestions {
     for group in wire.groups {
         let items = group.suggestions.iter();
         match group.group_type.as_str() {
-            "People" => suggestions
+            PEOPLE_GROUP => suggestions
                 .people
                 .extend(items.filter_map(|item| person(item))),
-            "Chat" => suggestions
+            CHAT_GROUP => suggestions
                 .chats
                 .extend(items.filter_map(|item| chat(item))),
-            "Channel" => suggestions
+            CHANNEL_GROUP => suggestions
                 .channels
                 .extend(items.filter_map(|item| channel(item))),
             "Team" => suggestions
                 .teams
                 .extend(items.filter_map(|item| team(item))),
-            "Message" => suggestions
+            MESSAGE_GROUP => suggestions
                 .messages
                 .extend(items.filter_map(|item| message(item, None))),
             "File" => suggestions
@@ -299,6 +345,9 @@ pub fn parse_query_results(body: &Value) -> QueryResults {
                 }),
                 "File" => fill(&mut results.files, &result_set, |result| {
                     file(&result.source)
+                }),
+                "Event" => fill(&mut results.events, &result_set, |result| {
+                    event(&result.source)
                 }),
                 _ => {}
             }
@@ -506,7 +555,50 @@ fn message(value: &Value, highlighted_summary: Option<String>) -> Option<SearchM
             .get("HasAttachments")
             .and_then(Value::as_bool)
             .unwrap_or_default(),
+        pictures: pictures(extensions),
     })
+}
+
+fn pictures(extensions: &Value) -> Vec<SearchPicture> {
+    let field = |name: &str| extensions.get(format!("{EXTENSION}{name}"));
+    let files: Vec<Value> = field("FileData")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    let is_picture = |file: &&Value| {
+        string(file, "type").is_some_and(|kind| IMAGE_TYPES.contains(&kind.as_str()))
+    };
+    let attached: Vec<&Value> = files.iter().filter(is_picture).collect();
+    let mut objects = strings(extensions, &format!("{EXTENSION}AmsReferences"));
+    objects.dedup();
+    // The preview of an attached picture is an object too.
+    objects.retain(|id| {
+        !attached.iter().any(|file| {
+            file.pointer("/filePreview/previewUrl")
+                .and_then(Value::as_str)
+                .is_some_and(|preview| preview.contains(id.as_str()))
+        })
+    });
+    let mut found: Vec<SearchPicture> = objects
+        .iter()
+        .map(|id| SearchPicture::Inline {
+            url: format!("{IMAGE_OBJECTS}/{id}/views/imgo"),
+        })
+        .collect();
+    if field("AmsReferences").is_none()
+        && let Some(url) = string(extensions, &format!("{EXTENSION}ImageSrc"))
+        && url.starts_with("https://")
+        && !url.contains("/views/")
+    {
+        found.push(SearchPicture::Inline { url });
+    }
+    found.extend(attached.into_iter().filter_map(|file| {
+        Some(SearchPicture::File {
+            name: string(file, "title").or_else(|| string(file, "fileName"))?,
+            url: string(file, "objectUrl")?,
+        })
+    }));
+    found
 }
 
 fn file(value: &Value) -> Option<SearchFile> {
@@ -527,13 +619,29 @@ fn file(value: &Value) -> Option<SearchFile> {
     })
 }
 
+/// Exchange also writes a time as an object, and without an offset, which is then UTC.
+fn event_time(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+    time(value, key).or_else(|| {
+        let written = value.get(key)?;
+        let text = written
+            .get("DateTime")
+            .and_then(Value::as_str)
+            .or(written.as_str())?;
+        let naive = text.parse::<chrono::NaiveDateTime>().ok()?;
+        Some(naive.and_utc())
+    })
+}
+
 fn event(value: &Value) -> Option<SearchEvent> {
     Some(SearchEvent {
         reference_id: string(value, "ReferenceId"),
         subject: string(value, "Subject")?,
-        organizer_name: string(value, "OrganizerName"),
-        start: time(value, "Start"),
-        end: time(value, "End"),
+        organizer_name: string(value, "OrganizerName").or_else(|| {
+            let organizer = value.get("Organizer")?;
+            string(organizer.get("EmailAddress").unwrap_or(organizer), "Name")
+        }),
+        start: event_time(value, "Start"),
+        end: event_time(value, "End"),
         location: string(value, "Location"),
         teams_meeting_url: string(value, "SkypeTeamsMeetingUrl"),
         web_link: string(value, "WebLink"),
@@ -547,4 +655,52 @@ fn text(value: &Value) -> Option<SearchText> {
         query_text: string(value, "QueryText"),
         kind: string(value, "TextSuggestionType"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn found(extensions: Value) -> Vec<SearchPicture> {
+        let named: serde_json::Map<String, Value> = extensions
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| (format!("{EXTENSION}{name}"), value.clone()))
+            .collect();
+        pictures(&Value::Object(named))
+    }
+
+    #[test]
+    fn a_message_names_its_pasted_and_attached_pictures_once() {
+        let files = json!([
+            {"title": "logo.png", "type": "png", "objectUrl": "https://c.sharepoint.com/logo.png",
+             "filePreview": {"previewUrl": "https://x.example/v1/objects/0-preview/views/imgo"}},
+            {"title": "notes.docx", "type": "docx", "objectUrl": "https://c.sharepoint.com/n.docx"},
+        ]);
+        let pictures = found(json!({
+            "AmsReferences": ["0-pasted", "0-preview"],
+            "ImageSrc": "https://x.example/pasted",
+            "FileData": files.to_string(),
+        }));
+        assert_eq!(
+            pictures,
+            [
+                SearchPicture::Inline {
+                    url:
+                        "https://as-prod.asyncgw.teams.microsoft.com/v1/objects/0-pasted/views/imgo"
+                            .into()
+                },
+                SearchPicture::File {
+                    name: "logo.png".into(),
+                    url: "https://c.sharepoint.com/logo.png".into()
+                },
+            ]
+        );
+        let linked = found(json!({"ImageSrc": "https://x.example/im.png"}));
+        assert_eq!(linked.len(), 1);
+        assert!(found(json!({"FileData": "not json"})).is_empty());
+    }
 }

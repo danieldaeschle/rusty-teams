@@ -3,8 +3,6 @@ use std::time::Instant;
 use calling::{IncomingRing, RingSignal, RingState};
 use chrono::{DateTime, Utc};
 
-const ORGID_PREFIX: &str = "8:orgid:";
-
 #[derive(Debug, Clone)]
 pub struct RingEntry {
     pub ring: IncomingRing,
@@ -14,11 +12,7 @@ pub struct RingEntry {
 
 impl RingEntry {
     pub fn caller_user_id(&self) -> Option<String> {
-        self.ring
-            .caller
-            .mri
-            .strip_prefix(ORGID_PREFIX)
-            .map(str::to_owned)
+        crate::model::user_id_from_mri(&self.ring.caller.mri)
     }
 
     pub fn caller_name(&self) -> &str {
@@ -165,6 +159,7 @@ mod tests {
                 display_name: "Cara".into(),
             },
             thread_id: Some("19:a_b@unq.gbl.spaces".into()),
+            message_id: None,
             video,
             is_group: false,
             subject: None,

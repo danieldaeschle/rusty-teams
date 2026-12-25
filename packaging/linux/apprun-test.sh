@@ -369,4 +369,54 @@ grep -Fxq "Exec=\"$self_installed\"" "$DESKTOP" || fail "self-installed copy's E
 grep -Fxq "TryExec=$self_installed" "$DESKTOP" || fail "self-installed copy's TryExec dropped"
 [[ -f "$XDG_DATA_HOME/icons/hicolor/256x256/apps/$APP_ID.png" ]] || fail "icons missing beside a self-installed copy"
 
+# 15. An interrupted icon copy must never truncate a published icon. Icons are
+#     staged in their own destination directory and published with mv, like the
+#     desktop entry. The cp stub emulates the interruption for copies into the icon
+#     tree (partial write, marker file, failure) and delegates all else to the real cp.
+rm -rf "$XDG_DATA_HOME"
+mkdir -p "$TMP/cp-stub"
+cat >"$TMP/cp-stub/cp" <<'CP'
+#!/bin/sh
+# Real cp, except that a copy into the icon tree emulates an interrupted copy:
+# only the first bytes are written, a marker is dropped, then cp fails.
+src=""
+dst=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) if [ -z "$src" ]; then src=$arg; else dst=$arg; fi ;;
+  esac
+done
+case "$dst" in
+  "$ICON_ROOT"/*)
+    head -c 16 "$src" >"$dst"
+    : >"$ICON_MARK"
+    echo "cp: emulated interrupted icon copy" >&2
+    exit 1
+    ;;
+  *) exec "$REAL_CP" "$@" ;;
+esac
+CP
+chmod +x "$TMP/cp-stub/cp"
+
+ICON_ROOT="$XDG_DATA_HOME/icons"
+icon="$ICON_ROOT/hicolor/256x256/apps/$APP_ID.png"
+"$APPDIR/AppRun" >/dev/null || fail "launch before icon fault injection exited non-zero"
+[[ -f "$icon" ]] || fail "no icon installed before fault injection"
+cp -R "$ICON_ROOT" "$TMP/icons-before"
+# Change the source icon so the next launch wants to re-copy it.
+printf 'changed' >>"$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
+REAL_CP="$(command -v cp)" ICON_ROOT="$ICON_ROOT" ICON_MARK="$TMP/icon-mark" \
+  PATH="$TMP/cp-stub:$PATH" "$APPDIR/AppRun" >/dev/null 2>"$TMP/icon-err" \
+  || fail "launch blocked by the interrupted icon copy"
+[[ -f "$TMP/icon-mark" ]] || fail "icon copy was not interrupted (stub never ran)"
+if ! diff -r "$ICON_ROOT" "$TMP/icons-before" >"$TMP/icon-diff"; then
+  fail "interrupted icon copy changed the published icon tree: $(cat "$TMP/icon-diff")"
+fi
+# The next normal launch still refreshes the icon (best-effort self-healing kept).
+"$APPDIR/AppRun" >/dev/null || fail "launch after icon fault injection exited non-zero"
+cmp -s "$icon" "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png" \
+  || fail "icon not refreshed after the interrupted copy"
+echo "interrupted icon copy keeps the published icons ok"
+
 echo "AppRun desktop integration ok"

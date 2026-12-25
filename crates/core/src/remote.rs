@@ -7,19 +7,19 @@ use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
 };
 use chatsvc::{
-    ActivityFeed, ActivitySnapshot, AppConsumptionHorizon, ChatNotificationMode,
+    ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ConversationRef,
-    ConversationState, Conversations, ForcedAvailability, ForwardResult, Gif, Gifs, HistoryShare,
-    InvokeRequest, InvokeResponse, Language, LanguageSettings, LanguageSettingsClient, LinkInfo,
-    MemberHorizon, MessageEmotions, MessageLanguage, MessageLinks, MessageWindow, Messages,
-    PinnedMessage, Pins, PostFollowState, PresenceLookup, PresenceService, PresenceStatus,
-    Receipts, RecordingPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
-    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
+    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
+    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
+    MessageLinks, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, SavedMessage, ScheduledDraft,
+    ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
+    TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -66,6 +66,9 @@ pub trait Remote {
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
+    async fn chat_copy_blocked(&self, _chat_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
@@ -159,6 +162,11 @@ pub trait Remote {
         share: HistoryShare,
     ) -> Result<()>;
     async fn chat_states(&self) -> Result<Vec<ConversationState>>;
+
+    /// The states of the conversations with the latest activity only.
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        self.chat_states().await
+    }
     async fn clear_chat_history(&self, _chat_id: &str, _cleared_until_ms: i64) -> Result<()> {
         Err(Error::Unsupported("removing chat history"))
     }
@@ -251,6 +259,10 @@ pub trait Remote {
 
     async fn list_children(&self, _folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Err(Error::Unsupported("a folder listing"))
+    }
+
+    async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
+        Err(Error::Unsupported("a folder by its address"))
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -452,7 +464,7 @@ pub trait Remote {
         Err(Error::Unsupported("batched message reads"))
     }
 
-    async fn chat_pins(&self, _chat_id: &str) -> Result<Vec<PinnedMessage>> {
+    async fn chat_pinbar(&self, _chat_id: &str) -> Result<ChatPinbar> {
         Err(Error::Unsupported("pinned messages"))
     }
 
@@ -511,6 +523,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("team apps"))
+    }
+
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("user apps"))
     }
@@ -550,6 +566,11 @@ pub trait Remote {
         _page_size: usize,
     ) -> Result<Vec<MessageLanguage>> {
         Err(Error::Unsupported("message languages"))
+    }
+
+    /// Whether the licence includes Copilot; `None` when Teams did not say.
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Err(Error::Unsupported("Copilot"))
     }
 
     async fn ask_copilot(&self, _ask: &CopilotAsk) -> Result<String> {
@@ -616,6 +637,18 @@ pub trait Remote {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Err(Error::Unsupported("app bar pinned apps"))
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
+        Err(Error::Unsupported("app bar pinned apps"))
     }
 
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
@@ -685,6 +718,7 @@ pub trait Remote {
         &self,
         _inner_thread_id: &str,
         _html: &str,
+        _properties: &serde_json::Value,
         _send_at: DateTime<Utc>,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -695,10 +729,27 @@ pub trait Remote {
         Err(Error::Unsupported("schedule send"))
     }
 
+    async fn draft_list(&self) -> Result<DraftList> {
+        Err(Error::Unsupported("drafts"))
+    }
+
+    async fn save_compose_draft(
+        &self,
+        _inner_thread_id: &str,
+        _content: &str,
+        _properties: &serde_json::Value,
+        _display_name: &str,
+        _client_message_id: &str,
+        _draft_id: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("drafts"))
+    }
+
     async fn update_scheduled(
         &self,
         _draft: &ScheduledDraft,
         _html: &str,
+        _properties: &serde_json::Value,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
         Err(Error::Unsupported("schedule send"))
@@ -724,6 +775,11 @@ impl Remote for Graph {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         NativeChats::new(self.session()).chat(chat_id).await
+    }
+
+    async fn chat_copy_blocked(&self, chat_id: &str) -> Result<bool> {
+        let chat = chatsvc::aggregator_chat(self.session(), chat_id).await?;
+        Ok(chatsvc::copy_blocked(&chat))
     }
 
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
@@ -916,6 +972,12 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        Ok(Conversations::new(self.session())
+            .recent_conversation_states()
+            .await?)
+    }
+
     async fn clear_chat_history(&self, chat_id: &str, cleared_until_ms: i64) -> Result<()> {
         Ok(Conversations::new(self.session())
             .clear_history(chat_id, cleared_until_ms)
@@ -993,9 +1055,10 @@ impl Remote for Graph {
     }
 
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()> {
-        if let Some(key) = chatsvc::reaction_key(reaction_type) {
+        let keys = chatsvc::reaction_keys_to_send(reaction_type);
+        if !keys.is_empty() {
             return Ok(Messages::new(self.session())
-                .set_emotion(&conversation_ref(target), target.message_id(), &key)
+                .set_first_accepted_emotion(&conversation_ref(target), target.message_id(), &keys)
                 .await?);
         }
         if matches!(target, MessageTarget::Chat { .. }) {
@@ -1211,6 +1274,10 @@ impl Remote for Graph {
 
     async fn list_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Ok(Graph::list_children(self, folder).await?)
+    }
+
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
+        Ok(Graph::drive_entry_by_url(self, web_url).await?)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
@@ -1477,8 +1544,8 @@ impl Remote for Graph {
         .await)
     }
 
-    async fn chat_pins(&self, chat_id: &str) -> Result<Vec<PinnedMessage>> {
-        Ok(Pins::new(self.session()).chat_pins(chat_id).await?)
+    async fn chat_pinbar(&self, chat_id: &str) -> Result<ChatPinbar> {
+        Ok(Pins::new(self.session()).chat_pinbar(chat_id).await?)
     }
 
     async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
@@ -1551,6 +1618,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session())
+            .team_apps(team_thread_id)
+            .await?)
+    }
+
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).user_apps().await?)
     }
@@ -1602,6 +1675,10 @@ impl Remote for Graph {
         Ok(Messages::new(self.session())
             .list_language_stamps(conversation, page_size)
             .await?)
+    }
+
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Ok(chatsvc::endpoints::copilot_licence(self.session()).await)
     }
 
     async fn ask_copilot(&self, ask: &CopilotAsk) -> Result<String> {
@@ -1676,6 +1753,22 @@ impl Remote for Graph {
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session()).read().await?)
+    }
+
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session()).pinned_apps().await?)
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session())
+            .pinned_apps_strict()
+            .await?)
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {
+        Ok(AppBarClient::new(self.session())
+            .save_pinned_apps(apps)
+            .await?)
     }
 
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {
@@ -1770,11 +1863,12 @@ impl Remote for Graph {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .create(inner_thread_id, html, send_at, display_name)
+            .create(inner_thread_id, html, properties, send_at, display_name)
             .await?)
     }
 
@@ -1782,14 +1876,42 @@ impl Remote for Graph {
         Ok(ScheduledDrafts::new(self.session()).list().await?)
     }
 
+    async fn draft_list(&self) -> Result<DraftList> {
+        Ok(ScheduledDrafts::new(self.session())
+            .list_all_at(Utc::now())
+            .await?)
+    }
+
+    async fn save_compose_draft(
+        &self,
+        inner_thread_id: &str,
+        content: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+        client_message_id: &str,
+        draft_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(ScheduledDrafts::new(self.session())
+            .save_compose(
+                inner_thread_id,
+                content,
+                properties,
+                display_name,
+                client_message_id,
+                draft_id,
+            )
+            .await?)
+    }
+
     async fn update_scheduled(
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &serde_json::Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .update(draft, html, display_name)
+            .update(draft, html, properties, display_name)
             .await?)
     }
 

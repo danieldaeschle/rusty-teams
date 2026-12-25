@@ -34,9 +34,15 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  files:
+    office: "Word-, PowerPoint- en Excel-bestanden altijd openen in"
+    office_detail: "Geldt voor dit apparaat. Via het menu van een bestand kan het ook ergens anders."
+    desktop_app: "Bureaublad-app"
+    browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
   nav:
+    files: "Bestanden en koppelingen"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid
@@ -232,6 +238,9 @@ settings:
     position_detail: Hoek van het hoofdscherm
     test: Testmelding
     test_detail: Toont een melding met de instellingen hierboven
+    system_notifications: Systeemmeldingen gebruiken voor berichten
+    system_notifications_detail: Sta meldingen toe in de systeeminstellingen en stuur hieronder een test.
+    unread_badge: Aantal ongelezen berichten op het pictogram tonen
     send_test: Testmelding verzenden
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
@@ -275,7 +284,12 @@ settings:
     separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
+    status_icons: "Statuspictogrammen voor berichten"
+    status_icons_detail: "Hoe je eigen berichten laten zien dat ze zijn verzonden en gezien"
+    status_icons_teams: "Teams (cirkel en oog)"
+    status_icons_ticks: "Vinkjes"
     message_actions: Berichtacties tonen bij rechtsklikken
+    meeting_section: "Vergaderingschats in een eigen sectie tonen"
     muted_section: Gedempte items in een eigen sectie tonen
     enter_to: Als je een bericht schrijft, druk op Enter om
     markdown: Berichten opmaken met Markdown
@@ -285,10 +299,8 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Agenda
-  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -320,6 +332,7 @@ app_menu:
   zoom_in: Inzoomen
   zoom_out: Uitzoomen
   full_screen: Schermvullende weergave
+  exit_full_screen: Schermvullende weergave uitzetten
   close: Sluiten
   bring_all_to_front: Alles naar voren brengen
   help: "Help voor %{app}"
@@ -329,6 +342,7 @@ sign_out:
   title: "Afmelden?"
   body: "%{app} wordt opnieuw gestart en verwijdert dit account van dit apparaat: de aanmelding, chats in de cache, concepten en app-instellingen. Je chats blijven in Teams."
   in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
+  other_account: "Als je je aanmeldt als %{typed}, wordt %{signed_in} eerst afgemeld op dit apparaat."
   demo: "Afmelden is niet beschikbaar in de demomodus."
   custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database, --endpoint of --chrome-approval."
   incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."
@@ -346,6 +360,17 @@ tray:
   notifications: Meldingen
   mute_sound: Geluid dempen
 notify:
+  delivery_app: "Banners in de app."
+  delivery_system: "Systeemmeldingen gekozen. Stuur een test."
+  delivery_off: "Meldingen staan uit. De test negeert berichtregels."
+  delivery_bundle: "Open de geïnstalleerde Rusty Teams.app voor systeemmeldingen."
+  delivery_denied: "Meldingen geblokkeerd. Sta Rusty Teams toe in Systeeminstellingen → Meldingen."
+  delivery_accepted: "macOS heeft de melding geaccepteerd. Focus kan banners verbergen."
+  delivery_error: "macOS weigerde de melding. Controleer Systeeminstellingen → Meldingen."
+  badge_test: "Badge op appicoon"
+  badge_button: "Badge testen"
+  badge_running: "Test van vier seconden…"
+  badge_detail: "Toont vier seconden lang 1 op ondersteunde desktops zonder de leesstatus te wijzigen."
   mark_read: Markeren als gelezen
   reply: Beantwoorden
   decline: Weigeren
@@ -390,9 +415,11 @@ install:
   open_release: Versie openen
   up_to_date: Rusty Teams is bijgewerkt
   update_failed: "Controleren op updates is mislukt: %{detail}"
+  download_failed: "Downloaden van de update is mislukt: %{detail}"
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    already_in_call: "Je bent al in een gesprek"
     call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
@@ -486,9 +513,7 @@ calls:
     open_chat: Chat openen
     close_chat: Chat sluiten
     share_entire_screen: Heel scherm delen
-    share_screen_n: "Scherm %{n} delen"
     share_window: Een venster delen
-    share_window_ellipsis: Een venster delen...
     computer_sound_on: Computergeluid aan
     computer_sound_off: Computergeluid uit
     sharing_label: "Je deelt: %{label}"
@@ -497,6 +522,9 @@ calls:
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
     no_share_sources: Geen schermen of vensters beschikbaar om te delen
+    present_instead_title: "In plaats daarvan presenteren?"
+    present_instead_detail: "%{name} presenteert nu. Als je nu deelt, stopt die presentatie."
+    present_instead_confirm: "Presenteren"
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -555,10 +583,55 @@ calls:
     date: Datum
     start: Begin
     end: Einde
-    repeat: Herhalen
     details: Details
     details_placeholder: Details toevoegen
-    teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
+    location: "Locatie"
+    location_placeholder: "Een ruimte of locatie toevoegen"
+    rooms: "Ruimten"
+    rooms_suggested: "Suggesties"
+    rooms_browse: "Door alle ruimten bladeren"
+    rooms_loading: "Ruimten laden…"
+    rooms_failed: "Ruimten konden niet worden geladen. Je kunt nog steeds een locatie typen."
+    rooms_none: "Geen ruimten gevonden. Je kunt nog steeds een locatie typen."
+    room_available: "Beschikbaar"
+    room_unavailable: "Niet beschikbaar"
+    rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
+    rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
+    err_repeat_until: "De reeks kan niet eindigen voor de eerste vergadering."
+    recurring: "Terugkerend"
+    repeat_every: "Interval"
+    unit_day: "dag(en)"
+    unit_week: "week/weken"
+    unit_month: "maand(en)"
+    unit_year: "jaar"
+    repeat_until: "Tot"
+    repeat_no_end: "Een einddatum kiezen"
+    week_first: "eerste"
+    week_second: "tweede"
+    week_third: "derde"
+    week_fourth: "vierde"
+    week_last: "laatste"
+    two_days: "%{first} en %{last}"
+    many_days: "%{days} en %{last}"
+    month_day: "%{day} %{month}"
+    every_day: "elke dag"
+    every_days: "elke %{count} dagen"
+    every_week: "elke %{days}"
+    every_weeks: "elke %{count} weken op %{days}"
+    every_month_date: "op dag %{day} van elke maand"
+    every_months_date: "op dag %{day} van elke %{count} maanden"
+    every_month_weekday: "elke %{week} %{weekday} van de maand"
+    every_months_weekday: "op de %{week} %{weekday} van elke %{count} maanden"
+    every_year_date: "elk jaar op %{date}"
+    every_year_weekday: "elk jaar op de %{week} %{weekday} van %{month}"
+    on_day: "Op dag %{day}"
+    on_weekday: "Op de %{week} %{weekday}"
+    on_date: "Op %{date}"
+    on_weekday_of: "Op de %{week} %{weekday} van %{month}"
+    series_until: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date} tot %{until}"
+    series_no_end: "Vindt %{pattern} plaats van %{start} tot %{end}, vanaf %{date}"
+    series_all_day_until: "Vindt %{pattern} plaats, vanaf %{date} tot %{until}"
+    series_all_day_no_end: "Vindt %{pattern} plaats, vanaf %{date}"
 calendar:
   peek:
     all_day: Hele dag
@@ -621,6 +694,32 @@ calendar:
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
     outlook_groups: Groepen
+    people_calendars: "Agenda's van personen"
+    show_this_only: "Alleen deze weergeven"
+    hide_calendar: "Deze agenda verbergen"
+    people_not_saved: "De wijziging is niet opgeslagen in je account."
+    person_not_loaded: "Deze agenda kan niet worden geladen."
+    color: "Kleur"
+    color_automatic: "Automatisch"
+    color_custom: "Aangepast"
+    color_hue: "Tint"
+    color_saturation: "Verzadiging"
+    color_brightness: "Helderheid"
+    move_up: "Omhoog"
+    move_down: "Omlaag"
+    move_to: "Verplaatsen naar"
+    rename_group: "Naam wijzigen"
+    delete_group: "Verwijderen"
+    delete_group_text: "De groep %{name} wordt verwijderd."
+    new_group: "Nieuwe agendagroep"
+    group_name: "Groepsnaam"
+    arrange_by_name: "Op naam rangschikken"
+    add_from_directory: "Toevoegen uit adreslijst"
+    add_from_directory_hint: "Selecteer personen uit je organisatie om hun agenda's te zien."
+    add_other_calendar: "Andere agenda's"
+    merge: "Samenvoegen"
+    merge_tip: "Alle geselecteerde agenda's in één weergave tonen"
+    split_tip: "Agenda's naast elkaar tonen"
     outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
@@ -683,7 +782,7 @@ agents:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
     scan_again: Opnieuw zoeken
-    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor- of Antigravity-CLI om te worden toegevoegd.
+    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor-, Antigravity-, DeepSeek Harness- of Hermes Agent-CLI om te worden toegevoegd.
     agents_header: AGENTS
     actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
     write_with: Schrijven met
@@ -709,15 +808,15 @@ auth:
     loading_chats: Je chats laden
     syncing: Nieuwe berichten synchroniseren
     opening: "%{title} openen"
-    cannot_reach: Teams is niet bereikbaar, opnieuw proberen
-    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+    cannot_reach: Teams is niet bereikbaar, er wordt opnieuw geprobeerd
+    personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
   banner:
     connecting: Verbinden...
     reconnecting: Opnieuw verbinden...
     offline: Er is iets misgegaan bij het verbinden met Teams. Verbind opnieuw om het gesprek voort te zetten.
     sign_in: Aanmelden is vereist. Meld je aan bij Teams in het browservenster dat is geopend.
     back_to_org: "Terug naar %{name}"
-    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+    personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar
     last_synced: "Laatst gesynchroniseerd %{time}"
     sign_in_page: "Aanmeldpagina: %{host}"
@@ -767,6 +866,13 @@ sidebar:
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
   move_down: Omlaag verplaatsen
+  sort: Sorteren
+  sort_custom: Aangepast
+  sort_most_recent: Meest recent
+  view: "Weergave"
+  view_all: "Alles"
+  view_unread_only: "Alleen ongelezen"
+  see_read: "Gelezen weergeven"
   delete_section: Sectie verwijderen
   delete_section_title: "Sectie «%{name}» verwijderen?"
   delete_section_detail: Chats erin gaan terug naar Chats.
@@ -848,3 +954,6 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+chat_pop_out:
+  new_window: "Openen in nieuw venster"
+  new_window_thread: "Gesprek openen in nieuw venster"

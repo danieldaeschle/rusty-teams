@@ -224,6 +224,17 @@ impl Graph {
         })
     }
 
+    /// The file or folder behind a SharePoint address.
+    pub async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
+        let url = urls::shared_drive_item(&share_id(web_url));
+        let entry: DriveEntry =
+            serde_json::from_value(self.get(&url, &Scope::graph(FILES_SCOPE)).await?)?;
+        if entry.drive_id.is_empty() {
+            return Err(Error::Decode("a drive item without a drive".into()));
+        }
+        Ok(entry)
+    }
+
     /// The reference a message needs to carry `file`: its drive item, found by id or else by its link.
     pub async fn cloud_file_reference(&self, file: &CloudFile) -> Result<UploadedFile> {
         let url = match (&file.drive_id, &file.item_id) {

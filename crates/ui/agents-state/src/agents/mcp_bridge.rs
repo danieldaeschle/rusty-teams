@@ -32,6 +32,6 @@ pub fn revoke_session_token(session_id: &str, cx: &App) {
     crate::agent_api::revoke_session_token(session_id, cx);
 }
 
-pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
     crate::agent_api::set_app_sessions(sessions, cx);
 }

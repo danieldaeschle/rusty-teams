@@ -8,25 +8,32 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
+use super::reaction_pills::quick_reaction;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
-use crate::emoticons::emoji_presentation;
+use crate::app_state::AppState;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::post_follow::follow_label;
-use crate::rows::reaction_glyph;
+use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
-const BAR_BUTTON: f32 = 30.;
+pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
+pub const TOOLBAR_REPLY_TAG: &str = "message-toolbar-reply";
+pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
+const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
+const QUICK_REACTION_SIZE: f32 = 18.;
+const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_ITEM_WIDTH: f32 = 188.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const ADD_REACTION_ICON: f32 = 15.;
@@ -43,9 +50,12 @@ pub struct DelegateEntry {
 }
 
 pub struct MessageMenu {
+    pub app: Entity<AppState>,
     pub key: String,
     pub react: PickHandler,
     pub reply: Option<Action>,
+    /// A post of a Threads channel opens its thread without a quote.
+    pub open_thread: Option<Action>,
     pub forward: Option<Action>,
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
@@ -63,6 +73,9 @@ pub struct MessageMenu {
     pub delete: Option<Action>,
     pub mark_unread: Option<Action>,
     pub refresh_card: Option<Action>,
+    pub read_by: Option<ReadBy>,
+    /// Only on a channel post: its thread in a window of its own.
+    pub pop_out: Option<Action>,
     pub delegate: Vec<DelegateEntry>,
     pub manage_agents: Option<Action>,
     pub pin: OpenChange,
@@ -97,14 +110,23 @@ pub(super) fn bar_button(id: ElementId) -> Stateful<Div> {
         .hover(|button| button.bg(theme::popup_hover()))
 }
 
-pub(super) fn reaction_button(menu: &MessageMenu, glyph: &str, index: usize) -> AnyElement {
+pub(super) fn reaction_button(
+    menu: &MessageMenu,
+    glyph: &str,
+    index: usize,
+    cx: &App,
+) -> AnyElement {
     let (react, done, picked) = (menu.react.clone(), menu.done.clone(), glyph.to_owned());
     let selected = menu.mine.contains(&reaction_glyph(glyph));
     bar_button(element_id(&format!("quick-reaction-{index}"), &menu.key))
         .text_size(px(17.))
         .font_family(theme::EMOJI_FONT_FAMILY)
         .when(selected, |button| button.bg(theme::reaction_on_own()))
-        .child(emoji_presentation(glyph))
+        .child(quick_reaction(
+            glyph,
+            QUICK_REACTION_SIZE,
+            &menu.app.read(cx).directory,
+        ))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             react(&picked, window, cx);
@@ -182,7 +204,7 @@ fn picker_popover(
 
 pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
-        .child(icon(IconName::Plus, BAR_ICON, theme::text_soft()))
+        .child(symbol("mood", BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
         .rounded(px(7.))
         .size(px(BAR_BUTTON));
@@ -214,6 +236,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
 #[derive(Clone)]
 pub struct MenuActions {
     reply: Option<Action>,
+    open_thread: Option<Action>,
     forward: Option<Action>,
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
@@ -230,6 +253,8 @@ pub struct MenuActions {
     delete: Option<Action>,
     mark_unread: Option<Action>,
     refresh_card: Option<Action>,
+    read_by: Option<ReadBy>,
+    pop_out: Option<Action>,
     share_to_outlook: Option<Action>,
     delegate: Vec<DelegateEntry>,
     manage_agents: Option<Action>,
@@ -239,6 +264,7 @@ impl MenuActions {
     pub fn of(menu: &MessageMenu) -> Self {
         MenuActions {
             reply: menu.reply.clone(),
+            open_thread: menu.open_thread.clone(),
             forward: menu.forward.clone(),
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
@@ -255,6 +281,8 @@ impl MenuActions {
             delete: menu.delete.clone(),
             mark_unread: menu.mark_unread.clone(),
             refresh_card: menu.refresh_card.clone(),
+            read_by: menu.read_by.clone(),
+            pop_out: menu.pop_out.clone(),
             share_to_outlook: menu.share_to_outlook.clone(),
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
@@ -266,13 +294,17 @@ impl MenuActions {
         if let Some(selection) = selection {
             let text = selection.to_owned();
             actions.copy = Rc::new(move |_, cx| {
+                if app_ui_kit::copy_guard::refused(cx) {
+                    return;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             });
         }
         actions
     }
 
-    /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
+    /// The right-click menu adds the agent actions as a submenu; the toolbar has its own button for them. Reply is on top,
+    /// except in the toolbar's menu when the bar itself shows Reply.
     pub fn fill(
         &self,
         popup: PopupMenu,
@@ -281,24 +313,31 @@ impl MenuActions {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let mut popup = popup;
-        if right_click {
-            if let Some(reply) = self.reply.clone() {
-                popup = popup.item(
-                    PopupMenuItem::new(tr("message_menu.reply"))
-                        .icon(IconName::Reply)
-                        .on_click(move |_, window, cx| reply(window, cx)),
-                );
-            }
-            if !self.delegate.is_empty() {
-                let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
-                popup = popup.submenu_with_icon(
-                    Some(IconName::Bot.into()),
-                    tr("message_menu.agents"),
-                    window,
-                    cx,
-                    move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
-                );
-            }
+        if let Some(reply) = self.reply.clone()
+            && (right_click || self.edit.is_some())
+        {
+            popup = popup.item(
+                PopupMenuItem::new(tr("message_menu.reply"))
+                    .icon(IconName::Reply)
+                    .on_click(move |_, window, cx| reply(window, cx)),
+            );
+        }
+        if right_click && let Some(open_thread) = self.open_thread.clone() {
+            popup = popup.item(
+                PopupMenuItem::new(tr("composer.reply_in_thread"))
+                    .icon(IconName::MessageSquare)
+                    .on_click(move |_, window, cx| open_thread(window, cx)),
+            );
+        }
+        if right_click && self.manage_agents.is_some() {
+            let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
+            popup = popup.submenu_with_icon(
+                Some(IconName::Bot.into()),
+                tr("message_menu.agents"),
+                window,
+                cx,
+                move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
+            );
         }
         popup = self.fill_rest(popup, window, cx);
         popup
@@ -341,6 +380,13 @@ impl MenuActions {
                 popup = popup.item(item(forward_label(), IconName::Forward, forward));
             }
             (None, _) => {}
+        }
+        if let Some(pop_out) = self.pop_out.clone() {
+            popup = popup.item(item(
+                tr("chat_pop_out.new_window_thread"),
+                IconName::ExternalLink,
+                pop_out,
+            ));
         }
         if let Some(copy_link) = self.copy_link.clone() {
             popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));
@@ -408,6 +454,27 @@ impl MenuActions {
                     submenu.item(
                         PopupMenuItem::new(translate_label.clone())
                             .on_click(move |_, window, cx| translate(window, cx)),
+                    )
+                },
+            );
+        }
+        if let Some(read_by) = self.read_by.clone() {
+            let label = tr_with(
+                "message_menu.read_by",
+                &[
+                    ("count", &read_by.names.len().to_string()),
+                    ("total", &read_by.total.to_string()),
+                ],
+            );
+            popup = popup.submenu_with_icon(
+                Some(IconName::Eye.into()),
+                label,
+                window,
+                cx,
+                move |submenu, _, _| {
+                    read_by.names.iter().fold(
+                        submenu.scrollable(true).max_h(px(READ_BY_HEIGHT)),
+                        |submenu, name| submenu.item(PopupMenuItem::new(name.clone())),
                     )
                 },
             );
@@ -507,7 +574,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
         .quick
         .iter()
         .enumerate()
-        .map(|(index, glyph)| reaction_button(&menu, glyph, index))
+        .map(|(index, glyph)| reaction_button(&menu, glyph, index, cx))
         .collect();
     children.push(picker_button(&menu, cx));
     children.push(
@@ -519,9 +586,22 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
             .bg(theme::popup_hover())
             .into_any_element(),
     );
-    if let Some(reply) = menu.reply.clone() {
+    // Teams: own messages have Edit here and Reply in the more menu.
+    if let Some(edit) = menu.edit.clone() {
+        children.push(
+            bar_button(element_id("toolbar-edit", &menu.key))
+                .debug_selector(|| TOOLBAR_EDIT_TAG.into())
+                .child(icon(IconName::Pencil, BAR_ICON, theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    edit(window, cx);
+                })
+                .into_any_element(),
+        );
+    } else if let Some(reply) = menu.reply.clone() {
         children.push(
             bar_button(element_id("toolbar-reply", &menu.key))
+                .debug_selector(|| TOOLBAR_REPLY_TAG.into())
                 .child(icon(IconName::Reply, 16., theme::text_soft()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
@@ -530,7 +610,22 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
                 .into_any_element(),
         );
     }
-    if !menu.delegate.is_empty() {
+    if let Some(open_thread) = menu.open_thread.clone() {
+        children.push(
+            bar_button(element_id("toolbar-reply-in-thread", &menu.key))
+                .debug_selector(|| TOOLBAR_THREAD_TAG.into())
+                .tooltip(|window, cx| {
+                    Tooltip::new(tr("composer.reply_in_thread")).build(window, cx)
+                })
+                .child(icon(IconName::MessageSquare, 16., theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_thread(window, cx);
+                })
+                .into_any_element(),
+        );
+    }
+    if menu.manage_agents.is_some() {
         children.push(delegate_button(&menu, cx));
     }
     children.push(more_button(&menu, cx));

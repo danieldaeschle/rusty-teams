@@ -672,6 +672,30 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     );
 }
 #[tokio::test]
+async fn a_left_team_stays_gone_while_graph_still_lists_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_sidebar_full().await.unwrap();
+    let teams = || engine.store().sidebar().unwrap().teams.len();
+
+    let refused = engine.leave_team("team-1").await.unwrap();
+    assert_eq!(refused, chatsvc::LeaveTeamOutcome::LastOwner);
+    assert_eq!(teams(), 1, "the last owner stays");
+
+    engine.leave_team("team-1").await.unwrap();
+    assert_eq!(
+        source.calls.lock().unwrap().last().unwrap(),
+        &format!("leave {CHANNEL} team-1 {ME}")
+    );
+    assert_eq!(teams(), 0);
+    assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(teams(), 0);
+}
+#[tokio::test]
 async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =
@@ -693,4 +717,27 @@ async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     assert!(engine.store().channel(CHANNEL).unwrap().is_none());
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn folders_linked_to_a_channel_show_next_to_its_own_files() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(FakeFolders::new());
+    let root = graph::DriveFolder {
+        drive_id: "drive-1".into(),
+        item_id: "root".into(),
+    };
+    let entries = engine
+        .channel_library_children(CHANNEL, &root)
+        .await
+        .unwrap();
+    let shown: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.drive_id.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Homework", "drive-1"), ("Class Materials", "drive-2")],
+        "a folder that does not open is left out"
+    );
 }

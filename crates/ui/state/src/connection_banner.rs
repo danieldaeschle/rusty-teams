@@ -4,7 +4,7 @@ use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::backend::{ConnectionState, LiveState};
+use crate::backend::{BackendEvent, ConnectionState, LiveState};
 use crate::browser_sign_in::BrowserSignInState;
 
 pub const SHOW_AFTER: Duration = Duration::from_secs(4);
@@ -30,6 +30,7 @@ pub enum BannerKind {
     SignInLost,
     SignIn,
     UnsupportedAccount,
+    OtherAccount,
     LiveUnavailable,
 }
 
@@ -58,6 +59,12 @@ pub fn banner_kind(
         BrowserSignInState::Opening | BrowserSignInState::Finishing => {
             return Some(BannerKind::Connecting);
         }
+        // Only the banner's Sign in opens a window again that did not open.
+        BrowserSignInState::Failed(_)
+            if matches!(
+                connection,
+                ConnectionState::LoginRequired | ConnectionState::NoAppTab
+            ) => {}
         BrowserSignInState::Failed(_) => return Some(BannerKind::Offline),
         BrowserSignInState::Idle => {}
     }
@@ -65,6 +72,7 @@ pub fn banner_kind(
         ConnectionState::Connecting => return Some(BannerKind::Connecting),
         ConnectionState::LoginRequired => return Some(BannerKind::SignIn),
         ConnectionState::UnsupportedAccount => return Some(BannerKind::UnsupportedAccount),
+        ConnectionState::OtherAccount => return Some(BannerKind::OtherAccount),
         // A browser that is missing or did not start cannot open a sign-in window either.
         ConnectionState::NoAppTab => return Some(BannerKind::SignInLost),
         ConnectionState::NoBrowser | ConnectionState::Failed(_) => {
@@ -95,7 +103,8 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
         },
         BannerKind::Offline => BannerText {
             detail: last_sync_detail(last_sync),
-            ..text("auth.banner.offline")
+            action: Some(app_base::ui_locale::tr("common.retry")),
+            ..text("auth.splash.cannot_reach")
         },
         BannerKind::SignIn | BannerKind::UnsupportedAccount | BannerKind::SignInLost => {
             let key = match kind {
@@ -110,6 +119,10 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
             banner
         }
+        BannerKind::OtherAccount => BannerText {
+            action: Some(app_base::ui_locale::tr("common.retry")),
+            ..text("auth.banner.other_account")
+        },
         BannerKind::LiveUnavailable => BannerText {
             action: Some(app_base::ui_locale::tr("common.retry")),
             ..text("auth.banner.live_unavailable")
@@ -243,6 +256,7 @@ impl AppState {
                 if offline.is_some() {
                     self.last_sync
                         .get_or_insert_with(|| Utc::now() - DEMO_LAST_SYNC_AGO);
+                    self.live_retry.get_or_insert_default();
                 }
                 offline.map(|value| match value.as_str() {
                     DEMO_SIGN_IN_LOST => BannerKind::SignInLost,
@@ -279,6 +293,10 @@ impl AppState {
         if let Some(detail) = sign_in_page_detail(kind, self.sign_in_host.as_deref()) {
             banner.detail = Some(detail);
         }
+        // Teams Free, and a work account before its first connection, only retry on their own.
+        if kind == BannerKind::Offline && self.live_retry.is_none() {
+            banner.action = None;
+        }
         banner.leave = leave_label(kind, &self.orgs);
         Some(banner)
     }
@@ -310,18 +328,25 @@ impl AppState {
         signs_in(self.connection_banner.visible()) && signs_in(self.wanted_banner())
     }
 
-    pub fn retry_live(&mut self) {
-        if let Some(retry) = &self.live_retry {
-            retry.notify_one();
+    /// Reconnects now. An offline banner says Connecting until the try is answered.
+    pub fn retry_live(&mut self, cx: &mut Context<Self>) {
+        let Some(retry) = &self.live_retry else {
+            return;
+        };
+        retry.notify_one();
+        if self.wanted_banner() == Some(BannerKind::Offline) {
+            self.apply(BackendEvent::Connection(ConnectionState::Connecting), cx);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use chrono::Utc;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
     use super::{
         BannerKind, BannerTiming, CONNECTING_SHOW_AFTER, MIN_VISIBLE, SHOW_AFTER,
@@ -329,7 +354,9 @@ mod tests {
         sign_in_page_detail,
     };
 
-    use crate::backend::{ConnectionState, LiveState};
+    use crate::app_state::{AppState, Mode};
+    use crate::backend::{BackendEvent, ConnectionState, LiveState};
+    use crate::browser_sign_in::BrowserSignInState;
 
     #[test]
     fn a_guest_org_that_cannot_connect_offers_the_way_home() {
@@ -498,7 +525,83 @@ mod tests {
                 .action
                 .is_some()
         );
-        assert!(banner_text(BannerKind::Offline, None).action.is_none());
+        assert!(banner_text(BannerKind::Offline, None).action.is_some());
+    }
+
+    #[test]
+    fn a_sign_in_window_that_did_not_open_offers_to_open_it_again() {
+        let failed = BrowserSignInState::Failed("did not start".into());
+        let kind = |connection| banner_kind(&connection, LiveState::Off, &failed);
+        assert_eq!(
+            kind(ConnectionState::LoginRequired),
+            Some(BannerKind::SignIn)
+        );
+        assert_eq!(
+            kind(ConnectionState::NoAppTab),
+            Some(BannerKind::SignInLost)
+        );
+        assert_eq!(kind(ConnectionState::NoBrowser), Some(BannerKind::Offline));
+    }
+
+    fn offline_app(cx: &mut TestAppContext) -> Entity<AppState> {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        cx.new(|_| {
+            let mut state = AppState::new(store, Mode::default());
+            state.connection = ConnectionState::Failed("down".into());
+            let start = Instant::now();
+            let offline = Some(BannerKind::Offline);
+            state.connection_banner.update(offline, start);
+            state.connection_banner.update(offline, start + SHOW_AFTER);
+            state
+        })
+    }
+
+    #[gpui_kit::test]
+    fn retry_shows_once_the_backend_can_be_asked(cx: &mut TestAppContext) {
+        offline_app(cx).update(cx, |state, cx| {
+            assert_eq!(state.connection_banner_text().unwrap().action, None);
+            state.apply(BackendEvent::LiveRetry(Arc::default()), cx);
+            let retry = app_base::ui_locale::tr("common.retry");
+            assert_eq!(state.connection_banner_text().unwrap().action, Some(retry));
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn retry_asks_the_backend_and_shows_connecting_until_it_answers(cx: &mut TestAppContext) {
+        let app = offline_app(cx);
+        let retry = Arc::new(tokio::sync::Notify::new());
+        app.update(cx, |state, cx| {
+            state.apply(BackendEvent::LiveRetry(retry.clone()), cx);
+            assert!(!state.banner_action_signs_in());
+            state.retry_live(cx);
+            assert_eq!(
+                state.connection_banner.visible(),
+                Some(BannerKind::Connecting)
+            );
+            let still_down = ConnectionState::Failed("down".into());
+            state.apply(BackendEvent::Connection(still_down), cx);
+            assert_eq!(state.connection_banner.visible(), Some(BannerKind::Offline));
+        });
+        retry.notified().await;
+    }
+
+    struct NoWindow;
+
+    impl crate::browser_control::BrowserControl for NoWindow {
+        fn stop(&self) {}
+        fn open_login_window(&self, _force: bool) {}
+    }
+
+    /// The first 30 s without a Teams tab show the offline banner: a retry must not restart them.
+    #[gpui_kit::test]
+    fn retry_leaves_the_wait_for_a_lost_teams_tab_alone(cx: &mut TestAppContext) {
+        offline_app(cx).update(cx, |state, cx| {
+            state.browser = Some(Arc::new(NoWindow));
+            state.connection = ConnectionState::NoAppTab;
+            state.apply(BackendEvent::LiveRetry(Arc::default()), cx);
+            state.retry_live(cx);
+            assert_eq!(state.connection, ConnectionState::NoAppTab);
+        });
     }
 
     /// The hidden browser losing its tab for a moment while it reloads shows the plain offline
@@ -549,11 +652,11 @@ mod tests {
         assert_eq!(timing.visible(), Some(BannerKind::Offline));
     }
 
-    /// A lost sign-in says the same as the offline banner and offers to sign in again (#1270).
+    /// A lost sign-in does not heal on its own: it asks to reconnect and offers to sign in (#1270).
     #[test]
     fn a_lost_sign_in_offers_to_sign_in_again() {
         let lost = banner_text(BannerKind::SignInLost, Some(Utc::now()));
-        assert_eq!(lost.text, banner_text(BannerKind::Offline, None).text);
+        assert_eq!(lost.text, app_base::ui_locale::tr("auth.banner.offline"));
         assert!(lost.detail.is_some());
         assert_eq!(lost.action, Some(app_base::ui_locale::tr("auth.sign_in")));
     }

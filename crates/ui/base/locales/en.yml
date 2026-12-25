@@ -33,6 +33,9 @@ common:
   copied: Copied
   open_link: Open link
   copy_link: Copy link
+  open_in: "Open in"
+  open_in_app: "Open in Desktop App"
+  open_in_browser: "Open in Browser"
   preview: "Preview"
   search: "Search"
   unknown: "Unknown"
@@ -45,10 +48,38 @@ notice:
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
   personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
   personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
+search_page:
+  all: "All"
+  channel: "Channel"
+  clear: "Clear"
+  clear_all: "Clear all"
+  from_day: "From"
+  hide_apps: "Hide apps & bots"
+  in: "In"
+  messages: "Messages"
+  more_channels: "More channels"
+  more_files: "More files"
+  more_group_chats: "More group chats"
+  more_meetings: "More meetings"
+  images: "Images"
+  go_to_message: "Go to message"
+  more_messages: "More messages"
+  more_people: "More people"
+  no_results: "We couldn't find any results for '%{term}'"
+  person: "Person"
+  select_date: "Select a date"
+  to_day: "To"
+  type: "Type"
 settings:
+  files:
+    office: "Always open Word, PowerPoint, and Excel files in"
+    office_detail: "Counts for this device. A file can still be opened elsewhere from its menu."
+    desktop_app: "Desktop app"
+    browser: "Browser"
   search:
     no_results: No settings found
   nav:
+    files: "Files and links"
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -72,6 +103,10 @@ settings:
     music_mode_detail: "Keeps echo cancellation, turns off the rest"
     report: "Save a test report after each call"
     report_detail: "Pseudonymized, stays on this computer"
+    no_second_ringer: "None"
+    second_ringer: "Secondary ringer"
+    second_ringer_detail: "Also rings here when someone calls you"
+    second_ringer_missing: "%{device} (not connected)"
     soft_focus_high: "High"
     soft_focus_low: "Low"
     soft_focus_medium: "Medium"
@@ -114,7 +149,11 @@ settings:
     copy_button: Copy
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
+    third_party: "Third party notice"
+    third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    app_bar: "APP BAR"
+    quick_views: "QUICK VIEWS"
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX
@@ -134,6 +173,7 @@ settings:
     diagnostics: "DIAGNOSTICS"
     install: "INSTALL"
     meetings_and_calls: "MEETINGS AND CALLS"
+    out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
     server: "SERVER"
@@ -229,6 +269,8 @@ settings:
     ics_name_placeholder: "Holidays"
   general:
     auto_start: Auto-start Teams
+    os_sso: "Sign in with the Windows account"
+    os_sso_detail: "Off: Microsoft asks which account to use. Applies to the next sign-in"
     open_in_background: Open application in background
     reopen_last_view: "Reopen where you left off"
     reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
@@ -241,10 +283,24 @@ settings:
     confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
     ask_where_to_save: Always ask where to save files
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
+    away_after: Show me as Away after
+    away_after_detail: "How long without keyboard or mouse input before your status changes to Away. Never keeps you Available while the app runs, also when the screen is locked"
+    away_after_never: Never
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
     sign_in_browser_automatic: Automatic
+    sign_in_browser_other: Other browser…
+    sign_in_browser_path: Browser path
+    sign_in_browser_path_detail: "Path to a Firefox- or Chromium-based browser executable, or a macOS .app bundle. Use this for a browser on another drive or outside the scanned folders."
+    sign_in_browser_path_placeholder: Path to the browser executable or .app bundle
+    sign_in_browser_path_use: Use this browser
+    sign_in_browser_path_empty: Enter a browser path.
+    sign_in_browser_path_not_found: No browser found at this path.
+    sign_in_browser_path_not_executable: The file at this path cannot be run.
+    sign_in_browser_path_unsupported: This is not a supported Chromium- or Firefox-based browser.
+    sign_in_browser_path_save_failed: Could not save the browser choice.
+    sign_in_browser_restart_failed: Could not restart the app to use the new browser.
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
     external_browser_system: System default
@@ -258,6 +314,11 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    out_of_office: Out of office
+    out_of_office_detail: Set your automatic replies and out of office message
+    out_of_office_on: Automatic replies are turned on
+    out_of_office_scheduled: "Scheduled: %{start} – %{end}"
+    schedule: Schedule
     spellcheck: Spell check
     spellcheck_detail: Underline misspelled words in the compose box
     spellcheck_languages: Languages
@@ -274,6 +335,10 @@ settings:
     scheduled_now: "Paused by schedule"
     end_manual: "End manual pause"
     schedule_error: "Could not save the weekly pause."
+    turn_off_all: Turn off all notifications
+    turn_off_all_detail: "No toasts, desktop notifications, sounds, ringing, meeting reminders, or taskbar flashing. Unread badges stay"
+    in_app_only: Show notifications inside Rusty Teams only
+    in_app_only_detail: "Cards appear in the corner of the main window, with no windows of their own and no desktop notifications. Only seen while the window is on screen"
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
@@ -286,6 +351,9 @@ settings:
     position_detail: Corner of the main screen
     test: Test notification
     test_detail: Shows a toast with the settings above
+    system_notifications: Use system notifications for messages
+    system_notifications_detail: Allow notifications in your system settings, then send a test below.
+    unread_badge: Show the unread count on the app icon
     send_test: Send test notification
     notification_sound: Notification sound
     urgent_sound: Urgent sound
@@ -300,6 +368,8 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
+    app_bar_auto_collapse: "Auto collapse app bar"
+    app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
@@ -345,8 +415,16 @@ settings:
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
+    status_icons: "Message status icons"
+    status_icons_detail: "How your own messages show that they were sent and seen"
+    status_icons_teams: "Teams (check circle and eye)"
+    status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
+    meeting_section: "Show meeting chats in their own section"
     muted_section: Show muted items in their own section
+    quick_mentions: "Messages where somebody mentions you"
+    quick_drafts: "Messages you started and did not send"
+    quick_saved: "Messages you saved for later"
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down
     markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
@@ -391,6 +469,9 @@ settings:
     all_chats: "All chats"
     calendar: "Calendar and meetings"
     calendar_detail: "Times, titles, organizers, join links"
+    calendar_details: "Calendar details"
+    calendar_details_detail: "Descriptions, attendees, locations and iCal UIDs; text written by others is untrusted"
+    calendar_details_needs_calendar: "Turn on Calendar and meetings first"
     channels: "Channels"
     channels_selected: "%{count} selected"
     chats: "Chats"
@@ -444,10 +525,8 @@ settings:
 rail:
   activity: Activity
   chat: Chat
-  chat_short: Chat
   teams: Teams
   calendar: Calendar
-  calendar_short: Calendar
   calls: Calls
   agents: Agents
   shortcut_activity: Open Activity
@@ -479,6 +558,7 @@ app_menu:
   zoom_in: Zoom In
   zoom_out: Zoom Out
   full_screen: Enter Full Screen
+  exit_full_screen: Exit Full Screen
   close: Close
   bring_all_to_front: Bring All to Front
   help: "%{app} Help"
@@ -492,6 +572,7 @@ sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
   in_call: "You are still in a call. Signing out hangs up."
+  other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
   custom_session: "Signing out is not available when the app runs with --database, --endpoint or --chrome-approval."
   incomplete: "Signing out did not finish. Restart the app to try again."
@@ -509,6 +590,17 @@ tray:
   notifications: Notifications
   mute_sound: Mute sound
 notify:
+  delivery_app: "Messages use in-app banners."
+  delivery_system: "System notifications selected. Send a test to check delivery."
+  delivery_off: "Notifications are off. A test bypasses message rules."
+  delivery_bundle: "Open the installed Rusty Teams.app to use system notifications."
+  delivery_denied: "Notifications blocked. Allow Rusty Teams in System Settings → Notifications."
+  delivery_accepted: "macOS accepted the last notification. Focus may silence banners."
+  delivery_error: "macOS could not accept the last notification. Check System Settings → Notifications."
+  badge_test: "App icon badge"
+  badge_button: "Test badge"
+  badge_running: "Testing for four seconds…"
+  badge_detail: "Show 1 for four seconds on supported desktops. Your unread messages stay unchanged."
   mark_read: Mark as read
   reply: Reply
   decline: Decline
@@ -558,6 +650,9 @@ install:
   update_checking: Checking for updates...
   auto_updates: Updates
   auto_updates_detail: Look for new releases. An installed copy updates itself; other copies open the release page
+  nightly_updates: "Receive nightly builds"
+  nightly_updates_detail: "Also offer nightly and pre-release builds"
+  nightly_updates_stay_detail: "Stays on this version until a newer stable release comes out"
   update_available_title: Update available
   update_available_body: "Rusty Teams %{version} is available. You have %{current}."
   update_now: Update
@@ -570,9 +665,11 @@ install:
   open_release: Open release
   up_to_date: Rusty Teams is up to date
   update_failed: "Update check failed: %{detail}"
+  download_failed: "Update download failed: %{detail}"
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
@@ -647,6 +744,7 @@ calls:
     camera_setting_failed: Could not change that camera setting
     attendee_settings_failed: Could not change the attendee settings
     invite_person_failed: Could not invite that person
+    room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
     no_chat: "No chat with this person yet"
@@ -667,6 +765,7 @@ calls:
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
     stop_reason_macos: "macOS stopped the capture"
     stop_reason_system: "the system stopped the capture"
+    stop_reason_no_picture: "the system delivered no picture"
   page:
     title: Calls
     history: History
@@ -677,6 +776,16 @@ calls:
     call_back: "Call back"
     open_chat: "Open chat"
     remove_speed_dial: "Remove from speed dial"
+  share:
+    entire_screen: "Entire screen"
+    windows: "Windows"
+    screen_n: "Screen %{n}"
+    preview: "Preview"
+    options: "Sharing options"
+    grid_view: "Grid view"
+    list_view: "List view"
+    minimize_preview: "Minimize preview"
+    expand_preview: "Expand preview"
   chrome:
     video_call: Video call
     audio_call: Audio call
@@ -690,9 +799,7 @@ calls:
     open_chat: Open the chat
     close_chat: Close the chat
     share_entire_screen: Share entire screen
-    share_screen_n: "Share screen %{n}"
     share_window: Share a window
-    share_window_ellipsis: Share a window...
     computer_sound_on: Computer sound on
     computer_sound_off: Computer sound off
     sharing_label: "You are sharing: %{label}"
@@ -701,10 +808,13 @@ calls:
     no_camera: No camera found
     sharing_when_connected: Sharing starts once the call is connected
     no_share_sources: No screens or windows available to share
+    present_instead_title: "Present instead?"
+    present_instead_detail: "%{name} is presenting. If you share now, that presentation ends."
+    present_instead_confirm: "Present"
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
-    optimize_motion: Optimize for motion
+    optimize_motion: "Optimize for playing video"
     show_me_over_content: Show me over my content
     camera_on_first: Turn your camera on first
     noise_suppression: Noise suppression
@@ -744,6 +854,7 @@ calls:
     view: "View"
   prejoin:
     camera_off: Your camera is off
+    default_camera: "Default camera"
     default_device: Default device
     starting_camera: Starting camera...
     camera_failed: "Camera could not start: %{detail}"
@@ -753,6 +864,14 @@ calls:
     speaker: Speaker
     join_now: Join now
     choose_av: "Choose your video and audio settings, then join"
+    joined_one: "1 other joined"
+    joined_many: "%{count} others joined"
+    joined_over_99: "Over 99 others joined"
+    in_meeting: "In this meeting"
+    search_room: "Search for a room"
+    rooms_failed: "Rooms could not be loaded"
+    rooms_none: "No rooms found"
+    room_audio_hint: "Your device will join without audio so the room handles mic and speakers."
   join_dialog:
     title: Join with a meeting ID
     meeting_id: Meeting ID
@@ -766,17 +885,42 @@ calls:
     date: Date
     start: Start
     end: End
-    repeat: Repeat
     details: Details
     details_placeholder: Add details
-    teams_link_added: Teams meeting link is added
+    location: "Location"
+    location_placeholder: "Add a room or location"
+    rooms: "Rooms"
+    rooms_suggested: "Suggestions"
+    rooms_browse: "Browse all rooms"
+    rooms_loading: "Loading rooms…"
+    rooms_failed: "Rooms could not be loaded. You can still type a location."
+    rooms_none: "No rooms found. You can still type a location."
+    room_available: "Available"
+    room_unavailable: "Unavailable"
+    you_unavailable: "You are unavailable"
+    rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
+    rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
+    optional_people: "Optional attendees"
+    add_optional: "Add optional attendee"
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    reminder_at_start: "At time of event"
+    week_before: "%{count} week before"
+    category: "Category"
+    category_none: "No category"
+    private: "Private"
+    err_calendars: "The meeting could not be saved to %{calendars}."
     show_as: Show as
     show_as_free: Free
     show_as_working_elsewhere: Working elsewhere
     show_as_tentative: Tentative
     show_as_busy: Busy
     show_as_out_of_office: Out of office
+    edit_title: Edit meeting
+    send_update: Send update
     err_read_only: "Meetings cannot be scheduled in read-only mode."
+    err_edit_read_only: "Meetings cannot be edited in read-only mode."
+    err_edit_outdated: "This meeting was changed elsewhere, or not all of it could be read. Open it again, or change its details and people in Outlook."
     err_title: "Add a title."
     err_date: "Pick a date."
     err_start: "That start time does not exist."
@@ -791,10 +935,51 @@ calls:
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
     caldav_save_only: "Meeting saved, but this CalDAV calendar cannot send invitations: %{url}"
     invites_unsent: "Meeting saved, but invitations were not sent: %{url}"
-    repeat_never: "Does not repeat"
-    repeat_daily: "Daily"
-    repeat_weekdays: "Weekdays"
-    repeat_weekly: "Weekly"
+    err_repeat_until: "The series cannot end before its first meeting."
+    scheduler: "Scheduler"
+    time_zone: "Time zone"
+    back_to_form: "Back"
+    required_people: "Required attendees"
+    availability: "Availability"
+    suggestions: "Time suggestions"
+    suggestions_none: "No time suits everybody"
+    suggestion_previous: "Previous suggestion"
+    suggestion_next: "Next suggestion"
+    show_as_unknown: "Unknown"
+    recurring: "Recurring"
+    repeat_every: "Repeat every"
+    unit_day: "day"
+    unit_week: "week"
+    unit_month: "month"
+    unit_year: "year"
+    repeat_until: "Until"
+    repeat_no_end: "Choose an end date"
+    week_first: "first"
+    week_second: "second"
+    week_third: "third"
+    week_fourth: "fourth"
+    week_last: "last"
+    two_days: "%{first} and %{last}"
+    many_days: "%{days}, and %{last}"
+    month_day: "%{month} %{day}"
+    every_day: "every day"
+    every_days: "every %{count} days"
+    every_week: "every %{days}"
+    every_weeks: "every %{count} weeks on %{days}"
+    every_month_date: "on day %{day} of every month"
+    every_months_date: "on day %{day} of every %{count} months"
+    every_month_weekday: "every %{week} %{weekday}"
+    every_months_weekday: "on the %{week} %{weekday} of every %{count} months"
+    every_year_date: "every %{date}"
+    every_year_weekday: "every %{week} %{weekday} of %{month}"
+    on_day: "On day %{day}"
+    on_weekday: "On the %{week} %{weekday}"
+    on_date: "On %{date}"
+    on_weekday_of: "On the %{week} %{weekday} of %{month}"
+    series_until: "Occurs %{pattern} from %{start} to %{end} effective %{date} until %{until}"
+    series_no_end: "Occurs %{pattern} from %{start} to %{end} effective %{date}"
+    series_all_day_until: "Occurs %{pattern} effective %{date} until %{until}"
+    series_all_day_no_end: "Occurs %{pattern} effective %{date}"
   model:
     respond: "Respond"
     size_small: "Small"
@@ -806,12 +991,11 @@ calls:
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
     in_this_call: "In this call"
+    in_this_meeting: "In this meeting"
     group_organizers: "Organizers"
     group_presenters: "Presenters"
     group_attendees: "Attendees"
     role_organizer: "Organizer"
-    role_presenter: "Presenter"
-    role_attendee: "Attendee"
     level_good: "Good"
     level_poor: "Poor"
     level_bad: "Bad"
@@ -891,6 +1075,7 @@ calls:
     no_incoming: "No incoming calls"
     no_outgoing: "No outgoing calls"
     audio_computer: "Computer audio"
+    audio_room: "Room audio"
     audio_none: "Don't use audio"
     reminder_started: "%{clock} - started"
     reminder_live: "%{clock} - live now"
@@ -901,16 +1086,23 @@ calls:
     show_more_people: "Show more people"
     show_speaker_only: "Show only active speaker"
   health:
+    bitrate: "Sent bitrate"
     cpu_banner: "Your computer is overloaded. Turning off video effects may help."
     encryption: "Encryption"
+    frame_rate: "Sent frame rate"
+    limited_bandwidth: "Bandwidth"
+    limited_by: "Limited by"
     measuring: "Measuring..."
     network: "Network"
     network_banner: "Your network is unstable. Turning off incoming video may help."
     quality: "Quality"
+    resolution: "Sent resolution"
+    screen_sharing: "Screen Sharing"
     secured: "Secured by Teams encryption"
     title: "Call health"
     turn_off_effects: "Turn off effects"
     turn_off_incoming: "Turn off incoming video"
+    video: "Video"
   hold:
     local_detail: "%{name} cannot hear you and you cannot hear them."
     remote_detail: "%{name} put the call on hold."
@@ -923,6 +1115,7 @@ calls:
     without_video: "%{count} without video"
   mini:
     back_to_call: "Back to call"
+    hide: "Hide"
   options:
     attendee_camera: "Allow camera for attendees"
     attendee_mic: "Allow mic for attendees"
@@ -958,6 +1151,7 @@ calls:
     fit_frame: "Fit to frame"
     hide_for_me: "Hide for me"
     hold: "Hold"
+    lobby_view: "View"
     lobby_many: "%{count} people are waiting in the lobby"
     lobby_one: "1 person is waiting in the lobby"
     make_attendee: "Make attendee"
@@ -1040,6 +1234,7 @@ calls:
     only_while_sharing: "Only while someone shares"
 calendar:
   peek:
+    edit: Edit
     all_day: All day
     teams_meeting: Microsoft Teams meeting
     google_meet: Google Meet
@@ -1108,6 +1303,32 @@ calendar:
     add_calendar: Add calendar
     my_calendars: My calendars
     outlook_groups: Groups
+    people_calendars: "People's calendars"
+    show_this_only: "Show this only"
+    hide_calendar: "Hide this calendar"
+    people_not_saved: "The change was not saved to your account."
+    person_not_loaded: "This calendar could not be loaded."
+    color: "Color"
+    color_automatic: "Automatic"
+    color_custom: "Custom"
+    color_hue: "Hue"
+    color_saturation: "Saturation"
+    color_brightness: "Brightness"
+    move_up: "Move up"
+    move_down: "Move down"
+    move_to: "Move to"
+    rename_group: "Rename"
+    delete_group: "Delete"
+    delete_group_text: "The group %{name} will be deleted."
+    new_group: "New calendar group"
+    group_name: "Group name"
+    arrange_by_name: "Arrange by name"
+    add_from_directory: "Add from directory"
+    add_from_directory_hint: "Select people from your organization to see their calendars."
+    add_other_calendar: "Other calendars"
+    merge: "Merge"
+    merge_tip: "Show all selected calendars in one view"
+    split_tip: "Show calendars side by side"
     outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer
@@ -1143,6 +1364,21 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  actions:
+    save_file: "Save as .ics"
+    reminder: "Reminder"
+    reminder_off: "Don't remind me"
+    propose_time: "Propose new time"
+    categorize: "Categorize"
+    clear_categories: "Clear all categories"
+    tentative_and_propose: "Tentative and propose new time"
+    decline_and_propose: "Decline and propose new time"
+    delete_title: "Delete \"%{title}\"?"
+    duplicate: "Duplicate"
+    err_read_only: "Read-only mode: meeting not changed"
+    err_failed: "Could not change the meeting"
+    note: "Respond with a note"
+    week_before: "1 week before"
   forward:
     title: Forward meeting
     series_title: Forward series
@@ -1178,9 +1414,14 @@ agents:
     note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
     on_this_computer: ON THIS COMPUTER
     scan_again: Scan again
-    no_cli_found: "No Claude, Copilot, Codex, Cursor or Antigravity CLI is waiting to be added."
+    no_cli_found: "No Claude, Copilot, Codex, Cursor, Antigravity, DeepSeek Harness or Hermes Agent CLI is waiting to be added."
     agents_header: AGENTS
     actions_header: ACTIONS - IN THIS ORDER IN THE MENU
+    session_folders_header: "SESSION FOLDERS"
+    add_folder: "+ Add folder"
+    session_folders_hint: "Running agent sessions are read from ~/.claude and from these folders. Only Claude Code registers its sessions this way for now: add the config folder of each Claude profile you start with CLAUDE_CONFIG_DIR."
+    session_folder: "Session folder"
+    session_folder_hint: "The agent's config folder, such as ~/.claude-work for a Claude profile started with CLAUDE_CONFIG_DIR. ~ and relative paths start from the agent's home folder."
     write_with: Write with
     rewrite_hint: Rewrite in the composer and the chat assistant island. Microsoft Copilot needs the licence.
     answer_with: "Answer with %{name}"
@@ -1260,14 +1501,15 @@ auth:
     syncing: Syncing new messages
     opening: "Opening %{title}"
     cannot_reach: "Cannot reach Teams, trying again"
-    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+    personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
   banner:
+    other_account: "The browser is signed in with a different account than this app. Nothing is synced until you switch back to it."
     connecting: Connecting...
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
     sign_in: Sign-in required. Sign in to Teams in the browser window that opened.
     back_to_org: "Back to %{name}"
-    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+    personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
     live_unavailable: Live updates unavailable
     last_synced: "Last synced %{time}"
     sign_in_page: "Sign-in page: %{host}"
@@ -1308,6 +1550,7 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+  schedule_out_of_office: Schedule out of office
 downloads:
   title: "Downloads"
   empty: "Files from chats and channels that you download appear here."
@@ -1335,8 +1578,13 @@ status_menu:
   clear_work_location: Clear work location
   build: "Build %{build_id}"
 sidebar:
+  syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
+  show_quick_view: "Show"
+  quick_view_always: "Show always"
+  quick_view_unread: "When unread"
+  quick_view_hide: "Hide"
   teams: Teams
   proposal_from: "Proposal from %{agent}"
   show_message_previews: Show message previews
@@ -1358,10 +1606,18 @@ sidebar:
   rename_section: Rename section
   move_up: Move up
   move_down: Move down
+  sort: Sort
+  sort_custom: Custom
+  sort_most_recent: Most recent
+  view: "View"
+  view_all: "All"
+  view_unread_only: "Unread only"
+  see_read: "See read"
   delete_section: Delete section
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
   new_channel: New channel
+  join_team: "Join team"
   new_message: New message
   new_items: New items
   notifications: Notifications
@@ -1411,6 +1667,7 @@ sidebar:
     recording_ready: "Recording is ready"
     transcript: "Transcript is available"
     user_added: "User added"
+    bot_added: "Bot added"
     user_joined: "User joined"
 shortcuts:
   search: "Search by action or keys"
@@ -1449,13 +1706,18 @@ shortcuts:
     filter_chat_list_by_chats_only: "Filter chat list by chats only"
     filter_chat_list_by_meeting_chats_only: "Filter chat list by meeting chats only"
     filter_chat_list_by_muted_chats_only: "Filter chat list by muted chats only"
+    mark_all_as_read: Mark all as read
+    collapse_all_sections: Collapse all sections
     filter_chat_list_by_unread_chats_only: "Filter chat list by unread chats only"
     find_in_chat: "Find in chat"
     full_screen: "Full screen"
+    go_back: "Go back"
+    go_forward: "Go forward"
     go_to_a_specific_chat_or_channel: "Go to a specific chat or channel"
     go_to_compose_box: "Go to compose box"
     go_to_next_unread_conversation: "Go to next unread conversation"
     go_to_previous_unread_conversation: "Go to previous unread conversation"
+    go_to_search: "Go to search"
     hang_up_or_leave: "Hang up or leave"
     heading_1: "Heading 1"
     heading_2: "Heading 2"
@@ -1666,6 +1928,7 @@ conversation:
     load_post_failed: "Could not load the post: %{error}"
     load_replies_failed: "Could not load all replies: %{error}"
     message_not_found: "Could not find the message"
+    chat_or_channel_not_found: "Could not find the chat or channel"
     link_unreadable: "This link does not open a Teams message"
     link_other_org: "That message is in %{name}. Switch to %{name} and open the link again"
     no_access: "No access to this chat"
@@ -1680,6 +1943,7 @@ conversation:
     read_only_nothing_sent: "Read-only mode: nothing was sent"
     read_only_reaction: "Read-only mode: reaction not sent"
     recording_not_deleted: "Recording not deleted: %{reason}"
+    expiration_not_removed: "Could not remove the expiration: %{reason}"
     refresh_failed: "Could not refresh: %{error}"
     schedule_failed: "Couldn't schedule: %{error}"
     schedule_post_subject: "Can't schedule a post with a subject yet"
@@ -1715,12 +1979,15 @@ proposal:
   minutes_ago: "%{count} min ago"
   hours_ago: "%{count} h ago"
   days_ago: "%{count} d ago"
+  return_to_posts: Return to the channel posts to edit this draft.
+  composer_busy: Finish or clear the current draft before editing this one.
   proposes_post: "%{agent} proposes a post"
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
   read_only: "read-only mode"
   not_connected: "not connected yet"
+  needs_review: "it needs your review now"
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
@@ -1844,6 +2111,7 @@ composer:
     add_someone: "Add someone to the chat"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
+    not_in_chat: "Not in this chat"
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
@@ -1892,7 +2160,6 @@ composer:
     blocked_blank: "Nothing to schedule yet"
     blocked_editing: "Can't schedule while editing"
     blocked_files: "Can't schedule messages with images or files yet"
-    blocked_mentions: "Can't schedule messages with mentions yet"
     blocked_new_chat: "Not available in a new chat yet"
     blocked_notes: "Not available in your notes"
     blocked_read_only: "Read-only mode"
@@ -1960,6 +2227,11 @@ fun_picker:
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers
+  edit_sticker: "Edit sticker"
+  sticker_failed: "Failed to load image"
+  caption: "Caption"
+  caption_top: "Top caption"
+  caption_bottom: "Bottom caption"
   results: Results
   no_emoji_found: No emoji found
   no_emoji_results: "No emojis for \"%{query}\""
@@ -2105,6 +2377,7 @@ state:
   replies:
     count_one: "%{count} reply"
     count_other: "%{count} replies"
+    last_reply: "Last reply %{time}"
     from_one: "%{count} reply from %{people}"
     from_other: "%{count} replies from %{people}"
     two: "%{first} and %{second}"
@@ -2130,6 +2403,7 @@ state:
     title_missed: "Missed call"
     title_call_started: "Call started"
     title_call_ended: "Call ended"
+    recap_call_with: "Call with %{name}"
     title_meeting_started: "Meeting started"
     title_meeting_ended: "Meeting ended"
     title_recording_started: "Recording has started"
@@ -2168,6 +2442,7 @@ state:
     turn_on_failed: "Couldn't turn on notifications"
     turn_off_failed: "Couldn't turn off notifications"
   presence:
+    last_seen: "Last seen %{time}"
     notify_when_available: "Notify when available"
     manage_notifications: "Manage status notifications"
     notifications_description: "Keep track of someone's status and get notified when they appear available or offline."
@@ -2211,6 +2486,7 @@ state:
     delete: "Delete channel"
     add: "Add channel"
     manage_team: "Manage team"
+    leave_team: "Leave team"
     copy_failed: "Copy link failed: %{reason}"
     open_web_failed: "Couldn't open Teams on the web: %{reason}"
     copied_to_clipboard: "Copied to clipboard"
@@ -2238,6 +2514,8 @@ state:
     name_length: "Channel names can have up to 50 characters."
     delete_failed: "We couldn't delete the %{name} channel. Try deleting it again."
     deleted: "%{name} has been deleted"
+    leave_failed: "Leaving the team failed"
+    leave_last_owner: "You're the last owner of the %{team} team. There has to be at least one other owner for you to leave the team."
   filters:
     more: "More filters"
     fewer: "Fewer filters"
@@ -2285,6 +2563,9 @@ state:
   team:
     not_connected: "Not connected yet"
     members_failed: "Couldn't load the members. Try again later."
+    not_added: "People who couldn't be added: %{count}"
+    last_owner: "A team needs at least one owner. Make someone else an owner first."
+    change_failed: "Something went wrong. Please try again."
   card:
     not_connected: "Not connected"
     read_only: "Read-only mode"
@@ -2396,6 +2677,9 @@ channel_dialog:
   delete_private: "Are you sure you want to delete the %{channel} channel? All files and conversations will be deleted."
   delete_standard: "Are you sure you want to delete the %{channel} channel? All conversations will be deleted."
   delete_title: "Delete channel"
+  leave_title: "Are you sure you want to leave the %{team} team?"
+  leave_no: "No"
+  leave_yes: "Yes"
   description: "Description"
   description_optional: "Description (optional)"
   description_placeholder: "Help others find the right channel by providing a description"
@@ -2431,6 +2715,8 @@ chat_menu:
   remove_history_title: "Remove chat history?"
   unmute: "Unmute"
 chat_pop_out:
+  new_window: "Open in new window"
+  new_window_thread: "Open conversation in new window"
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"
 emoji_popup:
@@ -2486,8 +2772,10 @@ members:
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
 message_menu:
+  read_by: "Read by %{count} of %{total}"
   agents: "Agents"
   copy_text: "Copy text"
+  copy_blocked: "Your organization or the organizer does not allow copying here"
   edit: "Edit"
   manage_actions: "Manage actions..."
   mark_unread: "Mark as unread"
@@ -2543,6 +2831,7 @@ profile_card:
 quick_view:
   unknown_author: "Unknown"
   unsave: "Unsave"
+  saved_detail_empty: "When you select a saved chat message, it'll show up here."
 reactions:
   choose_emoji: "Choose an emoji"
   customize_description: "Click on a reaction below, then choose an emoji to replace it with."
@@ -2554,6 +2843,7 @@ reactions:
   search_emoji: "Search emoji"
   skin_tone_text: "Choose a skin tone. After selection, reactions and emoji will appear with this skin tone."
 recap:
+  remove_expiration: "Remove expiration"
   attendance: "Attendance"
   audio_only: "Audio only"
   download_docx: "Download .docx"
@@ -2580,6 +2870,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Section name"
   rename: "Rename"
+  icon_add_tooltip: "Add section icon"
+  icon_menu_header: "Section icon"
+  icon_change: "Change icon"
+  icon_remove: "Remove icon"
 share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
@@ -2603,18 +2897,45 @@ shared_tab:
   saved: "Saved"
   size: "Size"
 switcher:
-  message_in_conversation: "in %{conversation}"
+  created_by: "Created by %{author}"
+  find_in_this_channel: "Find in this channel"
+  find_in_this_chat: "Find in this chat"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
-  group_chats: "Chats"
-  group_messages: "Messages"
+  group_chat_with_member: "Group chat with %{name}, %{count} participants"
+  group_files: "Files"
+  group_group_chats: "Group chats"
+  group_meetings: "Meetings"
   group_people: "People"
+  group_recent_messages: "Recent messages"
+  group_suggestions: "Suggestions"
+  hint_all_results: "Press {key} to view all results"
   hint_close: "Esc to close"
   hint_open: "Enter to open"
   hint_select: "Arrows to select"
-  placeholder: "Jump to a chat, channel, person or message"
+  more_messages_for: "See more messages for"
+  placeholder: "Look for people, messages, files and more"
   unknown_sender: "Unknown"
+join_team:
+  loading: "Loading teams..."
+  discover: "Discover"
+  search: "Search teams"
+  search_results: "Search results"
+  teams_for_you: "Teams for you"
+  with_code: "Join a team with a code"
+  enter_code: "Enter code"
+  code_failed: "Couldn't join this team with that code. Double-check the code or try another one."
+  join: "Join team"
+  joining: "Joining..."
+  joined: "Joined"
+  failed: "Something didn't work. Please try joining the team later."
+  public: "Public"
+  load_failed: "Couldn't load the teams. Try again later."
+  none_suggested: "There are no public teams to suggest right now."
+  no_match: "We didn't find any matches."
 team_page:
+  add_member: "Add member"
+  add_to_team: "Add members to %{team}"
   loading: "Loading members..."
   member: "Member"
   members: "Members"
@@ -2624,8 +2945,12 @@ team_page:
   owner: "Owner"
   owners: "Owners"
   search_placeholder: "Search for members"
+  guest: "Guest"
+  remove: "Remove %{name}"
 title_bar:
+  back: "Back"
   demo: "Demo"
+  forward: "Forward"
   read_only: "Read-only"
 transfer:
   consult_first: "Consult first"
@@ -2799,3 +3124,26 @@ errors:
     devtools: "devtools: %{error}"
     parse: "unexpected response: %{error}"
     launch: "launch failed: %{error}"
+out_of_office:
+  title: Out of office
+  turn_on: Turn on automatic replies
+  intro: "Set up a message to let others know you're on vacation or not available to reply. Your out of office status will also sync with your Outlook calendar."
+  message_label: "Out of office message"
+  message_info: "Your message will appear when people contact you in Teams or open your profile. It'll also be sent as an automatic reply in Outlook."
+  message_placeholder: Type your out of office message here
+  outside_org: Send replies outside my organization
+  contacts_only: "Only to my contacts"
+  all_outside: "All external senders"
+  external_placeholder: Type your out of office message for people outside your organization
+  time_period: Send replies only during a time period
+  start: Start
+  end: End
+  err_empty_message: Enter an automatic reply message
+  err_order: "End time should be later than Start time"
+  err_date: Choose a start and end date
+  err_time: Enter a valid start and end time
+  loading: "Loading out of office settings..."
+  load_failed: "Couldn't load out of office settings"
+  saving: "Saving..."
+  save_failed: "Couldn't save out of office settings"
+  conflict: "Out of office settings changed in Outlook. Reloaded the latest settings."

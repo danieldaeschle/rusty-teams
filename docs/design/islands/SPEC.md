@@ -64,8 +64,9 @@ Canonical values live in `crates/ui/ui-kit/src/layout.rs` and theme apply. Do no
 | Body text | 14 px | Default UI text size |
 | Font family | Google Sans Flex | Product UI; mono Cascadia Code / Consolas when installed |
 | `SIDEBAR_WIDTH` | 300 | Sidebar island width |
-| `RAIL_ITEM_WIDTH` | 48 | Rail item hit target |
-| `RAIL_WIDTH` | 60 | `RAIL_ITEM_WIDTH + 2 * ISLAND_GAP` |
+| `RAIL_ITEM_WIDTH` | 52 | Rail item hit target, as in Teams |
+| `RAIL_ITEM_HEIGHT` | 48 | Rail item hit target, as in Teams |
+| `RAIL_WIDTH` | 68 | As in Teams, 8 px beside an item |
 | `ROW_PADDING` | 20 | Horizontal padding for conversation / list rows |
 | `COMFY_RUNWAY_WIDTH` | 1060 | Comfortable message runway width |
 

@@ -10,6 +10,7 @@ doctest = false
 
 [dev-dependencies]
 app-state = { workspace = true, features = ["test-support"] }
+chrono-tz = "0.10"
 app-widgets = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 
@@ -21,6 +22,7 @@ app-people.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
 app-widgets.workspace = true
+calling.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

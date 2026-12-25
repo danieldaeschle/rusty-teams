@@ -7,6 +7,7 @@ pub enum SettingsSection {
     General,
     Notifications,
     Appearance,
+    Files,
     Chats,
     Calls,
     Calendar,

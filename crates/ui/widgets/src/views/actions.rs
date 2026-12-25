@@ -37,5 +37,11 @@ actions!(
 
 actions!(
     teams,
-    [ReplyToHovered, OpenSwitcher, NewChat, ToggleCallMute]
+    [
+        ReplyToHovered,
+        OpenSwitcher,
+        OpenSearch,
+        NewChat,
+        ToggleCallMute
+    ]
 );

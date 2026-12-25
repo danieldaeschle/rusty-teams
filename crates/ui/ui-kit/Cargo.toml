@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dev-dependencies]
+chrono-tz = "0.10"
 tempfile.workspace = true
 anyhow = "1"
 gpui-kit = { workspace = true, features = ["test-support"] }
@@ -19,6 +20,7 @@ app-base.workspace = true
 futures-util.workspace = true
 directories.workspace = true
 chatsvc.workspace = true
+chrono.workspace = true
 gpui-kit.workspace = true
 store.workspace = true
 teams-core.workspace = true

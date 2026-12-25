@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{DEFAULT_CAMERA_LABEL, list_cameras};
+use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
@@ -9,6 +9,8 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::call::CameraPreview;
+use crate::call::device_name::device_name;
+use crate::call::second_ringer::{SecondRinger, ringer_from_entry};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::camera_menu::{CameraMenu, background_items, demo_devices};
@@ -74,7 +76,7 @@ fn label_of(entries: &[DeviceEntry], choice: &DeviceChoice, fallback: &str) -> S
     entries
         .iter()
         .find(|entry| &entry.choice == choice)
-        .map_or_else(|| fallback.to_owned(), |entry| entry.label.clone())
+        .map_or_else(|| fallback.to_owned(), device_name)
 }
 
 pub struct DevicesView {
@@ -84,6 +86,8 @@ pub struct DevicesView {
     audio_devices: DeviceLists,
     camera: DeviceChoice,
     preview_blocked: bool,
+    /// Counts device listings so only the newest one is applied.
+    devices_load: u64,
     _app_subscription: Subscription,
     _release: Subscription,
 }
@@ -133,10 +137,12 @@ impl DevicesView {
             },
             camera,
             preview_blocked,
+            devices_load: 0,
             _app_subscription: app_subscription,
             _release: release,
         };
-        view.load_devices(demo, cx);
+        view.load_devices(demo, false, cx);
+        view.watch_cameras(demo, cx);
         view.sync_background(cx);
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
@@ -149,7 +155,10 @@ impl DevicesView {
         cx.notify();
     }
 
-    fn load_devices(&mut self, demo: bool, cx: &mut Context<Self>) {
+    /// After a camera was plugged in, `hotplug` also restarts a failed preview.
+    fn load_devices(&mut self, demo: bool, hotplug: bool, cx: &mut Context<Self>) {
+        self.devices_load += 1;
+        let load = self.devices_load;
         cx.spawn(async move |this, cx| {
             let (cameras, audio_devices) = cx
                 .background_executor()
@@ -159,6 +168,10 @@ impl DevicesView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                // A slower, older listing must not overwrite a newer one.
+                if load != view.devices_load {
+                    return;
+                }
                 if let Some(camera) = view
                     .app
                     .update(cx, |state, _| state.adopt_camera_list(&cameras))
@@ -169,9 +182,42 @@ impl DevicesView {
                 if let Some(audio_devices) = audio_devices {
                     view.audio_devices = audio_devices;
                 }
+                if hotplug && view.preview.failure().is_some() {
+                    view.preview.stop(cx);
+                    view.start_preview(cx);
+                }
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Teams updates the camera list when one is plugged in, so reload it then.
+    fn watch_cameras(&self, demo: bool, cx: &mut Context<Self>) {
+        let Some(mut hotplug) = CameraHotplug::new() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CAMERA_WATCH_PERIOD).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                if !hotplug.poll() {
+                    continue;
+                }
+                // Another change while settling restarts the waits.
+                let mut step = 0;
+                while let Some(wait) = CAMERA_SETTLE.get(step) {
+                    cx.background_executor().timer(*wait).await;
+                    step = if hotplug.poll() { 0 } else { step + 1 };
+                    let reload = this.update(cx, |view, cx| view.load_devices(demo, true, cx));
+                    if reload.is_err() {
+                        return;
+                    }
+                }
+            }
         })
         .detach();
     }
@@ -263,7 +309,7 @@ impl DevicesView {
                 .into_iter()
                 .map(|entry| {
                     let (app, choice) = (self.app.clone(), entry.choice.clone());
-                    Choice::new(entry.label, &entry.choice == current, move |cx| {
+                    Choice::new(device_name(&entry), &entry.choice == current, move |cx| {
                         let choice = choice.clone();
                         app.update(cx, |state, cx| {
                             if output {
@@ -280,6 +326,7 @@ impl DevicesView {
             self.audio_devices.output_entries(),
             self.audio_devices.input_entries(),
         );
+        let ringer_row = self.second_ringer_row(&outputs, cx);
         let speaker_label = label_of(&outputs, &output, &tr("calls.prejoin.default_device"));
         let microphone_label = label_of(&inputs, &input, &tr("calls.prejoin.default_device"));
         let music_view = view.clone();
@@ -307,6 +354,7 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
+            ringer_row.into_any_element(),
             self.auto_gain_row(mic, cx).into_any_element(),
             self.noise_suppression_row(mic, cx).into_any_element(),
             toggle_row(
@@ -337,6 +385,32 @@ impl DevicesView {
             )
             .into_any_element(),
         ]
+    }
+
+    fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {
+        let chosen = self.app.read(cx).second_ringer.clone();
+        let options = ringer_options(outputs, chosen);
+        let current = options
+            .iter()
+            .find(|option| option.chosen)
+            .map(|option| option.label.clone())
+            .unwrap_or_default();
+        let choices = options
+            .into_iter()
+            .map(|option| {
+                let app = self.app.clone();
+                Choice::new(option.label, option.chosen, move |cx| {
+                    app.update(cx, |state, cx| {
+                        state.select_second_ringer(option.ringer.clone(), cx)
+                    })
+                })
+            })
+            .collect();
+        control_row(
+            tr("settings.devices.second_ringer"),
+            tr("settings.devices.second_ringer_detail"),
+            select("settings-second-ringer", current, false, choices),
+        )
     }
 
     fn auto_gain_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -399,17 +473,19 @@ impl DevicesView {
 
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
-        let camera_label = label_of(&self.cameras, &self.camera, DEFAULT_CAMERA_LABEL);
+        let camera_label = label_of(
+            &self.cameras,
+            &self.camera,
+            &tr("calls.prejoin.default_camera"),
+        );
         let camera_choices = self
             .cameras
             .iter()
             .map(|entry| {
                 let (view, choice) = (view.clone(), entry.choice.clone());
-                Choice::new(
-                    entry.label.clone(),
-                    entry.choice == self.camera,
-                    move |cx| view.update(cx, |view, cx| view.select_camera(choice.clone(), cx)),
-                )
+                Choice::new(device_name(entry), entry.choice == self.camera, move |cx| {
+                    view.update(cx, |view, cx| view.select_camera(choice.clone(), cx))
+                })
             })
             .collect();
         let state = self.app.read(cx);
@@ -462,7 +538,7 @@ impl DevicesView {
             .child(
                 div()
                     .px(px(crate::views::settings_rows::ROW_INSET))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(self.preview_status()),
             )
@@ -523,9 +599,51 @@ impl DevicesView {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct RingerOption {
+    label: String,
+    ringer: Option<SecondRinger>,
+    chosen: bool,
+}
+
+/// None, the connected devices, and the chosen one also while it is not connected.
+fn ringer_options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<RingerOption> {
+    let connected: Vec<_> = outputs.iter().filter_map(ringer_from_entry).collect();
+    let found = chosen
+        .as_ref()
+        .and_then(|chosen| chosen.find_in(connected.clone(), Clone::clone));
+    let mut options = vec![RingerOption {
+        label: tr("settings.devices.no_second_ringer"),
+        ringer: None,
+        chosen: chosen.is_none(),
+    }];
+    options.extend(connected.into_iter().map(|ringer| RingerOption {
+        label: ringer.name.clone(),
+        chosen: Some(&ringer) == found.as_ref(),
+        ringer: Some(ringer),
+    }));
+    if let Some(missing) = chosen.filter(|_| found.is_none()) {
+        // No device at all means that the list is still loading.
+        let label = if options.len() == 1 {
+            missing.name.clone()
+        } else {
+            tr_with(
+                "settings.devices.second_ringer_missing",
+                &[("device", &missing.name)],
+            )
+        };
+        options.push(RingerOption {
+            label,
+            ringer: Some(missing),
+            chosen: true,
+        });
+    }
+    options
+}
+
 fn device_label(text: String) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(text)
 }
@@ -556,5 +674,57 @@ impl Render for DevicesView {
                     })
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use calling::{DeviceChoice, DeviceEntry};
+
+    use super::ringer_options;
+    use crate::call::second_ringer::ringer_from_entry;
+
+    fn entry(choice: DeviceChoice, label: &str) -> DeviceEntry {
+        DeviceEntry {
+            choice,
+            label: label.into(),
+        }
+    }
+
+    fn device(id: &str, label: &str) -> DeviceEntry {
+        entry(DeviceChoice::Device(id.into()), label)
+    }
+
+    /// The labels in the menu, with a star before the chosen one.
+    fn menu(outputs: &[DeviceEntry], chosen: Option<&DeviceEntry>) -> Vec<String> {
+        ringer_options(outputs, chosen.and_then(ringer_from_entry))
+            .into_iter()
+            .map(|option| format!("{}{}", if option.chosen { "*" } else { "" }, option.label))
+            .collect()
+    }
+
+    #[test]
+    fn exactly_one_second_ringer_is_chosen_and_a_missing_one_says_so() {
+        let default = entry(DeviceChoice::SystemDefault, "Default device");
+        let left = device("left", "Monitor");
+        let right = device("right", "Monitor");
+        let outputs = [default.clone(), left.clone(), right.clone()];
+        assert_eq!(menu(&outputs, None), ["*None", "Monitor", "Monitor"]);
+        assert_eq!(menu(&outputs, Some(&left)), ["None", "*Monitor", "Monitor"]);
+        assert_eq!(
+            menu(&outputs, Some(&right)),
+            ["None", "Monitor", "*Monitor"]
+        );
+        let with_a_new_id = device("old id", "Monitor");
+        assert_eq!(
+            menu(&outputs, Some(&with_a_new_id)),
+            ["None", "*Monitor", "Monitor"]
+        );
+        let speakers = device("speakers", "Speakers");
+        assert_eq!(
+            menu(&[default.clone(), speakers], Some(&left)),
+            ["None", "Speakers", "*Monitor (not connected)"]
+        );
+        assert_eq!(menu(&[default], Some(&left)), ["None", "*Monitor"]);
     }
 }

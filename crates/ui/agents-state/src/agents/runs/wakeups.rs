@@ -86,11 +86,17 @@ impl AgentRuns {
         self.app_sessions().into_keys().collect()
     }
 
-    pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
+    pub(super) fn app_sessions(&self) -> HashMap<String, mcp::AppSession> {
         self.runs
             .iter()
             .filter(|run| run.launched)
-            .map(|run| (run.session_id.clone(), launched_agent(run)))
+            .map(|run| {
+                let session = mcp::AppSession {
+                    agent: launched_agent(run),
+                    can_be_woken: self.profile_of(run).is_some_and(agents::can_be_woken),
+                };
+                (run.session_id.clone(), session)
+            })
             .collect()
     }
 
@@ -248,13 +254,15 @@ impl AgentRuns {
     fn uses_mcp(&self, session_id: &str) -> bool {
         self.latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id))
-            .and_then(|run| {
-                self.settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == run.agent_id)
-            })
+            .and_then(|run| self.profile_of(run))
             .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+    }
+
+    fn profile_of(&self, run: &AgentRun) -> Option<&AgentProfile> {
+        self.settings
+            .agents
+            .iter()
+            .find(|agent| agent.id == run.agent_id)
     }
 
     fn latest_run_of(&self, session_id: &str) -> Option<u64> {

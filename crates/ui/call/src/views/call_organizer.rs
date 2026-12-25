@@ -12,11 +12,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{BANNER_HEIGHT, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
+use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -25,7 +26,6 @@ use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
 
-const BANNER_TEXT: f32 = 13.;
 const PILL_HEIGHT: f32 = 26.;
 const LOBBY_LIST_WIDTH: f32 = 340.;
 const LOBBY_NAME_LIMIT: usize = 28;
@@ -64,15 +64,16 @@ pub(super) fn pill(
         .px(px(12.))
         .flex()
         .flex_none()
+        .max_w_full()
         .items_center()
         .rounded_full()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(BANNER_TEXT))
+        .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
-        .child(label.into())
+        .child(div().min_w_0().truncate().child(label.into()))
 }
 
 pub fn lobby_text(waiting: usize) -> String {
@@ -101,7 +102,7 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .child(truncated(name, LOBBY_NAME_LIMIT)),
                 )
                 .child(
@@ -145,47 +146,43 @@ pub fn lobby_banner(
     let open_app = app.clone();
     let admit_app = app.clone();
     Some(
-        h_flex()
-            .id("call-lobby-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::amber())
-            .text_color(dark_text())
-            .text_size(px(BANNER_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(lobby_text(guests.len()))
+        call_banner("call-lobby-banner", theme::amber(), dark_text())
+            .child(banner_text(lobby_text(guests.len())))
             .child(
-                Popover::new("call-lobby-popover")
-                    .anchor(Anchor::TopLeft)
-                    .offset(px(8.))
-                    .open(list_open)
-                    .on_open_change(move |open, _, cx| {
-                        open_app.update(cx, |state, cx| state.set_call_lobby_list(*open, cx))
-                    })
-                    .trigger(
-                        Button::new("call-lobby-view")
-                            .ghost()
-                            .p_0()
-                            .h(px(PILL_HEIGHT))
-                            .rounded_full()
-                            .child(pill("call-lobby-view-face", tr("calls.chrome.view"), false)),
+                banner_buttons()
+                    .child(
+                        Popover::new("call-lobby-popover")
+                            .anchor(Anchor::TopLeft)
+                            .offset(px(8.))
+                            .open(list_open)
+                            .on_open_change(move |open, _, cx| {
+                                open_app
+                                    .update(cx, |state, cx| state.set_call_lobby_list(*open, cx))
+                            })
+                            .trigger(
+                                Button::new("call-lobby-view")
+                                    .ghost()
+                                    .p_0()
+                                    .h(px(PILL_HEIGHT))
+                                    .rounded_full()
+                                    .child(pill(
+                                        "call-lobby-view-face",
+                                        tr("calls.organizer.lobby_view"),
+                                        false,
+                                    )),
+                            )
+                            .content(move |_, _, _| lobby_list(&list_app, &guests)),
                     )
-                    .content(move |_, _, _| lobby_list(&list_app, &guests)),
-            )
-            .child(
-                pill(
-                    "call-lobby-admit-all",
-                    tr("calls.organizer.admit_all"),
-                    true,
-                )
-                .on_click(move |_, _, cx| {
-                    admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
-                }),
+                    .child(
+                        pill(
+                            "call-lobby-admit-all",
+                            tr("calls.organizer.admit_all"),
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
+                        }),
+                    ),
             )
             .into_any_element(),
     )
@@ -765,7 +762,7 @@ fn focus_chip(label: String, glyph: IconName, background: Hsla, foreground: Hsla
         .rounded_full()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(glyph, 13., foreground))
         .child(label)
@@ -887,7 +884,7 @@ pub fn render_focus_stage(
                 .rounded(px(6.))
                 .bg(hsla(0., 0., 0., 0.6))
                 .text_color(theme::white())
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
                 .when(muted, |plate| {
@@ -935,7 +932,7 @@ pub fn captions_hint_chip(model: &CallModel) -> Option<AnyElement> {
                     .rounded_full()
                     .bg(hsla(0., 0., 0., CAPTION_BACKGROUND))
                     .text_color(theme::white())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .child(text),
             )
             .into_any_element(),

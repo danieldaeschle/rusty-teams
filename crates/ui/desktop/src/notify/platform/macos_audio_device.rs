@@ -39,6 +39,7 @@ const UNKNOWN_OBJECT: u32 = 0;
 const SCOPE_GLOBAL: u32 = four_char(b"glob");
 const ELEMENT_MAIN: u32 = 0;
 const TRANSLATE_UID_TO_DEVICE: u32 = four_char(b"uidd");
+const DEVICE_UID: u32 = four_char(b"uid ");
 const NOMINAL_SAMPLE_RATE: u32 = four_char(b"nsrt");
 const BUFFER_FRAME_SIZE: u32 = four_char(b"fsiz");
 
@@ -87,11 +88,17 @@ fn read_property<T: Copy + Default>(
     (status == 0 && size as usize == size_of::<T>()).then_some(value)
 }
 
-fn device_for_uid(uid: &str) -> Option<u32> {
+pub(crate) fn device_for_uid(uid: &str) -> Option<u32> {
     let uid = CFString::new(uid);
     let reference = uid.as_concrete_TypeRef();
     read_property::<u32>(SYSTEM_OBJECT, TRANSLATE_UID_TO_DEVICE, Some(&reference))
         .filter(|device| *device != UNKNOWN_OBJECT)
+}
+
+pub(crate) fn uid_of_device(device: u32) -> Option<String> {
+    let uid = read_property::<usize>(device, DEVICE_UID, None)? as CFStringRef;
+    // SAFETY: CoreAudio hands over a CFString that the caller releases.
+    (!uid.is_null()).then(|| unsafe { CFString::wrap_under_create_rule(uid) }.to_string())
 }
 
 /// The device's nominal sample rate and buffer frame size, by CoreAudio device UID.

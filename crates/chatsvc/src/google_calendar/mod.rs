@@ -13,9 +13,8 @@ pub use oauth::{
     refresh_access_token,
 };
 pub use parse::{parse_calendar_list, parse_google_events};
-pub use write::{
-    GoogleEventDraft, google_event_body, google_rsvp_query, google_rsvp_status, rrule_for_repeat,
-};
+pub(crate) use write::rrule_until;
+pub use write::{GoogleEventDraft, google_event_body, google_rsvp_query, google_rsvp_status};
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -30,6 +29,8 @@ use crate::error::{Error, Result};
 const CALENDAR_API: &str = "https://www.googleapis.com/calendar/v3";
 const EVENTS_PAGE_SIZE: u32 = 2500;
 const MAX_EVENT_PAGES: usize = 20;
+const REPLY_TRIES: u32 = 3;
+const PRECONDITION_FAILED: u16 = 412;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -137,13 +138,24 @@ impl GoogleCalendar {
             google_rsvp_query(send_updates)
         );
         let event_url = format!("{CALENDAR_API}/calendars/{encoded_cal}/events/{encoded_event}");
-        let event = self.get(&event_url).await?;
-        let attendees = attendees_with_own_reply(&event, status).ok_or_else(|| {
-            Error::UnexpectedAnswer("the event lists no attendee for this account".into())
-        })?;
-        self.patch(&url, serde_json::json!({ "attendees": attendees }))
-            .await?;
-        Ok(())
+        let mut tries_left = REPLY_TRIES;
+        loop {
+            tries_left -= 1;
+            let event = self.get(&event_url).await?;
+            let attendees = attendees_with_own_reply(&event, status).ok_or_else(|| {
+                Error::UnexpectedAnswer("the event lists no attendee for this account".into())
+            })?;
+            let body = serde_json::json!({ "attendees": attendees });
+            // The whole list goes back, so it must still be the one that was read.
+            let etag = event.get("etag").and_then(Value::as_str);
+            match self.patch(&url, body, etag).await {
+                Err(Error::Session(session::Error::Api {
+                    status: PRECONDITION_FAILED,
+                    ..
+                })) if tries_left > 0 => {}
+                result => return result.map(|_| ()),
+            }
+        }
     }
 
     pub async fn delete_event(
@@ -186,11 +198,12 @@ impl GoogleCalendar {
         Self::write_result(url, response).await
     }
 
-    async fn patch(&self, url: &str, body: Value) -> Result<Value> {
-        let response = self
-            .client
-            .patch(url)
-            .bearer_auth(&self.access_token)
+    async fn patch(&self, url: &str, body: Value, etag: Option<&str>) -> Result<Value> {
+        let mut request = self.client.patch(url).bearer_auth(&self.access_token);
+        if let Some(etag) = etag {
+            request = request.header(reqwest::header::IF_MATCH, etag);
+        }
+        let response = request
             .json(&body)
             .send()
             .await

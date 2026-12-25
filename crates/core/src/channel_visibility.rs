@@ -9,12 +9,12 @@ use crate::remote::Remote;
 
 impl<R: Remote> SyncEngine<R> {
     pub async fn set_channel_pinned(&self, channel_id: &str, pinned: bool) -> Result<()> {
+        let _write = self.folder_writes.begin();
         let channel_ids = self
             .folder_source()?
             .set_channel_pinned(channel_id, pinned)
             .await?;
         let _guard = self.folder_write_lock.lock().await;
-        self.note_folder_write();
         self.store.replace_pinned_channels(&channel_ids)?;
         let _ = self.events.send(CoreEvent::FoldersChanged);
         Ok(())
@@ -32,9 +32,11 @@ impl<R: Remote> SyncEngine<R> {
             general,
             kind: ChannelKind::from_membership_type(channel.membership_type.as_deref()),
         };
+        let _write = self.layout_writes.begin();
         self.folder_source()?
             .set_channel_shown(target, &own_user_id, shown, Utc::now().timestamp_millis())
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store.set_channel_hidden(channel_id, !shown)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
@@ -42,9 +44,11 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_team_shown(&self, team_id: &str, shown: bool) -> Result<()> {
         let team_thread_id = self.known_team_thread_id(team_id)?;
+        let _write = self.layout_writes.begin();
         self.folder_source()?
             .set_team_shown(&team_thread_id, shown)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
         self.store.set_team_hidden(team_id, !shown)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())

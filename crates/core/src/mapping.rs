@@ -90,6 +90,10 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_event_system,
         keeps_stored_preview,
         without_last_message: chat.last_message_preview.is_none(),
+        keeps_stored_time: chat
+            .last_message_preview
+            .as_ref()
+            .is_some_and(|message| !crate::preview::listed_message_moves_the_chat(message)),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
         read_from_server: true,
@@ -340,6 +344,7 @@ fn mention_info(mention: &Mention) -> Option<MentionInfo> {
         group_kind: mentioned
             .and_then(|sender| sender.group_kind())
             .and_then(crate::stored::GroupMentionKind::parse),
+        shared_contact: mention.shared_contact,
     })
 }
 
@@ -401,6 +406,20 @@ mod tests {
             assert!(record.keeps_stored_preview);
             assert_eq!(record.last_message_preview, None);
             assert_eq!(record.preview_at, None);
+            assert!(record.keeps_stored_time, "{detail}");
+        }
+    }
+
+    #[test]
+    fn a_listed_message_or_addition_moves_the_chat() {
+        for preview in [
+            json!({"id": "1", "messageType": "message", "createdDateTime": "2026-11-02T14:41:00Z",
+                "body": {"contentType": "html", "content": "<p>hi</p>"}}),
+            json!({"id": "1", "messageType": "systemEventMessage", "createdDateTime": "2026-11-02T14:41:00Z",
+                "eventDetail": {"@odata.type": "#microsoft.graph.membersAddedEventMessageDetail", "members": [{"id": "u"}]}}),
+        ] {
+            let record = chat_record(&chat_with_preview(preview), "me");
+            assert!(!record.keeps_stored_time);
         }
     }
 

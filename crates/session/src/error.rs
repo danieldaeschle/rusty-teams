@@ -55,6 +55,11 @@ impl Error {
         matches!(self, Error::NoFreshToken { detail, .. } if detail.contains("AADSTS50020"))
     }
 
+    /// The browser is signed in as somebody else than [`crate::Transport::expected_user`].
+    pub fn other_account(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if is_other_account(detail))
+    }
+
     /// Every refresh token in Teams web has expired (`fetch.js`). Unlike a refusal by Microsoft,
     /// Teams web keeps renewing in a hidden frame on its own, and that can still work: the sign-in
     /// cookie of login.microsoftonline.com outlives the refresh tokens.
@@ -106,6 +111,28 @@ const TEAMS_RENEWS_ITSELF: &str = "Teams web renews its tokens itself";
 /// Detail of `LoginRequired` while a tab shows the sign-in page.
 pub(crate) const SIGN_IN_PENDING: &str = "sign in in the browser window";
 
+/// [`Error::teams_asks_for_sign_in`] for an error that only kept its text.
+pub fn text_asks_for_sign_in(text: &str) -> bool {
+    text.contains("no fresh token for ") && text.contains(TEAMS_ASKS_TO_SIGN_IN)
+}
+
+/// [`Error::sign_in_pending`] for an error that only kept its text.
+pub fn text_sign_in_pending(text: &str) -> bool {
+    text.contains(&Error::LoginRequired(SIGN_IN_PENDING.into()).to_string())
+}
+
+/// Whether the text of an error says that the request never got through the network.
+pub fn text_network_failed(text: &str) -> bool {
+    text.contains("HTTP 0:") || text.contains("Failed to fetch")
+}
+
+/// The reason `fetch.js` gives when another account is signed in.
+const OTHER_ACCOUNT: &str = "other_account: the browser is signed in with another account";
+
+pub(crate) fn is_other_account(reason: &str) -> bool {
+    reason.contains(OTHER_ACCOUNT)
+}
+
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
 }
@@ -155,6 +182,11 @@ mod tests {
     }
 
     #[test]
+    fn the_other_account_reason_is_the_one_fetch_js_gives() {
+        assert!(crate::session::FETCH_SCRIPT.contains(OTHER_ACCOUNT));
+    }
+
+    #[test]
     fn api_error_uses_graph_message() {
         let error = Error::api(
             403,
@@ -201,6 +233,18 @@ mod tests {
         assert!(!Error::LoginRequired("x".into()).refresh_refused());
         assert!(!Error::LoginRequired("x".into()).sign_in_pending());
         assert!(Error::LoginRequired(SIGN_IN_PENDING.into()).sign_in_pending());
+        assert!(text_sign_in_pending(
+            &Error::LoginRequired(SIGN_IN_PENDING.into()).to_string()
+        ));
+        assert!(!text_sign_in_pending(
+            &Error::LoginRequired("other".into()).to_string()
+        ));
+        assert!(text_network_failed(
+            &Error::api(0, "csa", json!("error sending request")).to_string()
+        ));
+        assert!(!text_network_failed(
+            &Error::api(503, "csa", json!("busy")).to_string()
+        ));
     }
 
     #[test]

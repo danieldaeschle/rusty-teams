@@ -138,6 +138,7 @@ mod tests {
                 hidden: false,
                 rights: TeamRights::default(),
                 hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
                 notifications: HashMap::new(),
                 mentions: HashMap::new(),
             }],

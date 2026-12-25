@@ -267,12 +267,14 @@ mod tests {
         let channel = entry_of(&item("replyToReply", ""));
         assert_eq!(channel.message_id, "1791367000001");
         assert_eq!(channel.reply_id.as_deref(), Some("1791367000002"));
+        assert_eq!(channel.source_message_id(), "1791367000002");
         let chat = entry_of(&ActivityItem {
             thread_type: Some("chat".into()),
             ..item("mentionInChat", "person")
         });
         assert_eq!(chat.message_id, "1791367000002");
         assert_eq!(chat.reply_id, None);
+        assert_eq!(chat.source_message_id(), "1791367000002");
         assert_eq!(entry_of(&item("call", "missedCall")).message_id, "");
         assert_eq!(chat.actors[0].user_id.as_deref(), Some("user-1"));
     }

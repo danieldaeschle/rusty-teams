@@ -1,4 +1,4 @@
-use agents::{AgentAction, MessageContext, ThreadMessage, build_prompt};
+use agents::{AgentAction, AgentProfile, MessageContext, ThreadMessage, build_prompt};
 use chrono::Local;
 use store::MessageRecord;
 
@@ -104,6 +104,7 @@ pub fn build(state: &AppState, conversation_id: &str, message_id: &str) -> Optio
 pub fn preview_prompt(
     state: &AppState,
     action: &AgentAction,
+    agent: &AgentProfile,
     conversation_id: &str,
     message_id: &str,
     extra: &str,
@@ -114,7 +115,7 @@ pub fn preview_prompt(
         &context,
         extra,
         SESSION_PLACEHOLDER,
-        &action.agent_id,
+        agent,
     ))
 }
 
@@ -224,6 +225,7 @@ mod tests {
             last_event_system: false,
             keeps_stored_preview: false,
             without_last_message: false,
+            keeps_stored_time: false,
             picture_url: None,
             picture_known: false,
             read_from_server: false,
@@ -281,6 +283,7 @@ mod tests {
             }],
             hidden: false,
             hidden_channel_ids: Vec::new(),
+            threaded_channel_ids: Vec::new(),
             notifications: Default::default(),
             mentions: Default::default(),
         });
@@ -297,7 +300,8 @@ mod tests {
     fn preview_renders_the_template_with_a_session_placeholder() {
         let state = state_with(&[message("m1", None, 1, "Ada")]);
         let action = AgentAction::answer_this("claude");
-        let prompt = preview_prompt(&state, &action, "19:chat", "m1", "").unwrap();
+        let agent = AgentProfile::claude_wsl();
+        let prompt = preview_prompt(&state, &action, &agent, "19:chat", "m1", "").unwrap();
         assert!(prompt.starts_with("I was asked something in a Teams chat."));
         assert!(prompt.contains("From: Ada\nChat: Ops\n"));
         assert!(prompt.contains("session_id \"(session id)\""));

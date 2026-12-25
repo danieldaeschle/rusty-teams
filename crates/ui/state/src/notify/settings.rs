@@ -28,6 +28,8 @@ fn serialize(settings: &Settings) -> String {
         )
     });
     [
+        ("all_off".to_owned(), settings.all_off.to_string()),
+        ("in_app_only".to_owned(), settings.in_app_only.to_string()),
         ("sound".to_owned(), sounds.notification_sound.to_string()),
         (
             "sound_type".to_owned(),
@@ -48,6 +50,11 @@ fn serialize(settings: &Settings) -> String {
         ),
         ("corner".to_owned(), settings.corner.key().to_owned()),
         ("taskbar_flash".to_owned(), settings.flash.to_string()),
+        (
+            "system_notifications".to_owned(),
+            settings.system_notifications.to_string(),
+        ),
+        ("unread_badge".to_owned(), settings.unread_badge.to_string()),
         ("show_in_tray".to_owned(), settings.show_in_tray.to_string()),
         (
             "close_to_tray".to_owned(),
@@ -80,8 +87,12 @@ fn parse(text: &str) -> Settings {
             "urgent_sound_type" => set_alert_sound(&mut sounds.urgent_sound_type, value),
             "call_sound" => sounds.call_and_meeting_sound = flag,
             "sound_when_busy" => sounds.sound_when_busy = flag,
+            "all_off" => settings.all_off = flag,
+            "in_app_only" => settings.in_app_only = flag,
             "corner" => settings.corner = Corner::from_key(value).unwrap_or_default(),
             "taskbar_flash" => settings.flash = flag,
+            "system_notifications" => settings.system_notifications = flag,
+            "unread_badge" => settings.unread_badge = flag,
             "show_in_tray" => settings.show_in_tray = flag,
             "close_to_tray" => settings.close_to_tray = flag,
             "mute_in_calls" => settings.mute_in_calls = flag,
@@ -114,9 +125,13 @@ mod tests {
     #[test]
     fn round_trips_every_field() {
         let settings = Settings {
+            all_off: true,
+            in_app_only: true,
             account: Default::default(),
             corner: Corner::TopLeft,
             flash: false,
+            system_notifications: !Settings::default().system_notifications,
+            unread_badge: false,
             show_in_tray: false,
             close_to_tray: false,
             mute_in_calls: true,
@@ -135,6 +150,25 @@ mod tests {
             },
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn in_app_only_takes_priority_without_losing_the_badge_or_native_preference() {
+        let mut settings = parse("system_notifications=true\nin_app_only=true\nunread_badge=true");
+        assert!(!settings.use_system_notifications());
+        assert!(settings.unread_badge);
+        settings.in_app_only = false;
+        assert!(settings.use_system_notifications());
+    }
+
+    #[test]
+    fn badges_are_independent_of_banner_delivery() {
+        let old = parse("all_off=true");
+        assert!(old.unread_badge);
+        assert_eq!(old.system_notifications, cfg!(target_os = "linux"));
+        let settings = parse("system_notifications=false\nunread_badge=true");
+        assert!(!settings.system_notifications);
+        assert!(settings.unread_badge);
     }
 
     #[test]

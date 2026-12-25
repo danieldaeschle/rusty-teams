@@ -435,6 +435,7 @@ impl DraftLine {
 
 pub type Edit = (Range<usize>, String);
 
+mod convert;
 mod edits;
 mod html;
 mod lines;
@@ -446,6 +447,7 @@ use edits::Journal;
 pub use edits::{changed_span, map_offset, reverse_edits};
 pub use html::has_markdown;
 use html::hex_color;
+pub(crate) use html::sent_html;
 pub(crate) use marks::range_within;
 pub use paste_colors::{FONT_COLORS, HIGHLIGHT_COLORS};
 pub use shortcuts::link_url;

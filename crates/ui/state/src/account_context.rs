@@ -38,6 +38,13 @@ fn work_profile_markers(profile_root: &Path, account: Option<&str>) -> Vec<PathB
     ]
 }
 
+/// `--account personal` has the profile names of the default account's personal context (ADR 0030),
+/// and `--account personal-x` those of account `x`: that work profile is not theirs alone to remove.
+pub fn work_profile_is_shared(account: Option<&str>) -> bool {
+    cfg!(not(windows))
+        && account.is_some_and(|name| name == "personal" || name.starts_with("personal-"))
+}
+
 fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
     work_profile_markers(profile_root, account)
         .iter()
@@ -137,6 +144,12 @@ impl AccountContext {
         account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
 
+    /// `None` when no choice is saved, also not in the files of an interrupted save.
+    pub fn load_saved(path: &Path) -> Option<AccountContext> {
+        recover_interrupted_save(path);
+        path.is_file().then(|| AccountContext::load(path))
+    }
+
     pub fn load(path: &Path) -> AccountContext {
         recover_interrupted_save(path);
         if let Some(context) = read_context(path) {
@@ -214,16 +227,21 @@ pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> Acco
 
 /// Persist the personal path and propagate a failed write, so an automatic switch does not
 /// relaunch into the unchanged work context when the state folder is unwritable.
+///
+/// `signed_in` names the account that the personal profile was last signed in with, so that the
+/// start checks it. Without it the profile may sign in any account: the typed email can be
+/// another alias than the name the page reports.
 pub fn try_adopt_personal(
     account: &Account,
     account_key: impl Into<String>,
+    signed_in: Option<String>,
 ) -> std::io::Result<AccountContext> {
     save_adopted(
         AccountContext::path(account).as_deref(),
         AccountContext {
             context: TeamsContext::Personal,
             account_key: account_key.into(),
-            personal_account: None,
+            personal_account: signed_in,
         },
     )
 }
@@ -245,7 +263,7 @@ pub fn try_adopt_personal_handoff(
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
-/// `GetUserRealm.srf` answer that is not a consumer domain). Reports a failed write.
+/// typed email that does not start on the personal path). Reports a failed write.
 pub fn try_adopt_work(
     account: &Account,
     account_key: impl Into<String>,
@@ -336,10 +354,55 @@ pub fn mark_os_sso_profile_dropped(account: &Account) {
     }
 }
 
+/// Part of removing the work account for another email (ADR 0031): OS single sign-on would
+/// fill the empty work profile with the Windows account, whatever was typed. The profile is gone
+/// already, so the start after this one must not drop the new sign-in.
+#[cfg(windows)]
+pub fn turn_os_sso_off_until_online(account: &Account) -> std::io::Result<()> {
+    let root = account
+        .data_local_dir()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?;
+    std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED)
+}
+
 pub fn clear_os_sso_refused(account: &Account) {
     if let Some(root) = account.data_local_dir() {
         clear_os_sso_refused_in(&root);
     }
+}
+
+/// The user does not want the Windows account to sign in by itself. Unlike [`OS_SSO_REFUSED_FILE`]
+/// it stays until the user changes it. A file, because the browser starts before the store opens.
+const OS_SSO_OFF_FILE: &str = "os-sso-off";
+
+fn os_sso_wanted_in(root: &Path) -> bool {
+    !root.join(OS_SSO_OFF_FILE).exists()
+}
+
+fn set_os_sso_wanted_in(root: &Path, wanted: bool) -> std::io::Result<()> {
+    let file = root.join(OS_SSO_OFF_FILE);
+    if !wanted {
+        std::fs::create_dir_all(root)?;
+        return std::fs::write(file, []);
+    }
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the account of Windows may sign in by itself, as the user set it.
+pub fn os_sso_wanted(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_none_or(|root| os_sso_wanted_in(&root))
+}
+
+pub fn set_os_sso_wanted(account: &Account, wanted: bool) -> std::io::Result<()> {
+    let root = account
+        .data_local_dir()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?;
+    set_os_sso_wanted_in(&root, wanted)
 }
 
 /// Clears the context and suppresses profile detection until a new context is saved. The flag
@@ -378,6 +441,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
     // promote one of them and ignore the switch marker.
     let _ = std::fs::remove_file(context_path.with_extension("json.tmp"));
     let _ = std::fs::remove_file(context_path.with_extension("json.bak"));
+    // A refusal still on record belongs to a work sign-in that never went through. Its profile
+    // goes once more, or the account it holds would be refused again after every switch.
+    if let Some(root) = context_path.parent()
+        && os_sso_refused_in(root)
+    {
+        mark_os_sso_refused_in(root);
+    }
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
@@ -473,6 +543,21 @@ fn load_or_detect_existing_in(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_choice_against_the_windows_account_outlives_a_sign_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("data");
+        assert!(os_sso_wanted_in(&root), "on until the user says otherwise");
+        set_os_sso_wanted_in(&root, true).unwrap();
+        set_os_sso_wanted_in(&root, false).unwrap();
+        assert!(!os_sso_wanted_in(&root));
+
+        clear_os_sso_refused_in(&root);
+        assert!(!os_sso_wanted_in(&root), "a sign-in that works keeps it");
+        set_os_sso_wanted_in(&root, true).unwrap();
+        assert!(os_sso_wanted_in(&root));
+    }
+
+    #[test]
     fn the_os_sso_refusal_marker_round_trips_and_remembers_the_dropped_profile() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -520,6 +605,22 @@ mod tests {
             detected.map(|account| account.context),
             Some(TeamsContext::Work)
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn an_account_named_like_a_personal_context_shares_its_work_profile() {
+        use store::account::scoped_for;
+        for (named, other) in [("personal", None), ("personal-x", Some("x"))] {
+            assert_eq!(
+                scoped_for(WORK_CHROME_PROFILE, Some(named)),
+                scoped_for(PERSONAL_CHROME_PROFILE, other)
+            );
+            assert!(work_profile_is_shared(Some(named)));
+        }
+        assert!(!work_profile_is_shared(Some("personality")));
+        assert!(!work_profile_is_shared(Some("x")));
+        assert!(!work_profile_is_shared(None));
     }
 
     #[cfg(not(windows))]
@@ -689,9 +790,14 @@ mod tests {
         let profile_root = temp.path().join("profiles");
         std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
         let skip_marker = skip_profile_detection_marker(&context_path);
+        let state = context_path.parent().unwrap();
 
         clear_and_skip_profile_detection_in(&context_path);
         assert!(skip_marker.is_file());
+        assert!(!os_sso_refused_in(state));
+        mark_os_sso_profile_dropped_in(state);
+        clear_and_skip_profile_detection_in(&context_path);
+        assert!(os_sso_refused_in(state) && !os_sso_profile_dropped_in(state));
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),
             None

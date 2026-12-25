@@ -18,16 +18,19 @@ use std::time::Duration;
 use futures_util::{SinkExt, Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::app::{App, Target, has_login_tab};
 use crate::error::{Error, Result};
 use crate::events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents, answer_of};
-use crate::transport::{BoxFuture, Diagnosis, OpenedTab, Transport};
+use crate::transport::{BoxFuture, Diagnosis, ExpectedUser, OpenedTab, Transport};
 
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(120);
 const CHECK_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Chrome answers these at once. Without an answer the socket is of no use any more.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(60);
 const PORT_FILE_NAME: &str = "DevToolsActivePort";
 /// Error `endpoint` label: the full port-file path would embed the OS username,
 /// and the label is all a caller can act on anyway.
@@ -38,6 +41,14 @@ const DENIAL_BACKOFF: Duration = Duration::from_secs(30);
 
 /// Attaches to an already running Chrome whose approval-mode DevTools server is on.
 pub struct ApprovalTransport {
+    connector: Arc<Connector>,
+    reply_timeout: Duration,
+    user: Option<ExpectedUser>,
+}
+
+/// Owns the connection to Chrome and the one question for consent, apart from the callers: one
+/// that gives up waiting does not take the open question with it.
+struct Connector {
     user_data_dir: Option<PathBuf>,
     consent_timeout: Duration,
     link: Mutex<Option<BrowserLink>>,
@@ -51,7 +62,50 @@ pub struct ApprovalTransport {
 #[derive(Clone)]
 struct BrowserLink {
     dead: Arc<AtomicBool>,
+    retired: Arc<Notify>,
     sender: mpsc::UnboundedSender<LinkCommand>,
+}
+
+impl BrowserLink {
+    /// Waits for Chrome's answer. When none comes the link ends for everybody, so the next call
+    /// connects again instead of waiting on the same silent socket.
+    async fn answer<T>(
+        &self,
+        answer: oneshot::Receiver<Result<T>>,
+        timeout: Duration,
+    ) -> Result<T> {
+        match tokio::time::timeout(timeout, answer).await {
+            Ok(answer) => answer.map_err(|_| Error::Cdp("browser link closed".into()))?,
+            Err(_) => {
+                self.dead.store(true, Ordering::Release);
+                self.retired.notify_one();
+                Err(Error::Cdp("Chrome stopped answering".into()))
+            }
+        }
+    }
+}
+
+/// A flattened session nobody has taken over yet. Dropped before that, it detaches: Chrome would
+/// keep the session for the life of the connection.
+struct AttachedSession {
+    session_id: Option<String>,
+    sender: mpsc::WeakUnboundedSender<LinkCommand>,
+}
+
+impl AttachedSession {
+    fn take(mut self) -> String {
+        self.session_id.take().unwrap_or_default()
+    }
+}
+
+impl Drop for AttachedSession {
+    fn drop(&mut self) {
+        if let Some(session_id) = self.session_id.take()
+            && let Some(sender) = self.sender.upgrade()
+        {
+            let _ = sender.send(LinkCommand::Detach { session_id });
+        }
+    }
 }
 
 enum LinkCommand {
@@ -68,7 +122,7 @@ enum LinkCommand {
         /// watcher waits on the matching receiver so it lets go of its own
         /// sink copy and the event stream ends.
         ended: oneshot::Sender<()>,
-        reply: oneshot::Sender<Result<String>>,
+        reply: oneshot::Sender<Result<AttachedSession>>,
     },
     /// A tab command from a `TabControl`, routed with the tab's `sessionId`.
     Call {
@@ -83,7 +137,7 @@ enum LinkCommand {
 enum Pending {
     Browser(oneshot::Sender<Result<Value>>),
     Attach {
-        reply: oneshot::Sender<Result<String>>,
+        reply: oneshot::Sender<Result<AttachedSession>>,
         sink: Option<mpsc::UnboundedSender<TabEvent>>,
         ended: oneshot::Sender<()>,
     },
@@ -109,20 +163,45 @@ struct Session {
 impl ApprovalTransport {
     pub fn new(user_data_dir: Option<PathBuf>) -> Self {
         ApprovalTransport {
-            user_data_dir,
-            consent_timeout: CONSENT_TIMEOUT,
-            link: Mutex::new(None),
-            denied_at: std::sync::Mutex::new(None),
+            connector: Arc::new(Connector {
+                user_data_dir,
+                consent_timeout: CONSENT_TIMEOUT,
+                link: Mutex::new(None),
+                denied_at: std::sync::Mutex::new(None),
+            }),
+            reply_timeout: REPLY_TIMEOUT,
+            user: None,
         }
+    }
+
+    pub fn for_user(mut self, user: ExpectedUser) -> Self {
+        self.user = Some(user);
+        self
     }
 
     /// Shortens the wait for the human click in Chrome's consent dialog. Tests use
     /// this; the default is long enough for a user to notice and approve.
     pub fn with_consent_timeout(mut self, timeout: Duration) -> Self {
-        self.consent_timeout = timeout;
+        if let Some(connector) = Arc::get_mut(&mut self.connector) {
+            connector.consent_timeout = timeout;
+        }
         self
     }
 
+    pub fn with_reply_timeout(mut self, timeout: Duration) -> Self {
+        self.reply_timeout = timeout;
+        self
+    }
+
+    async fn ensure_link(&self) -> Result<BrowserLink> {
+        let connector = self.connector.clone();
+        tokio::spawn(async move { connector.ensure_link().await })
+            .await
+            .map_err(|error| Error::Cdp(format!("browser link task failed: {error}")))?
+    }
+}
+
+impl Connector {
     fn user_data_dir(&self) -> Option<PathBuf> {
         self.user_data_dir.clone().or_else(default_user_data_dir)
     }
@@ -193,17 +272,28 @@ impl ApprovalTransport {
                 stream
             }
         };
-        let dead = Arc::new(AtomicBool::new(false));
         let (sender, commands) = mpsc::unbounded_channel();
         let link = BrowserLink {
-            dead: dead.clone(),
+            dead: Arc::default(),
+            retired: Arc::default(),
             sender,
         };
-        tokio::spawn(link_task(stream, commands, dead));
+        let (dead, retired) = (link.dead.clone(), link.retired.clone());
+        let detacher = link.sender.downgrade();
+        tokio::spawn(async move {
+            // Ending the task drops what still waits for an answer, which fails those calls.
+            tokio::select! {
+                _ = link_task(stream, commands, detacher, dead.clone()) => {}
+                _ = retired.notified() => {}
+            }
+            dead.store(true, Ordering::Release);
+        });
         *guard = Some(link.clone());
         Ok(link)
     }
+}
 
+impl ApprovalTransport {
     async fn targets(&self, link: &BrowserLink) -> Result<Vec<Target>> {
         let (reply, answer) = oneshot::channel();
         link.sender
@@ -213,9 +303,7 @@ impl ApprovalTransport {
                 reply,
             })
             .map_err(|_| Error::Cdp("browser link closed".into()))?;
-        let result = answer
-            .await
-            .map_err(|_| Error::Cdp("browser link closed".into()))??;
+        let result = link.answer(answer, self.reply_timeout).await?;
         let infos = result.get("targetInfos").cloned().unwrap_or(Value::Null);
         serde_json::from_value(infos)
             .map_err(|error| Error::Cdp(format!("cannot read target list: {error}")))
@@ -242,9 +330,7 @@ impl ApprovalTransport {
                 reply,
             })
             .map_err(|_| Error::Cdp("browser link closed".into()))?;
-        let session_id = answer
-            .await
-            .map_err(|_| Error::Cdp("browser link closed".into()))??;
+        let session_id = link.answer(answer, self.reply_timeout).await?.take();
         tokio::spawn(forward(
             link.sender.clone(),
             channel.commands,
@@ -283,11 +369,15 @@ impl ApprovalTransport {
 }
 
 impl Transport for ApprovalTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.user.as_ref().and_then(|user| user())
+    }
+
     /// Cheap and never hanging: port-file read plus a short TCP probe. No WebSocket
     /// handshake here — it would block on the consent dialog.
     fn check(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
-            let port_file = self.port_file().ok_or_else(no_user_data)?;
+            let port_file = self.connector.port_file().ok_or_else(no_user_data)?;
             let (port, _path) = read_port_file(&port_file)?;
             let probe =
                 tokio::time::timeout(CHECK_PROBE_TIMEOUT, TcpStream::connect(("127.0.0.1", port)))
@@ -323,33 +413,43 @@ impl Transport for ApprovalTransport {
             let Some(target) = app_page(&targets, app) else {
                 return Ok(());
             };
-            let parked = app.is_park_url(&target.url);
             let (control, _) = self.open_tab(&link, target, false).await?;
-            if parked {
-                control
+            let work = async {
+                // The person uses this Chrome too: the tab can show another page by now.
+                let page = control
                     .call(
-                        "Page.navigate",
-                        json!({"url": app.start_url_like(&target.url)}),
+                        "Runtime.evaluate",
+                        json!({"expression": "location.href", "returnByValue": true}),
                     )
                     .await?;
-            } else {
-                control
-                    .call("Page.reload", json!({"ignoreCache": false}))
-                    .await?;
-            }
-            Ok(())
+                let url = page
+                    .pointer("/result/value")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !app.is_app_url(url) {
+                    return Ok(());
+                }
+                let (method, params) = if app.is_park_url(url) {
+                    ("Page.navigate", json!({"url": app.start_url_like(url)}))
+                } else {
+                    ("Page.reload", json!({"ignoreCache": false}))
+                };
+                control.call(method, params).await.map(drop)
+            };
+            // A slow page is no dead link, so only this call ends.
+            tokio::time::timeout(PAGE_TIMEOUT, work)
+                .await
+                .map_err(|_| Error::Cdp("the Teams tab did not answer".into()))?
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let link = self.ensure_link().await?;
             let targets = self.targets(&link).await?;
             Ok(Diagnosis {
                 login_pending: has_login_tab(&targets),
-                app_tab_open: App::ALL
-                    .iter()
-                    .any(|&app| app_page(&targets, app).is_some()),
+                app_tab_open: apps.iter().any(|&app| app_page(&targets, app).is_some()),
             })
         })
     }
@@ -458,6 +558,7 @@ fn default_user_data_dir() -> Option<PathBuf> {
 async fn link_task<S>(
     mut stream: S,
     mut commands: mpsc::UnboundedReceiver<LinkCommand>,
+    detacher: mpsc::WeakUnboundedSender<LinkCommand>,
     dead: Arc<AtomicBool>,
 ) where
     S: Stream<Item = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>>
@@ -568,7 +669,10 @@ async fn link_task<S>(
                                             Session { sink, ended },
                                         );
                                     }
-                                    let _ = reply.send(Ok(session_id.to_owned()));
+                                    let _ = reply.send(Ok(AttachedSession {
+                                        session_id: Some(session_id.to_owned()),
+                                        sender: detacher.clone(),
+                                    }));
                                 }
                                 None => {
                                     let reason = answer_of(&frame)

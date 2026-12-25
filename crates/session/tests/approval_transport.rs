@@ -48,6 +48,11 @@ struct Mock {
     burst: Arc<Mutex<Option<usize>>>,
     /// `params` of every `Target.detachFromTarget` the browser received.
     detaches: Arc<Mutex<Vec<Value>>>,
+    /// When set, this method is never answered while the socket stays open.
+    silent_on: Arc<Mutex<Option<String>>>,
+    attach_delay: Arc<Mutex<Duration>>,
+    /// The page the tab shows by now, else the first target's.
+    shown_url: Arc<Mutex<Option<String>>>,
 }
 
 impl Mock {
@@ -83,6 +88,9 @@ async fn start_mock(targets: Vec<Value>) -> (Mock, u16) {
         next_session: Arc::new(AtomicUsize::new(0)),
         burst: Arc::new(Mutex::new(None)),
         detaches: Arc::new(Mutex::new(Vec::new())),
+        silent_on: Arc::default(),
+        attach_delay: Arc::default(),
+        shown_url: Arc::default(),
     };
     let accepted = mock.clone();
     tokio::spawn(async move {
@@ -157,7 +165,21 @@ where
                 .await;
             continue;
         }
+        if mock.silent_on.lock().unwrap().as_deref() == Some(method.as_str()) {
+            continue;
+        }
+        if method == "Target.attachToTarget" {
+            let delay = *mock.attach_delay.lock().unwrap();
+            tokio::time::sleep(delay).await;
+        }
+        let asks_for_url =
+            frame.pointer("/params/expression").and_then(Value::as_str) == Some("location.href");
         let response = match method.as_str() {
+            "Runtime.evaluate" if asks_for_url => {
+                let shown = mock.shown_url.lock().unwrap().clone().map(Value::String);
+                let url = shown.unwrap_or_else(|| mock.targets.lock().unwrap()[0]["url"].clone());
+                json!({"id": id, "result": {"result": {"type": "string", "value": url}}})
+            }
             "Target.getTargets" => json!({
                 "id": id,
                 "result": {"targetInfos": mock.targets.lock().unwrap().clone()},
@@ -959,5 +981,89 @@ async fn wake_reloads_an_open_tab_and_navigates_a_parked_one() {
         "a parked tab is navigated: {:?}",
         mock.methods()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn wake_leaves_a_tab_alone_that_shows_another_page_by_now() {
+    let dir = temp_dir("wake-foreign");
+    let (mock, port) = start_mock(vec![page("https://teams.cloud.microsoft/v2/", "T1")]).await;
+    *mock.shown_url.lock().unwrap() = Some("https://example.com/".into());
+    write_port_file(&dir, port);
+    let transport = ApprovalTransport::new(Some(dir.clone()));
+    transport.wake(App::Teams).await.unwrap();
+    let methods = mock.methods();
+    assert!(
+        !methods
+            .iter()
+            .any(|(_, method)| method == "Page.reload" || method == "Page.navigate"),
+        "{methods:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_chrome_that_stops_answering_is_connected_again() {
+    for silent in ["Target.getTargets", "Target.attachToTarget"] {
+        let dir = temp_dir("silent");
+        let (mock, port) = start_mock(vec![page("https://teams.cloud.microsoft/v2/", "T1")]).await;
+        *mock.silent_on.lock().unwrap() = Some(silent.into());
+        write_port_file(&dir, port);
+        let transport = ApprovalTransport::new(Some(dir.clone()))
+            .with_reply_timeout(Duration::from_millis(100));
+        let opened = tokio::time::timeout(Duration::from_secs(5), transport.open(App::Teams, true));
+        assert!(opened.await.expect("does not hang").is_err(), "{silent}");
+        *mock.silent_on.lock().unwrap() = None;
+        assert!(transport.open(App::Teams, true).await.unwrap().is_some());
+        assert_eq!(mock.handshakes.load(Ordering::SeqCst), 2, "{silent}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_caller_that_gives_up_leaves_the_consent_question_open() {
+    let dir = temp_dir("give-up");
+    let (port, accepted) = start_silent_listener().await;
+    write_port_file(&dir, port);
+    let transport =
+        ApprovalTransport::new(Some(dir.clone())).with_consent_timeout(Duration::from_millis(400));
+    for _ in 0..3 {
+        let opened =
+            tokio::time::timeout(Duration::from_millis(50), transport.open(App::Teams, false));
+        assert!(opened.await.is_err(), "the question is still open");
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let Err(error) = transport.open(App::Teams, false).await else {
+        panic!("nobody allowed the connection");
+    };
+    assert!(no_browser_reason(error).contains("refused or ignored recently"));
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_session_whose_caller_gave_up_is_detached() {
+    let dir = temp_dir("abandoned");
+    let (mock, port) = start_mock(vec![page("https://teams.cloud.microsoft/v2/", "T1")]).await;
+    *mock.attach_delay.lock().unwrap() = Duration::from_millis(200);
+    write_port_file(&dir, port);
+    let transport = ApprovalTransport::new(Some(dir.clone()));
+    let opened =
+        tokio::time::timeout(Duration::from_millis(100), transport.open(App::Teams, true)).await;
+    assert!(opened.is_err());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(mock.detaches(), [json!({"sessionId": "S1"})]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn diagnose_looks_for_the_apps_of_the_session() {
+    let dir = temp_dir("diagnose-personal");
+    let (_mock, port) = start_mock(vec![page("https://teams.live.com/v2/", "T1")]).await;
+    write_port_file(&dir, port);
+    let transport = ApprovalTransport::new(Some(dir.clone()));
+    let personal = transport.diagnose(&App::PERSONAL).await.unwrap();
+    assert!(personal.app_tab_open);
+    assert!(!transport.diagnose(&App::ALL).await.unwrap().app_tab_open);
     let _ = std::fs::remove_dir_all(&dir);
 }
