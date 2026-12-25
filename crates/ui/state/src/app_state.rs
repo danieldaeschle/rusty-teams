@@ -442,6 +442,10 @@ pub struct AppState {
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
+    rail_order: Option<String>,
+    app_bar_save_task: Option<Task<()>>,
+    app_bar_save_in_flight: bool,
+    app_bar_save_pending: Option<(String, Vec<String>)>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -609,7 +613,8 @@ impl AppState {
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
-        if self.orgs.active_guest().is_some() {
+        let saving = self.app_bar_save_task.is_some() || self.app_bar_save_in_flight;
+        if saving || self.orgs.active_guest().is_some() {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -617,27 +622,100 @@ impl AppState {
         };
         let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
         cx.spawn(async move |this, cx| {
-            let changed = match read.await {
-                Ok(Ok(Some(_))) => true,
-                Ok(Ok(None)) => false,
+            let updated = match read.await {
+                Ok(Ok(Some(updated))) => updated,
+                Ok(Ok(None)) => return,
                 Ok(Err(error)) => {
                     log::warn!("app bar order not read: {error}");
                     return;
                 }
                 Err(_) => return,
             };
-            if changed {
-                this.update(cx, |_, cx| {
-                    cx.emit(AppEvent::RailOrder);
-                    cx.notify();
-                })
-                .ok();
-            }
+            this.update(cx, |state, cx| {
+                state.rail_order = Some(updated);
+                cx.emit(AppEvent::RailOrder);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
 
+    pub fn save_app_bar_order(
+        &mut self,
+        order: String,
+        visible_teams_keys: Vec<String>,
+        save_to_account: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail_order = Some(order.clone());
+        if let Err(error) = self.store.set_meta(teams_core::META_RAIL_ORDER, &order) {
+            log::warn!("app bar order not saved locally: {error}");
+        }
+        if !save_to_account
+            || self.mode.read_only
+            || self.orgs.active_guest().is_some()
+            || self.engine.is_none()
+        {
+            return;
+        }
+        self.app_bar_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                let done = state.app_bar_save_task.take();
+                state.flush_app_bar_order(order, visible_teams_keys, cx);
+                drop(done);
+            });
+        }));
+    }
+
+    fn flush_app_bar_order(
+        &mut self,
+        order: String,
+        visible_teams_keys: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.read_only || self.orgs.active_guest().is_some() {
+            self.app_bar_save_pending = None;
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.app_bar_save_in_flight {
+            self.app_bar_save_pending = Some((order, visible_teams_keys));
+            return;
+        }
+        self.app_bar_save_in_flight = true;
+        let write = crate::runtime::spawn(async move {
+            engine.save_app_bar_order(&order, &visible_teams_keys).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = write.await {
+                log::warn!("app bar order not saved: {error}");
+            }
+            let _ = this.update(cx, |state, cx| {
+                state.app_bar_save_in_flight = false;
+                if let Some((next_order, next_visible)) = state.app_bar_save_pending.take() {
+                    state.flush_app_bar_order(next_order, next_visible, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn reload_rail_order(&mut self, cx: &mut Context<Self>) {
+        let current = self.store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
+        if current != self.rail_order {
+            self.rail_order = current;
+            cx.emit(AppEvent::RailOrder);
+        }
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
+        let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -792,6 +870,10 @@ impl AppState {
             server_out_of_office: None,
             out_of_office_timer_target: None,
             out_of_office_timer: None,
+            rail_order,
+            app_bar_save_task: None,
+            app_bar_save_in_flight: false,
+            app_bar_save_pending: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),

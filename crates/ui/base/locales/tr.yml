@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: Tatiller
   general:
     auto_start: Teams'i otomatik başlat
+    os_sso: "Windows hesabıyla oturum aç"
+    os_sso_detail: "Kapalı: Microsoft hangi hesabın kullanılacağını sorar. Bir sonraki oturum açmada geçerlidir"
     open_in_background: Uygulamayı arka planda aç
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Bu kamera ayarı değiştirilemedi
     attendee_settings_failed: Katılımcı ayarları değiştirilemedi
     invite_person_failed: Bu kişi davet edilemedi
+    room_invite_failed: "%{room} toplantıya eklenemedi"
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
     meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
@@ -866,6 +869,10 @@ calls:
     joined_many: "%{count} kişi daha katıldı"
     joined_over_99: "99’dan fazla kişi daha katıldı"
     in_meeting: "Bu toplantıda"
+    search_room: "Oda ara"
+    rooms_failed: "Odalar yüklenemedi"
+    rooms_none: "Oda bulunamadı"
+    room_audio_hint: "Mikrofon ve hoparlörleri odanın yönetmesi için cihazınız ses olmadan katılacak."
   join_dialog:
     title: Toplantı kimliğiyle katıl
     meeting_id: Toplantı kimliği
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: Gelen arama yok
     no_outgoing: Giden arama yok
     audio_computer: Bilgisayar sesi
+    audio_room: "Oda sesi"
     audio_none: Ses kullanma
     reminder_started: "%{clock} - başladı"
     reminder_live: "%{clock} - şu anda canlı"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Salt okunur mod: hiçbir şey gönderilmedi"
     read_only_reaction: "Salt okunur mod: tepki gönderilmedi"
     recording_not_deleted: "Kayıt silinmedi: %{reason}"
+    expiration_not_removed: "Süre sonu kaldırılamadı: %{reason}"
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: Henüz zamanlanacak bir şey yok
     blocked_editing: Düzenlerken zamanlanamaz
     blocked_files: Resim veya dosya içeren iletiler henüz zamanlanamıyor
-    blocked_mentions: Bahsetme içeren iletiler henüz zamanlanamıyor
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
   agents: Agent'lar
   copy_text: Metni kopyala
+  copy_blocked: "Kuruluşunuz veya toplantıyı düzenleyen burada kopyalamaya izin vermiyor"
   edit: Düzenle
   manage_actions: Eylemleri yönet...
   mark_unread: Okunmadı olarak işaretle
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: Emoji ara
   skin_tone_text: Bir ten rengi seçin. Seçimden sonra tepkiler ve emojiler bu ten rengiyle görünür.
 recap:
+  remove_expiration: "Süre sonunu kaldır"
   attendance: Katılım
   audio_only: Yalnızca ses
   download_docx: .docx indir

@@ -340,6 +340,8 @@ pub struct TeamRights {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayoutRecord {
     pub team_id: String,
+    /// Its label forbids copying. Kept beside the table, see `copy_restriction` in the core.
+    pub copy_blocked: bool,
     pub hidden: bool,
     pub rights: TeamRights,
     pub channels: Vec<ChannelLayoutRecord>,

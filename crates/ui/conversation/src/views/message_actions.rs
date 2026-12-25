@@ -294,6 +294,9 @@ impl MenuActions {
         if let Some(selection) = selection {
             let text = selection.to_owned();
             actions.copy = Rc::new(move |_, cx| {
+                if app_ui_kit::copy_guard::refused(cx) {
+                    return;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             });
         }

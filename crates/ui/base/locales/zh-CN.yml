@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "节假日"
   general:
     auto_start: 自动启动 Teams
+    os_sso: "使用 Windows 帐户登录"
+    os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: 无法更改该摄像头设置
     attendee_settings_failed: 无法更改与会者设置
     invite_person_failed: 无法邀请此人
+    room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
     meeting_timer_failed: "无法更新会议计时器"
@@ -866,6 +869,10 @@ calls:
     joined_many: "另有 %{count} 人已加入"
     joined_over_99: "另有超过 99 人已加入"
     in_meeting: "正在参加此会议"
+    search_room: "搜索会议室"
+    rooms_failed: "无法加载会议室"
+    rooms_none: "未找到会议室"
+    room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
     audio_computer: "计算机音频"
+    audio_room: "会议室音频"
     audio_none: "不使用音频"
     reminder_started: "%{clock} · 已开始"
     reminder_live: "%{clock} · 正在进行"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "当前为只读模式，未发送任何内容"
     read_only_reaction: "当前为只读模式，未发送表情回应"
     recording_not_deleted: "未删除录制内容：%{reason}"
+    expiration_not_removed: "无法删除过期时间：%{reason}"
     refresh_failed: "无法刷新：%{error}"
     schedule_failed: "无法设置定时发送：%{error}"
     schedule_post_subject: "暂不支持定时发送带主题的帖子"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "尚无可定时发送的内容"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_files: "暂不支持定时发送包含图片或文件的消息"
-    blocked_mentions: "暂不支持定时发送包含提及的消息"
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "%{total} 人中有 %{count} 人已读"
   agents: "智能体"
   copy_text: "复制文本"
+  copy_blocked: "你的组织或会议组织者不允许在此处复制"
   edit: "编辑"
   manage_actions: "管理操作…"
   mark_unread: "标记为未读"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选定后，表情回应和表情符号将使用该肤色。"
 recap:
+  remove_expiration: "删除过期时间"
   attendance: "出席情况"
   audio_only: "仅音频"
   download_docx: "下载 .docx"

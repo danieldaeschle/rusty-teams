@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Feiertage"
   general:
     auto_start: Teams automatisch starten
+    os_sso: "Mit dem Windows-Konto anmelden"
+    os_sso_detail: "Aus: Microsoft fragt, welches Konto verwendet werden soll. Gilt ab der nächsten Anmeldung"
     open_in_background: Anwendung im Hintergrund starten
     reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
     reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Diese Kameraeinstellung konnte nicht geändert werden
     attendee_settings_failed: Teilnehmereinstellungen konnten nicht geändert werden
     invite_person_failed: Diese Person konnte nicht eingeladen werden
+    room_invite_failed: "%{room} konnte nicht zur Besprechung hinzugefügt werden"
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
     meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
@@ -866,6 +869,10 @@ calls:
     joined_many: "%{count} weitere sind beigetreten"
     joined_over_99: "Mehr als 99 weitere sind beigetreten"
     in_meeting: "In dieser Besprechung"
+    search_room: "Nach einem Raum suchen"
+    rooms_failed: "Räume konnten nicht geladen werden"
+    rooms_none: "Keine Räume gefunden"
+    room_audio_hint: "Ihr Gerät tritt ohne Audio bei, damit der Raum Mikrofon und Lautsprecher übernimmt."
   join_dialog:
     title: Mit Besprechungs-ID beitreten
     meeting_id: Besprechungs-ID
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Keine eingehenden Anrufe"
     no_outgoing: "Keine ausgehenden Anrufe"
     audio_computer: "Computer-Audio"
+    audio_room: "Raumaudio"
     audio_none: "Kein Audio verwenden"
     reminder_started: "%{clock} - gestartet"
     reminder_live: "%{clock} - läuft jetzt"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Schreibgeschützter Modus: Es wurde nichts gesendet"
     read_only_reaction: "Schreibgeschützter Modus: Reaktion nicht gesendet"
     recording_not_deleted: "Aufzeichnung nicht gelöscht: %{reason}"
+    expiration_not_removed: "Der Ablauf konnte nicht entfernt werden: %{reason}"
     refresh_failed: "Aktualisieren nicht möglich: %{error}"
     schedule_failed: "Planen nicht möglich: %{error}"
     schedule_post_subject: "Ein Beitrag mit Betreff kann noch nicht geplant werden"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Noch nichts zu planen"
     blocked_editing: "Beim Bearbeiten kann nichts geplant werden"
     blocked_files: "Nachrichten mit Bildern oder Dateien können noch nicht geplant werden"
-    blocked_mentions: "Nachrichten mit Erwähnungen können noch nicht geplant werden"
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
     blocked_notes: "In Ihren Notizen nicht verfügbar"
     blocked_read_only: "Schreibgeschützter Modus"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Gelesen von %{count} von %{total}"
   agents: "Agenten"
   copy_text: "Text kopieren"
+  copy_blocked: "Kopieren ist hier nicht erlaubt. Das hat Ihre Organisation oder der Organisator so festgelegt."
   edit: "Bearbeiten"
   manage_actions: "Aktionen verwalten..."
   mark_unread: "Als ungelesen markieren"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Emoji suchen"
   skin_tone_text: "Wählen Sie einen Hautton. Danach werden Reaktionen und Emojis mit diesem Hautton angezeigt."
 recap:
+  remove_expiration: "Ablauf entfernen"
   attendance: "Anwesenheit"
   audio_only: "Nur Audio"
   download_docx: "DOCX-Datei herunterladen"

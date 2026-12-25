@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: Festività
   general:
     auto_start: Avvia automaticamente Teams
+    os_sso: "Accedi con l'account Windows"
+    os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Impossibile modificare questa impostazione della fotocamera
     attendee_settings_failed: Impossibile modificare le impostazioni dei partecipanti
     invite_person_failed: Impossibile invitare questa persona
+    room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
     meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
@@ -866,6 +869,10 @@ calls:
     joined_many: "Si sono unite altre %{count} persone"
     joined_over_99: "Si sono unite più di 99 altre persone"
     in_meeting: "In questa riunione"
+    search_room: "Cerca una sala"
+    rooms_failed: "Impossibile caricare le sale"
+    rooms_none: "Nessuna sala trovata"
+    room_audio_hint: "Il tuo dispositivo entrerà senza audio così la sala gestisce microfono e altoparlanti."
   join_dialog:
     title: Partecipa con un ID riunione
     meeting_id: ID riunione
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: Nessuna chiamata in entrata
     no_outgoing: Nessuna chiamata in uscita
     audio_computer: Audio del computer
+    audio_room: "Audio della sala"
     audio_none: "Non usare l'audio"
     reminder_started: "%{clock} - iniziata"
     reminder_live: "%{clock} - in corso"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Modalità di sola lettura: non è stato inviato nulla"
     read_only_reaction: "Modalità di sola lettura: reazione non inviata"
     recording_not_deleted: "Registrazione non eliminata: %{reason}"
+    expiration_not_removed: "Impossibile rimuovere la scadenza: %{reason}"
     refresh_failed: "Impossibile aggiornare: %{error}"
     schedule_failed: "Impossibile pianificare: %{error}"
     schedule_post_subject: Non è ancora possibile pianificare un post con un oggetto
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: Ancora nulla da pianificare
     blocked_editing: Impossibile pianificare durante la modifica
     blocked_files: Non è ancora possibile pianificare messaggi con immagini o file
-    blocked_mentions: Non è ancora possibile pianificare messaggi con menzioni
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Letto da %{count} su %{total}"
   agents: Agenti
   copy_text: Copia testo
+  copy_blocked: "La copia non è consentita qui dall'organizzazione o dall'organizzatore"
   edit: Modifica
   manage_actions: Gestisci azioni...
   mark_unread: Segna come non letto
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: Cerca emoji
   skin_tone_text: "Scegli una tonalità della pelle. Dopo la selezione, le reazioni e le emoji appariranno con questa tonalità."
 recap:
+  remove_expiration: "Rimuovi scadenza"
   attendance: Partecipazione
   audio_only: Solo audio
   download_docx: Scarica .docx

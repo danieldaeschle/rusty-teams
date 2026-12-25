@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Holidays"
   general:
     auto_start: Auto-start Teams
+    os_sso: "Sign in with the Windows account"
+    os_sso_detail: "Off: Microsoft asks which account to use. Applies to the next sign-in"
     open_in_background: Open application in background
     reopen_last_view: "Reopen where you left off"
     reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Could not change that camera setting
     attendee_settings_failed: Could not change the attendee settings
     invite_person_failed: Could not invite that person
+    room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
     meeting_timer_failed: "Could not update the meeting timer"
@@ -866,6 +869,10 @@ calls:
     joined_many: "%{count} others joined"
     joined_over_99: "Over 99 others joined"
     in_meeting: "In this meeting"
+    search_room: "Search for a room"
+    rooms_failed: "Rooms could not be loaded"
+    rooms_none: "No rooms found"
+    room_audio_hint: "Your device will join without audio so the room handles mic and speakers."
   join_dialog:
     title: Join with a meeting ID
     meeting_id: Meeting ID
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "No incoming calls"
     no_outgoing: "No outgoing calls"
     audio_computer: "Computer audio"
+    audio_room: "Room audio"
     audio_none: "Don't use audio"
     reminder_started: "%{clock} - started"
     reminder_live: "%{clock} - live now"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Read-only mode: nothing was sent"
     read_only_reaction: "Read-only mode: reaction not sent"
     recording_not_deleted: "Recording not deleted: %{reason}"
+    expiration_not_removed: "Could not remove the expiration: %{reason}"
     refresh_failed: "Could not refresh: %{error}"
     schedule_failed: "Couldn't schedule: %{error}"
     schedule_post_subject: "Can't schedule a post with a subject yet"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Nothing to schedule yet"
     blocked_editing: "Can't schedule while editing"
     blocked_files: "Can't schedule messages with images or files yet"
-    blocked_mentions: "Can't schedule messages with mentions yet"
     blocked_new_chat: "Not available in a new chat yet"
     blocked_notes: "Not available in your notes"
     blocked_read_only: "Read-only mode"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Read by %{count} of %{total}"
   agents: "Agents"
   copy_text: "Copy text"
+  copy_blocked: "Your organization or the organizer does not allow copying here"
   edit: "Edit"
   manage_actions: "Manage actions..."
   mark_unread: "Mark as unread"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Search emoji"
   skin_tone_text: "Choose a skin tone. After selection, reactions and emoji will appear with this skin tone."
 recap:
+  remove_expiration: "Remove expiration"
   attendance: "Attendance"
   audio_only: "Audio only"
   download_docx: "Download .docx"

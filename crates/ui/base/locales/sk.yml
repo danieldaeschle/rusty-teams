@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Sviatky"
   general:
     auto_start: Automaticky spúšťať Teams
+    os_sso: "Prihlásiť sa kontom systému Windows"
+    os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Toto nastavenie kamery sa nepodarilo zmeniť
     attendee_settings_failed: Nastavenia účastníkov sa nepodarilo zmeniť
     invite_person_failed: Túto osobu sa nepodarilo pozvať
+    room_invite_failed: "Nepodarilo sa pridať %{room} do schôdze"
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
     meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
@@ -866,6 +869,10 @@ calls:
     joined_many: "Počet ďalších pripojených osôb: %{count}"
     joined_over_99: "Pripojilo sa viac ako 99 ďalších osôb"
     in_meeting: "Na tejto schôdzi"
+    search_room: "Vyhľadať miestnosť"
+    rooms_failed: "Miestnosti sa nepodarilo načítať"
+    rooms_none: "Nenašli sa žiadne miestnosti"
+    room_audio_hint: "Vaše zariadenie sa pripojí bez zvuku, aby mikrofón a reproduktory obsluhovala miestnosť."
   join_dialog:
     title: Pripojiť sa pomocou ID schôdzky
     meeting_id: ID schôdzky
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Žiadne prichádzajúce hovory"
     no_outgoing: "Žiadne odchádzajúce hovory"
     audio_computer: "Zvuk počítača"
+    audio_room: "Zvuk miestnosti"
     audio_none: "Nepoužívať zvuk"
     reminder_started: "%{clock} – začala sa"
     reminder_live: "%{clock} – práve prebieha"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Režim iba na čítanie: nič sa neodoslalo"
     read_only_reaction: "Režim iba na čítanie: reakcia nebola odoslaná"
     recording_not_deleted: "Nahrávanie nebolo odstránené: %{reason}"
+    expiration_not_removed: "Vypršanie platnosti sa nepodarilo odstrániť: %{reason}"
     refresh_failed: "Nepodarilo sa obnoviť: %{error}"
     schedule_failed: "Nepodarilo sa naplánovať: %{error}"
     schedule_post_subject: "Príspevok s predmetom zatiaľ nemožno naplánovať"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_files: "Správy s obrázkami alebo súbormi zatiaľ nemožno naplánovať"
-    blocked_mentions: "Správy so zmienkami zatiaľ nemožno naplánovať"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Prečítalo %{count} z %{total}"
   agents: "Agenti"
   copy_text: "Kopírovať text"
+  copy_blocked: "Vaša organizácia alebo organizátor tu nepovoľuje kopírovanie"
   edit: "Upraviť"
   manage_actions: "Spravovať akcie..."
   mark_unread: "Označiť ako neprečítané"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Hľadať emoji"
   skin_tone_text: "Vyberte odtieň pokožky. Po výbere sa reakcie a emoji zobrazia v tomto odtieni."
 recap:
+  remove_expiration: "Odstrániť vypršanie platnosti"
   attendance: "Účasť"
   audio_only: "Iba zvuk"
   download_docx: "Stiahnuť .docx"

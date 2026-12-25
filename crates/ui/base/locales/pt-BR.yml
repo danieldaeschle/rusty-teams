@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Feriados"
   general:
     auto_start: Iniciar o Teams automaticamente
+    os_sso: "Entrar com a conta do Windows"
+    os_sso_detail: "Desativado: a Microsoft pergunta qual conta usar. Vale a partir do próximo login"
     open_in_background: Abrir aplicativo em segundo plano
     reopen_last_view: "Continuar de onde parou"
     reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Não foi possível alterar essa configuração de câmera
     attendee_settings_failed: Não foi possível alterar as configurações dos participantes
     invite_person_failed: Não foi possível convidar essa pessoa
+    room_invite_failed: "Não foi possível adicionar %{room} à reunião"
     spotlight_failed: Não foi possível destacar essa pessoa
     stop_spotlight_failed: Não foi possível parar o destaque
     meeting_timer_failed: "Não foi possível atualizar o temporizador da reunião"
@@ -855,6 +858,10 @@ calls:
     joined_many: "%{count} outras pessoas entraram"
     joined_over_99: "Mais de 99 outras pessoas entraram"
     in_meeting: "Nesta reunião"
+    search_room: "Pesquisar uma sala"
+    rooms_failed: "Não foi possível carregar as salas"
+    rooms_none: "Nenhuma sala encontrada"
+    room_audio_hint: "Seu dispositivo entrará sem áudio para que a sala use o microfone e os alto-falantes."
     camera_off: Sua câmera está desligada
     default_camera: "Câmera padrão"
     default_device: Dispositivo padrão
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Nenhuma chamada de entrada"
     no_outgoing: "Nenhuma chamada de saída"
     audio_computer: "Áudio do computador"
+    audio_room: "Áudio da sala"
     audio_none: "Não usar áudio"
     reminder_started: "%{clock} - já começou"
     reminder_live: "%{clock} - ao vivo agora"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Modo somente leitura: nada foi enviado"
     read_only_reaction: "Modo somente leitura: reação não enviada"
     recording_not_deleted: "Gravação não excluída: %{reason}"
+    expiration_not_removed: "Não foi possível remover a expiração: %{reason}"
     refresh_failed: "Não foi possível atualizar: %{error}"
     schedule_failed: "Não foi possível agendar: %{error}"
     schedule_post_subject: "Ainda não é possível agendar uma postagem com assunto"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Nada para agendar ainda"
     blocked_editing: "Não é possível agendar durante a edição"
     blocked_files: "Ainda não é possível agendar mensagens com imagens ou arquivos"
-    blocked_mentions: "Ainda não é possível agendar mensagens com menções"
     blocked_new_chat: "Ainda não disponível em um novo chat"
     blocked_notes: "Não disponível nas suas anotações"
     blocked_read_only: "Modo somente leitura"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Lido por %{count} de %{total}"
   agents: "Agentes"
   copy_text: "Copiar texto"
+  copy_blocked: "Sua organização ou o organizador não permite copiar aqui"
   edit: "Editar"
   manage_actions: "Gerenciar ações..."
   mark_unread: "Marcar como não lida"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Pesquisar emojis"
   skin_tone_text: "Escolha um tom de pele. Após a seleção, as reações e os emojis aparecerão com esse tom de pele."
 recap:
+  remove_expiration: "Remover expiração"
   attendance: "Presença"
   audio_only: "Somente áudio"
   download_docx: "Baixar .docx"

@@ -469,6 +469,34 @@ impl AppState {
         });
         receiver
     }
+
+    pub fn event_meeting_options(
+        &self,
+        target: calling::MeetingTarget,
+        changes: Vec<calling::OptionWrite>,
+    ) -> oneshot::Receiver<Result<calling::MeetingOptions, String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            let _ = sender.send(Ok(super::demo::demo_options()));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        runtime::spawn(async move {
+            let _ = sender.send(launcher.meeting_options(&target, &changes).await);
+        });
+        receiver
+    }
+}
+
+/// The meeting whose options the user may change: an own one with a Teams link.
+pub fn options_target(event: &CalendarEvent) -> Option<calling::MeetingTarget> {
+    if event.response != ResponseType::Organizer || event.cancelled || !event.online {
+        return None;
+    }
+    calling::breakout::target_from_join_url(event.join_url.as_deref()?)
 }
 
 #[cfg(test)]
@@ -480,6 +508,41 @@ mod tests {
     fn utc(hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 13, hour, minute, second)
             .unwrap()
+    }
+
+    #[test]
+    fn only_an_own_online_meeting_has_options() {
+        let own = CalendarEvent {
+            response: ResponseType::Organizer,
+            online: true,
+            join_url: Some(
+                "https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant%22%2c%22Oid%22%3a%22me%22%7d"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let target = options_target(&own).unwrap();
+        assert_eq!(target.thread_id, "19:meeting_a@thread.v2");
+        assert_eq!(
+            (&*target.tenant_id, &*target.organizer_id),
+            ("tenant", "me")
+        );
+        for other in [
+            CalendarEvent {
+                response: ResponseType::Accepted,
+                ..own.clone()
+            },
+            CalendarEvent {
+                cancelled: true,
+                ..own.clone()
+            },
+            CalendarEvent {
+                join_url: None,
+                ..own.clone()
+            },
+        ] {
+            assert_eq!(options_target(&other), None);
+        }
     }
 
     fn plus_two() -> FixedOffset {

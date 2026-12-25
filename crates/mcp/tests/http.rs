@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -8,8 +9,8 @@ use mcp::{
     Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
     FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
     MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
-    PersonAvailability, QuoteInfo, ReactionInfo, SavedFile, ServerHandle, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    PersonAvailability, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
+    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -56,6 +57,13 @@ const UNREACHABLE_CHAT: &str = "19:user_offline@unq.gbl.spaces";
 /// The older pages Teams still has: the time each one reaches back to, and its messages.
 type OlderPages = Arc<Mutex<VecDeque<(DateTime<Utc>, Vec<MessageRecord>)>>>;
 
+#[derive(Default)]
+struct FakeReceipts {
+    by_message: HashMap<String, ReadReceiptInfo>,
+    refreshes: Vec<String>,
+    fail_refresh: bool,
+}
+
 struct FakeSource {
     store: Arc<Store>,
     older_pages: OlderPages,
@@ -64,6 +72,7 @@ struct FakeSource {
     files: tempfile::TempDir,
     /// Runs while a file downloads, once.
     during_download: DuringDownload,
+    receipts: Arc<Mutex<FakeReceipts>>,
 }
 
 type DuringDownload = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
@@ -75,6 +84,28 @@ impl TeamsSource for FakeSource {
 
     fn me_id(&self) -> Option<String> {
         Some("user-me".to_owned())
+    }
+
+    fn refresh_receipts<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, ()> {
+        let receipts = self.receipts.clone();
+        let conversation_id = conversation_id.to_owned();
+        Box::pin(async move {
+            let mut state = receipts.lock().unwrap();
+            state.refreshes.push(conversation_id);
+            if state.fail_refresh {
+                return Err(SourceError::Failed("receipt refresh failed".to_owned()));
+            }
+            Ok(())
+        })
+    }
+
+    fn read_receipt(&self, message: &MessageRecord) -> Option<ReadReceiptInfo> {
+        self.receipts
+            .lock()
+            .unwrap()
+            .by_message
+            .get(&message.message_id)
+            .cloned()
     }
 
     fn message_extras(&self, message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
@@ -476,6 +507,7 @@ struct Harness {
     hub: Arc<AgentHub>,
     server: ServerHandle,
     during_download: DuringDownload,
+    receipts: Arc<Mutex<FakeReceipts>>,
 }
 
 impl Harness {
@@ -524,6 +556,7 @@ impl Harness {
         let hub = AgentHub::new(store.clone(), policy, ui);
         let older_pages = OlderPages::default();
         let during_download = DuringDownload::default();
+        let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -532,6 +565,7 @@ impl Harness {
                 calendar_limit,
                 files: tempfile::tempdir().unwrap(),
                 during_download: during_download.clone(),
+                receipts: receipts.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -544,6 +578,7 @@ impl Harness {
             hub,
             server,
             during_download,
+            receipts,
         }
     }
 
@@ -1912,6 +1947,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             calendar_limit: None,
             files: tempfile::tempdir().unwrap(),
             during_download: DuringDownload::default(),
+            receipts: Arc::new(Mutex::new(FakeReceipts::default())),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -3889,5 +3925,300 @@ async fn an_agent_takes_back_only_a_reaction_the_user_has() {
         MessageAction::Unreact {
             emoji: "\u{1F44D}".to_owned()
         }
+    );
+}
+
+#[tokio::test]
+async fn wait_for_event_quiet_seconds_batches_messages_using_receipt_time() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let cursor = json_of(&start)["next"].as_u64().unwrap();
+
+    let hub = harness.hub.clone();
+    let old_server_time = Utc::now() - chrono::Duration::hours(1);
+    let wait_started = tokio::time::Instant::now();
+    let emitter = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.message_arrived(
+            ALLOWED_CHAT,
+            "q1",
+            false,
+            old_server_time,
+            Some("Anna".to_owned()),
+            "first",
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.message_arrived(
+            ALLOWED_CHAT,
+            "q2",
+            false,
+            old_server_time,
+            Some("Anna".to_owned()),
+            "second",
+        );
+    });
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 1}),
+    )
+    .await;
+    emitter.await.unwrap();
+    let elapsed = wait_started.elapsed();
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["message_id"], "q1");
+    assert_eq!(events[1]["message_id"], "q2");
+    assert!(body["next"].as_u64().unwrap() > cursor);
+    assert!(
+        elapsed >= Duration::from_millis(1300),
+        "expected quiet wait anchored on receipt time, elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn wait_for_event_quiet_seconds_timeout_keeps_cursor() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let cursor = json_of(&start)["next"].as_u64().unwrap();
+
+    harness.hub.message_arrived(
+        ALLOWED_CHAT,
+        "qt1",
+        false,
+        Utc::now(),
+        Some("Anna".to_owned()),
+        "waiting",
+    );
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 1, "since": cursor, "quiet_seconds": 2}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    assert_eq!(body["events"], json!([]));
+    assert_eq!(body["next"].as_u64().unwrap(), cursor);
+
+    let (is_error, body) = call(
+        &client,
+        "wait_for_event",
+        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 2}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["message_id"], "qt1");
+    assert!(body["next"].as_u64().unwrap() > cursor);
+}
+
+fn receipt_test_message(
+    conversation_id: &str,
+    message_id: &str,
+    minute: u32,
+    html: &str,
+) -> MessageRecord {
+    MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        sender_id: Some("user-ada".to_owned()),
+        sender_name: Some("Ada Example".to_owned()),
+        created_at: Utc.with_ymd_and_hms(2026, 10, 6, 9, minute, 0).unwrap(),
+        body_html: html.to_owned(),
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        ..MessageRecord::default()
+    }
+}
+
+#[tokio::test]
+async fn read_messages_attaches_read_receipt_only_to_newest_own_chat_message() {
+    let harness = Harness::start(true).await;
+    let own = |id: &str, minute: u32, html: &str| MessageRecord {
+        sender_id: Some("user-me".to_owned()),
+        sender_name: Some("Me".to_owned()),
+        ..receipt_test_message(ALLOWED_CHAT, id, minute, html)
+    };
+    harness
+        .store
+        .upsert_messages(&[
+            own("my-1", 10, "<p>first own</p>"),
+            own("my-2", 11, "<p>second own</p>"),
+            receipt_test_message(ALLOWED_CHAT, "other-after", 12, "<p>later reply</p>"),
+        ])
+        .unwrap();
+    {
+        let mut receipts = harness.receipts.lock().unwrap();
+        receipts
+            .by_message
+            .insert("my-1".to_owned(), ReadReceiptInfo::Sent);
+        receipts.by_message.insert(
+            "my-2".to_owned(),
+            ReadReceiptInfo::Read {
+                readers: vec![ReceiptReaderInfo {
+                    name: "Anna".to_owned(),
+                    at: "2026-12-25T08:00:00+00:00".to_owned(),
+                }],
+                total_others: 1,
+            },
+        );
+        // Bogus entry on an incoming message proves read_messages enforces ownership itself.
+        receipts
+            .by_message
+            .insert("other-after".to_owned(), ReadReceiptInfo::Sent);
+        receipts
+            .by_message
+            .insert("t2".to_owned(), ReadReceiptInfo::Sent);
+    }
+    let client = harness.client().await;
+
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": ALLOWED_CHAT}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let messages = body["messages"].as_array().unwrap();
+    let by_id: HashMap<&str, &Value> = messages
+        .iter()
+        .map(|message| (message["message_id"].as_str().unwrap(), message))
+        .collect();
+    assert!(by_id["my-1"].get("read_receipt").is_none());
+    assert!(by_id["other-after"].get("read_receipt").is_none());
+    assert_eq!(
+        by_id["my-2"]["read_receipt"],
+        json!({
+            "status": "read",
+            "readers": [{"name": "Anna", "at": "2026-12-25T08:00:00+00:00"}],
+            "total_others": 1,
+        })
+    );
+    assert_eq!(
+        harness.receipts.lock().unwrap().refreshes,
+        vec![ALLOWED_CHAT.to_owned()]
+    );
+
+    // If the newest own message has no receipt, read_messages must not fall back to an older one.
+    harness.receipts.lock().unwrap().by_message.remove("my-2");
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": ALLOWED_CHAT}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    for message in json_of(&body)["messages"].as_array().unwrap() {
+        assert!(message.get("read_receipt").is_none());
+    }
+    assert_eq!(harness.receipts.lock().unwrap().refreshes.len(), 2);
+
+    // Paging backwards neither refreshes nor attaches read_receipt.
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": ALLOWED_CHAT, "before_message_id": "other-after"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    for message in json_of(&body)["messages"].as_array().unwrap() {
+        assert!(message.get("read_receipt").is_none());
+    }
+
+    // A newest page containing only incoming messages skips refresh_receipts.
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": ALLOWED_CHAT, "limit": 1}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    assert_eq!(body["messages"][0]["message_id"], "other-after");
+    assert!(body["messages"][0].get("read_receipt").is_none());
+
+    // Channels neither refresh nor attach read_receipt.
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": CHANNEL}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    for message in json_of(&body)["messages"].as_array().unwrap() {
+        assert!(message.get("read_receipt").is_none());
+    }
+    assert_eq!(harness.receipts.lock().unwrap().refreshes.len(), 2);
+
+    // recent_messages omits read_receipt even when my-1 (which has a receipt) is returned.
+    let (is_error, body) = call(
+        &client,
+        "recent_messages",
+        json!({"since": "2020-01-01T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let recent = json_of(&body);
+    let recent_messages = recent["messages"].as_array().unwrap();
+    assert!(
+        recent_messages
+            .iter()
+            .any(|message| message["message_id"] == "my-1")
+    );
+    for message in recent_messages {
+        assert!(message.get("read_receipt").is_none());
+    }
+}
+
+#[tokio::test]
+async fn read_messages_keeps_cached_receipt_when_refresh_fails() {
+    let harness = Harness::start(true).await;
+    harness
+        .store
+        .upsert_messages(&[MessageRecord {
+            sender_id: Some("USER-ME".to_owned()),
+            sender_name: Some("Me".to_owned()),
+            ..receipt_test_message(ALLOWED_CHAT, "my-cached", 10, "<p>cached</p>")
+        }])
+        .unwrap();
+    {
+        let mut receipts = harness.receipts.lock().unwrap();
+        receipts.fail_refresh = true;
+        receipts
+            .by_message
+            .insert("my-cached".to_owned(), ReadReceiptInfo::Sent);
+    }
+    let client = harness.client().await;
+
+    let (is_error, body) = call(
+        &client,
+        "read_messages",
+        json!({"conversation_id": ALLOWED_CHAT}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    let own = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["message_id"] == "my-cached")
+        .unwrap();
+    assert_eq!(own["read_receipt"], json!({"status": "sent"}));
+    assert_eq!(
+        harness.receipts.lock().unwrap().refreshes,
+        vec![ALLOWED_CHAT.to_owned()]
     );
 }

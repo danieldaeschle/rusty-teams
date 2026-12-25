@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Свята"
   general:
     auto_start: Автоматично запускати Teams
+    os_sso: "Входити з обліковим записом Windows"
+    os_sso_detail: "Вимкнено: Microsoft запитує, який обліковий запис використати. Діє з наступного входу"
     open_in_background: Відкривати застосунок у фоновому режимі
     reopen_last_view: "Відкривати там, де ви зупинилися"
     reopen_last_view_detail: "Під час запуску відкриває останній чат, канал або вигляд. Якщо вимкнено, відкривається «Чат». Діє лише для цієї організації"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Не вдалося змінити це налаштування камери
     attendee_settings_failed: Не вдалося змінити налаштування учасників
     invite_person_failed: Не вдалося запросити цю людину
+    room_invite_failed: "Не вдалося додати %{room} до наради"
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
     meeting_timer_failed: "Не вдалося оновити таймер наради"
@@ -866,6 +869,10 @@ calls:
     joined_many: "Інших учасників: %{count}"
     joined_over_99: "Приєдналося понад 99 інших учасників"
     in_meeting: "На цій нараді"
+    search_room: "Пошук кімнати"
+    rooms_failed: "Не вдалося завантажити кімнати"
+    rooms_none: "Кімнат не знайдено"
+    room_audio_hint: "Ваш пристрій приєднається без звуку, щоб мікрофон і динаміки обслуговувала кімната."
   join_dialog:
     title: Приєднатися за ідентифікатором наради
     meeting_id: Ідентифікатор наради
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Немає вхідних викликів"
     no_outgoing: "Немає вихідних викликів"
     audio_computer: "Звук комп’ютера"
+    audio_room: "Звук кімнати"
     audio_none: "Не використовувати звук"
     reminder_started: "%{clock} — розпочалася"
     reminder_live: "%{clock} — триває зараз"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Режим лише читання: нічого не надіслано"
     read_only_reaction: "Режим лише читання: реакцію не надіслано"
     recording_not_deleted: "Запис не видалено: %{reason}"
+    expiration_not_removed: "Не вдалося видалити термін дії: %{reason}"
     refresh_failed: "Не вдалося оновити: %{error}"
     schedule_failed: "Не вдалося запланувати: %{error}"
     schedule_post_subject: "Поки що не можна запланувати допис із темою"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Поки що нема чого планувати"
     blocked_editing: "Не можна планувати під час редагування"
     blocked_files: "Поки що не можна планувати повідомлення із зображеннями чи файлами"
-    blocked_mentions: "Поки що не можна планувати повідомлення зі згадками"
     blocked_new_chat: "Поки що недоступно в новому чаті"
     blocked_notes: "Недоступно у ваших нотатках"
     blocked_read_only: "Режим лише читання"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Прочитали %{count} з %{total}"
   agents: "Агенти"
   copy_text: "Копіювати текст"
+  copy_blocked: "Ваша організація або організатор не дозволяє тут копіювати"
   edit: "Редагувати"
   manage_actions: "Керувати діями..."
   mark_unread: "Позначити як непрочитане"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Пошук емодзі"
   skin_tone_text: "Виберіть відтінок шкіри. Після вибору реакції та емодзі показуватимуться з цим відтінком."
 recap:
+  remove_expiration: "Видалити термін дії"
   attendance: "Присутність"
   audio_only: "Лише аудіо"
   download_docx: "Завантажити .docx"

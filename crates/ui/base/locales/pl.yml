@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Święta"
   general:
     auto_start: Automatycznie uruchamiaj Teams
+    os_sso: "Loguj się kontem systemu Windows"
+    os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Nie udało się zmienić tego ustawienia kamery
     attendee_settings_failed: Nie udało się zmienić ustawień uczestników
     invite_person_failed: Nie udało się zaprosić tej osoby
+    room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
     meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
@@ -866,6 +869,10 @@ calls:
     joined_many: "Pozostałe osoby, które dołączyły: %{count}"
     joined_over_99: "Dołączyło ponad 99 innych osób"
     in_meeting: "Na tym spotkaniu"
+    search_room: "Wyszukaj salę"
+    rooms_failed: "Nie udało się wczytać sal"
+    rooms_none: "Nie znaleziono sal"
+    room_audio_hint: "Twoje urządzenie dołączy bez dźwięku, aby sala obsługiwała mikrofon i głośniki."
   join_dialog:
     title: Dołącz przy użyciu identyfikatora spotkania
     meeting_id: Identyfikator spotkania
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Brak połączeń przychodzących"
     no_outgoing: "Brak połączeń wychodzących"
     audio_computer: "Dźwięk komputera"
+    audio_room: "Dźwięk sali"
     audio_none: "Nie używaj dźwięku"
     reminder_started: "%{clock} - rozpoczęte"
     reminder_live: "%{clock} - trwa teraz"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Tryb tylko do odczytu: nic nie zostało wysłane"
     read_only_reaction: "Tryb tylko do odczytu: reakcja nie została wysłana"
     recording_not_deleted: "Nie usunięto nagrania: %{reason}"
+    expiration_not_removed: "Nie można usunąć wygaśnięcia: %{reason}"
     refresh_failed: "Nie udało się odświeżyć: %{error}"
     schedule_failed: "Nie udało się zaplanować: %{error}"
     schedule_post_subject: "Nie można jeszcze zaplanować wpisu z tematem"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
     blocked_files: "Nie można jeszcze planować wiadomości z obrazami lub plikami"
-    blocked_mentions: "Nie można jeszcze planować wiadomości ze wzmiankami"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
   agents: "Agenci"
   copy_text: "Kopiuj tekst"
+  copy_blocked: "Twoja organizacja lub organizator nie zezwala tutaj na kopiowanie"
   edit: "Edytuj"
   manage_actions: "Zarządzaj akcjami..."
   mark_unread: "Oznacz jako nieprzeczytane"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Szukaj emoji"
   skin_tone_text: "Wybierz odcień skóry. Po wybraniu reakcje i emoji będą wyświetlane w tym odcieniu."
 recap:
+  remove_expiration: "Usuń wygaśnięcie"
   attendance: "Obecność"
   audio_only: "Tylko dźwięk"
   download_docx: "Pobierz .docx"

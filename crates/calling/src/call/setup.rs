@@ -126,6 +126,7 @@ pub(super) struct DriveState {
     pub(super) same_peer_deadline: Option<Instant>,
     pub(super) same_peer_grace_until: Option<Instant>,
     pub(super) meeting_chat: Option<String>,
+    pub(super) meeting_chat_post: Option<(String, String)>,
     pub(super) start_camera_pending: bool,
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
@@ -591,6 +592,7 @@ pub(super) async fn prepare(
     let mut sending_camera = false;
     let mut media_links: BTreeMap<String, String> = BTreeMap::new();
 
+    let mut incoming_notification_chat: Option<(Option<String>, Option<String>)> = None;
     let conversation = match (spec, incoming_media) {
         (Some(spec), None) => {
             let direct_invite = spec.target().is_one_to_one() && !options.concurrent;
@@ -673,6 +675,13 @@ pub(super) async fn prepare(
             conversation
         }
         (None, Some((notification, attached))) => {
+            // One-to-one pushes can carry the caller's MRI as groupChat.threadId; keep that out
+            // of meeting_chat so people_thread still resolves the 1:1 thread cleanly.
+            let notification_thread = notification.thread_id.clone().filter(|thread| {
+                notification.is_multi_party || thread.trim() != notification.caller.mri
+            });
+            incoming_notification_chat =
+                Some((notification_thread, notification.message_id.clone()));
             let teams_offer = attached
                 .offer_sdp
                 .clone()
@@ -1025,15 +1034,44 @@ pub(super) async fn prepare(
     let mut bitrate_governor = BitrateGovernor::default();
     let mut same_peer_deadline: Option<Instant> = None;
     let mut same_peer_grace_until: Option<Instant> = None;
-    let mut meeting_chat = conversation.chat_thread.clone();
+    let (mut meeting_chat, mut meeting_chat_post) = match incoming_notification_chat {
+        Some((notification_thread, notification_message)) => {
+            let (thread, message) = crate::signaling::merge_group_chat(
+                conversation.chat_thread.as_deref(),
+                conversation.chat_message_id.as_deref(),
+                notification_thread.as_deref(),
+                notification_message.as_deref(),
+            );
+            let post = thread
+                .as_ref()
+                .zip(message)
+                .map(|(thread_id, message_id)| (thread_id.clone(), message_id));
+            (thread, post)
+        }
+        None => {
+            let post = conversation
+                .chat_thread
+                .as_ref()
+                .zip(conversation.chat_message_id.as_ref())
+                .map(|(thread_id, message_id)| (thread_id.clone(), message_id.clone()));
+            (conversation.chat_thread.clone(), post)
+        }
+    };
     if let Some(thread) = &meeting_chat {
         control.send(CallUpdate::MeetingChat(thread.clone()));
+    }
+    if let Some((thread_id, message_id)) = &meeting_chat_post {
+        control.send(CallUpdate::MeetingChatPost {
+            thread_id: thread_id.clone(),
+            message_id: message_id.clone(),
+        });
     }
     if let Some(target) = &meeting_target {
         control.send(CallUpdate::MeetingTenant(target.tenant_id.clone()));
     }
     if meeting_chat.is_none() {
         meeting_chat = people_thread;
+        meeting_chat_post = None;
     }
     // A failed setup preview leaves the button off, so the video call queues nothing.
     let mut start_camera_pending =
@@ -1159,6 +1197,7 @@ pub(super) async fn prepare(
         same_peer_deadline,
         same_peer_grace_until,
         meeting_chat,
+        meeting_chat_post,
         start_camera_pending,
         share_pending,
         portal_pending,

@@ -133,7 +133,7 @@ use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
     Answer, Attached, Callee, Conversation, DescriptionsAnswer, Invitation, InviteTarget,
     LeaveReason, MeetingTarget, NegotiationFailure, Participant, Signaling, TenantRouting,
-    chat_thread_id, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
+    chat_group, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
     renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};

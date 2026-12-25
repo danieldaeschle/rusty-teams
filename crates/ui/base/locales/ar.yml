@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "العطلات"
   general:
     auto_start: بدء Teams تلقائياً
+    os_sso: "تسجيل الدخول بحساب Windows"
+    os_sso_detail: "عند الإيقاف، يسأل Microsoft عن الحساب المطلوب استخدامه. يسري من تسجيل الدخول التالي"
     open_in_background: فتح التطبيق في الخلفية
     reopen_last_view: "إعادة الفتح من حيث توقفت"
     reopen_last_view_detail: "يفتح آخر دردشة أو قناة أو عرض عند بدء التطبيق. عند التعطيل يبدأ على الدردشة. ينطبق على هذه المنظمة فقط"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: تعذّر تغيير إعداد الكاميرا ذلك
     attendee_settings_failed: تعذّر تغيير إعدادات الحضور
     invite_person_failed: "تعذّرت دعوة هذا الشخص"
+    room_invite_failed: "تعذّرت إضافة %{room} إلى الاجتماع"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
     meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
@@ -866,6 +869,10 @@ calls:
     joined_many: "عدد الآخرين الذين انضموا: %{count}"
     joined_over_99: "انضم أكثر من 99 شخصًا آخر"
     in_meeting: "في هذا الاجتماع"
+    search_room: "البحث عن غرفة"
+    rooms_failed: "تعذّر تحميل الغرف"
+    rooms_none: "لم يتم العثور على غرف"
+    room_audio_hint: "سينضم جهازك بدون صوت حتى تتولى الغرفة الميكروفون ومكبرات الصوت."
   join_dialog:
     title: انضم بمعرّف اجتماع
     meeting_id: معرّف الاجتماع
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "لا توجد مكالمات واردة"
     no_outgoing: "لا توجد مكالمات صادرة"
     audio_computer: "صوت الحاسوب"
+    audio_room: "صوت الغرفة"
     audio_none: "لا تستخدم الصوت"
     reminder_started: "%{clock} - بدأ"
     reminder_live: "%{clock} - مباشر الآن"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "وضع القراءة فقط: لم يتم إرسال أي شيء"
     read_only_reaction: "وضع القراءة فقط: لم يتم إرسال التفاعل"
     recording_not_deleted: "لم يتم حذف التسجيل: %{reason}"
+    expiration_not_removed: "تعذرت إزالة انتهاء الصلاحية: %{reason}"
     refresh_failed: "تعذّر التحديث: %{error}"
     schedule_failed: "تعذّر الجدولة: %{error}"
     schedule_post_subject: "لا يمكن جدولة منشور بعنوان بعد"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "لا يوجد شيء لجدولته بعد"
     blocked_editing: "لا يمكن الجدولة أثناء التعديل"
     blocked_files: "لا يمكن جدولة رسائل تحتوي على صور أو ملفات بعد"
-    blocked_mentions: "لا يمكن جدولة رسائل تحتوي على إشارات بعد"
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"
     blocked_notes: "غير متاح في ملاحظاتك"
     blocked_read_only: "وضع القراءة فقط"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "قرأها %{count} من %{total}"
   agents: "الوكلاء"
   copy_text: "نسخ النص"
+  copy_blocked: "لا تسمح مؤسستك أو المنظم بالنسخ هنا"
   edit: "تحرير"
   manage_actions: "إدارة الإجراءات..."
   mark_unread: "تحديد كغير مقروء"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "بحث عن إيموجي"
   skin_tone_text: "اختر لون بشرة. بعد الاختيار، ستظهر ردود الفعل والإيموجي بهذا اللون."
 recap:
+  remove_expiration: "إزالة انتهاء الصلاحية"
   attendance: "الحضور"
   audio_only: "صوت فقط"
   download_docx: "تنزيل .docx"

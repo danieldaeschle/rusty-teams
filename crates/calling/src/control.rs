@@ -230,6 +230,13 @@ pub enum CallUpdate {
         outcome: std::result::Result<u16, String>,
     },
     MeetingChat(String),
+    /// Nobody was called: these people are not on their way.
+    InviteFailed(Vec<String>),
+    /// Channel post anchor paired with its conversation thread from `activeModalities.groupChat`.
+    MeetingChatPost {
+        thread_id: String,
+        message_id: String,
+    },
     MeetingTenant(String),
     MeetingTimer(MeetingTimerState),
     Notice(String),

@@ -105,17 +105,20 @@ impl AccountSession {
         // keeps both: there the personal account is the point, unless the email of one was typed,
         // which can be another than the Windows account.
         #[cfg(windows)]
+        let refused =
+            context == TeamsContext::Work && state::account_context::os_sso_refused(&account);
+        #[cfg(windows)]
         let os_sso = arguments.demo
-            || match context {
-                TeamsContext::Personal => account_context.typed_email().is_none(),
-                TeamsContext::Work => !state::account_context::os_sso_refused(&account),
-            };
+            || state::account_context::os_sso_wanted(&account)
+                && match context {
+                    TeamsContext::Personal => account_context.typed_email().is_none(),
+                    TeamsContext::Work => !refused,
+                };
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
             && arguments.endpoint.is_none()
-            && !os_sso
-            && context == TeamsContext::Work
+            && refused
             && !state::account_context::os_sso_profile_dropped(&account)
         {
             drop_work_profile(&account);

@@ -259,6 +259,7 @@ pub fn demo_ring() -> IncomingRing {
         ring_id: DEMO_RING_ID,
         caller: Caller { mri, display_name },
         thread_id: Some("demo-chat-mara".to_owned()),
+        message_id: None,
         video: false,
         is_group: false,
         subject: None,
@@ -958,7 +959,7 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     }
 }
 
-fn demo_options() -> MeetingOptions {
+pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
         option("AutoAdmittedUsers", serde_json::json!("EveryoneInCompany")),

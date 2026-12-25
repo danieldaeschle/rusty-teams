@@ -66,6 +66,9 @@ pub trait Remote {
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
+    async fn chat_copy_blocked(&self, _chat_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
@@ -640,6 +643,14 @@ pub trait Remote {
         Err(Error::Unsupported("app bar pinned apps"))
     }
 
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
+        Err(Error::Unsupported("app bar pinned apps"))
+    }
+
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -707,6 +718,7 @@ pub trait Remote {
         &self,
         _inner_thread_id: &str,
         _html: &str,
+        _properties: &serde_json::Value,
         _send_at: DateTime<Utc>,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -737,6 +749,7 @@ pub trait Remote {
         &self,
         _draft: &ScheduledDraft,
         _html: &str,
+        _properties: &serde_json::Value,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
         Err(Error::Unsupported("schedule send"))
@@ -762,6 +775,11 @@ impl Remote for Graph {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         NativeChats::new(self.session()).chat(chat_id).await
+    }
+
+    async fn chat_copy_blocked(&self, chat_id: &str) -> Result<bool> {
+        let chat = chatsvc::aggregator_chat(self.session(), chat_id).await?;
+        Ok(chatsvc::copy_blocked(&chat))
     }
 
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
@@ -1741,6 +1759,18 @@ impl Remote for Graph {
         Ok(AppBarClient::new(self.session()).pinned_apps().await?)
     }
 
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session())
+            .pinned_apps_strict()
+            .await?)
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {
+        Ok(AppBarClient::new(self.session())
+            .save_pinned_apps(apps)
+            .await?)
+    }
+
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session())
             .write(change)
@@ -1833,11 +1863,12 @@ impl Remote for Graph {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .create(inner_thread_id, html, send_at, display_name)
+            .create(inner_thread_id, html, properties, send_at, display_name)
             .await?)
     }
 
@@ -1876,10 +1907,11 @@ impl Remote for Graph {
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &serde_json::Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .update(draft, html, display_name)
+            .update(draft, html, properties, display_name)
             .await?)
     }
 

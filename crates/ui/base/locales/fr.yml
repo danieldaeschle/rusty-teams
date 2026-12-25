@@ -269,6 +269,8 @@ settings:
     ics_name_placeholder: "Jours fériés"
   general:
     auto_start: Démarrer l'application automatiquement
+    os_sso: "Se connecter avec le compte Windows"
+    os_sso_detail: "Désactivé : Microsoft demande quel compte utiliser. S'applique à la prochaine connexion"
     open_in_background: "Ouvrir l'application en arrière-plan"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
@@ -742,6 +744,7 @@ calls:
     camera_setting_failed: Impossible de modifier ce réglage de caméra
     attendee_settings_failed: Impossible de modifier les paramètres des participants
     invite_person_failed: "Impossible d'inviter cette personne"
+    room_invite_failed: "Impossible d'ajouter %{room} à la réunion"
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
     meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
@@ -866,6 +869,10 @@ calls:
     joined_many: "%{count} autres personnes ont rejoint la réunion"
     joined_over_99: "Plus de 99 autres personnes ont rejoint la réunion"
     in_meeting: "Dans cette réunion"
+    search_room: "Rechercher une salle"
+    rooms_failed: "Impossible de charger les salles"
+    rooms_none: "Aucune salle trouvée"
+    room_audio_hint: "Votre appareil rejoindra la réunion sans audio afin que la salle gère le micro et les haut-parleurs."
   join_dialog:
     title: Rejoindre avec un ID de réunion
     meeting_id: ID de réunion
@@ -1069,6 +1076,7 @@ calls:
     no_incoming: "Aucun appel entrant"
     no_outgoing: "Aucun appel sortant"
     audio_computer: "Audio de l'ordinateur"
+    audio_room: "Audio de la salle"
     audio_none: "Ne pas utiliser l'audio"
     reminder_started: "%{clock} - commencée"
     reminder_live: "%{clock} - en cours"
@@ -1945,6 +1953,7 @@ conversation:
     read_only_nothing_sent: "Mode lecture seule : rien n'a été envoyé"
     read_only_reaction: "Mode lecture seule : réaction non envoyée"
     recording_not_deleted: "Enregistrement non supprimé : %{reason}"
+    expiration_not_removed: "Impossible de supprimer l'expiration : %{reason}"
     refresh_failed: "Impossible d'actualiser : %{error}"
     schedule_failed: "Impossible de planifier : %{error}"
     schedule_post_subject: "Impossible de planifier une publication avec un objet pour le moment"
@@ -2161,7 +2170,6 @@ composer:
     blocked_blank: "Rien à planifier pour le moment"
     blocked_editing: "Impossible de planifier pendant la modification"
     blocked_files: "Impossible de planifier des messages contenant des images ou des fichiers pour le moment"
-    blocked_mentions: "Impossible de planifier des messages contenant des mentions pour le moment"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"
     blocked_notes: "Indisponible dans vos notes"
     blocked_read_only: "Mode lecture seule"
@@ -2777,6 +2785,7 @@ message_menu:
   read_by: "Lu par %{count} sur %{total}"
   agents: "Agents"
   copy_text: "Copier le texte"
+  copy_blocked: "La copie n'est pas autorisée ici par votre organisation ou l'organisateur"
   edit: "Modifier"
   manage_actions: "Gérer les actions..."
   mark_unread: "Marquer comme non lu"
@@ -2844,6 +2853,7 @@ reactions:
   search_emoji: "Rechercher un emoji"
   skin_tone_text: "Choisissez une teinte de peau. Après la sélection, les réactions et les emojis s'afficheront avec cette teinte."
 recap:
+  remove_expiration: "Supprimer l'expiration"
   attendance: "Présence"
   audio_only: "Audio uniquement"
   download_docx: "Télécharger .docx"
