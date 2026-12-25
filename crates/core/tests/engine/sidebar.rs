@@ -2355,23 +2355,23 @@ async fn app_bar_order_syncs_from_teams_and_keeps_agents_local_place() {
     *fake.app_bar_pinned.lock().unwrap() = vec![
         chatsvc::PinnedApp {
             app_id: CALLS_APP_ID.to_owned(),
-            order: 1,
+            order: 1.0,
         },
         chatsvc::PinnedApp {
             app_id: ACTIVITY_APP_ID.to_owned(),
-            order: 2,
+            order: 2.0,
         },
         chatsvc::PinnedApp {
             app_id: CHAT_APP_ID.to_owned(),
-            order: 3,
+            order: 3.0,
         },
         chatsvc::PinnedApp {
             app_id: TEAMS_APP_ID.to_owned(),
-            order: 4,
+            order: 4.0,
         },
         chatsvc::PinnedApp {
             app_id: CALENDAR_APP_ID.to_owned(),
-            order: 5,
+            order: 5.0,
         },
     ];
     let engine = engine_with(&fake, SyncConfig::default());

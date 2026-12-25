@@ -12,10 +12,10 @@ pub const CALENDAR_APP_ID: &str = "ef56c0de-36fc-4ef8-b417-3d82ba9d073c";
 pub const CALLS_APP_ID: &str = "20c3440d-c67e-4420-9f80-0e50c39693df";
 pub const FILES_APP_ID: &str = "5af6a76b-40fc-4ba1-af29-8f49b08e44fd";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PinnedApp {
     pub app_id: String,
-    pub order: i64,
+    pub order: f64,
 }
 
 pub struct AppBarClient<T: CardTransport = SessionCardTransport> {
@@ -77,8 +77,15 @@ pub fn parse_pinned_apps(body: &Value) -> Result<Vec<PinnedApp>> {
     };
 
     let mut pinned: Vec<PinnedApp> = entries.into_iter().filter_map(parse_pinned_entry).collect();
-    pinned.sort_by_key(|app| app.order);
+    pinned.sort_by(|left, right| left.order.total_cmp(&right.order));
     Ok(pinned)
+}
+
+fn non_empty_str<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
 }
 
 fn parse_pinned_entry(entry: &Value) -> Option<PinnedApp> {
@@ -88,46 +95,15 @@ fn parse_pinned_entry(entry: &Value) -> Option<PinnedApp> {
     if entry.get("state").and_then(Value::as_str) == Some("Uninstalled") {
         return None;
     }
-    let app_id = entry
-        .get("id")
-        .or_else(|| entry.get("appId"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())?;
-    let order = entry.get("appBarOrder").and_then(Value::as_i64)?;
+    let app_id = non_empty_str(entry, "id").or_else(|| non_empty_str(entry, "appId"))?;
+    let order = entry
+        .get("appBarOrder")
+        .and_then(Value::as_f64)
+        .filter(|order| order.is_finite())?;
     Some(PinnedApp {
         app_id: app_id.to_owned(),
         order,
     })
-}
-
-pub fn rail_key_for_app_id(app_id: &str) -> Option<&'static str> {
-    if app_id.eq_ignore_ascii_case(ACTIVITY_APP_ID) {
-        Some("activity")
-    } else if app_id.eq_ignore_ascii_case(CHAT_APP_ID)
-        || app_id.eq_ignore_ascii_case(CHAT_COMBINED_APP_ID)
-    {
-        Some("chat")
-    } else if app_id.eq_ignore_ascii_case(TEAMS_APP_ID) {
-        Some("teams")
-    } else if app_id.eq_ignore_ascii_case(CALENDAR_APP_ID) {
-        Some("calendar")
-    } else if app_id.eq_ignore_ascii_case(CALLS_APP_ID) {
-        Some("calls")
-    } else {
-        None
-    }
-}
-
-pub fn rail_keys_from_pinned(pinned: &[PinnedApp]) -> Vec<&'static str> {
-    let mut keys = Vec::new();
-    for app in pinned {
-        if let Some(key) = rail_key_for_app_id(&app.app_id)
-            && !keys.contains(&key)
-        {
-            keys.push(key);
-        }
-    }
-    keys
 }
 
 #[cfg(test)]
@@ -185,10 +161,6 @@ mod tests {
             ids,
             [ACTIVITY_APP_ID, FILES_APP_ID, TEAMS_APP_ID, CALLS_APP_ID]
         );
-        assert_eq!(
-            rail_keys_from_pinned(&pinned),
-            ["activity", "teams", "calls"]
-        );
 
         let sent = client.transport.sent.lock().unwrap();
         assert_eq!(sent[0].0.method, Method::Post);
@@ -201,16 +173,16 @@ mod tests {
     }
 
     #[test]
-    fn flat_entitlements_list_also_parses_and_deduplicates_chat_variants() {
+    fn flat_entitlements_list_handles_empty_id_fallback_and_float_orders() {
         let body = json!({
             "value": [
-                {"appId": CHAT_COMBINED_APP_ID, "isAppBarPinned": true, "appBarOrder": 1},
-                {"id": CHAT_APP_ID, "isAppBarPinned": true, "appBarOrder": 2},
-                {"id": ACTIVITY_APP_ID, "isAppBarPinned": true, "appBarOrder": 3}
+                {"id": "", "appId": CHAT_COMBINED_APP_ID, "isAppBarPinned": true, "appBarOrder": 1.5},
+                {"id": null, "appId": ACTIVITY_APP_ID, "isAppBarPinned": true, "appBarOrder": 1.0}
             ]
         });
         let pinned = parse_pinned_apps(&body).unwrap();
-        assert_eq!(rail_keys_from_pinned(&pinned), ["chat", "activity"]);
+        let ids: Vec<_> = pinned.iter().map(|app| app.app_id.as_str()).collect();
+        assert_eq!(ids, [ACTIVITY_APP_ID, CHAT_COMBINED_APP_ID]);
     }
 
     #[test]

@@ -603,6 +603,9 @@ impl AppState {
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() {
+            return;
+        }
         let Some(engine) = self.engine.clone() else {
             return;
         };

@@ -1,4 +1,7 @@
-use chatsvc::{PinnedApp, rail_keys_from_pinned};
+use chatsvc::PinnedApp;
+use chatsvc::app_bar::{
+    ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, CHAT_COMBINED_APP_ID, TEAMS_APP_ID,
+};
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -9,6 +12,36 @@ pub const META_RAIL_ORDER: &str = "appearance.rail_order";
 const TEAMS_KEYS: [&str; 5] = ["activity", "chat", "teams", "calendar", "calls"];
 const LOCAL_ONLY_KEYS: [&str; 1] = ["agents"];
 
+fn rail_key_for_app_id(app_id: &str) -> Option<&'static str> {
+    if app_id.eq_ignore_ascii_case(ACTIVITY_APP_ID) {
+        Some("activity")
+    } else if app_id.eq_ignore_ascii_case(CHAT_APP_ID)
+        || app_id.eq_ignore_ascii_case(CHAT_COMBINED_APP_ID)
+    {
+        Some("chat")
+    } else if app_id.eq_ignore_ascii_case(TEAMS_APP_ID) {
+        Some("teams")
+    } else if app_id.eq_ignore_ascii_case(CALENDAR_APP_ID) {
+        Some("calendar")
+    } else if app_id.eq_ignore_ascii_case(CALLS_APP_ID) {
+        Some("calls")
+    } else {
+        None
+    }
+}
+
+fn rail_keys_from_pinned(pinned: &[PinnedApp]) -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    for app in pinned {
+        if let Some(key) = rail_key_for_app_id(&app.app_id)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 /// Combines the account's pinned app order with local-only tabs such as `agents`.
 /// Missing Teams tabs keep their default relative place; `agents` keeps its local position.
 pub fn merge_rail_order(saved_local: Option<&str>, pinned: &[PinnedApp]) -> Option<String> {
@@ -18,11 +51,7 @@ pub fn merge_rail_order(saved_local: Option<&str>, pinned: &[PinnedApp]) -> Opti
     }
 
     let mut order: Vec<&'static str> = Vec::with_capacity(TEAMS_KEYS.len() + LOCAL_ONLY_KEYS.len());
-    for key in account_keys {
-        if !order.contains(&key) {
-            order.push(key);
-        }
-    }
+    order.extend(account_keys);
     for (index, key) in TEAMS_KEYS.iter().enumerate() {
         if !order.contains(key) {
             order.insert(index.min(order.len()), *key);
@@ -62,9 +91,7 @@ impl<R: Remote> SyncEngine<R> {
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::app_bar::{
-        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, FILES_APP_ID, TEAMS_APP_ID,
-    };
+    use chatsvc::app_bar::FILES_APP_ID;
 
     use super::*;
 
@@ -73,7 +100,7 @@ mod tests {
             .enumerate()
             .map(|(index, id)| PinnedApp {
                 app_id: (*id).to_owned(),
-                order: index as i64 + 1,
+                order: (index + 1) as f64,
             })
             .collect()
     }
@@ -91,6 +118,15 @@ mod tests {
         assert_eq!(
             merge_rail_order(None, &account).as_deref(),
             Some("calls,activity,chat,teams,calendar,agents")
+        );
+    }
+
+    #[test]
+    fn chat_variants_deduplicate_to_first_seen_position() {
+        let account = pinned(&[CHAT_COMBINED_APP_ID, ACTIVITY_APP_ID, CHAT_APP_ID]);
+        assert_eq!(
+            merge_rail_order(None, &account).as_deref(),
+            Some("chat,activity,teams,calendar,calls,agents")
         );
     }
 
