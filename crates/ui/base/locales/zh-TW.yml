@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "符合畫面比例"
     hide_for_me: "為我隱藏"
     hold: "保留"
+    lobby_view: "檢視"
     lobby_many: "有 %{count} 人正在大廳等候"
     lobby_one: "有 1 人正在大廳等候"
     make_attendee: "設為出席者"

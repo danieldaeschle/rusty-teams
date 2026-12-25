@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "An Rahmen anpassen"
     hide_for_me: "Für mich ausblenden"
     hold: "Halten"
+    lobby_view: "Anzeigen"
     lobby_many: "%{count} Personen warten im Warteraum"
     lobby_one: "1 Person wartet im Warteraum"
     make_attendee: "Zu Teilnehmer machen"

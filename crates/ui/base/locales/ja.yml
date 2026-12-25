@@ -1028,6 +1028,7 @@ calls:
     fit_frame: "フレームに合わせる"
     hide_for_me: "自分に対して非表示"
     hold: "保留"
+    lobby_view: "表示"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"

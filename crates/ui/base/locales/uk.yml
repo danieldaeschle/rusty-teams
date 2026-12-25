@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Умістити в кадр"
     hide_for_me: "Приховати для мене"
     hold: "Поставити на утримання"
+    lobby_view: "Показати"
     lobby_many: "Людей у фойє: %{count}"
     lobby_one: "1 людина чекає у фойє"
     make_attendee: "Зробити учасником"

@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "ملاءمة للإطار"
     hide_for_me: "إخفاء لديّ فقط"
     hold: "وضع في الانتظار"
+    lobby_view: "عرض"
     lobby_many: "عدد المنتظرين في ساحة الانتظار: %{count}"
     lobby_one: "شخص واحد ينتظر في ساحة الانتظار"
     make_attendee: "تحويل إلى حاضر"

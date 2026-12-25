@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Vừa khung hình"
     hide_for_me: "Ẩn đối với tôi"
     hold: "Giữ máy"
+    lobby_view: "Xem"
     lobby_many: "%{count} người đang chờ trong phòng chờ"
     lobby_one: "1 người đang chờ trong phòng chờ"
     make_attendee: "Đặt làm người tham dự"

@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Ajuster au cadre"
     hide_for_me: "Masquer pour moi"
     hold: "Mettre en attente"
+    lobby_view: "Afficher"
     lobby_many: "%{count} personnes attendent dans la salle d'attente"
     lobby_one: "1 personne attend dans la salle d'attente"
     make_attendee: "Définir comme participant"

@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Ajustar ao quadro"
     hide_for_me: "Ocultar para mim"
     hold: "Colocar em espera"
+    lobby_view: "Exibir"
     lobby_many: "%{count} pessoas estão aguardando no lobby"
     lobby_one: "1 pessoa está aguardando no lobby"
     make_attendee: "Tornar participante"

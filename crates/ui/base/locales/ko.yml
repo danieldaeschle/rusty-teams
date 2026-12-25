@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "프레임에 맞춤"
     hide_for_me: "숨기기"
     hold: "보류"
+    lobby_view: "보기"
     lobby_many: "%{count}명이 대기실에서 기다리고 있습니다"
     lobby_one: "1명이 대기실에서 기다리고 있습니다"
     make_attendee: "참석자로 지정"

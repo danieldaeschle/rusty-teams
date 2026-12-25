@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Dopasuj do ramki"
     hide_for_me: "Ukryj dla mnie"
     hold: "Wstrzymaj"
+    lobby_view: "Pokaż"
     lobby_many: "Osoby czekające w poczekalni: %{count}"
     lobby_one: "1 osoba czeka w poczekalni"
     make_attendee: "Ustaw jako uczestnika"

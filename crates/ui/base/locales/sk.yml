@@ -1136,6 +1136,7 @@ calls:
     fit_frame: "Prispôsobiť záberu"
     hide_for_me: "Skryť pre mňa"
     hold: "Podržať"
+    lobby_view: "Zobraziť"
     lobby_many: "V čakárni čaká %{count} ľudí"
     lobby_one: "V čakárni čaká 1 osoba"
     make_attendee: "Zmeniť na účastníka"

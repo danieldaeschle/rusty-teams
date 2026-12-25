@@ -1136,6 +1136,7 @@ calls:
     fit_frame: Çerçeveye sığdır
     hide_for_me: Benim için gizle
     hold: Beklet
+    lobby_view: "Göster"
     lobby_many: Lobide %{count} kişi bekliyor
     lobby_one: Lobide 1 kişi bekliyor
     make_attendee: Katılımcı yap
