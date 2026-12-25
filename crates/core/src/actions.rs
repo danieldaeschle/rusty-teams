@@ -1371,7 +1371,7 @@ pub(crate) fn outgoing(
 }
 
 /// A channel meeting's chat: its conversation id is the meeting's thread (`19:meeting_…`).
-fn is_meeting_thread(conversation_id: &str) -> bool {
+pub(crate) fn is_meeting_thread(conversation_id: &str) -> bool {
     conversation_id.starts_with("19:meeting_")
 }
 

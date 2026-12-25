@@ -28,7 +28,10 @@ const EXCERPT_CHARS: usize = 140;
 
 #[derive(Clone)]
 pub(super) enum ScheduledAction {
-    Update(String),
+    Update {
+        html: String,
+        mentions: Vec<teams_core::MentionInput>,
+    },
     SendNow,
     Delete,
 }
@@ -44,13 +47,24 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
-fn demo_draft(inner_thread_id: &str, html: &str, send_at: DateTime<Utc>) -> ScheduledDraft {
+fn demo_draft(
+    inner_thread_id: &str,
+    html: &str,
+    mentions: &[teams_core::MentionInput],
+    send_at: DateTime<Utc>,
+) -> ScheduledDraft {
+    let (html, properties) = teams_core::compose_content(html, mentions, Default::default())
+        .map_or_else(
+            || (html.to_owned(), serde_json::json!({})),
+            |content| (content.html, content.properties),
+        );
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
         inner_thread_id: inner_thread_id.to_owned(),
         send_at,
-        html: html.to_owned(),
+        html,
+        properties,
         delivery_state: None,
     }
 }
@@ -136,8 +150,9 @@ impl ConversationView {
             return;
         }
         let html = outgoing.html();
+        let mentions = outgoing.mentions;
         if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, send_at);
+            let draft = demo_draft(&inner_thread_id, &html, &mentions, send_at);
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
             self.finish_scheduling(&conversation_id, None, window, cx);
@@ -155,7 +170,13 @@ impl ConversationView {
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_rekey(&target, thread_root_id.as_deref(), &html, send_at)
+                .schedule_message_with_rekey(
+                    &target,
+                    thread_root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    send_at,
+                )
                 .await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -217,7 +238,7 @@ impl ConversationView {
         else {
             return;
         };
-        let mut outgoing = scheduled_outgoing(&draft.html);
+        let mut outgoing = scheduled_outgoing(&draft);
         let excerpt = outgoing
             .text()
             .lines()
@@ -262,7 +283,10 @@ impl ConversationView {
         }
         self.change_scheduled(
             &edit.message_id.clone(),
-            ScheduledAction::Update(outgoing.html()),
+            ScheduledAction::Update {
+                html: outgoing.html(),
+                mentions: outgoing.mentions,
+            },
             window,
             cx,
         );
@@ -321,9 +345,10 @@ impl ConversationView {
         let (call_draft, call_action) = (draft.clone(), action.clone());
         let receiver = runtime::spawn(async move {
             match call_action {
-                ScheduledAction::Update(html) => {
-                    engine.update_scheduled(&call_draft, &html).await.map(Some)
-                }
+                ScheduledAction::Update { html, mentions } => engine
+                    .update_scheduled(&call_draft, &html, &mentions)
+                    .await
+                    .map(Some),
                 ScheduledAction::SendNow | ScheduledAction::Delete => {
                     engine.cancel_scheduled(&call_draft.id).await.map(|_| None)
                 }
@@ -361,9 +386,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ScheduledAction::Update(html) => {
+            ScheduledAction::Update { html, mentions } => {
+                let (html, properties) =
+                    teams_core::compose_content(html, mentions, Default::default()).map_or_else(
+                        || (html.clone(), serde_json::json!({})),
+                        |content| (content.html, content.properties),
+                    );
                 let updated = ScheduledDraft {
-                    html: html.clone(),
+                    html,
+                    properties,
                     ..draft.clone()
                 };
                 self.app
@@ -396,7 +427,7 @@ impl ConversationView {
             (None, Ok(Some(_))) => OutboxTarget::Post,
             (None, _) => OutboxTarget::Flat,
         };
-        let outgoing = scheduled_outgoing(&draft.html);
+        let outgoing = scheduled_outgoing(draft);
         let outbox_id = new_outbox_id();
         self.app
             .update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));

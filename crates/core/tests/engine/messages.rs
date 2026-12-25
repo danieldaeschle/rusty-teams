@@ -2048,7 +2048,7 @@ async fn schedule_message_recovers_unknown_and_missing_one_on_ones() {
             *fake.next_schedule_error.lock().unwrap() = Some(missing_thread());
         }
         let draft = engine
-            .schedule_message(&old, None, "later", send_at)
+            .schedule_message(&old, None, "later", &[], send_at)
             .await
             .unwrap();
         assert_eq!(draft.inner_thread_id, new);
@@ -2071,16 +2071,16 @@ async fn schedule_message_resolves_the_inner_thread_id() {
     let send_at = base() + Duration::days(1);
 
     let draft = engine
-        .schedule_message(CHAT, None, "<p>a</p>", send_at)
+        .schedule_message(CHAT, None, "<p>a</p>", &[], send_at)
         .await
         .unwrap();
     assert_eq!(draft.id, "d1");
     engine
-        .schedule_message(CHANNEL, None, "<p>b</p>", send_at)
+        .schedule_message(CHANNEL, None, "<p>b</p>", &[], send_at)
         .await
         .unwrap();
     engine
-        .schedule_message(CHANNEL, Some("m0030"), "<p>c</p>", send_at)
+        .schedule_message(CHANNEL, Some("m0030"), "<p>c</p>", &[], send_at)
         .await
         .unwrap();
 
@@ -2090,7 +2090,43 @@ async fn schedule_message_resolves_the_inner_thread_id() {
         thread_ids,
         [CHAT, CHANNEL, "19:channel@thread.tacv2;messageid=m0030"]
     );
-    assert_eq!(created[0].3, "Me Myself");
+    assert_eq!(created[0].4, "Me Myself");
+}
+
+#[tokio::test]
+async fn schedule_message_writes_mentions_to_draft_properties() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let send_at = base() + Duration::days(1);
+    let mentions = [teams_core::MentionInput::user("ada", "Ada")];
+
+    let draft = engine
+        .schedule_message(CHAT, None, "<p>hi @Ada</p>", &mentions, send_at)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        draft.html,
+        r#"<p>hi <span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Ada</span></p>"#
+    );
+    let stored_mentions: serde_json::Value =
+        serde_json::from_str(draft.properties["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(stored_mentions[0]["mri"], "8:orgid:ada");
+    assert_eq!(stored_mentions[0]["mentionType"], "person");
+    assert_eq!(stored_mentions[0]["displayName"], "Ada");
+
+    assert!(matches!(
+        engine
+            .schedule_message(
+                CHAT,
+                None,
+                "<p>hi @General</p>",
+                &[teams_core::MentionInput::channel(CHANNEL, "General")],
+                send_at,
+            )
+            .await,
+        Err(Error::Unsupported(_))
+    ));
 }
 #[tokio::test]
 async fn schedule_message_rejects_notes_and_chat_threads() {
@@ -2099,13 +2135,13 @@ async fn schedule_message_rejects_notes_and_chat_threads() {
     let send_at = base();
     assert!(matches!(
         engine
-            .schedule_message(teams_core::NOTES_CHAT_ID, None, "<p>a</p>", send_at)
+            .schedule_message(teams_core::NOTES_CHAT_ID, None, "<p>a</p>", &[], send_at)
             .await,
         Err(Error::Unsupported(_))
     ));
     assert!(matches!(
         engine
-            .schedule_message(CHAT, Some("m1"), "<p>a</p>", send_at)
+            .schedule_message(CHAT, Some("m1"), "<p>a</p>", &[], send_at)
             .await,
         Err(Error::Unsupported(_))
     ));

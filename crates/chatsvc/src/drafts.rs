@@ -7,7 +7,7 @@ use session::{ApiResponse, Method, Request, Session};
 use crate::error::Result;
 use crate::messages::{
     DEFAULT_RETRY_DELAY, MessageTransport, SessionMessageTransport, encode, ensure_success,
-    new_client_message_id,
+    message_body, new_client_message_id,
 };
 use crate::pins::DEFAULT_REGION;
 
@@ -19,13 +19,14 @@ const LIST_PAGE_SIZE: u32 = 200;
 const LIST_WINDOW_DAYS: i64 = 8;
 const COMPOSE_WINDOW_DAYS: i64 = 30;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledDraft {
     pub id: String,
     pub client_message_id: String,
     pub inner_thread_id: String,
     pub send_at: DateTime<Utc>,
     pub html: String,
+    pub properties: Value,
     pub delivery_state: Option<String>,
 }
 
@@ -86,6 +87,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -93,6 +95,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         let body = draft_body(
             inner_thread_id,
             html,
+            properties,
             send_at,
             display_name,
             &client_message_id,
@@ -119,6 +122,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
             inner_thread_id: inner_thread_id.to_owned(),
             send_at,
             html: html.to_owned(),
+            properties: properties.clone(),
             delivery_state: None,
         })
     }
@@ -155,12 +159,10 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         client_message_id: &str,
         draft_id: Option<&str>,
     ) -> Result<()> {
-        let mut message = message_body(content, display_name, client_message_id, draft_id);
-        message["properties"] = properties.clone();
         let body = json!({
             "draftType": COMPOSE_DRAFT,
             "innerThreadId": inner_thread_id,
-            "message": message,
+            "message": message_body(client_message_id, content, display_name, properties, draft_id),
         });
         let answer = match draft_id {
             Some(id) => {
@@ -193,11 +195,13 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         let body = draft_body(
             &draft.inner_thread_id,
             html,
+            properties,
             draft.send_at,
             display_name,
             &draft.client_message_id,
@@ -209,6 +213,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         ensure_success(&answer)?;
         Ok(ScheduledDraft {
             html: html.to_owned(),
+            properties: properties.clone(),
             ..draft.clone()
         })
     }
@@ -258,6 +263,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
 fn draft_body(
     inner_thread_id: &str,
     html: &str,
+    properties: &Value,
     send_at: DateTime<Utc>,
     display_name: &str,
     client_message_id: &str,
@@ -267,28 +273,8 @@ fn draft_body(
         "draftDetails": {"sendAt": send_at.timestamp_millis().to_string()},
         "draftType": SCHEDULED_DRAFT,
         "innerThreadId": inner_thread_id,
-        "message": message_body(html, display_name, client_message_id, draft_id),
+        "message": message_body(client_message_id, html, display_name, properties, draft_id),
     })
-}
-
-fn message_body(
-    html: &str,
-    display_name: &str,
-    client_message_id: &str,
-    draft_id: Option<&str>,
-) -> Value {
-    let mut message = json!({
-        "content": html,
-        "messagetype": "RichText/Html",
-        "contenttype": "text",
-        "clientmessageid": client_message_id,
-        "imdisplayname": display_name,
-        "properties": {},
-    });
-    if let Some(draft_id) = draft_id {
-        message["id"] = json!(draft_id);
-    }
-    message
 }
 
 fn raw_drafts(body: &Value) -> impl Iterator<Item = &Value> {
@@ -343,6 +329,11 @@ fn parse_draft(draft: &Value) -> Option<ScheduledDraft> {
         inner_thread_id: draft["innerThreadId"].as_str()?.to_owned(),
         send_at: DateTime::from_timestamp_millis(send_at_millis)?,
         html: html.to_owned(),
+        properties: if properties.is_object() {
+            properties.clone()
+        } else {
+            json!({})
+        },
         delivery_state: properties["deliveryState"].as_str().map(str::to_owned),
     })
 }

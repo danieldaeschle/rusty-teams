@@ -718,6 +718,7 @@ pub trait Remote {
         &self,
         _inner_thread_id: &str,
         _html: &str,
+        _properties: &serde_json::Value,
         _send_at: DateTime<Utc>,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -748,6 +749,7 @@ pub trait Remote {
         &self,
         _draft: &ScheduledDraft,
         _html: &str,
+        _properties: &serde_json::Value,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
         Err(Error::Unsupported("schedule send"))
@@ -1861,11 +1863,12 @@ impl Remote for Graph {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .create(inner_thread_id, html, send_at, display_name)
+            .create(inner_thread_id, html, properties, send_at, display_name)
             .await?)
     }
 
@@ -1904,10 +1907,11 @@ impl Remote for Graph {
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &serde_json::Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .update(draft, html, display_name)
+            .update(draft, html, properties, display_name)
             .await?)
     }
 
