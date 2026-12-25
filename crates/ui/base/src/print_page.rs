@@ -19,6 +19,7 @@ use crate::ui_locale::active_language;
 /// Long enough for a browser that has to start first.
 const LIFETIME: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const MAX_REQUEST: usize = 16 * 1024;
 const STYLE: &str = "body{font:11pt/1.5 system-ui,sans-serif;color:#000;background:#fff;margin:2cm}\
 h1{font-size:16pt;margin:0 0 1em;overflow-wrap:anywhere}\
@@ -116,8 +117,10 @@ async fn answer(listener: TcpListener, path: String, found: String) {
             accepted = listener.accept() => accepted,
             () = served.notified() => return,
         };
+        // One failed connection says nothing about the next. The lifetime ends the loop.
         let Ok((mut stream, _)) = accepted else {
-            return;
+            tokio::time::sleep(ACCEPT_PAUSE).await;
+            continue;
         };
         let (wanted, found, served) = (wanted.clone(), found.clone(), served.clone());
         tokio::spawn(async move {

@@ -2,6 +2,7 @@
 
 use app_base::print_page::PrintRow;
 use chatsvc::ShowAs;
+use chatsvc::ical::TimeZoneChoice;
 use chrono::NaiveDateTime;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -23,8 +24,8 @@ pub struct MeetingPrint {
     pub start: NaiveDateTime,
     pub end: NaiveDateTime,
     pub all_day: bool,
-    /// The name of the zone when it is not the one of the computer.
-    pub zone: Option<String>,
+    /// The zone when it is not the one of the computer.
+    pub zone: Option<TimeZoneChoice>,
     pub show_as: ShowAs,
     pub required: Vec<String>,
     pub optional: Vec<String>,
@@ -43,7 +44,7 @@ impl MeetingPrint {
         }
         let time = format!("{day} {}", clock_label(&moment.time()));
         match &self.zone {
-            Some(zone) => format!("{time} {zone}"),
+            Some(zone) => format!("{time} {}", zone.label_at(moment)),
             None => time,
         }
     }
@@ -140,7 +141,9 @@ mod tests {
     fn empty_fields_are_left_out_and_a_whole_day_has_no_time() {
         let mut print = print(0);
         assert_eq!(print.rows(false).len(), 3);
-        print.zone = Some("(UTC+09:00) Tokyo".into());
+        print.zone = chatsvc::ical::time_zone_choices()
+            .into_iter()
+            .find(|choice| choice.name == "Tokyo Standard Time");
         assert!(print.rows(false)[0].values[0].ends_with("Tokyo"));
         print.all_day = true;
         let start = &print.rows(false)[0].values[0];

@@ -1,6 +1,6 @@
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike as _, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -279,10 +279,8 @@ impl MeetingForm {
     }
 
     fn set_print_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let backwards = self.end.read(cx).time() <= self.start.read(cx).time();
-        let wrong_times = open && !self.options.all_day && backwards;
-        self.print_open = open && !wrong_times;
-        self.error = wrong_times.then(|| tr("calls.meeting.err_order"));
+        self.error = open.then(|| self.print_error(cx)).flatten();
+        self.print_open = open && self.error.is_none();
         // The focused field is not on the screen any more, and keys would go nowhere.
         if self.print_open {
             self.print_focus.focus(window, cx);
@@ -290,6 +288,24 @@ impl MeetingForm {
             self.title.update(cx, |title, cx| title.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Why the form cannot be printed, for the same reasons it could not be saved.
+    fn print_error(&self, cx: &App) -> Option<String> {
+        let date = self.date.read(cx).date().start();
+        if date.is_none() {
+            return Some(tr("calls.meeting.err_date"));
+        }
+        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        // In the night the clocks go back a meeting may end at an earlier time than it starts.
+        let untouched = self.edit.as_ref().is_some_and(|edit| {
+            let minutes = |time: NaiveTime| (time.hour(), time.minute());
+            date == edit.original.date
+                && minutes(start) == minutes(edit.original.start)
+                && minutes(end) == minutes(edit.original.end)
+        });
+        let backwards = !self.options.all_day && !untouched && end <= start;
+        backwards.then(|| tr("calls.meeting.err_order"))
     }
 
     /// What the form has now, `None` without a date.
@@ -302,7 +318,7 @@ impl MeetingForm {
         let optional = only_optional(invitees(self.optional.read(cx)), &required);
         Some(MeetingPrint {
             title: match title.is_empty() {
-                true => tr("calls.meeting.new_title"),
+                true => tr("calendar.peek.no_title"),
                 false => title,
             },
             places: (room.picked().iter().map(|room| room.name.clone()))
@@ -311,7 +327,7 @@ impl MeetingForm {
             start: date.and_time(self.start.read(cx).time()),
             end: date.and_time(self.end.read(cx).time()),
             all_day: self.options.all_day,
-            zone: self.zone.map(|picked| picked.label()),
+            zone: self.zone,
             show_as: self.show_as(),
             required: names(required),
             optional: names(optional),
@@ -1124,12 +1140,15 @@ fn open_meeting_form(
             .when(print_open, |dialog| {
                 // The preview is a step of the form: leaving it must not drop what was typed.
                 let form = form.clone();
-                dialog
-                    .on_ok(|_, _, _| false)
-                    .on_cancel(move |_, window, cx| {
-                        form.update(cx, |form, cx| form.set_print_open(false, window, cx));
-                        false
-                    })
+                let print_form = form.clone();
+                let dialog = dialog.on_ok(move |_, _, cx| {
+                    print_form.update(cx, |form, cx| form.print(cx));
+                    false
+                });
+                dialog.on_cancel(move |_, window, cx| {
+                    form.update(cx, |form, cx| form.set_print_open(false, window, cx));
+                    false
+                })
             })
             .child(form.clone())
             .footer(if print_open { print_footer } else { footer })
@@ -1450,6 +1469,16 @@ mod tests {
                 form.set_print_open(true, window, cx);
                 assert!(form.print_open && form.error.is_none());
                 assert!(form.print_focus.is_focused(window));
+                form.set_print_open(false, window, cx);
+                form.date.update(cx, |date, cx| {
+                    date.set_date(
+                        gpui_kit::component::calendar::Date::Single(None),
+                        window,
+                        cx,
+                    )
+                });
+                form.set_print_open(true, window, cx);
+                assert!(!form.print_open && form.error.is_some(), "no date");
             })
         });
     }
