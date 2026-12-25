@@ -2,6 +2,9 @@ use super::followed_streams::InboundVideo;
 use super::*;
 use crate::diagnostics::AudioCounters;
 
+/// WebRTC gives up about 15 seconds after the first check.
+const SLOW_CONNECTION: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Default)]
 pub(super) struct StatsSnapshot {
     pub(super) inbound_packets: u64,
@@ -387,39 +390,89 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
             _ => None,
         });
         if let Some(pair) = pair {
-            let describe = |candidate_id: &str| {
-                stats
-                    .iter()
-                    .find_map(|entry| match entry {
-                        RtcStats::LocalCandidate(local) if local.rtc.id == candidate_id => {
-                            Some(&local.local_candidate)
-                        }
-                        RtcStats::RemoteCandidate(remote) if remote.rtc.id == candidate_id => {
-                            Some(&remote.remote_candidate)
-                        }
-                        _ => None,
-                    })
-                    .map(|candidate| {
-                        let kind = candidate
-                            .candidate_type
-                            .map(|kind| format!("{kind:?}"))
-                            .unwrap_or_default();
-                        let relay = candidate
-                            .relay_protocol
-                            .map(|relay| format!(" via {relay:?}"))
-                            .unwrap_or_default();
-                        format!("{kind}/{}{relay}", candidate.protocol)
-                    })
-                    .unwrap_or_else(|| "?".into())
-            };
             snapshot.selected_pair = Some(format!(
                 "local {} <-> remote {}",
-                describe(&pair.candidate_pair.local_candidate_id),
-                describe(&pair.candidate_pair.remote_candidate_id)
+                candidate_text(&stats, &pair.candidate_pair.local_candidate_id),
+                candidate_text(&stats, &pair.candidate_pair.remote_candidate_id)
             ));
         }
     }
     snapshot
+}
+
+/// Like "Relay/udp via Tls", without addresses.
+fn candidate_text(stats: &[RtcStats], candidate_id: &str) -> String {
+    stats
+        .iter()
+        .find_map(|entry| match entry {
+            RtcStats::LocalCandidate(local) if local.rtc.id == candidate_id => {
+                Some(&local.local_candidate)
+            }
+            RtcStats::RemoteCandidate(remote) if remote.rtc.id == candidate_id => {
+                Some(&remote.remote_candidate)
+            }
+            _ => None,
+        })
+        .map(|candidate| {
+            let kind = candidate
+                .candidate_type
+                .map(|kind| format!("{kind:?}"))
+                .unwrap_or_default();
+            let relay = candidate
+                .relay_protocol
+                .map(|relay| format!(" via {relay:?}"))
+                .unwrap_or_default();
+            format!("{kind}/{}{relay}", candidate.protocol)
+        })
+        .unwrap_or_else(|| "?".into())
+}
+
+/// The own ways to connect and what became of each pair with one of the other side.
+fn connection_paths(stats: &[RtcStats]) -> String {
+    let mut own = std::collections::BTreeMap::<String, usize>::new();
+    let mut pairs = Vec::new();
+    for entry in stats {
+        match entry {
+            RtcStats::LocalCandidate(local) => {
+                *own.entry(candidate_text(stats, &local.rtc.id)).or_default() += 1;
+            }
+            RtcStats::CandidatePair(pair) => {
+                let pair = &pair.candidate_pair;
+                let state = pair
+                    .state
+                    .map_or_else(|| "?".to_owned(), |state| format!("{state:?}"));
+                pairs.push(format!(
+                    "{} <-> {}: {state}, {} of {} checks answered",
+                    candidate_text(stats, &pair.local_candidate_id),
+                    candidate_text(stats, &pair.remote_candidate_id),
+                    pair.responses_received,
+                    pair.requests_sent,
+                ));
+            }
+            _ => {}
+        }
+    }
+    let own: Vec<String> = own
+        .into_iter()
+        .map(|(kind, count)| format!("{count}x {kind}"))
+        .collect();
+    let list = |items: Vec<String>, separator: &str| match items.is_empty() {
+        true => "none".to_owned(),
+        false => items.join(separator),
+    };
+    format!("own: {}; pairs: {}", list(own, ", "), list(pairs, "; "))
+}
+
+/// Notes the paths of a call that does not connect, before WebRTC gives up and forgets them.
+pub(super) fn record_slow_connection(peer: PeerConnection, timeline: Timeline) {
+    tokio::spawn(async move {
+        tokio::time::sleep(SLOW_CONNECTION).await;
+        if peer.connection_state() == PeerConnectionState::Connecting
+            && let Ok(stats) = peer.get_stats().await
+        {
+            timeline.record("still connecting", connection_paths(&stats));
+        }
+    });
 }
 
 fn codec_text(stats: &[RtcStats], codec_id: &str) -> String {
@@ -634,5 +687,29 @@ mod tests {
             StatsSnapshot::default().audio_receive_summary(),
             " audio streams=0 [] transport in packets=0"
         );
+    }
+
+    #[test]
+    fn a_call_that_does_not_connect_names_its_paths_without_addresses() {
+        use super::{RtcStats, connection_paths};
+        let stats: Vec<RtcStats> = serde_json::from_value(serde_json::json!([
+            {"type": "local-candidate", "id": "L1", "timestamp": 0, "candidateType": "host",
+             "protocol": "udp", "address": "192.0.2.7"},
+            {"type": "local-candidate", "id": "L2", "timestamp": 0, "candidateType": "relay",
+             "protocol": "udp", "relayProtocol": "tcp", "address": "198.51.100.9"},
+            {"type": "remote-candidate", "id": "R1", "timestamp": 0, "candidateType": "relay",
+             "protocol": "udp", "address": "203.0.113.5"},
+            {"type": "candidate-pair", "id": "P1", "timestamp": 0, "localCandidateId": "L2",
+             "remoteCandidateId": "R1", "state": "in-progress", "requestsSent": 7,
+             "responsesReceived": 0}
+        ]))
+        .unwrap();
+        let text = connection_paths(&stats);
+        assert_eq!(
+            text,
+            "own: 1x Host/udp, 1x Relay/udp via Tcp; pairs: \
+             Relay/udp via Tcp <-> Relay/udp: InProgress, 0 of 7 checks answered"
+        );
+        assert_eq!(connection_paths(&[]), "own: none; pairs: none");
     }
 }

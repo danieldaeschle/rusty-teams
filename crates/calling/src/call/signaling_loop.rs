@@ -2191,8 +2191,12 @@ pub(super) async fn on_peer_event(
     event: PeerEvent,
 ) -> Result<DriveStep> {
     match event {
+        PeerEvent::RelayError(error) => timeline.record("relay not usable", error),
         PeerEvent::Ice(ice_state) => {
             timeline.record("ICE state", format!("{ice_state:?}"));
+            if ice_state == IceConnectionState::Checking {
+                record_slow_connection(s.current.peer.clone(), timeline.clone());
+            }
             if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
                 report.ice_connected_ms = Some(timeline.elapsed_ms());
             }
