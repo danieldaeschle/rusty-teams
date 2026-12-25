@@ -786,7 +786,9 @@ impl ConversationView {
                 };
                 match action {
                     MessageItemAction::CopyLink => {
-                        if let Some(url) = item.copy_url() {
+                        if let Some(url) = item.copy_url()
+                            && !app_ui_kit::copy_guard::refused(cx)
+                        {
                             cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
                             self.app.update(cx, |state, cx| {
                                 state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
