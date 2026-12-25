@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (check circle and eye)"
     status_icons_ticks: "Ticks"
     message_actions: Show message actions on right click
+    meeting_section: "Show meeting chats in their own section"
     muted_section: Show muted items in their own section
     enter_to: "When writing a message, press Enter to"
     markdown: Format messages using mark-down

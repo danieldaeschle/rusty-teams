@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams（圆圈对勾和眼睛）"
     status_icons_ticks: "对勾"
     message_actions: 右键单击时显示消息操作
+    meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目
     enter_to: "撰写消息时，按 Enter 键可"
     markdown: 使用 Markdown 设置消息格式

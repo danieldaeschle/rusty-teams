@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (cercle et œil)"
     status_icons_ticks: "Coches"
     message_actions: Afficher les actions du message au clic droit
+    meeting_section: "Afficher les conversations de réunion dans leur propre section"
     muted_section: Afficher les éléments en sourdine dans leur propre section
     enter_to: Lorsque vous écrivez un message, appuyez sur Entrée pour
     markdown: Mettre en forme les messages avec Markdown

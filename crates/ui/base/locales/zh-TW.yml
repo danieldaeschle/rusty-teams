@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (圓圈勾號和眼睛)"
     status_icons_ticks: "勾號"
     message_actions: 按右鍵時顯示訊息動作
+    meeting_section: "在獨立區段顯示會議聊天"
     muted_section: 在獨立區段顯示已靜音的項目
     enter_to: "撰寫訊息時，按下 Enter 鍵"
     markdown: 使用 Markdown 格式化訊息

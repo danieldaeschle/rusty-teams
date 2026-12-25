@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (Kreis und Auge)"
     status_icons_ticks: "Häkchen"
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen
+    meeting_section: "Besprechungschats in eigenem Abschnitt anzeigen"
     muted_section: Stummgeschaltete Einträge in eigenem Abschnitt anzeigen
     enter_to: Beim Schreiben einer Nachricht führt Eingabetaste zu
     markdown: Nachrichten mit Mark-down formatieren

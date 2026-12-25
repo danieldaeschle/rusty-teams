@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams(원형 확인 표시 및 눈)"
     status_icons_ticks: "확인 표시"
     message_actions: "마우스 오른쪽 단추를 클릭할 때 메시지 작업 표시"
+    meeting_section: "모임 채팅을 자신의 섹션에 표시"
     muted_section: "음소거된 항목을 자신의 섹션에 표시"
     enter_to: "메시지를 작성할 때 Enter 키를 눌러"
     markdown: "Markdown을 사용하여 메시지 서식 지정"

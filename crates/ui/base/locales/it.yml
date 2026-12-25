@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (cerchio e occhio)"
     status_icons_ticks: "Segni di spunta"
     message_actions: Mostra le azioni sui messaggi con il clic destro
+    meeting_section: "Mostra le chat delle riunioni in una sezione separata"
     muted_section: Mostra gli elementi disattivati in una sezione separata
     enter_to: "Quando scrivi un messaggio, premi INVIO per"
     markdown: Formatta i messaggi con Markdown

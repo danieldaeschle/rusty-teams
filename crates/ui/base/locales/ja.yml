@@ -358,6 +358,7 @@ settings:
     status_icons_teams: "Teams (丸いチェックと目)"
     status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
+    meeting_section: "会議チャットを専用のセクションに表示する"
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
     markdown: Markdown を使ってメッセージを書式設定する

@@ -299,6 +299,7 @@ settings:
     status_icons_teams: "Teams (círculo y ojo)"
     status_icons_ticks: "Marcas de verificación"
     message_actions: Mostrar acciones del mensaje con el clic derecho
+    meeting_section: "Mostrar los chats de reunión en su propia sección"
     muted_section: Mostrar los elementos silenciados en su propia sección
     enter_to: Al escribir un mensaje, pulsa Entrar para
     markdown: Dar formato a los mensajes con Markdown

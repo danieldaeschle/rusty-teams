@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (vòng tròn đánh dấu và con mắt)"
     status_icons_ticks: "Dấu tích"
     message_actions: "Hiển thị thao tác tin nhắn khi bấm chuột phải"
+    meeting_section: "Gom các cuộc trò chuyện cuộc họp vào một mục riêng"
     muted_section: "Gom các cuộc trò chuyện và kênh đã tắt tiếng vào một mục riêng"
     enter_to: "Khi soạn tin nhắn, nhấn Enter để"
     markdown: "Định dạng tin nhắn bằng markdown"

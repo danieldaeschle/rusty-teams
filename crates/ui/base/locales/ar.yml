@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (دائرة بعلامة صح وعين)"
     status_icons_ticks: "علامات صح"
     message_actions: عرض إجراءات الرسالة عند النقر بزر الماوس الأيمن
+    meeting_section: "عرض محادثات الاجتماعات في قسم خاص بها"
     muted_section: عرض العناصر المكتومة في قسم خاص بها
     enter_to: "عند كتابة رسالة، اضغط Enter لـ"
     markdown: "تنسيق الرسائل باستخدام Markdown"

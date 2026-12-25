@@ -414,6 +414,7 @@ settings:
     status_icons_teams: "Teams (kółko i oko)"
     status_icons_ticks: "Znaczniki wyboru"
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
+    meeting_section: "Pokazuj czaty spotkań we własnej sekcji"
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
     enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
