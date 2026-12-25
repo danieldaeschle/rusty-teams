@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
 use chatsvc::{
@@ -317,6 +317,8 @@ pub struct AppState {
     pub shown: bool,
     /// How often the user switched from this org to another one.
     pub(crate) times_left: usize,
+    /// Cancel foreground library batches when the organization is left, even without a render.
+    pub(crate) org_leave_cancellations: Vec<Weak<AtomicBool>>,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
@@ -827,6 +829,7 @@ impl AppState {
             gone_orgs: HashSet::new(),
             shown: true,
             times_left: 0,
+            org_leave_cancellations: Vec::new(),
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
