@@ -2923,7 +2923,7 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
-  bulk_retry_session: "下载会话已更改。请在库中重新选择文件。"
+  bulk_retry_session: "下载会话或目标文件夹已更改。请在库中重新选择文件。"
   bulk_download: "下载 (%{count})"
   bulk_limit: "每批最多选择 %{count} 个文件。"
   bulk_unavailable: "无法安全下载选定的文件。"

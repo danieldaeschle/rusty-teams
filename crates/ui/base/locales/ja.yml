@@ -2626,7 +2626,7 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
-  bulk_retry_session: "ダウンロードセッションが変更されました。ライブラリでファイルを再選択してください。"
+  bulk_retry_session: "ダウンロードセッションまたは保存先フォルダーが変更されました。ライブラリでファイルを再選択してください。"
   bulk_download: "ダウンロード (%{count})"
   bulk_limit: "一度に最大 %{count} ファイルを選択してください。"
   bulk_unavailable: "選択したファイルを安全にダウンロードできません。"

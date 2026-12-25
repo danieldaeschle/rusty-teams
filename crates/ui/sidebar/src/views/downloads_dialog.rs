@@ -207,7 +207,7 @@ impl DownloadsDialog {
     fn retry(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
         if self
             .app
-            .update(cx, |state, cx| state.retry_bulk_download(&key, cx))
+            .update(cx, |state, cx| state.retry_bulk_download(&key, None, cx))
             .is_some()
         {
             return;

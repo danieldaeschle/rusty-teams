@@ -724,10 +724,99 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
 }
 
+/// The original directory chosen for a batch. Keep the directory handle alive so a
+/// removed directory's identity cannot be recycled while failed entries can be retried.
+#[derive(Debug, Clone)]
+pub struct BulkDestination {
+    directory: PathBuf,
+    identity: FileIdentity,
+    #[cfg(any(unix, windows))]
+    _handle: std::sync::Arc<std::fs::File>,
+}
+
+#[cfg(unix)]
+fn open_bulk_directory(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(OPEN_NONBLOCK)
+        .open(path)
+        .ok()?;
+    file.metadata().ok()?.is_dir().then_some(file)
+}
+
+#[cfg(windows)]
+fn open_bulk_directory(path: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_BACKUP_SEMANTICS opens a directory; allow normal directory operations.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x0000_0007)
+        .custom_flags(0x0200_0000)
+        .open(path)
+        .ok()?;
+    file.metadata().ok()?.is_dir().then_some(file)
+}
+
+#[cfg(unix)]
+fn directory_handle_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn directory_handle_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    file_identity_of(file)
+}
+
+impl BulkDestination {
+    pub fn confirm(directory: &Path) -> Option<Self> {
+        #[cfg(any(unix, windows))]
+        {
+            let handle = open_bulk_directory(directory)?;
+            Some(Self {
+                directory: directory.to_path_buf(),
+                identity: directory_handle_identity(&handle)?,
+                _handle: std::sync::Arc::new(handle),
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = directory;
+            None
+        }
+    }
+
+    pub fn matches(&self, target: &Path) -> bool {
+        if target_directory(target) != self.directory {
+            return false;
+        }
+        #[cfg(any(unix, windows))]
+        {
+            open_bulk_directory(&self.directory)
+                .and_then(|handle| directory_handle_identity(&handle))
+                .as_ref()
+                == Some(&self.identity)
+        }
+        #[cfg(not(any(unix, windows)))]
+        false
+    }
+
+    fn check(&self, target: &Path) -> std::io::Result<()> {
+        if self.matches(target) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(tr("shared_tab.bulk_retry_session")))
+        }
+    }
+}
+
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,
     replacement: Option<Replacement>,
+    bulk_destination: Option<BulkDestination>,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -778,11 +867,23 @@ impl PartFile {
     /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
     /// free name. Dropping it unfinished deletes it.
     pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
+        Self::create_inner(target, replacement, None)
+    }
+
+    fn create_inner(
+        target: &Path,
+        replacement: Option<Replacement>,
+        bulk_destination: Option<BulkDestination>,
+    ) -> std::io::Result<Self> {
         target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
         let directory = target_directory(target);
-        std::fs::create_dir_all(directory)?;
+        if let Some(destination) = &bulk_destination {
+            destination.check(target)?;
+        } else {
+            std::fs::create_dir_all(directory)?;
+        }
         // tempfile passes both paths straight to Win32. Use the extended form of the
         // directory for staging, so even a long parent path can be published.
         #[cfg(windows)]
@@ -798,11 +899,20 @@ impl PartFile {
             builder.permissions(std::fs::Permissions::from_mode(0o666));
         }
         let file = builder.tempfile_in(directory)?;
+        if let Some(destination) = &bulk_destination {
+            destination.check(target)?;
+        }
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
             replacement,
+            bulk_destination,
         })
+    }
+
+    /// A batch must still target the directory approved by the user.
+    pub fn create_bulk(target: &Path, destination: BulkDestination) -> std::io::Result<Self> {
+        Self::create_inner(target, None, Some(destination))
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -836,6 +946,9 @@ impl PartFile {
         no_clobber: bool,
         mark: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<PathBuf> {
+        if let Some(destination) = &self.bulk_destination {
+            destination.check(&self.target)?;
+        }
         self.file.flush()?;
         if let Err(error) = mark(self.file.path()) {
             crate::diagnostics::record(&format!(
@@ -872,6 +985,9 @@ impl PartFile {
             let numbered = numbered_os_name(file_name, number);
             let candidate = target.with_file_name(&numbered);
             if no_clobber {
+                if let Some(destination) = &self.bulk_destination {
+                    destination.check(&self.target)?;
+                }
                 // Use the tempfile no-replace primitive instead of creating a
                 // placeholder and then doing an unconditional overwrite.
                 match self.file.persist_noclobber(&candidate) {
@@ -966,8 +1082,11 @@ pub fn write_demo_file(
     part.finish()
 }
 
-pub fn write_demo_bulk_file(target: &Path) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create_at(target, None)?;
+pub fn write_demo_bulk_file(
+    target: &Path,
+    destination: BulkDestination,
+) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_bulk(target, destination)?;
     part.write(DEMO_CONTENT)?;
     part.finish_bulk_from(None)
 }
@@ -975,6 +1094,24 @@ pub fn write_demo_bulk_file(target: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bulk_destination_refuses_a_replaced_or_missing_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("approved");
+        std::fs::create_dir(&approved).unwrap();
+        let target = approved.join("report.txt");
+        let destination = BulkDestination::confirm(&approved).unwrap();
+        assert!(destination.matches(&target));
+        std::fs::rename(&approved, root.path().join("old")).unwrap();
+        assert!(!destination.matches(&target));
+        assert!(PartFile::create_bulk(&target, destination.clone()).is_err());
+        assert!(!approved.exists());
+        std::fs::create_dir(&approved).unwrap();
+        assert!(!destination.matches(&target));
+        assert!(PartFile::create_bulk(&target, destination).is_err());
+        assert!(std::fs::read_dir(&approved).unwrap().next().is_none());
+    }
 
     #[test]
     fn unsupported_internet_metadata_does_not_discard_a_download() {

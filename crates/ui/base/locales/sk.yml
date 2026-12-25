@@ -2923,7 +2923,7 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
-  bulk_retry_session: "Relácia sťahovania sa zmenila. Vyberte súbor v knižnici znova."
+  bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
   bulk_download: "Stiahnuť (%{count})"
   bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."
   bulk_unavailable: "Vybrané súbory nemožno bezpečne stiahnuť."

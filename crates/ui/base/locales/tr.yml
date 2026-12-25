@@ -2923,7 +2923,7 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
-  bulk_retry_session: "İndirme oturumu değişti. Dosyayı kitaplıktan yeniden seçin."
+  bulk_retry_session: "İndirme oturumu veya hedef klasör değişti. Dosyayı kitaplıktan yeniden seçin."
   bulk_download: "İndir (%{count})"
   bulk_limit: "Bir seferde en fazla %{count} dosya seçin."
   bulk_unavailable: "Seçilen dosyalar güvenli bir şekilde indirilemiyor."

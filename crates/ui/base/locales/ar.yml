@@ -2923,7 +2923,7 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
-  bulk_retry_session: "تغيرت جلسة التنزيل. حدد الملف في المكتبة مرة أخرى."
+  bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
   bulk_download: "تنزيل (%{count})"
   bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."
   bulk_unavailable: "يتعذر تنزيل الملفات المحددة بأمان."

@@ -2923,7 +2923,7 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
-  bulk_retry_session: "The download session changed. Select the file again in the library."
+  bulk_retry_session: "The download session or destination folder changed. Select the file again in the library."
   bulk_download: "Download (%{count})"
   bulk_limit: "Select at most %{count} files in one batch."
   bulk_unavailable: "The selected files cannot be downloaded safely."

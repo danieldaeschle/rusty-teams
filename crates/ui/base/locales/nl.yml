@@ -962,7 +962,7 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  bulk_retry_session: "De downloadsessie is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
+  bulk_retry_session: "De downloadsessie of de doelmap is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
   bulk_download: "Downloaden (%{count})"
   bulk_limit: "Selecteer maximaal %{count} bestanden per batch."
   bulk_unavailable: "De geselecteerde bestanden kunnen niet veilig worden gedownload."
