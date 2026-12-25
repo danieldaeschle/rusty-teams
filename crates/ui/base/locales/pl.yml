@@ -297,6 +297,15 @@ settings:
     sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
     sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
     sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Opcjonalny własny User-Agent dla przeglądarki sesji. Pozostaw puste, aby użyć domyślnego. Zmiana uruchomi aplikację ponownie."
+    sign_in_user_agent_placeholder: "Domyślny (automatycznie)"
+    sign_in_user_agent_save: "Zapisz"
+    sign_in_user_agent_reset: "Resetuj"
+    sign_in_user_agent_invalid: "User-Agent może zawierać wyłącznie drukowalne znaki ASCII."
+    sign_in_user_agent_too_long: "User-Agent może mieć maksymalnie 512 znaków."
+    sign_in_user_agent_save_failed: "Nie udało się zapisać User-Agent."
+    sign_in_user_agent_restart_failed: "Nie udało się ponownie uruchomić aplikacji, aby użyć nowego User-Agent."
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa

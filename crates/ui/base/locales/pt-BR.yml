@@ -297,6 +297,15 @@ settings:
     sign_in_browser_path_unsupported: Este não é um navegador compatível baseado em Chromium ou Firefox.
     sign_in_browser_path_save_failed: Não foi possível salvar a escolha do navegador.
     sign_in_browser_restart_failed: Não foi possível reiniciar o app para usar o novo navegador.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "User-Agent personalizado opcional para o navegador da sessão. Deixe em branco para usar o padrão. Alterar reinicia o aplicativo."
+    sign_in_user_agent_placeholder: "Padrão (automático)"
+    sign_in_user_agent_save: "Salvar"
+    sign_in_user_agent_reset: "Redefinir"
+    sign_in_user_agent_invalid: "O User-Agent pode conter apenas caracteres ASCII imprimíveis."
+    sign_in_user_agent_too_long: "O User-Agent deve ter no máximo 512 caracteres."
+    sign_in_user_agent_save_failed: "Não foi possível salvar o User-Agent."
+    sign_in_user_agent_restart_failed: "Não foi possível reiniciar o aplicativo para usar o novo User-Agent."
     external_browser: Abrir links e login do Google com
     external_browser_detail: Não altera o navegador da sessão do Teams.
     external_browser_system: Padrão do sistema

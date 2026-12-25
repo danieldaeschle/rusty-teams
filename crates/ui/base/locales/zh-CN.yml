@@ -297,6 +297,15 @@ settings:
     sign_in_browser_path_unsupported: "这不是受支持的 Chromium 或 Firefox 系浏览器。"
     sign_in_browser_path_save_failed: "无法保存浏览器选择。"
     sign_in_browser_restart_failed: "无法重启应用以使用新的浏览器。"
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "会话浏览器的自定义 User-Agent（可选）。留空则使用默认值。更改后会重新启动应用。"
+    sign_in_user_agent_placeholder: "默认（自动）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "重置"
+    sign_in_user_agent_invalid: "User-Agent 只能包含可打印的 ASCII 字符。"
+    sign_in_user_agent_too_long: "User-Agent 长度不能超过 512 个字符。"
+    sign_in_user_agent_save_failed: "无法保存 User-Agent。"
+    sign_in_user_agent_restart_failed: "无法重新启动应用以应用新的 User-Agent。"
     external_browser: 用于打开链接和登录 Google 的浏览器
     external_browser_detail: 不会更改 Teams 会话浏览器。
     external_browser_system: 系统默认

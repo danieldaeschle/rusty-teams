@@ -297,6 +297,15 @@ settings:
     sign_in_browser_path_unsupported: This is not a supported Chromium- or Firefox-based browser.
     sign_in_browser_path_save_failed: Could not save the browser choice.
     sign_in_browser_restart_failed: Could not restart the app to use the new browser.
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Optional custom User-Agent for the session browser. Leave empty to use the default. Changing it restarts the app."
+    sign_in_user_agent_placeholder: "Default (automatic)"
+    sign_in_user_agent_save: "Save"
+    sign_in_user_agent_reset: "Reset"
+    sign_in_user_agent_invalid: "User-Agent can only contain printable ASCII characters."
+    sign_in_user_agent_too_long: "User-Agent must be 512 characters or fewer."
+    sign_in_user_agent_save_failed: "Could not save the User-Agent."
+    sign_in_user_agent_restart_failed: "Could not restart the app to use the new User-Agent."
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
     external_browser_system: System default

@@ -66,6 +66,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tr("settings.general.sign_in_user_agent"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -497,6 +499,7 @@ mod tests {
                 "settings.general.confirm_quit_in_call",
                 "settings.general.away_after",
                 "settings.general.sign_in_browser",
+                "settings.general.sign_in_user_agent",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",
                 "settings.general.translate_into",

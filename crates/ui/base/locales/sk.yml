@@ -297,6 +297,15 @@ settings:
     sign_in_browser_path_unsupported: "Toto nie je podporovaný prehliadač založený na Chromium alebo Firefox."
     sign_in_browser_path_save_failed: "Výber prehliadača sa nepodarilo uložiť."
     sign_in_browser_restart_failed: "Aplikáciu sa nepodarilo reštartovať, aby použila nový prehliadač."
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "Voliteľný vlastný User-Agent pre prehliadač relácie. Ponechajte prázdne pre predvolenú hodnotu. Zmena reštartuje aplikáciu."
+    sign_in_user_agent_placeholder: "Predvolený (automaticky)"
+    sign_in_user_agent_save: "Uložiť"
+    sign_in_user_agent_reset: "Obnoviť"
+    sign_in_user_agent_invalid: "User-Agent môže obsahovať iba tlačiteľné znaky ASCII."
+    sign_in_user_agent_too_long: "User-Agent môže mať najviac 512 znakov."
+    sign_in_user_agent_save_failed: "User-Agent sa nepodarilo uložiť."
+    sign_in_user_agent_restart_failed: "Aplikáciu sa nepodarilo reštartovať na použitie nového User-Agent."
     external_browser: Otvárať odkazy a prihlasovanie cez Google pomocou
     external_browser_detail: Nemení prehliadač relácie Teams.
     external_browser_system: Predvolené nastavenie systému
