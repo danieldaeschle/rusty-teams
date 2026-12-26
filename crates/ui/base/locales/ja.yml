@@ -1951,7 +1951,6 @@ composer:
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
     blocked_read_only: "読み取り専用モード"
-    blocked_reply: "返信をスケジュールするには会話を開いてください"
     confirm: "スケジュール"
     custom: "カスタム..."
     send: "送信のスケジュール設定"

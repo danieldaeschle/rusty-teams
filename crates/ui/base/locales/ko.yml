@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "새 채팅에서는 아직 사용할 수 없습니다"
     blocked_notes: "내 메모에서는 사용할 수 없습니다"
     blocked_read_only: "읽기 전용 모드"
-    blocked_reply: "회신을 예약하려면 대화를 여세요"
     confirm: "예약하기"
     custom: "사용자 지정..."
     send: "보내기 예약"

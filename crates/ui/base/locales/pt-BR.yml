@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "Ainda não disponível em um novo chat"
     blocked_notes: "Não disponível nas suas anotações"
     blocked_read_only: "Modo somente leitura"
-    blocked_reply: "Abra a conversa para agendar uma resposta"
     confirm: "Agendar"
     custom: "Personalizado..."
     send: "Agendar envio"

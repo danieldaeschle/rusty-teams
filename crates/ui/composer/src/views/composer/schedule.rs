@@ -77,8 +77,6 @@ impl Composer {
         let outgoing = self.compose(cx);
         if state.mode.read_only && !state.mode.demo {
             Some(tr("composer.schedule.blocked_read_only"))
-        } else if self.inline {
-            Some(tr("composer.schedule.blocked_reply"))
         } else if conversation_id == NOTES_CHAT_ID {
             Some(tr("composer.schedule.blocked_notes"))
         } else if conversation_id.is_empty() {
