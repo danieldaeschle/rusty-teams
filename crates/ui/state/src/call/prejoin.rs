@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use calling::call::prejoin::{Attendance, Attendee};
+use calling::call::prejoin::{Attendance, Attendee, RosterSource};
 use calling::camera::{CameraBinding, CameraStart};
 use calling::running_camera::RunningCamera;
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand, PreparedCall};
@@ -17,6 +17,38 @@ use crate::app_state::{AppEvent, AppState};
 
 const OPTIONS_META_KEY: &str = "prejoin_options";
 const MUTE_AT_OTHER_ATTENDEES: usize = 3;
+const BANNER_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub struct DisplayedMeeting {
+    pub title: String,
+    pub target: Option<(String, Option<String>)>,
+    pub started_at: Option<i64>,
+    pub roster: Option<Rc<BannerRoster>>,
+}
+
+/// Owned by the banner, never by the sidebar discovery loop.
+pub struct BannerRoster {
+    target: MeetingTarget,
+    owner: String,
+    started: std::time::Instant,
+    receiver: watch::Receiver<Arc<Attendance>>,
+    fallback: watch::Sender<()>,
+}
+
+impl BannerRoster {
+    fn matches(&self, target: &MeetingTarget, owner: &str) -> bool {
+        self.target == *target && self.owner == owner
+    }
+
+    pub fn snapshot(&self) -> Option<Arc<Attendance>> {
+        // Don't mark this receiver seen: the initial empty value is a placeholder,
+        // whereas an empty update really does clear the faces.
+        self.receiver
+            .has_changed()
+            .ok()?
+            .then(|| self.receiver.borrow().clone().for_banner())
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PrejoinMic {
@@ -162,6 +194,7 @@ pub struct PendingJoin {
     pub background: BackgroundPick,
     pub quality: calling::VideoQuality,
     attendance: watch::Receiver<Arc<Attendance>>,
+    _fallback: Option<watch::Receiver<()>>,
 }
 
 pub(crate) struct ConfirmedJoin {
@@ -195,6 +228,74 @@ impl PendingJoin {
 }
 
 impl AppState {
+    /// Select once per render so the calendar window and the observed meeting agree.
+    pub fn displayed_meeting(&mut self) -> Option<DisplayedMeeting> {
+        let (live, title) = self.meeting_banner()?;
+        let target = live.map(|meeting| (meeting.thread_id.clone(), meeting.message_id.clone()));
+        let started_at = live.and_then(|meeting| meeting.started_at);
+        let roster = target
+            .as_ref()
+            .and_then(|(thread, _)| self.start_banner_roster(thread));
+        Some(DisplayedMeeting {
+            title,
+            target,
+            started_at,
+            roster,
+        })
+    }
+
+    fn start_banner_roster(&mut self, thread: &str) -> Option<Rc<BannerRoster>> {
+        if self.mode.demo
+            || self.mode.read_only
+            || self.mode.context != crate::account_context::TeamsContext::Work
+            || self.call.is_some()
+            || self.held_call.is_some()
+        {
+            return None;
+        }
+        let live = self.running_meeting(thread)?;
+        let channel = self
+            .sidebar
+            .teams
+            .iter()
+            .any(|team| team.channels.iter().any(|channel| channel.id == thread));
+        // Channel meetings need a specific post; calendar chats use the default anchor.
+        let anchor = live.message_id.as_deref().unwrap_or("0");
+        let valid_anchor = if channel {
+            !anchor.is_empty() && anchor != "0"
+        } else {
+            anchor == "0"
+        };
+        if !valid_anchor {
+            return None;
+        }
+        let target = live.target()?;
+        let owner = live.prejoin_url(&target)?;
+        if let Some(roster) = self.banner_roster.upgrade()
+            && roster.matches(&target, &owner)
+            && (roster.receiver.has_changed().is_ok() || roster.started.elapsed() < BANNER_RETRY)
+        {
+            return Some(roster);
+        }
+        let launcher = self.call_launcher.clone()?;
+        let (updates, receiver) = watch::channel(Arc::default());
+        let fallback = watch::channel(()).0;
+        let roster = Rc::new(BannerRoster {
+            fallback: fallback.clone(),
+            target: target.clone(),
+            owner: owner.clone(),
+            started: std::time::Instant::now(),
+            receiver,
+        });
+        self.banner_roster = Rc::downgrade(&roster);
+        crate::runtime::handle().spawn(async move {
+            launcher
+                .watch_attendance(target, RosterSource::Banner(owner, fallback), updates)
+                .await;
+        });
+        Some(roster)
+    }
+
     pub fn register_preview_camera(&self, preview: &super::CameraPreview) {
         self.preview_capture
             .replace(preview.capture_handle())
@@ -227,31 +328,9 @@ impl AppState {
             .and_then(|launcher| launcher.prepare_meeting(join.target.clone()));
         self.prejoin_count += 1;
         self.call_end = None;
-        let (updates, attendance) = watch::channel(Arc::default());
-        if self.mode.demo {
-            let people: Vec<_> = demo_guests(join.demo.guests)
-                .into_iter()
-                .map(|(mri, name)| Attendee {
-                    user_id: mri.strip_prefix("8:orgid:").map(str::to_owned),
-                    name,
-                })
-                .collect();
-            updates.send_replace(Arc::new(Attendance {
-                count: people.len(),
-                people,
-            }));
-        } else if !self.mode.read_only
-            && let Some(launcher) = self.call_launcher.clone()
-        {
-            let target = join.target.clone();
-            let live_url = self
-                .running_meeting(&target.thread_id)
-                .and_then(|meeting| meeting.prejoin_url(&target));
-            crate::runtime::handle().spawn(async move {
-                launcher.watch_prejoin(target, live_url, updates).await;
-            });
-        }
+        let (attendance, fallback) = self.prejoin_attendance(&join);
         self.prejoin = Some(PendingJoin {
+            _fallback: fallback,
             id: self.prejoin_count,
             join,
             separate_window: self.call.is_some(),
@@ -269,6 +348,55 @@ impl AppState {
         self.new_chat = false;
         self.sync_video_wants();
         cx.notify();
+    }
+
+    fn prejoin_attendance(
+        &self,
+        join: &MeetingJoin,
+    ) -> (
+        watch::Receiver<Arc<Attendance>>,
+        Option<watch::Receiver<()>>,
+    ) {
+        let (updates, attendance) = watch::channel(Arc::default());
+        if self.mode.demo {
+            let people: Vec<_> = demo_guests(join.demo.guests)
+                .into_iter()
+                .map(|(mri, name)| Attendee {
+                    user_id: mri.strip_prefix("8:orgid:").map(str::to_owned),
+                    name,
+                })
+                .collect();
+            updates.send_replace(Arc::new(Attendance {
+                count: people.len(),
+                people,
+                ..Default::default()
+            }));
+        } else if !self.mode.read_only {
+            let target = join.target.clone();
+            let live = self.running_meeting(&target.thread_id);
+            let live_url = live.and_then(|meeting| meeting.prejoin_url(&target));
+            // A calendar link can omit meeting data and spell the default
+            // anchor differently. Validate the link above, then compare the
+            // cached roster with the current live target.
+            if let (Some(roster), Some(url)) = (self.banner_roster.upgrade(), live_url.as_deref())
+                && let Some(current) = live.and_then(|meeting| meeting.target())
+                && roster.matches(&current, url)
+                // Until the first roster arrives the banner's owner request
+                // may still fail. Explicit Join must retain its service fallback.
+                && matches!(roster.receiver.has_changed(), Ok(true))
+            {
+                return (roster.receiver.clone(), Some(roster.fallback.subscribe()));
+            }
+            let Some(launcher) = self.call_launcher.clone() else {
+                return (attendance, None);
+            };
+            crate::runtime::handle().spawn(async move {
+                launcher
+                    .watch_attendance(target, RosterSource::Prejoin(live_url), updates)
+                    .await;
+            });
+        }
+        (attendance, None)
     }
 
     pub fn adopt_preview_camera_list(
@@ -554,6 +682,14 @@ mod tests {
     use super::*;
     use crate::app_state::Mode;
 
+    impl AppState {
+        fn observe_banner_roster(&mut self, thread: &str) -> Option<Rc<BannerRoster>> {
+            self.displayed_meeting()?
+                .roster
+                .filter(|roster| roster.target.thread_id == thread)
+        }
+    }
+
     fn demo_app(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(store::Store::open_in_memory().unwrap());
@@ -562,6 +698,189 @@ mod tests {
             ..Mode::default()
         };
         cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+    }
+
+    #[test]
+    fn banner_roster_distinguishes_pending_empty_and_disconnected() {
+        let (updates, receiver) = watch::channel(Arc::default());
+        let roster = BannerRoster {
+            fallback: watch::channel(()).0,
+            target: MeetingTarget {
+                thread_id: "channel".into(),
+                message_id: Some("42".into()),
+                tenant_id: "tenant".into(),
+                organizer_id: "organizer".into(),
+                meeting_data: None,
+            },
+            owner: "owner".into(),
+            started: std::time::Instant::now(),
+            receiver,
+        };
+        assert!(roster.snapshot().is_none());
+        updates.send_replace(Arc::default());
+        assert_eq!(roster.snapshot().unwrap().count, 0);
+        assert_eq!(roster.snapshot().unwrap().count, 0);
+        drop(updates);
+        assert!(roster.snapshot().is_none());
+    }
+
+    #[gpui_kit::test]
+    fn calendar_banner_roster_requires_the_displayed_occurrence_and_shares_with_its_link(
+        cx: &mut TestAppContext,
+    ) {
+        let app = demo_app(cx);
+        app.update(cx, |state, cx| {
+            state.demo_live_meetings();
+            state.mode.demo = false;
+            let thread = "19:meeting_demo@thread.v2";
+            let mut live = state
+                .live_meetings
+                .remove("demo-chat-meeting-standup")
+                .unwrap();
+            live.thread_id = thread.into();
+            live.conversation_url = Some("https://api.conv.skype.com/conv/42".into());
+            live.meeting_code = Some("123456789".into());
+            let target = live.target().unwrap();
+            let link =
+                teams_core::meetup_join_url(thread, None, &target.tenant_id, &target.organizer_id)
+                    .unwrap();
+            let (updates, receiver) = watch::channel(Arc::default());
+            let roster = Rc::new(BannerRoster {
+                fallback: watch::channel(()).0,
+                owner: live.prejoin_url(&target).unwrap(),
+                target,
+                started: std::time::Instant::now(),
+                receiver,
+            });
+            state.banner_roster = Rc::downgrade(&roster);
+            state.live_meetings.insert(thread.into(), live);
+            assert!(state.observe_banner_roster(thread).is_none());
+            let now = chrono::Utc::now();
+            state.calendar_events.push(chatsvc::CalendarEvent {
+                object_id: "standup".into(),
+                subject: "Standup".into(),
+                thread_id: Some(thread.into()),
+                join_url: Some(link.clone()),
+                online: true,
+                response: chatsvc::ResponseType::Accepted,
+                start: now - chrono::Duration::hours(1),
+                end: now - chrono::Duration::minutes(6),
+                ..Default::default()
+            });
+            assert!(state.observe_banner_roster(thread).is_none());
+            state.calendar_events[0].end = now + chrono::Duration::minutes(10);
+            state.calendar_events[0].cancelled = true;
+            assert!(state.observe_banner_roster(thread).is_none());
+            state.calendar_events[0].cancelled = false;
+            assert!(Rc::ptr_eq(
+                &state.observe_banner_roster(thread).unwrap(),
+                &roster
+            ));
+            crate::demo::seed(&state.store);
+            state.sidebar = state.store.sidebar().unwrap();
+            assert!(
+                state.observe_banner_roster(thread).is_none(),
+                "channel takes priority"
+            );
+            state.live_meetings.remove("demo-channel-1-1");
+            assert!(state.observe_banner_roster(thread).is_some());
+            state.join_meeting_link(&link, cx);
+            assert_eq!(
+                updates.receiver_count(),
+                1,
+                "pending observation cannot supply prejoin fallback"
+            );
+            state.cancel_prejoin(state.prejoin.as_ref().unwrap().id, cx);
+            updates.send_replace(Arc::default());
+            state.join_meeting_link(&link, cx);
+            assert_eq!(updates.receiver_count(), 2);
+            let permit = roster.fallback.clone();
+            assert!(!permit.is_closed());
+            drop(roster);
+            updates.send_replace(Arc::new(Attendance {
+                count: 3,
+                people: vec![],
+                ..Default::default()
+            }));
+            let pending = state.prejoin.as_ref().unwrap();
+            assert_eq!(pending.attendance().count, 3);
+            state.cancel_prejoin(pending.id, cx);
+            assert!(permit.is_closed());
+            assert!(updates.is_closed());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn banner_roster_is_shared_only_for_the_same_running_post(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        app.update(cx, |state, cx| {
+            state.demo_live_meetings();
+            state.mode.demo = false;
+            let thread = "demo-channel-1-1";
+            let live = state.live_meetings.get_mut(thread).unwrap();
+            live.conversation_url = Some("https://api.conv.skype.com/conv/42".into());
+            let target = live.target().unwrap();
+            let (updates, receiver) = watch::channel(Arc::default());
+            let roster = Rc::new(BannerRoster {
+                fallback: watch::channel(()).0,
+                owner: live.prejoin_url(&target).unwrap(),
+                target,
+                started: std::time::Instant::now(),
+                receiver,
+            });
+            state.banner_roster = Rc::downgrade(&roster);
+            assert!(
+                state.observe_banner_roster(thread).is_none(),
+                "unknown channel"
+            );
+            crate::demo::seed(&state.store);
+            state.sidebar = state.store.sidebar().unwrap();
+            assert!(Rc::ptr_eq(
+                &state.observe_banner_roster(thread).unwrap(),
+                &roster
+            ));
+            state.shown = false;
+            assert!(state.observe_banner_roster(thread).is_none());
+            state.shown = true;
+            state.mode.read_only = true;
+            assert!(state.start_banner_roster(thread).is_none());
+            assert!(state.observe_banner_roster(thread).is_none());
+            state.mode.read_only = false;
+            state.call_elsewhere = true;
+            assert!(state.observe_banner_roster(thread).is_none());
+            state.call_elsewhere = false;
+            updates.send_replace(Arc::default());
+            for (post, owner) in [
+                ("other", "https://api.conv.skype.com/conv/42"),
+                ("t3", "https://api.conv.skype.com/conv/other"),
+                ("t3", "https://api.conv.skype.com/conv/42"),
+            ] {
+                let live = state.live_meetings.get_mut(thread).unwrap();
+                live.message_id = Some(post.into());
+                live.conversation_url = Some(owner.into());
+                let same = post == "t3" && owner.ends_with("/42");
+                assert_eq!(state.observe_banner_roster(thread).is_some(), same);
+                state.join_meeting_call(thread, cx);
+                assert!(state.observe_banner_roster(thread).is_none());
+                let pending = state.prejoin.as_ref().unwrap();
+                if same {
+                    assert_eq!(updates.receiver_count(), 2);
+                    break;
+                }
+                assert_eq!(updates.receiver_count(), 1);
+                state.cancel_prejoin(pending.id, cx);
+            }
+            drop(roster);
+            updates.send_replace(Arc::new(Attendance {
+                count: 4,
+                people: vec![],
+                ..Default::default()
+            }));
+            let pending = state.prejoin.as_ref().unwrap();
+            assert_eq!(pending.attendance().count, 4);
+            state.cancel_prejoin(pending.id, cx);
+            assert!(updates.is_closed());
+        });
     }
 
     #[test]

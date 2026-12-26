@@ -2606,24 +2606,41 @@ impl AppState {
             DEMO_GROUP_CALL,
             CHANNEL,
         ] {
+            let count = if conversation_id == DEMO_LOBBY_MEETING {
+                DEMO_SMALL_MEETING
+            } else {
+                DEMO_CROWD
+            };
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
                     subject: (conversation_id == CHANNEL).then(|| "Release 42 rollout".to_owned()),
                     started_at: Some(now_unix() - 453),
                     attendance: calling::meeting::LiveAttendance {
-                        count: if conversation_id == DEMO_LOBBY_MEETING {
-                            DEMO_SMALL_MEETING
-                        } else {
-                            DEMO_CROWD
-                        },
-                        people: demo_guests(2)
+                        count,
+                        people: demo_guests(count)
                             .into_iter()
                             .map(|(_, name)| calling::meeting::LiveAttendee {
                                 user_id: None,
                                 name,
                             })
                             .collect(),
+                        lobby: if conversation_id == CHANNEL {
+                            let guests = super::demo::DEMO_WAITING;
+                            calling::call::prejoin::Lobby {
+                                count: guests.len(),
+                                people: guests
+                                    .into_iter()
+                                    .map(|name| calling::meeting::LiveAttendee {
+                                        user_id: None,
+                                        name: name.into(),
+                                    })
+                                    .collect(),
+                            }
+                        } else {
+                            Default::default()
+                        },
+                        ..Default::default()
                     },
                     thread_id: conversation_id.to_owned(),
                     message_id: (conversation_id == CHANNEL).then(|| "t3".to_owned()),

@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod app_hooks;
+pub mod attendance;
 pub mod avatar;
 pub mod camera_menu;
 pub mod change_card;

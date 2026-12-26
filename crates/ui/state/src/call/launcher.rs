@@ -472,17 +472,21 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub(super) async fn watch_prejoin(
+    pub(super) async fn watch_attendance(
         &self,
         target: MeetingTarget,
-        live_url: Option<String>,
+        source: calling::call::prejoin::RosterSource,
         updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
     ) {
+        use calling::call::prejoin::RosterSource;
+        let (view, live) = match &source {
+            RosterSource::Banner(..) => ("banner", true),
+            RosterSource::Prejoin(url) => ("prejoin", url.is_some()),
+        };
         let started = std::time::Instant::now();
         let report = |status: &str| {
             crate::diagnostics::record(format!(
-                "calls: prejoin roster live_url={} {status} after {} ms",
-                live_url.is_some(),
+                "calls: {view} roster live_url={live} {status} after {} ms",
                 started.elapsed().as_millis()
             ));
         };
@@ -492,7 +496,7 @@ impl CallLauncher {
         };
         if let Ok(engine) = engine {
             engine
-                .watch_prejoin(&target, live_url.as_deref(), updates, report)
+                .watch_attendance(&target, source, updates, report)
                 .await;
         } else {
             report("engine unavailable");

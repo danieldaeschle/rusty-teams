@@ -72,6 +72,7 @@ pub(super) struct DriveState {
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
+    pub(super) waiting_guests: prejoin::LobbyState,
     pub(super) roster_report: RosterReport,
     pub(super) lobby: bool,
     pub(super) capability: MeetingCapability,
@@ -935,6 +936,7 @@ pub(super) async fn prepare(
     let mut reconnect_deadline: Option<Instant> = None;
     let mut next: Option<NextPeer> = None;
     let mut roster = Roster::for_self(own_mri.clone());
+    let mut waiting_guests = prejoin::LobbyState::default();
     let roster_report = RosterReport::default();
     if let Some(snapshot) = &conversation.roster {
         let (listed, total) = snapshot_counts(snapshot);
@@ -959,6 +961,12 @@ pub(super) async fn prepare(
             );
             control.send(CallUpdate::Roster(entries));
         }
+        control.send(CallUpdate::WaitingGuests(waiting_guests.update(
+            &roster,
+            snapshot,
+            !snapshot_is_partial(snapshot),
+            &own_mri,
+        )));
     }
     let mut lobby = false;
     let mut capability = MeetingCapability::default();
@@ -1162,6 +1170,7 @@ pub(super) async fn prepare(
         reconnect_deadline,
         next,
         roster,
+        waiting_guests,
         roster_report,
         lobby,
         capability,

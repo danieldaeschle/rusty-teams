@@ -502,6 +502,8 @@ pub struct AppState {
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
+    /// Only the visible banner owns this observation. Prejoin may take a receiver.
+    pub(crate) banner_roster: std::rc::Weak<crate::call::prejoin::BannerRoster>,
     pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
@@ -1001,6 +1003,7 @@ impl AppState {
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
+            banner_roster: Default::default(),
             preview_capture: Default::default(),
             camera_starting: Default::default(),
             prejoin_count: 0,
