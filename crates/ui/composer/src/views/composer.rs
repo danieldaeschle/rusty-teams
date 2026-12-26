@@ -968,10 +968,17 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.input.focus_handle(cx).is_focused(window) {
+        if !self.input.focus_handle(cx).is_focused(window) || !self.on_last_row(caret, cx) {
             return false;
         }
         self.leave_block_at_end(caret, Draft::leave_code_block_at_end, window, cx)
+    }
+
+    /// A long line wraps, and Down goes through all of its rows first.
+    fn on_last_row(&self, caret: usize, cx: &App) -> bool {
+        let input = self.input.read(cx);
+        let top = |at: usize| input.range_to_bounds(&(at..at)).map(|bounds| bounds.top());
+        top(caret) == top(self.draft.text().len())
     }
 
     fn leave_block_at_end(
