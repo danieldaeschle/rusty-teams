@@ -336,6 +336,29 @@ impl ToastStack {
                 became_mention,
             };
         }
+        PushOutcome {
+            id: self.push_card(incoming, now),
+            bundled: false,
+            became_mention: false,
+        }
+    }
+
+    /// A message whose reply could not be sent, with the text ready to send again. It has a card
+    /// of its own: a retry answers this message, whatever else came.
+    pub fn push_unsent_reply(&mut self, incoming: &Incoming, text: String, now: Instant) -> u64 {
+        let id = self.push_card(incoming, now);
+        if let Some(card) = self.get_mut(id) {
+            card.reply = ReplyState::Failed;
+            card.reply_text = text;
+            // Nobody counted the posts that came to the channel before this card.
+            card.answering = Some(Answering {
+                newer_posts: matches!(card.kind, ChatKind::Channel { .. }),
+            });
+        }
+        id
+    }
+
+    fn push_card(&mut self, incoming: &Incoming, now: Instant) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
         self.add(ToastModel {
@@ -366,11 +389,7 @@ impl ToastStack {
             org: None,
             source: None,
         });
-        PushOutcome {
-            id: self.next_id,
-            bundled: false,
-            became_mention: false,
-        }
+        self.next_id
     }
 
     pub fn push_agent(
@@ -912,6 +931,27 @@ mod tests {
                 channel: "General".into(),
             },
             ..incoming("channel", false)
+        }
+    }
+
+    #[test]
+    fn every_unsent_reply_keeps_its_own_post() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let newest = stack.push(&channel_post("newest"), now).id;
+        let second = stack.push_unsent_reply(&channel_post("b"), "To b".into(), now);
+        let first = stack.push_unsent_reply(&channel_post("a"), "To a".into(), now);
+        stack.push(&channel_post("later"), now);
+        for (id, post, text) in [
+            (newest, "later", ""),
+            (first, "a", "To a"),
+            (second, "b", "To b"),
+        ] {
+            let card = stack.get(id).unwrap();
+            assert_eq!(
+                (card.message_id.as_str(), card.reply_text.as_str()),
+                (post, text)
+            );
         }
     }
 

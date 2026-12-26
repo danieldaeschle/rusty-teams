@@ -59,6 +59,8 @@ use crate::call::second_ringer::load_second_ringer;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
+use crate::outbox::deliver_personal;
+use crate::outgoing::Outgoing;
 use crate::own_status;
 use crate::runtime;
 use crate::settings_section::SettingsSection;
@@ -123,6 +125,30 @@ impl OpenWindow {
         self.handle
             .update(cx, |_, window, cx| window.bounds_changed(cx))
             .ok();
+    }
+
+    /// There is no native handle on macOS, so the card follows its slot here, without a slide.
+    #[cfg(target_os = "macos")]
+    fn follow(&self, slot: Slot, cx: &mut App) {
+        let rect = (slot.x, slot.y, slot.width, slot.height);
+        if self.placed.get() == Some(rect) {
+            return;
+        }
+        let Ok(Some(popup)) = self
+            .handle
+            .update(cx, |_, window, _| platform::PopupWindow::of(window))
+        else {
+            return;
+        };
+        self.placed.set(Some(rect));
+        // AppKit reports the new size at once, and GPUI must not be borrowed then.
+        let id = self.handle.window_id();
+        cx.spawn(async move |cx| {
+            if cx.update(|cx| window_is_open(id, cx)) {
+                popup.place(slot.x, slot.y, slot.width, slot.height);
+            }
+        })
+        .detach();
     }
 }
 
@@ -1716,6 +1742,8 @@ impl NotificationCenter {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        window.follow(slot, cx);
         if let Some(native) = window.native {
             let offset = self.slide_offset(window.opened, area);
             window.place(native, slot, slot.x + offset, cx);
@@ -1938,6 +1966,10 @@ impl NotificationCenter {
             }
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(window) = self.windows.get(&id) {
+            window.follow(slot, cx);
+        }
         let offset = self
             .windows
             .get(&id)
@@ -2001,6 +2033,10 @@ impl NotificationCenter {
                     }
                 },
             );
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(pill) = &self.pill {
+            pill.follow(slot, cx);
         }
         if let Some(pill) = self.pill.as_ref()
             && let Some(native) = pill.native
@@ -2973,32 +3009,80 @@ impl NotificationCenter {
         let message_id = toast.message_id.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         let source = self.toast_state(id);
+        let typed = text.clone();
+        self.send_reply(
+            &source,
+            (conversation_id, message_id, is_channel),
+            text,
+            move |center, sent, cx| {
+                // Closing the field while the reply is on its way empties it.
+                if !sent && let Some(toast) = center.stack.get_mut(id) {
+                    toast.reply_text = typed;
+                }
+                center.finish_reply(id, sent, cx);
+            },
+            cx,
+        );
+    }
+
+    /// Sends `text` to the conversation, for a channel as a reply to the message, and tells
+    /// `done` whether it went out.
+    fn send_reply(
+        &mut self,
+        source: &Entity<AppState>,
+        (conversation_id, message_id, is_channel): (String, String, bool),
+        text: String,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let state = source.read(cx);
-        let (mode, engine) = (state.mode, state.engine.clone());
-        let outcome: Result<(), ()> = if mode.demo {
-            Ok(())
-        } else if mode.read_only {
-            Err(())
-        } else if let Some(engine) = engine {
-            let receiver = runtime::spawn(async move {
+        if state.mode.demo || state.mode.read_only {
+            let sent = state.mode.demo;
+            done(self, sent, cx);
+            return;
+        }
+        let receiver = if let Some(engine) = state.engine.clone() {
+            runtime::spawn(async move {
                 if is_channel {
                     engine.reply_to(&conversation_id, &message_id, &text).await
                 } else {
                     engine.send_message(&conversation_id, &text, None).await
                 }
-                .map(|_| ())
+                .is_ok()
+            })
+        } else if let Some(session) = state.personal_session.clone().filter(|_| !is_channel) {
+            // A personal account has no engine.
+            let store = state.store.clone();
+            let source = source.downgrade();
+            let sent_to = conversation_id.clone();
+            let receiver = runtime::spawn(async move {
+                let outgoing = Outgoing::from_markdown(&text);
+                let target = store::OutboxTarget::Flat;
+                deliver_personal(&session, &store, &conversation_id, target, &outgoing)
+                    .await
+                    .is_ok()
             });
             cx.spawn(async move |this, cx| {
-                let sent = matches!(receiver.await, Ok(Ok(())));
-                this.update(cx, |center, cx| center.finish_reply(id, sent, cx))
-                    .ok();
+                let sent = matches!(receiver.await, Ok(true));
+                if sent {
+                    // The page only stored the message: an open chat shows it now.
+                    source
+                        .update(cx, |_, cx| cx.emit(AppEvent::Messages(sent_to)))
+                        .ok();
+                }
+                this.update(cx, |center, cx| done(center, sent, cx)).ok();
             })
             .detach();
             return;
         } else {
-            Err(())
+            done(self, false, cx);
+            return;
         };
-        self.finish_reply(id, outcome.is_ok(), cx);
+        cx.spawn(async move |this, cx| {
+            let sent = matches!(receiver.await, Ok(true));
+            this.update(cx, |center, cx| done(center, sent, cx)).ok();
+        })
+        .detach();
     }
 
     fn finish_reply(&mut self, id: u64, sent: bool, cx: &mut Context<Self>) {
@@ -3194,42 +3278,31 @@ impl NotificationCenter {
             return;
         };
         let source = self.target_state(&target);
-        let state = source.read(cx);
-        let (mode, engine) = (state.mode, state.engine.clone());
-        if mode.demo {
-            self.mark_conversation_read(&target.conversation_id, &source, cx);
-            return;
-        }
-        let watched = target.org.is_some() && target.source.is_none();
-        let Some(engine) = engine.filter(|_| !mode.read_only && !watched) else {
+        if target.org.is_some() && target.source.is_none() {
             self.keep_unsent_reply(target, text, cx);
             return;
-        };
-        let (conversation_id, message_id) =
-            (target.conversation_id.clone(), target.message_id.clone());
+        }
         let is_channel = target.is_channel;
-        let typed = text.clone();
-        let receiver = runtime::spawn(async move {
-            if is_channel {
-                engine.reply_to(&conversation_id, &message_id, &text).await
-            } else {
-                engine.send_message(&conversation_id, &text, None).await
-            }
-            .map(|_| ())
-        });
-        cx.spawn(async move |this, cx| {
-            let sent = matches!(receiver.await, Ok(Ok(())));
-            this.update(cx, |center, cx| {
+        let message = (
+            target.conversation_id.clone(),
+            target.message_id.clone(),
+            is_channel,
+        );
+        let (typed, answered) = (text.clone(), source.clone());
+        self.send_reply(
+            &source,
+            message,
+            text,
+            move |center, sent, cx| {
                 if !sent {
                     center.keep_unsent_reply(target, typed, cx);
                 } else if !is_channel {
                     // Without a card nothing tells whether newer posts came to a channel.
-                    center.mark_conversation_read(&target.conversation_id, &source, cx);
+                    center.mark_conversation_read(&target.conversation_id, &answered, cx);
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     /// Shows the message as the app's own card, with the text ready to send again. Without the
@@ -3245,13 +3318,11 @@ impl NotificationCenter {
             self.open_target(target, cx);
             return;
         };
-        let id = self.stack.push(message, Instant::now()).id;
+        let id = self.stack.push_unsent_reply(message, text, Instant::now());
         if let Some(card) = self.stack.get_mut(id) {
             card.time = crate::format::clock_label(&chrono::Local::now());
             card.org = target.org;
             card.source = target.source;
-            card.reply_text = text;
-            card.reply = ReplyState::Failed;
         }
         self.sync_windows(cx);
     }
@@ -4080,6 +4151,46 @@ mod tests {
             ..demo_incoming().remove(0)
         };
         center.stack.push(&post, Instant::now()).id
+    }
+
+    /// The test page answers nothing, so the send itself fails.
+    #[gpui_kit::test]
+    fn a_reply_of_a_personal_account_goes_to_its_page_and_keeps_its_text(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let id = center.update(window, |center, cx| {
+            app.update(cx, |state, _| {
+                state.mode.read_only = false;
+                let engine = crate::app_state::test_engine(state.store.clone());
+                state.personal_session = Some(engine.remote().session().clone());
+            });
+            let post = push_post(center, "m1");
+            center.submit_reply(post, "Yes".into(), cx);
+            assert_eq!(center.stack.get(post).unwrap().reply, ReplyState::Failed);
+
+            let chat = &demo_incoming()[0];
+            let id = center.stack.push(chat, Instant::now()).id;
+            center.open_reply(id, cx);
+            center.submit_reply(id, "Yes".into(), cx);
+            assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Open);
+            center.close_reply(id, cx);
+            id
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            window.run_until_parked();
+            let card = center.read_with(window, |center, _| {
+                let card = center.stack.get(id).unwrap();
+                (card.reply.clone(), card.reply_text.clone())
+            });
+            if card.0 == ReplyState::Failed {
+                assert_eq!(card.1, "Yes", "ready for a retry");
+                break;
+            }
+            assert!(Instant::now() < deadline, "the send never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[gpui_kit::test]
