@@ -43,6 +43,8 @@ pub struct AgentPolicy {
     pub organize: bool,
     /// Rename group chats, change their members and leave them. Always with a review.
     pub manage: bool,
+    /// Set the user's own status. Always with a review.
+    pub status: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -62,6 +64,7 @@ impl Default for AgentPolicy {
             meetings: false,
             organize: false,
             manage: false,
+            status: false,
             granted: BTreeSet::new(),
         }
     }
@@ -83,6 +86,15 @@ impl AgentPolicy {
     pub fn can_write(&self, kind: ConversationKind, conversation_id: &str) -> bool {
         self.can_read(kind, conversation_id)
             && (self.write || self.granted.contains(conversation_id))
+    }
+
+    /// Whether the user may still accept this change.
+    pub fn can_change(&self, change: &crate::hub::ReviewedChange, conversation_id: &str) -> bool {
+        if change.is_status() {
+            self.enabled && self.status
+        } else {
+            self.can_manage(ConversationKind::Chat, conversation_id)
+        }
     }
 
     pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {
@@ -243,6 +255,7 @@ mod tests {
                 && !policy.transcripts
                 && !policy.organize
                 && !policy.manage
+                && !policy.status
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);

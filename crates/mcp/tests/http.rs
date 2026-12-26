@@ -3227,7 +3227,7 @@ async fn a_change_of_a_group_chat_always_waits_for_the_user() {
         "{started}"
     );
     let pending = harness.hub.pending_changes();
-    let expected = mcp::ChatChange::RemovePeople(vec![ProposalMention {
+    let expected = mcp::ReviewedChange::RemovePeople(vec![ProposalMention {
         user_id: "user-ada".to_owned(),
         name: "Ada Example".to_owned(),
     }]);
@@ -3252,6 +3252,55 @@ async fn a_change_of_a_group_chat_always_waits_for_the_user() {
         (&decided["state"], &decided["feedback"]),
         (&json!("failed"), &json!("no right"))
     );
+}
+
+#[tokio::test]
+async fn the_own_status_waits_for_the_user_and_needs_its_own_right() {
+    let harness = Harness::start(true).await;
+    let busy = json!({"status": "busy", "message": " Focus ", "for_seconds": 3600});
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        manage: true,
+        ..policy.clone()
+    });
+    let (status, _) = command(&harness, "presence/set", busy.clone()).await;
+    assert_eq!(status, 403);
+    harness.hub.set_policy(AgentPolicy {
+        status: true,
+        review: false,
+        ..policy
+    });
+    for asked in [
+        json!({}),
+        json!({"message": " "}),
+        json!({"message": "x".repeat(281)}),
+        json!({"location": "office", "for_seconds": 60}),
+        json!({"status": "asleep"}),
+    ] {
+        let (status, answer) = command(&harness, "presence/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+    let (status, started) = command(&harness, "presence/set", busy).await;
+    assert_eq!((status, &started["state"]), (200, &json!("pending")));
+    let (_, _) = command(&harness, "presence/clear", json!({})).await;
+    let pending = harness.hub.pending_changes();
+    let expected = mcp::ReviewedChange::SetStatus(mcp::StatusChange {
+        availability: Some(mcp::StatusChoice::Busy),
+        message: Some("Focus".to_owned()),
+        at_office: None,
+        for_seconds: Some(3600),
+    });
+    assert_eq!(pending[0].change, expected);
+    assert_eq!(pending[1].change, mcp::ReviewedChange::ResetStatus);
+    assert!(
+        pending
+            .iter()
+            .all(|proposal| proposal.conversation_id.is_empty())
+    );
+    let policy = harness.hub.policy();
+    assert!(policy.can_change(&expected, ""));
+    assert!(!policy.can_change(&mcp::ReviewedChange::Leave, ALLOWED_CHAT));
 }
 
 #[tokio::test]

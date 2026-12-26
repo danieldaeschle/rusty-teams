@@ -522,6 +522,8 @@ settings:
     organize_detail: "O comando \"teams\" pode fixar, silenciar e ocultar conversas, alterar suas seções, salvar mensagens, e ler e escrever seus rascunhos. Ninguém mais percebe"
     manage: "Alterar chats em grupo"
     manage_detail: "O comando \"teams\" pode renomear chats em grupo, adicionar e remover pessoas e sair de chats. Você confirma cada alteração em um cartão no chat"
+    status: "Definir meu status"
+    status_detail: "O comando \"teams\" pode definir seu status, sua mensagem de status e seu local de trabalho. Você confirma cada alteração em um cartão acima da lista de chats"
     review: "Revisar antes de enviar"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"

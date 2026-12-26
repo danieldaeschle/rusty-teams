@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use store::{MessageRecord, SavedRecording, Store};
 
-use crate::hub::{ChatChange, ProposalMention};
+use crate::hub::{ProposalMention, ReviewedChange};
 use crate::policy::ConversationKind;
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
@@ -517,7 +517,7 @@ pub trait TeamsSource: Send + Sync + 'static {
     fn change_chat<'a>(
         &'a self,
         _conversation_id: &'a str,
-        _change: ChatChange,
+        _change: ReviewedChange,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("changing chats")) })
     }

@@ -2,7 +2,6 @@ pub mod attachments;
 pub mod call_card;
 pub mod call_controls;
 pub mod call_notice;
-pub mod change_card;
 pub mod chat_members;
 pub mod chat_pop_out;
 pub mod conversation;
@@ -44,4 +43,4 @@ pub(crate) use app_ui_kit::{
     channel_tabs, file_badge, image_memory, reaction_proposal_pill, scroll_edge, widgets,
 };
 pub(crate) use app_viewers::views::{image_menu, image_viewer_host, text_viewer};
-pub(crate) use app_widgets::views::{app_hooks, avatar, proposal_parts, shortcuts};
+pub(crate) use app_widgets::views::{app_hooks, avatar, change_card, proposal_parts, shortcuts};

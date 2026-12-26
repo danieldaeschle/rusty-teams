@@ -10,10 +10,10 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    ActivityInfo, BusySlot, ChatChange, ConversationKind, CreatedMeeting, DirectoryPerson,
-    DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft,
-    MessageExtras, PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo,
-    ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
+    ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo,
+    EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
+    PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
+    ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
     Transcript, TranscriptTurn,
 };
 use serde_json::Value;
@@ -697,13 +697,13 @@ impl TeamsSource for AppSource {
     fn change_chat<'a>(
         &'a self,
         conversation_id: &'a str,
-        change: ChatChange,
+        change: ReviewedChange,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async move {
             let engine = self.engine()?;
             match change {
-                ChatChange::Rename(title) => engine.rename_chat(conversation_id, &title).await,
-                ChatChange::AddPeople(people) => {
+                ReviewedChange::Rename(title) => engine.rename_chat(conversation_id, &title).await,
+                ReviewedChange::AddPeople(people) => {
                     let people: Vec<store::MemberRecord> = (people.into_iter())
                         .map(|person| store::MemberRecord {
                             user_id: Some(person.user_id),
@@ -715,7 +715,7 @@ impl TeamsSource for AppSource {
                         .add_chat_members(conversation_id, &people, share)
                         .await
                 }
-                ChatChange::RemovePeople(people) => {
+                ReviewedChange::RemovePeople(people) => {
                     for person in people {
                         engine
                             .remove_chat_member(conversation_id, &person.user_id)
@@ -726,7 +726,10 @@ impl TeamsSource for AppSource {
                     }
                     Ok(())
                 }
-                ChatChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::SetStatus(_) | ReviewedChange::ResetStatus => {
+                    return Err(SourceError::Unsupported("changing the status of a chat"));
+                }
             }
             .map_err(|error| SourceError::Failed(error.to_string()))
         })

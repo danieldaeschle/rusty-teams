@@ -2602,7 +2602,16 @@ impl Render for ConversationView {
                             .children(
                                 self.conversation_id()
                                     .filter(|_| !self.in_pane && !self.draft_active)
-                                    .map(|id| super::change_card::change_cards(&id, cx))
+                                    .map(|id| {
+                                        super::change_card::change_cards(
+                                            &id,
+                                            (
+                                                super::proposal_card::CARD_MARGIN_X,
+                                                super::proposal_card::CARD_MARGIN_BOTTOM,
+                                            ),
+                                            cx,
+                                        )
+                                    })
                                     .unwrap_or_default(),
                             )
                             .children(

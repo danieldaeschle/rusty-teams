@@ -318,10 +318,51 @@ pub enum PersonVerb {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OwnStatus {
+    Available,
+    Busy,
+    /// Do not disturb.
+    Dnd,
+    /// Be right back.
+    Brb,
+    Away,
+    /// Appear offline.
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Place {
+    Office,
+    Remote,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum PresenceVerb {
     /// Of up to 20 people by their id, without one your own.
     Get { people: Vec<String> },
+    /// Sets your own status. You confirm it in the app.
+    #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
+    Set {
+        #[arg(long, group = "part")]
+        status: Option<OwnStatus>,
+        /// The text others see with your name.
+        #[arg(long, value_name = "TEXT", group = "part")]
+        message: Option<String>,
+        /// Where you work today.
+        #[arg(long, group = "part")]
+        location: Option<Place>,
+        /// How long the status and the message stay (30m, 2h).
+        #[arg(long = "for", value_name = "D", value_parser = time::parse_span)]
+        duration: Option<std::time::Duration>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Back to the automatic status, without a message and a place. You confirm it in the app.
+    Clear {
+        #[command(flatten)]
+        review: Review,
+    },
 }
 
 /// For what others would notice when it is on.
@@ -754,9 +795,35 @@ pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failu
     .await
 }
 
+/// The value as it is written on the command line.
+fn word(value: impl ValueEnum) -> Option<String> {
+    Some(value.to_possible_value()?.get_name().to_owned())
+}
+
 pub async fn presence(verb: PresenceVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let PresenceVerb::Get { people } = verb;
     let client = Client::new()?;
+    let people = match verb {
+        PresenceVerb::Get { people } => people,
+        PresenceVerb::Set {
+            status,
+            message,
+            location,
+            duration,
+            review,
+        } => {
+            let asked = json!({
+                "status": status.map(word),
+                "message": message,
+                "location": location.map(word),
+                "for_seconds": duration.map(|duration| duration.as_secs()),
+            });
+            return write::run(&client, ["presence", "set"], &asked, &review, printer).await;
+        }
+        PresenceVerb::Clear { review } => {
+            let command = ["presence", "clear"];
+            return write::run(&client, command, &json!({}), &review, printer).await;
+        }
+    };
     let extents = Extents {
         limit: 1,
         cursor: None,
@@ -1139,6 +1206,12 @@ mod tests {
         assert!(parses("teams person search ada --limit 5"));
         assert!(!parses("teams person search"));
         assert!(parses("teams presence get"));
+        assert!(parses(
+            "teams presence set --status dnd --message focus --for 2h"
+        ));
+        assert!(!parses("teams presence set --for 2h"));
+        assert!(!parses("teams presence set --status asleep"));
+        assert!(parses("teams presence clear --no-wait"));
         assert!(parses("teams presence get 8:orgid:a 8:orgid:b"));
         assert!(parses("teams draft set 19:x hello"));
         assert!(!parses("teams draft set 19:x"));

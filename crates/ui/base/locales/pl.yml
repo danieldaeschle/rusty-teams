@@ -522,6 +522,8 @@ settings:
     organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Nikt inny tego nie widzi"
     manage: "Zmienianie czatów grupowych"
     manage_detail: "Polecenie „teams” może zmieniać nazwy czatów grupowych, dodawać i usuwać osoby oraz opuszczać czaty. Każdą zmianę potwierdzasz na karcie w czacie"
+    status: "Ustawianie mojego statusu"
+    status_detail: "Polecenie „teams” może ustawiać status, komunikat o statusie i miejsce pracy. Każdą zmianę potwierdzasz na karcie nad listą czatów"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

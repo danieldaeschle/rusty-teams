@@ -17,11 +17,11 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, AppSession, CaptionLine, ChangeOutcome, ChangeProposal, ChatChange, DeliveryResult,
-    DraftPerson, Event, EventKind, FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk,
-    MeetingOutcome, MeetingProposal, MessageAction, NewChatDraft, NewProposal, NewReactionProposal,
-    Outcome, Proposal, ProposalFile, ProposalImage, ProposalMention, ReactionOutcome,
-    ReactionProposal, Revision, UiEvent, Wakeup, stored_attachments,
+    AgentHub, AppSession, CaptionLine, ChangeOutcome, ChangeProposal, DeliveryResult, DraftPerson,
+    Event, EventKind, FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingOutcome,
+    MeetingProposal, MessageAction, NewChatDraft, NewProposal, NewReactionProposal, Outcome,
+    Proposal, ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal,
+    ReviewedChange, Revision, StatusChange, StatusChoice, UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};

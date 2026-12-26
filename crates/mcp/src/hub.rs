@@ -304,22 +304,54 @@ pub struct MeetingProposal {
     pub created_at: DateTime<Utc>,
 }
 
-/// A change of a group chat that the others in it notice.
+/// What `teams presence set` asks for. Absent parts stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusChange {
+    pub availability: Option<StatusChoice>,
+    pub message: Option<String>,
+    /// Today at the office, or remote.
+    pub at_office: Option<bool>,
+    /// For the availability and the message, from the moment the user accepts.
+    pub for_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusChoice {
+    Available,
+    Busy,
+    Dnd,
+    Brb,
+    Away,
+    Offline,
+}
+
+/// A change that others notice: of a group chat, or of the user's own status.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChatChange {
+pub enum ReviewedChange {
     Rename(String),
     /// They do not see the earlier messages.
     AddPeople(Vec<ProposalMention>),
     RemovePeople(Vec<ProposalMention>),
     Leave,
+    SetStatus(StatusChange),
+    ResetStatus,
+}
+
+impl ReviewedChange {
+    /// Of the user, not of a chat.
+    pub fn is_status(&self) -> bool {
+        matches!(self, Self::SetStatus(_) | Self::ResetStatus)
+    }
 }
 
 /// Waits for the user. Not kept over a restart: whoever asked for it is told that it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeProposal {
     pub id: String,
+    /// Empty for the own status.
     pub conversation_id: String,
-    pub change: ChatChange,
+    pub change: ReviewedChange,
     pub agent: Option<String>,
     pub created_at: DateTime<Utc>,
 }
@@ -550,7 +582,7 @@ impl EventKind {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
             // The chat of the change is gone once the user left it.
-            EventKind::ChangeResolved { .. } => policy.enabled && policy.manage,
+            EventKind::ChangeResolved { .. } => policy.enabled && (policy.manage || policy.status),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
@@ -564,7 +596,9 @@ impl EventKind {
     fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
         match self {
             EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
-            EventKind::ChangeResolved { .. } => Ok(policy.enabled && policy.manage),
+            EventKind::ChangeResolved { .. } => {
+                Ok(policy.enabled && (policy.manage || policy.status))
+            }
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
@@ -2240,7 +2274,7 @@ impl AgentHub {
     pub(crate) fn propose_change(
         &self,
         conversation_id: String,
-        change: ChatChange,
+        change: ReviewedChange,
         agent: Option<String>,
     ) -> Result<ChangeProposal, String> {
         let mut state = self.lock();

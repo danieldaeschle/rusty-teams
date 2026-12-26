@@ -17,7 +17,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::hub::{AgentHub, ChatChange, EventKind, ForwardedFrom, ProposalMention};
+use crate::hub::{
+    AgentHub, EventKind, ForwardedFrom, ProposalMention, ReviewedChange, StatusChange, StatusChoice,
+};
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
@@ -47,6 +49,11 @@ const FAVORITES_KIND: &str = "favorite";
 const BUILT_IN_KINDS: [&str; 4] = [FAVORITES_KIND, "recent", "meeting", "muted"];
 const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
+const STATUS_DISABLED: &str =
+    "setting the status is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
+/// As in Teams.
+const MAX_STATUS_MESSAGE: usize = 280;
+const MAX_STATUS_SECONDS: u64 = 366 * 24 * 60 * 60;
 /// As in Teams.
 const MAX_TITLE: usize = 250;
 const READ_IN_APP: &str =
@@ -229,6 +236,8 @@ async fn answer(
             Ok(asked) => commands.presence(asked).await,
             Err(error) => Err(error),
         },
+        ("presence", "set") => parse(&body).and_then(|asked| commands.set_presence(asked)),
+        ("presence", "clear") => commands.clear_presence(),
         ("message", "list") => match parse(&body) {
             Ok(asked) => commands.messages(asked).await,
             Err(error) => Err(error),
@@ -444,6 +453,21 @@ struct PeopleAsked {
 struct PresenceAsked {
     #[serde(default)]
     people: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetPresenceAsked {
+    status: Option<StatusChoice>,
+    message: Option<String>,
+    location: Option<Place>,
+    for_seconds: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Place {
+    Office,
+    Remote,
 }
 
 /// Somebody in a chat the settings allow.
@@ -683,6 +707,7 @@ impl Commands {
                 "meetings": policy.meetings,
                 "organize": policy.organize,
                 "manage": policy.manage,
+                "status": policy.status,
             },
         }))
     }
@@ -1051,7 +1076,7 @@ impl Commands {
 
     /// Everybody in the chat notices these, so they always wait for the user, also when the
     /// review of messages is off.
-    fn propose(&self, conversation: String, change: ChatChange) -> Answer {
+    fn propose(&self, conversation: String, change: ReviewedChange) -> Answer {
         let since = self.hub.last_seq();
         let proposal = self
             .hub
@@ -1071,12 +1096,12 @@ impl Commands {
                 "the title needs 1 to {MAX_TITLE} characters on one line, without a colon"
             )));
         }
-        self.propose(asked.conversation, ChatChange::Rename(title))
+        self.propose(asked.conversation, ReviewedChange::Rename(title))
     }
 
     fn leave(&self, asked: LeaveAsked) -> Answer {
         self.managed(&asked.conversation)?;
-        self.propose(asked.conversation, ChatChange::Leave)
+        self.propose(asked.conversation, ReviewedChange::Leave)
     }
 
     fn add_members(&self, asked: MemberChangeAsked) -> Answer {
@@ -1089,7 +1114,7 @@ impl Commands {
             let person = known.get(id);
             Ok(person.map(|person| person.name.clone()))
         })?;
-        self.propose(asked.conversation, ChatChange::AddPeople(people))
+        self.propose(asked.conversation, ReviewedChange::AddPeople(people))
     }
 
     fn remove_members(&self, asked: MemberChangeAsked) -> Answer {
@@ -1100,7 +1125,7 @@ impl Commands {
             }
             Ok(members.get(id).cloned())
         })?;
-        self.propose(asked.conversation, ChatChange::RemovePeople(people))
+        self.propose(asked.conversation, ReviewedChange::RemovePeople(people))
     }
 
     fn named(
@@ -1302,6 +1327,54 @@ impl Commands {
             })
             .collect();
         asked.page.cut(items)
+    }
+
+    fn may_set_status(&self) -> Result<(), Failure> {
+        if self.policy().status {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", STATUS_DISABLED))
+        }
+    }
+
+    fn set_presence(&self, asked: SetPresenceAsked) -> Answer {
+        self.may_set_status()?;
+        let message = asked.message.map(|text| text.trim().to_owned());
+        if message.as_ref().is_some_and(String::is_empty) {
+            return Err(Failure::argument(
+                "the message is empty, use presence clear to remove it",
+            ));
+        }
+        if (message.as_ref()).is_some_and(|text| text.chars().count() > MAX_STATUS_MESSAGE) {
+            return Err(Failure::argument(format!(
+                "the message may have at most {MAX_STATUS_MESSAGE} characters"
+            )));
+        }
+        if asked.status.is_none() && message.is_none() && asked.location.is_none() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        if let Some(seconds) = asked.for_seconds {
+            if asked.status.is_none() && message.is_none() {
+                return Err(Failure::argument(
+                    "--for is for a status or a message, a place counts for today",
+                ));
+            }
+            if !(1..=MAX_STATUS_SECONDS).contains(&seconds) {
+                return Err(Failure::argument("--for is too long"));
+            }
+        }
+        let change = StatusChange {
+            availability: asked.status,
+            message,
+            at_office: asked.location.map(|place| place == Place::Office),
+            for_seconds: asked.for_seconds,
+        };
+        self.propose(String::new(), ReviewedChange::SetStatus(change))
+    }
+
+    fn clear_presence(&self) -> Answer {
+        self.may_set_status()?;
+        self.propose(String::new(), ReviewedChange::ResetStatus)
     }
 
     /// Without people it is the user's own.

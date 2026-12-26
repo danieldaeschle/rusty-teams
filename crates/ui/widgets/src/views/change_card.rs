@@ -5,7 +5,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use mcp::ChangeProposal;
 
-use super::proposal_card::{CARD_MARGIN_BOTTOM, CARD_MARGIN_X};
 use super::proposal_parts::{CardAction, age_label, card_button};
 use crate::agent_api::changes;
 use crate::i18n::tr;
@@ -16,12 +15,18 @@ const CARD_PADDING: f32 = 12.;
 const CARD_GAP: f32 = 8.;
 const CARD_RADIUS: f32 = 10.;
 
-/// What waits for the user in this chat: a new name, other people in it, or leaving it.
-pub fn change_cards(conversation_id: &str, cx: &App) -> Vec<AnyElement> {
+/// What waits for the user in this chat, or with an empty id of their own status.
+pub fn change_cards(
+    conversation_id: &str,
+    (margin_x, margin_bottom): (f32, f32),
+    cx: &App,
+) -> Vec<AnyElement> {
     changes::pending_in(conversation_id, cx)
         .iter()
         .map(|proposal| {
             card(proposal)
+                .mx(px(margin_x))
+                .mb(px(margin_bottom))
                 .id(SharedString::from(proposal.id.clone()))
                 .into_any_element()
         })
@@ -34,8 +39,6 @@ fn card(proposal: &ChangeProposal) -> Div {
     let discard: CardAction = Rc::new(move |_, cx| changes::discard(&discard_id, cx));
     v_flex()
         .flex_none()
-        .mx(px(CARD_MARGIN_X))
-        .mb(px(CARD_MARGIN_BOTTOM))
         .p(px(CARD_PADDING))
         .gap(px(CARD_GAP))
         .rounded(px(CARD_RADIUS))
@@ -79,7 +82,7 @@ fn card(proposal: &ChangeProposal) -> Div {
                 .gap(px(8.))
                 .child(card_button(
                     "change-accept",
-                    changes::action_label(&proposal.change),
+                    changes::button_label(&proposal.change),
                     theme::accent(),
                     theme::on_accent(),
                     accept,

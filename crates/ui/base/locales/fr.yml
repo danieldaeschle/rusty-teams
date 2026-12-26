@@ -522,6 +522,8 @@ settings:
     organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Personne d'autre ne le voit"
     manage: "Modifier les conversations de groupe"
     manage_detail: "La commande « teams » peut renommer des conversations de groupe, ajouter et retirer des personnes et quitter des conversations. Vous confirmez chaque modification sur une carte dans la conversation"
+    status: "Définir mon statut"
+    status_detail: "La commande « teams » peut définir votre statut, votre message de statut et votre lieu de travail. Vous confirmez chaque modification sur une carte au-dessus de la liste des conversations"
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"

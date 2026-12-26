@@ -904,7 +904,7 @@ impl McpView {
             Hsla,
             bool,
             fn(&mut AgentPolicy),
-        ); 8] = [
+        ); 9] = [
             (
                 "mcp-write",
                 tr("settings.mcp.write"),
@@ -944,6 +944,14 @@ impl McpView {
                 theme::text_muted(),
                 policy.manage,
                 |policy| policy.manage = !policy.manage,
+            ),
+            (
+                "mcp-status",
+                tr("settings.mcp.status"),
+                tr("settings.mcp.status_detail"),
+                theme::text_muted(),
+                policy.status,
+                |policy| policy.status = !policy.status,
             ),
             (
                 "mcp-calendar",

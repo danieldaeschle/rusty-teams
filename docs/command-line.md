@@ -77,6 +77,14 @@ Works for the members of a chat you allowed, not for channels. `availability` is
 
 `person search` and `presence get` know only the people in chats you allowed, not everybody in your organization. `chat_id` is your chat with that person, when you allowed it. `presence get` without a person is your own status.
 
+```bash
+teams presence set --status dnd --message "In focus time" --for 2h
+teams presence set --location office
+teams presence clear
+```
+
+These need **Set my status** in Settings. Others see your status, so each change waits on a card above the chat list, also when the review of messages is off. `--status` takes `available`, `busy`, `dnd`, `brb`, `away` or `offline`. `--for` counts from the moment you confirm. A place counts for today. `clear` goes back to the automatic status and removes the message and the place.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
