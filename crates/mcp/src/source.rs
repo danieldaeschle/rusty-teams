@@ -317,6 +317,8 @@ pub struct CallInfo {
 pub struct Invitation {
     pub title: String,
     pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
     /// The user organizes it, so there is nobody to answer.
     pub own: bool,
     pub cancelled: bool,

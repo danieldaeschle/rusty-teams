@@ -98,6 +98,7 @@ impl AgentPolicy {
         match change {
             ReviewedChange::Respond(_)
             | ReviewedChange::DeleteMeeting { .. }
+            | ReviewedChange::EditMeeting(_)
             | ReviewedChange::ForwardMeeting(_) => self.can_organize_meetings(),
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)

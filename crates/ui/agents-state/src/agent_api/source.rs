@@ -12,10 +12,10 @@ use futures_util::{StreamExt as _, stream};
 use mcp::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
-    Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
-    PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
-    ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
-    Transcript, TranscriptTurn,
+    Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MeetingEdit, MessageExtras,
+    PersonAvailability, PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo,
+    ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -87,6 +87,20 @@ impl AppSource {
             return Err(SourceError::Failed(GUEST_ORG_NO_CALENDAR.to_owned()));
         }
         Ok(Calendar::new(session))
+    }
+
+    async fn edit_meeting(&self, edit: &MeetingEdit) -> Result<(), SourceError> {
+        let failed = |error: chatsvc::Error| SourceError::Failed(error.to_string());
+        let calendar = self.calendar_api()?;
+        let (graph_id, current) =
+            (calendar.event_for_update(&edit.meeting.id, None).await).map_err(failed)?;
+        let mut event = chatsvc::CalendarEvent::default();
+        apply_event_details(&mut event, &current);
+        let (original, edited) = edited_event(event, edit);
+        let patch = chatsvc::event_update_body(&original, &edited, &current).ok_or_else(|| {
+            SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
+        })?;
+        (calendar.update_event(&graph_id, patch).await).map_err(failed)
     }
 
     /// The event with this id, of yesterday or the next two months.
@@ -823,6 +837,8 @@ impl TeamsSource for AppSource {
                 cancelled: event.cancelled,
                 title: event.subject,
                 start: event.start,
+                end: event.end,
+                all_day: event.all_day,
             }))
         })
     }
@@ -902,6 +918,7 @@ impl TeamsSource for AppSource {
                         .await
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
+                ReviewedChange::EditMeeting(edit) => return self.edit_meeting(&edit).await,
                 ReviewedChange::ForwardMeeting(forward) => {
                     let people = (forward.to.iter()).map(|address| chatsvc::Attendee {
                         name: address.clone(),
@@ -1087,6 +1104,55 @@ mod tests {
     use store::Store;
 
     use super::{AppSource, CalendarEvent, apply_event_details, meeting_from_event, new_event};
+
+    #[test]
+    fn a_changed_meeting_writes_only_what_changes_and_keeps_its_people() {
+        let current = serde_json::json!({
+            "subject": "Review",
+            "body": {"contentType": "html", "content": "<p>Agenda</p>"},
+            "location": {"displayName": "Room 2"},
+            "attendees": [{"type": "optional", "emailAddress": {"name": "Bo", "address": "bo@example.com"}}],
+        });
+        let mut event = CalendarEvent::default();
+        apply_event_details(&mut event, &current);
+        let start = chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap();
+        let unchanged = mcp::MeetingEdit {
+            meeting: mcp::ChosenMeeting {
+                id: "e1".into(),
+                title: "Review".into(),
+                start,
+            },
+            title: None,
+            time: None,
+            invite: Vec::new(),
+            location: None,
+            description: None,
+        };
+        let patch = |edit: &mcp::MeetingEdit| {
+            let (original, edited) = super::edited_event(event.clone(), edit);
+            chatsvc::event_update_body(&original, &edited, &current).unwrap()
+        };
+        assert_eq!(patch(&unchanged), serde_json::json!({}));
+        let end = start + chrono::Duration::minutes(30);
+        let written = patch(&mcp::MeetingEdit {
+            title: Some("Plan".into()),
+            time: Some((start, end)),
+            invite: vec!["cy@example.com".into()],
+            ..unchanged.clone()
+        });
+        assert_eq!(written["subject"], "Plan");
+        assert!(written.get("start").is_none(), "the start stays: {written}");
+        assert!(written.get("end").is_some());
+        assert_eq!(written["attendees"][0]["type"], "optional");
+        let added = &written["attendees"][1]["emailAddress"]["address"];
+        assert_eq!(added, "cy@example.com");
+        let cleared = patch(&mcp::MeetingEdit {
+            location: Some(String::new()),
+            ..unchanged
+        });
+        assert_eq!(cleared["location"]["displayName"], "");
+        assert!(cleared.get("subject").is_none());
+    }
 
     #[test]
     fn an_occurrence_takes_only_the_agenda_of_its_series() {
@@ -1310,6 +1376,47 @@ fn attendee_response(response: ResponseType) -> &'static str {
         ResponseType::Declined => "declined",
         ResponseType::NotResponded => "none",
     }
+}
+
+/// The meeting as it is and as it should be. Only what differs is written, so the people who are
+/// already invited, the reminder and the rest of `event` need not be in either.
+fn edited_event(event: chatsvc::CalendarEvent, edit: &MeetingEdit) -> (NewEvent, NewEvent) {
+    let details = (event.body_html.as_deref())
+        .map(|html| chatsvc::split_event_body(html).0)
+        .unwrap_or_default();
+    let original = NewEvent {
+        location: event.location,
+        ..new_event(
+            MeetingDraft {
+                subject: event.subject,
+                start: edit.meeting.start,
+                end: edit.meeting.start,
+                attendees: Vec::new(),
+                description: details,
+            },
+            Vec::new(),
+        )
+    };
+    let mut edited = original.clone();
+    if let Some(title) = &edit.title {
+        edited.subject = title.clone();
+    }
+    if let Some((start, end)) = edit.time {
+        (edited.start, edited.end) = (start, end);
+        (edited.local_start, edited.local_end) = (start.naive_utc(), end.naive_utc());
+    }
+    if let Some(location) = &edit.location {
+        edited.location = Some(location.clone()).filter(|place| !place.is_empty());
+    }
+    if let Some(description) = &edit.description {
+        edited.details = description.clone();
+    }
+    let guest = |address: &String| Attendee {
+        name: address.clone(),
+        address: address.clone(),
+    };
+    edited.attendees = edit.invite.iter().map(guest).collect();
+    (original, edited)
 }
 
 fn new_event(draft: MeetingDraft, names: Vec<Option<String>>) -> NewEvent {

@@ -19,11 +19,13 @@ use store::Store;
 
 use crate::hub::{
     AbsenceChange, AgentHub, CallRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
-    MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange, StatusChoice,
+    MeetingEdit, MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange,
+    StatusChoice,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MAX_ATTENDEES, MEETINGS_DISABLED,
-    availability_request, clean_emails, meeting_draft,
+    availability_request, check_description, check_times, clean_emails, clean_subject,
+    meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{
@@ -314,6 +316,10 @@ async fn answer(
             Ok(asked) => commands.forward_meeting(asked).await,
             Err(error) => Err(error),
         },
+        ("meeting", "set") => match parse(&body) {
+            Ok(asked) => commands.edit_meeting(asked).await,
+            Err(error) => Err(error),
+        },
         ("meeting", "respond") => match parse(&body) {
             Ok(asked) => commands.respond(asked).await,
             Err(error) => Err(error),
@@ -555,6 +561,18 @@ struct SetCallAsked {
 #[derive(Debug, Deserialize)]
 struct MeetingIdAsked {
     meeting: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct EditMeetingAsked {
+    meeting: String,
+    title: Option<String>,
+    start: Option<DateTime<Utc>>,
+    end: Option<DateTime<Utc>>,
+    #[serde(default)]
+    invite: Vec<String>,
+    location: Option<String>,
+    description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -806,6 +824,7 @@ fn kind_word(kind: ConversationKind) -> &'static str {
     }
 }
 
+const MAX_LOCATION: usize = 255;
 const CALENDAR_DETAILS_DISABLED: &str =
     "The calendar details are turned off (enable them in rusty-teams Settings > MCP and CLI)";
 
@@ -2548,13 +2567,65 @@ impl Commands {
         self.propose(String::new(), change)
     }
 
+    async fn edit_meeting(&self, asked: EditMeetingAsked) -> Answer {
+        self.may_organize_meetings()?;
+        let title = (asked.title.as_deref().map(clean_subject))
+            .transpose()
+            .map_err(Failure::argument)?;
+        let invite = if asked.invite.is_empty() {
+            Vec::new()
+        } else {
+            clean_emails(&asked.invite, MAX_ATTENDEES).map_err(Failure::argument)?
+        };
+        let description = asked.description.map(|text| text.trim().to_owned());
+        check_description(description.as_deref().unwrap_or_default()).map_err(Failure::argument)?;
+        let location = asked.location.map(|place| place.trim().to_owned());
+        if (location.as_ref()).is_some_and(|place| place.chars().count() > MAX_LOCATION) {
+            return Err(Failure::argument(format!(
+                "the location may have at most {MAX_LOCATION} characters"
+            )));
+        }
+        let moves = asked.start.is_some() || asked.end.is_some();
+        let changes = title.is_some() || moves || location.is_some() || description.is_some();
+        if !changes && invite.is_empty() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        let found = self.invitation(&asked.meeting).await?;
+        if found.cancelled {
+            return Err(Failure::argument("this meeting is cancelled"));
+        }
+        if !found.own {
+            return Err(Failure::argument("somebody else organizes this meeting"));
+        }
+        let time = if moves {
+            if found.all_day {
+                return Err(Failure::argument(
+                    "the time of an all-day event can only be changed in the app",
+                ));
+            }
+            // A new start alone moves the meeting, it stays as long as it was.
+            let start = asked.start.unwrap_or(found.start);
+            let end = asked.end.unwrap_or(start + (found.end - found.start));
+            check_times(start, end, Utc::now()).map_err(Failure::argument)?;
+            Some((start, end))
+        } else {
+            None
+        };
+        let edit = MeetingEdit {
+            meeting: chosen(asked.meeting, found),
+            title,
+            time,
+            invite,
+            location,
+            description,
+        };
+        self.propose(String::new(), ReviewedChange::EditMeeting(edit))
+    }
+
     async fn forward_meeting(&self, asked: ForwardMeetingAsked) -> Answer {
         self.may_organize_meetings()?;
         let comment = short_comment(&asked.comment)?;
         let to = clean_emails(&asked.to, MAX_ATTENDEES).map_err(Failure::argument)?;
-        if to.is_empty() {
-            return Err(Failure::argument("name at least one email address"));
-        }
         let found = self.open_invitation(&asked.meeting).await?;
         let forward = MeetingForward {
             meeting: chosen(asked.meeting, found),

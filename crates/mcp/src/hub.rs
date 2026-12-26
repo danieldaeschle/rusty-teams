@@ -356,6 +356,18 @@ pub struct ChosenMeeting {
     pub start: DateTime<Utc>,
 }
 
+/// What changes in a meeting the user organizes. Everybody invited hears of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingEdit {
+    pub meeting: ChosenMeeting,
+    pub title: Option<String>,
+    /// The new start and end.
+    pub time: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub invite: Vec<String>,
+    pub location: Option<String>,
+    pub description: Option<String>,
+}
+
 /// An invitation goes to more people. They get it as a mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingForward {
@@ -422,6 +434,7 @@ pub enum ReviewedChange {
         cancels: bool,
     },
     ForwardMeeting(MeetingForward),
+    EditMeeting(MeetingEdit),
     /// Of the chat it waits in: its people ring.
     Call {
         video: bool,

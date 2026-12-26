@@ -1337,6 +1337,10 @@ mod tests {
         ));
         assert!(!parses("teams meeting forward ID"));
         assert!(parses(
+            "teams meeting set ID --start 2026-12-24T09:00:00Z --invite a@example.com --title Plan"
+        ));
+        assert!(!parses("teams meeting set ID"));
+        assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));
         assert!(!parses(

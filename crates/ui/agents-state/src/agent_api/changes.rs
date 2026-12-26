@@ -43,6 +43,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::DeleteMeeting { cancels: true, .. } => "calendar.actions.cancel_meeting",
         ReviewedChange::DeleteMeeting { cancels: false, .. } => "common.delete",
         ReviewedChange::ForwardMeeting(_) => "calendar.peek.forward",
+        ReviewedChange::EditMeeting(_) => "calls.meeting.edit_title",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
     })
@@ -93,18 +94,38 @@ fn status_detail(change: &StatusChange) -> String {
     .join("\n")
 }
 
+fn moment_label(moment: chrono::DateTime<chrono::Utc>) -> String {
+    let moment = moment.with_timezone(&chrono::Local);
+    format!(
+        "{} {}",
+        app_base::format::weekday_date_label(moment.date_naive()),
+        app_base::format::clock_label(&moment)
+    )
+}
+
+/// The meeting as it is, then what will be new in it.
+fn edit_detail(edit: &mcp::MeetingEdit) -> String {
+    let line = |label: &str, value: &str| format!("{}: {value}", tr(label));
+    let mut lines = vec![meeting_detail(&edit.meeting.title, edit.meeting.start, [])];
+    lines.extend((edit.title.as_ref()).map(|title| line("calls.meeting.title_label", title)));
+    if let Some((start, end)) = edit.time {
+        lines.push(line("calls.meeting.start", &moment_label(start)));
+        lines.push(line("calls.meeting.end", &moment_label(end)));
+    }
+    lines.extend((edit.location.as_ref()).map(|place| line("calls.meeting.location", place)));
+    if !edit.invite.is_empty() {
+        lines.push(line("calls.meeting.people", &edit.invite.join(", ")));
+    }
+    lines.extend((edit.description.as_ref()).map(|text| line("calls.meeting.details", text)));
+    lines.join("\n")
+}
+
 fn meeting_detail<const COUNT: usize>(
     title: &str,
     start: chrono::DateTime<chrono::Utc>,
     more: [String; COUNT],
 ) -> String {
-    let start = start.with_timezone(&chrono::Local);
-    let when = format!(
-        "{} {}",
-        app_base::format::weekday_date_label(start.date_naive()),
-        app_base::format::clock_label(&start)
-    );
-    let mut lines = vec![title.to_owned(), when];
+    let mut lines = vec![title.to_owned(), moment_label(start)];
     lines.extend(more.into_iter().filter(|line| !line.is_empty()));
     lines.join("\n")
 }
@@ -220,6 +241,7 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         ReviewedChange::DeleteMeeting { meeting, .. } => {
             Some(meeting_detail(&meeting.title, meeting.start, []))
         }
+        ReviewedChange::EditMeeting(edit) => Some(edit_detail(edit)),
         ReviewedChange::ForwardMeeting(forward) => {
             let people = tr_with("forward.to", &[("title", &forward.to.join(", "))]);
             Some(meeting_detail(
@@ -360,7 +382,9 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
     let leaves = change == ReviewedChange::Leave;
     let in_calendar = matches!(
         change,
-        ReviewedChange::Respond(_) | ReviewedChange::DeleteMeeting { .. }
+        ReviewedChange::Respond(_)
+            | ReviewedChange::DeleteMeeting { .. }
+            | ReviewedChange::EditMeeting(_)
     );
     let absence = match &change {
         ReviewedChange::SetAbsence(change) => Some(Some(change.clone())),

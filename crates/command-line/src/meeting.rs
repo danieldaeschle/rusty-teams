@@ -35,6 +35,30 @@ pub enum MeetingVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Changes a meeting you organize, of a series only this one. Everybody invited hears of it.
+    /// You confirm it in the app.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[arg(long, value_name = "TEXT", group = "change")]
+        title: Option<String>,
+        /// Without --end the meeting stays as long as it was.
+        #[arg(long, value_name = "T", value_parser = time::parse, group = "change")]
+        start: Option<DateTime<Utc>>,
+        #[arg(long, value_name = "T", value_parser = time::parse, group = "change")]
+        end: Option<DateTime<Utc>>,
+        /// Invites more people, whoever is invited stays.
+        #[arg(long, value_name = "EMAIL", num_args = 1.., group = "change")]
+        invite: Vec<String>,
+        #[arg(long, value_name = "TEXT", group = "change")]
+        location: Option<String>,
+        /// Replaces the text of the invitation, or - to read it from the input.
+        #[arg(long, value_name = "TEXT", group = "change")]
+        description: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Sends an invitation on to more people. They get a mail. You confirm it in the app.
     Forward {
         /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
@@ -228,6 +252,30 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
         MeetingVerb::Delete { meeting, review } => {
             let asked = json!({"meeting": meeting});
             write::run(&client, ["meeting", "delete"], &asked, &review, printer).await
+        }
+        MeetingVerb::Set {
+            meeting,
+            title,
+            start,
+            end,
+            invite,
+            location,
+            description,
+            review,
+        } => {
+            let description = description
+                .map(|text| write::text(Some(text)))
+                .transpose()?;
+            let asked = json!({
+                "meeting": meeting,
+                "title": title,
+                "start": start,
+                "end": end,
+                "invite": invite,
+                "location": location,
+                "description": description,
+            });
+            write::run(&client, ["meeting", "set"], &asked, &review, printer).await
         }
         MeetingVerb::Forward {
             meeting,

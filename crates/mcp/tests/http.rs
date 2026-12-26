@@ -246,6 +246,8 @@ impl TeamsSource for FakeSource {
             title: "Sprint review".to_owned(),
             start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
             own: meeting_id == "own",
+            end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
+            all_day: false,
             meeting: true,
             cancelled: meeting_id == "cancelled",
         });
@@ -3500,6 +3502,45 @@ async fn deleting_and_forwarding_a_meeting_waits_for_the_user() {
     };
     assert_eq!(forward.to, ["ada@example.com"]);
     assert!((changes.iter()).all(|change| harness.hub.policy().can_change(change, "")));
+}
+
+#[tokio::test]
+async fn changing_a_meeting_waits_for_the_user_and_keeps_its_length() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..policy
+    });
+    let start = Utc::now() + chrono::Duration::days(2);
+    for (asked, expected) in [
+        (json!({"meeting": "own"}), 400),
+        (json!({"meeting": "own", "title": " "}), 400),
+        (json!({"meeting": "invited", "title": "Plan"}), 400),
+        (json!({"meeting": "cancelled", "title": "Plan"}), 400),
+        (
+            json!({"meeting": "own", "start": "2020-01-01T09:00:00Z"}),
+            400,
+        ),
+        (
+            json!({"meeting": "own", "title": " Plan ", "start": start, "location": ""}),
+            200,
+        ),
+    ] {
+        let (status, body) = command(&harness, "meeting/set", asked.clone()).await;
+        assert_eq!(status, expected, "{asked}: {body}");
+    }
+    let change = harness.hub.pending_changes().pop().unwrap().change;
+    assert!(harness.hub.policy().can_change(&change, ""));
+    let mcp::ReviewedChange::EditMeeting(edit) = change else {
+        panic!("{change:?}");
+    };
+    assert_eq!(edit.title.as_deref(), Some("Plan"));
+    assert_eq!(edit.time, Some((start, start + chrono::Duration::hours(1))));
+    assert_eq!(
+        (edit.location.as_deref(), edit.description),
+        (Some(""), None)
+    );
 }
 
 #[tokio::test]
