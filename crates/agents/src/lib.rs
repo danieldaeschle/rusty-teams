@@ -47,6 +47,7 @@ pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat, normalize_endpoint_url};
 pub use runner::{
     RunOutcome, RunStatus, RunUpdate, probe, run, run_stop_invocation, run_stop_invocation_within,
+    user_command,
 };
 pub use saved_process::{LeftRunning, ProcessStop};
 pub use sessions::{

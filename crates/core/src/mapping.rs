@@ -344,6 +344,7 @@ fn mention_info(mention: &Mention) -> Option<MentionInfo> {
         group_kind: mentioned
             .and_then(|sender| sender.group_kind())
             .and_then(crate::stored::GroupMentionKind::parse),
+        shared_contact: mention.shared_contact,
     })
 }
 

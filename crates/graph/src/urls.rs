@@ -194,6 +194,13 @@ pub fn folder_children(drive_id: &str, folder_id: &str) -> String {
     )
 }
 
+pub fn folder_children_with_colors(drive_id: &str, folder_id: &str) -> String {
+    format!(
+        "{}&$expand=listItem($expand=fields($select=_ColorHex))",
+        folder_children(drive_id, folder_id),
+    )
+}
+
 pub fn folder_create(drive_id: &str, folder_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/children",
@@ -235,6 +242,11 @@ pub fn site(site_id: &str) -> String {
 
 pub fn shared_drive_item(share_id: &str) -> String {
     format!("{GRAPH}/v1.0/shares/{}/driveItem", segment(share_id))
+}
+
+/// Graph converts Loop components of up to 2 MB, and redirects to the result.
+pub fn shared_drive_item_as_html(share_id: &str) -> String {
+    format!("{}/content?format=html", shared_drive_item(share_id))
 }
 
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {

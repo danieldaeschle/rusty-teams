@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Align, Placement as Side, Positioner};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::PopupTriggerTooltip as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -9,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::FormatState;
 
-use super::shortcuts::keys_for_label;
+use super::shortcuts::{keys_for_label, with_current_keys};
 use super::widgets::{icon, symbol};
 use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::theme::{self, ElevatedSurface as _};
@@ -230,9 +231,13 @@ impl ButtonState {
 impl FormatButton {
     fn tooltip(self) -> String {
         match self {
-            FormatButton::Bold => tr_shortcut("composer.format.bold"),
-            FormatButton::Italic => tr_shortcut("composer.format.italic"),
-            FormatButton::Underline => tr_shortcut("composer.format.underline"),
+            FormatButton::Bold => with_current_keys(tr_shortcut("composer.format.bold"), "Bold"),
+            FormatButton::Italic => {
+                with_current_keys(tr_shortcut("composer.format.italic"), "Italic")
+            }
+            FormatButton::Underline => {
+                with_current_keys(tr_shortcut("composer.format.underline"), "Underline")
+            }
             FormatButton::Strike => tr("composer.format.strike"),
             FormatButton::Superscript => tr("composer.format.superscript"),
             FormatButton::Subscript => tr("composer.format.subscript"),
@@ -240,7 +245,9 @@ impl FormatButton {
             FormatButton::SizeNormal => tr("composer.format.size_normal"),
             FormatButton::SizeLarge => tr("composer.format.size_large"),
             FormatButton::Code => tr("composer.format.code"),
-            FormatButton::Link => tr_shortcut("composer.format.link"),
+            FormatButton::Link => {
+                with_current_keys(tr_shortcut("composer.format.link"), "Insert link")
+            }
             FormatButton::Bulleted => tr("composer.format.bulleted"),
             FormatButton::Numbered => tr("composer.format.numbered"),
             FormatButton::Quote => tr("composer.format.quote"),
@@ -430,6 +437,7 @@ pub(super) fn button(
     };
     div()
         .id(ElementId::Name(format!("format-{format:?}").into()))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .w(px(format.width()))
         .h(px(BUTTON))
@@ -466,18 +474,29 @@ pub(super) fn button(
                 })
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, BUTTON + GAP / 2.)))
+        .children(overlay.map(overlay_beside))
 }
 
-fn overlay_below(overlay: AnyElement, offset: f32) -> Div {
-    div().absolute().top(px(offset)).left_0().child(
-        deferred(
-            anchored()
-                .snap_to_window_with_margin(px(GAP))
-                .child(overlay),
-        )
-        .with_priority(2),
+/// The menu of a button: below it, or above it where the window has no room below.
+fn overlay_beside(menu: AnyElement) -> impl IntoElement {
+    canvas(
+        move |button, window, cx| {
+            let mut placed = Positioner::side(button)
+                .placement(Side::Bottom)
+                .align(Align::Start)
+                .offset(px(GAP / 2.))
+                .margin(px(GAP))
+                .child(menu)
+                .into_any_element();
+            placed.layout_as_root(window.viewport_size().into(), window, cx);
+            window.defer_draw(placed, Point::default(), 2, None);
+        },
+        |_, _, _, _| {},
     )
+    .absolute()
+    .size_full()
+    .top_0()
+    .left_0()
 }
 
 fn separator() -> Div {
@@ -519,7 +538,7 @@ fn bar(
     groups_row(&SELECTION_GROUPS, state, on_press, overlay)
 }
 
-/// The format bar inside the composer box. `overlay` hangs a popup under a button; the
+/// The format bar inside the composer box. `overlay` puts a menu beside a button; the
 /// More button's popup is the overflow menu, built with `render_overflow_menu`.
 pub fn render_format_bar(
     fit: &BarFit,
@@ -606,6 +625,7 @@ fn menu_row(
         .id(ElementId::Name(
             format!("format-overflow-{format:?}").into(),
         ))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .mx(px(MENU_PADDING))
         .h(px(MENU_ROW_HEIGHT))
@@ -634,7 +654,7 @@ fn menu_row(
                 .hover(|row| row.bg(theme::popup_hover()))
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, MENU_ROW_HEIGHT)))
+        .children(overlay.map(overlay_beside))
 }
 
 fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler) -> Div {

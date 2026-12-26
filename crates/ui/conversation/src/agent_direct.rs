@@ -388,7 +388,7 @@ fn direct_edit(
         draft: teams_core::Draft::from_markdown(text),
         subject: None,
         mentions: mentions.clone(),
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: Vec::new(),
         files: Vec::new(),

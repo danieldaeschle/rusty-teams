@@ -1,3 +1,8 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use app_base::orgs::{Org, Orgs};
 use gpui_kit::Context;
 
@@ -155,8 +160,8 @@ impl AppState {
         let Some(org) = self.orgs.list.iter().find(|org| org.id == tenant_id) else {
             return;
         };
-        // Only Linux and macOS open the guest org's own sign-in before leaving it.
-        let key = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Linux, macOS, and Windows open the guest org's own sign-in before leaving it.
+        let key = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             "notice.refused_org"
         } else {
             "notice.refused_org_no_sign_in"
@@ -179,6 +184,28 @@ impl AppState {
         self.raise_notice(text, None, cx);
     }
 
+    /// The foreground epoch changes each time this organization is left.
+    pub fn org_visibility_epoch(&self) -> usize {
+        self.times_left
+    }
+
+    /// Register a cooperative foreground operation only for its confirmed org epoch.
+    /// The state does not retain an operation after its last owner drops it.
+    pub fn register_org_leave_cancellation(
+        &mut self,
+        epoch: usize,
+        flag: &Arc<AtomicBool>,
+    ) -> bool {
+        if !self.shown || self.times_left != epoch {
+            flag.store(true, Ordering::Release);
+            return false;
+        }
+        self.org_leave_cancellations
+            .retain(|flag| flag.strong_count() != 0);
+        self.org_leave_cancellations.push(Arc::downgrade(flag));
+        true
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
@@ -188,8 +215,20 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
-            self.reload_status_icons(cx);
+            self.reload_chat_settings(cx);
+            self.refresh_caption_attribution(cx);
+            self.reload_spellcheck_settings(cx);
+            self.reload_rail_order(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
+            // Do this synchronously: the old shell may never render again, and
+            // a Graph preflight can finish before another view observes us.
+            for flag in self.org_leave_cancellations.drain(..) {
+                if let Some(flag) = flag.upgrade() {
+                    flag.store(true, Ordering::Release);
+                }
+            }
         }
     }
 

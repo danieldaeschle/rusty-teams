@@ -135,6 +135,7 @@ fn footer(
     let button = h_flex()
         .id(ElementId::Name(format!("thread-footer-{index}").into()))
         .debug_selector(|| THREAD_FOOTER_TAG.into())
+        .min_w_0()
         .gap(px(8.))
         .px(px(FOOTER_PADDING_X))
         .py(px(FOOTER_PADDING_Y))
@@ -147,18 +148,20 @@ fn footer(
                 .hover(|button| button.bg(theme::row_hover()))
                 .on_click(move |_, window, cx| open(window, cx))
         })
-        .child(h_flex().children(avatars))
+        .child(h_flex().flex_none().children(avatars))
         .child(
             div()
+                .flex_none()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .child(summary.count_label.clone()),
         )
-        .children(
-            summary
-                .last_reply_label
-                .clone()
-                .map(|label| div().text_color(theme::text_muted()).child(label)),
-        );
+        .children(summary.last_reply_label.clone().map(|label| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::text_muted())
+                .child(label)
+        }));
     beside_the_bubble(right_aligned).pb(px(4.)).child(button)
 }

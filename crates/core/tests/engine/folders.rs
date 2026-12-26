@@ -408,6 +408,38 @@ impl FolderSource for FakeFolders {
             Ok(())
         })
     }
+
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::LinkedFolder>>> {
+        Box::pin(async move {
+            Ok(["Class Materials", "Gone"]
+                .map(|title| chatsvc::LinkedFolder {
+                    title: title.to_owned(),
+                    web_url: format!("https://contoso.sharepoint.com/sites/Biology/{title}"),
+                })
+                .to_vec())
+        })
+    }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<chatsvc::LeaveTeamOutcome>> {
+        Box::pin(async move {
+            let mut calls = self.calls.lock().unwrap();
+            let refused = !calls.iter().any(|call| call.starts_with("leave"));
+            calls.push(format!("leave {team_thread_id} {group_id} {my_user_id}"));
+            Ok(if refused {
+                chatsvc::LeaveTeamOutcome::LastOwner
+            } else {
+                chatsvc::LeaveTeamOutcome::Left
+            })
+        })
+    }
 }
 #[tokio::test]
 async fn channel_pin_and_show_hide_go_through_the_source_and_cache() {
@@ -629,6 +661,7 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
         notifications: Default::default(),
     };
     vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -691,6 +724,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -763,6 +797,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -816,6 +851,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -1107,6 +1143,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
     let source_mut = Arc::get_mut(&mut source).unwrap();
     source_mut.folders_fail = true;
     source_mut.layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,

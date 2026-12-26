@@ -1,16 +1,17 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use rustls_platform_verifier::ConfigVerifierExt as _;
 use serde_json::{Map, Value, json};
 use session::{App, Method, Request, Session};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{MissedTickBehavior, interval, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
 
 use super::RealtimeConfig;
 use super::callback::{CallbackReply, decode_callback};
@@ -1009,6 +1010,22 @@ impl NativeTrouter {
     }
 }
 
+/// The operating system judges the certificate, as in a browser and in the other requests of the
+/// app. A company proxy that opens TLS often has a certificate that only the system can check.
+fn system_trust() -> Option<Connector> {
+    static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            session::ensure_crypto_provider();
+            rustls::ClientConfig::with_platform_verifier()
+                .inspect_err(|error| log::warn!("live connection: no system verifier: {error}"))
+                .ok()
+                .map(Arc::new)
+        })
+        .clone()
+        .map(Connector::Rustls)
+}
+
 /// IPv4 first: on some networks the IPv6 address of the Trouter host takes longer than the whole connect budget to fail.
 async fn open_socket(
     host: &str,
@@ -1021,7 +1038,8 @@ async fn open_socket(
     for address in addresses {
         match timeout(ADDRESS_TIMEOUT, TcpStream::connect(address)).await {
             Ok(Ok(stream)) => {
-                let (socket, _) = client_async_tls_with_config(url, stream, None, None).await?;
+                let (socket, _) =
+                    client_async_tls_with_config(url, stream, None, system_trust()).await?;
                 return Ok(socket);
             }
             Ok(Err(error)) => last_error = error,
@@ -2072,6 +2090,11 @@ mod tests {
         assert_eq!(payload["senderId"], "0a1b2c3d-0000-0000-0000-000000000000");
         assert_eq!(payload["senderName"], "Ada");
         assert!(payload["messageId"].is_null());
+    }
+
+    #[test]
+    fn the_system_judges_the_certificate_of_the_live_connection() {
+        assert!(matches!(system_trust(), Some(Connector::Rustls(_))));
     }
 
     #[test]

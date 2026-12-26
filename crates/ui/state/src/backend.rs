@@ -37,6 +37,9 @@ const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
 const PERSONAL_ACCOUNT_WAIT: Duration = Duration::from_secs(10);
 /// How often that wait looks again while the Teams Free tab or its account metadata is still loading.
 const PERSONAL_ACCOUNT_POLL: Duration = Duration::from_millis(250);
+/// How long to wait before looking for that account again when it was not ready: a relaunched
+/// browser can take longer than one look to load Teams Free.
+const PERSONAL_ACCOUNT_RETRY: Duration = Duration::from_secs(5);
 /// How often the chat list and the folders are read again while live updates are off or failing,
 /// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
@@ -82,6 +85,8 @@ pub enum ConnectionState {
     LoginRequired,
     /// Work Teams refused a personal Microsoft account (e.g. AADSTS9002332). Do not re-prompt sign-in; retry about once a minute.
     UnsupportedAccount,
+    /// The browser is signed in as somebody else than the one the cache belongs to.
+    OtherAccount,
     Failed(String),
 }
 
@@ -216,6 +221,7 @@ pub(crate) type EventSender = mpsc::UnboundedSender<BackendEvent>;
 
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
+        other if other.other_account() => ConnectionState::OtherAccount,
         session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
         session::Error::NoAppTab => ConnectionState::NoAppTab,
         session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
@@ -295,7 +301,22 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
             }
         }
     }
+    follow_late_account(refusal, events).await;
     std::future::pending::<()>().await;
+}
+
+/// Goes on looking for the personal account until one of the refused loops has found it.
+async fn follow_late_account(refusal: &RefusalOnce, events: &EventSender) {
+    while refusal.handled.get().is_none() {
+        tokio::time::sleep(PERSONAL_ACCOUNT_RETRY).await;
+        let account = refusal.transport.personal_account().await;
+        if let Some(account) = account.filter(|account| !account.trim().is_empty())
+            && refusal.handled.set(()).is_ok()
+        {
+            let account = Some(account);
+            let _ = events.send(BackendEvent::SwitchToPersonal { account });
+        }
+    }
 }
 
 /// Switches only when the signed-in personal account is ready and can be named; an unnamed
@@ -2642,6 +2663,28 @@ mod tests {
             }
             _ => panic!("expected a named personal switch"),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_account_that_is_ready_after_the_first_look_is_followed_once() {
+        let (events, mut receiver) = mpsc::unbounded_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(LateAccountTransport {
+                remaining_empty: std::sync::atomic::AtomicUsize::new(20),
+            }),
+            handled: Arc::default(),
+        };
+        // Two loops can be refused at the same time.
+        tokio::join!(
+            follow_late_account(&refusal, &events),
+            follow_late_account(&refusal, &events)
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(BackendEvent::SwitchToPersonal { account: Some(account) }) if account == "ada@example.test"
+        ));
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

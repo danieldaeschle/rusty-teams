@@ -35,6 +35,7 @@ impl CallActions {
                 open_recording: None,
                 transcript: None,
                 share: None,
+                remove_expiration: None,
             },
         }
     }

@@ -1,5 +1,9 @@
 #[cfg(windows)]
+mod jump_list;
+#[cfg(windows)]
 mod windows_impl;
+#[cfg(windows)]
+pub use jump_list::{JumpList, meeting_app_id};
 #[cfg(windows)]
 pub use windows_impl::*;
 
@@ -7,6 +11,7 @@ pub use windows_impl::*;
 mod linux_badge;
 #[cfg(target_os = "linux")]
 mod linux_notifications;
+mod tray_dot;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray_icon_impl;
 #[cfg(any(windows, target_os = "macos"))]
@@ -39,6 +44,14 @@ pub use macos_badge::{LauncherBadge, is_bundled};
 pub use stub::*;
 
 pub type NativeHandle = isize;
+
+pub const MEETING_FLAG: &str = "--meeting-shortcut";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeetingShortcut {
+    pub key: u64,
+    pub label: String,
+}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stack_plan;
@@ -105,9 +118,6 @@ pub struct TrayPresence {
     pub title: String,
     pub kind: TrayPresenceKind,
     pub forced: Option<chatsvc::ForcedKind>,
-    /// Unread mentions, which only the Windows and macOS tray icons still carry. The Linux
-    /// icon shows the presence instead, as Teams does, and the count stays on the badge.
-    pub mention: bool,
 }
 
 impl TrayPresence {
@@ -115,13 +125,11 @@ impl TrayPresence {
         title: impl Into<String>,
         kind: TrayPresenceKind,
         forced: Option<chatsvc::ForcedKind>,
-        mention: bool,
     ) -> Self {
         Self {
             title: title.into(),
             kind,
             forced,
-            mention,
         }
     }
 }

@@ -95,7 +95,7 @@ fn mentions(record: &MessageRecord, my_id: Option<&str>) -> bool {
     let is_me = |id: &str| my_id.is_some_and(|my_id| same_user(id, my_id));
     teams_core::mentions(record)
         .iter()
-        .any(|mention| mention.user_id.as_deref().is_some_and(is_me))
+        .any(|mention| mention.mentioned_user().is_some_and(is_me))
 }
 
 fn has_attachment(record: &MessageRecord) -> bool {

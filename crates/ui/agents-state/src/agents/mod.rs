@@ -1,5 +1,7 @@
 mod chat_run;
-pub use chat_run::{api_origin, ask_chat, cleartext_blocked_message, cleartext_endpoint, cleartext_models_endpoint};
+pub use chat_run::{
+    api_origin, ask_chat, cleartext_blocked_message, cleartext_endpoint, cleartext_models_endpoint,
+};
 pub mod demo;
 pub mod errors;
 #[cfg(any(test, feature = "test-support"))]
@@ -369,26 +371,20 @@ fn spawn_open_session(
     let spawned = agents::open_session_invocation(&profile, &action, session_id)
         .map_err(|error| errors::describe_invocation(&error))
         .and_then(|invocation| {
-            let mut command = std::process::Command::new(&invocation.program);
-            command
-                .args(&invocation.args)
-                .envs(invocation.env.iter().map(|(key, value)| (key, value)));
+            let mut command = agents::user_command(&invocation);
             #[cfg(target_os = "linux")]
             app_base::linux_gpu::keep_from(&mut command);
             #[cfg(target_os = "linux")]
             app_base::linux_fonts::keep_from(&mut command);
             command.spawn().map(drop).map_err(|error| error.to_string())
         });
-    match spawned {
-        Ok(()) => true,
-        Err(error) => {
-            raise_notice(
-                tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
-                cx,
-            );
-            false
-        }
+    if let Err(error) = &spawned {
+        raise_notice(
+            tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
+            cx,
+        );
     }
+    spawned.is_ok()
 }
 
 /// The two actions every new install starts with are stored under their English labels; while the

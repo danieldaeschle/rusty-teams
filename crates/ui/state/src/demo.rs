@@ -10,7 +10,9 @@ use store::{
     ChannelRecord, ChannelTabRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord,
     Store, TeamLayoutRecord, TeamRecord,
 };
-use teams_core::substrate_search::{SearchFile, SearchText, Suggestions};
+use teams_core::substrate_search::{
+    SearchFile, SearchMessage, SearchPicture, SearchText, Suggestions,
+};
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
@@ -203,6 +205,8 @@ const RELEASE_POST: &str = "demo-release-post";
 const FRENCH_MESSAGE: &str = "m10-fr";
 const SPANISH_MESSAGE: &str = "m11-es";
 const SAVED_MESSAGES: [&str; 2] = ["m4", "m5c"];
+/// A demo message with a "Remind me" set for tomorrow morning.
+const REMINDER_MESSAGE: &str = "m4";
 const FORWARD_ITEMTYPE: &str = "http://schema.skype.com/Forward";
 const FAVORITES_ID: &str = "demo-folder-favorites";
 const CUSTOMERS_FOLDER: &str = "demo-folder-customers";
@@ -725,6 +729,53 @@ pub fn found_files(query: &str) -> Vec<SearchFile> {
     .into_iter()
     .filter(|(name, _)| !query.is_empty() && name.to_lowercase().contains(&query))
     .map(|(name, author)| searchable_file(name, author))
+    .collect()
+}
+
+/// Messages with a picture, for the Images tab of the search.
+pub fn found_picture_messages(query: &str) -> Vec<SearchMessage> {
+    let query = query.to_lowercase();
+    [
+        (
+            STAGING_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Release on staging",
+        ),
+        (
+            CARD_PAGE_URL,
+            "Jonas Ortega",
+            JONAS_ID,
+            "The release page, final version",
+        ),
+        (
+            LINK_IMAGE_KEY,
+            "Mara Lindqvist",
+            MARA_ID,
+            "Preview of the release notes",
+        ),
+        (
+            DEMO_CLIP_THUMBNAIL_KEY,
+            "Jonas Ortega",
+            JONAS_ID,
+            "Release demo",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .filter(|(_, (_, _, _, text))| !query.is_empty() && text.to_lowercase().contains(&query))
+    .map(|(index, (url, author, author_id, text))| SearchMessage {
+        conversation_id: RELEASE_CHAT.to_owned(),
+        message_id: PINNED_MESSAGE.to_owned(),
+        sent_at: Some(at(index as i64, 10, 30)),
+        sender_name: Some(author.to_owned()),
+        sender_mri: Some(format!("8:orgid:{author_id}")),
+        preview: text.to_owned(),
+        pictures: vec![SearchPicture::Inline {
+            url: url.to_owned(),
+        }],
+        ..SearchMessage::default()
+    })
     .collect()
 }
 
@@ -1560,6 +1611,12 @@ fn seed_message_actions(state: &mut AppState) {
             parent_id: None,
         }],
     );
+    let tabs = ["Release checklist", "Retro board", "Lunch poll"];
+    state.chat_tabs.insert(
+        RELEASE_CHAT.to_owned(),
+        tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
+            .into(),
+    );
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
         .store
@@ -1583,6 +1640,20 @@ fn seed_message_actions(state: &mut AppState) {
         })
         .collect();
     state.saved.replace(saved);
+    if let Some(record) = records.get(REMINDER_MESSAGE) {
+        let reminder = store::ReminderRecord {
+            conversation_id: record.conversation_id.clone(),
+            message_id: record.message_id.clone(),
+            root_id: None,
+            author_id: record.sender_id.clone(),
+            author_name: record.sender_name.clone(),
+            preview: crate::rows::reply_excerpt(record),
+            remind_at: crate::reminders::ReminderChoice::Tomorrow.at(chrono::Local::now()),
+            created_at: at(0, 15, 25),
+            notified: false,
+        };
+        state.reminders.replace(vec![reminder]);
+    }
 }
 
 /// Two people have read the own messages of a demo group.
@@ -1805,6 +1876,16 @@ fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     }])
     .to_string()
 }
+
+/// The Loop component of the standup, as Graph exports one.
+pub const LOOP_HTML: &str = r#"<html><body>
+<h1>Actions from the standup</h1>
+<ul><li><input type="checkbox" checked="true"><label>Ask the network team about the proxy</label></li><li><input type="checkbox"><label>Move the demo to Thursday</label></li></ul>
+<table><thead><tr><td>Task</td><td>Who</td><td>Until</td></tr></thead><tbody>
+<tr><td>Update the runbook</td><td>Priya Nair</td><td>Friday</td></tr>
+<tr><td>Check the alerts</td><td>Jonas Ortega</td><td>Monday</td></tr>
+</tbody></table>
+</body></html>"#;
 
 fn with_attachments(mut record: MessageRecord, attachments_json: &str) -> MessageRecord {
     record.attachments_json = attachments_json.to_owned();
@@ -2170,7 +2251,7 @@ fn standup_messages() -> Vec<MessageRecord> {
                 "[]",
                 false,
             ),
-            r#"[{"content_type":"reference","name":"Standup-notes.docx","url":"https://example.com/files/standup-notes.docx","text":null,"size":38900}]"#,
+            r#"[{"content_type":"reference","name":"Standup-notes.docx","url":"https://example.com/files/standup-notes.docx","text":null,"size":38900},{"content_type":"application/vnd.microsoft.card.fluidEmbedCard","name":null,"url":null,"text":null,"size":null,"content":"{\"componentUrl\":\"https://contoso-my.sharepoint.com/:fl:/g/personal/priya_contoso_com/Actions.loop\"}"}]"#,
         ),
         with_attachments(
             message(
@@ -2759,9 +2840,11 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
         .map(|team_id| TeamLayoutRecord {
+            copy_blocked: false,
             rights: store::TeamRights {
                 add_channel: true,
                 add_private_channel: true,
+                leave: true,
                 ..Default::default()
             },
             team_id: (*team_id).to_owned(),
@@ -3047,12 +3130,15 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
             at(0, 10, 20),
             "Please keep the refund list for the postmortem.",
         ),
-        mentioning_me(post(
-            "i4",
-            priya,
-            at(0, 11, 30),
-            "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
-        )),
+        mentioning_me(MessageRecord {
+            subject: Some("Postmortem".into()),
+            ..post(
+                "i4",
+                priya,
+                at(0, 11, 30),
+                "<at id=\"0\">Dana</at> the postmortem is on Thursday at 10:00.",
+            )
+        }),
         post("i5", me, at(0, 11, 45), "I will bring the timeline."),
     ]
 }
@@ -3441,6 +3527,16 @@ pub fn user_id_for_address(address: &str) -> Option<&'static str> {
         .map(|(user_id, ..)| *user_id)
 }
 
+pub fn member_for_address(address: &str) -> Option<store::MemberRecord> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, _, _, email)| email.eq_ignore_ascii_case(address))
+        .map(|(user_id, name, ..)| store::MemberRecord {
+            user_id: Some((*user_id).to_owned()),
+            display_name: (*name).to_owned(),
+        })
+}
+
 /// The demo person's email address for a display name, so demo meetings carry one like real ones.
 pub fn address_for_name(name: &str) -> Option<String> {
     PEOPLE_DIRECTORY
@@ -3458,6 +3554,36 @@ pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) 
     }
 }
 
+pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
+    [
+        (
+            "cycling",
+            "Cycling club",
+            "Rides after work and on weekends",
+        ),
+        ("photo", "Photography", "Pictures, tips and a monthly walk"),
+        (
+            "accessibility",
+            "Accessibility guild",
+            "Make our products work for everyone",
+        ),
+        (
+            "lunch",
+            "Lunch roulette",
+            "Meet somebody new every Thursday",
+        ),
+        ("books", "Book club", ""),
+    ]
+    .into_iter()
+    .filter(|(_, name, _)| name.to_lowercase().contains(&query.to_lowercase()))
+    .map(|(id, name, description)| teams_core::JoinableTeam {
+        group_id: format!("demo-join-{id}"),
+        name: name.to_owned(),
+        description: description.to_owned(),
+    })
+    .collect()
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(
@@ -3471,7 +3597,8 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
                 user_id: Some(user_id.to_owned()),
                 name: name.to_owned(),
                 email: Some(email.to_owned()),
-                owner: index == 1 || index == 3,
+                owner: index <= 1 || index == 3,
+                guest: index == 5,
             },
         )
         .collect()

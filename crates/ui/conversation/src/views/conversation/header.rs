@@ -2,7 +2,7 @@ use super::*;
 
 use super::super::avatar::{bot_tile, person_avatar, spec_avatar, team_avatar, with_presence};
 use super::super::call_controls::header_call_controls;
-use super::super::channel_tabs::HEADER_TITLE_MAX_WIDTH;
+use super::super::channel_tabs::{HEADER_TITLE_MAX_WIDTH, TITLE_TEXT_SIZE};
 use super::super::chat_members::members_popover;
 use super::super::chat_pop_out;
 use super::super::find_panel::{FindPanel, FindPanelEvent};
@@ -12,7 +12,7 @@ use super::super::group_picture::{
 };
 use super::super::profile_card::opens_profile_on_avatar;
 use super::super::widgets::icon;
-use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP};
+use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP, TITLE_MIN_WIDTH};
 use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
 use crate::sidebar_model::{AvatarSpec, Face, group_picture};
@@ -21,6 +21,35 @@ use app_ui_kit::layout::{ISLAND_GAP, rail_space};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use teams_core::is_notes_chat;
+
+pub const BACK_TO_CHANNEL_TAG: &str = "back-to-channel";
+const BACK_ARROW_WIDTH: f32 = 24.;
+/// The gap and the wider padding that "Back to channel" needs beside its text.
+const BACK_LABEL_SPACING: f32 = 6.;
+
+/// The title and "Back to channel" are both semibold.
+fn header_text_width(text: &str, size: Pixels, window: &Window) -> f32 {
+    let mut style = window.text_style();
+    style.font_weight = FontWeight::SEMIBOLD;
+    let line = window.text_system().shape_line(
+        text.replace('\n', " ").into(),
+        size,
+        &[style.to_run(text.len())],
+        None,
+    );
+    f32::from(line.width).ceil()
+}
+
+/// Without its team, which the picture beside it stands for.
+fn channel_name<'a>(state: &'a AppState, selection: &Selection) -> Option<&'a str> {
+    let Selection::Channel(channel_id) = selection else {
+        return None;
+    };
+    let mut channels = state.sidebar.teams.iter().flat_map(|team| &team.channels);
+    channels
+        .find(|channel| &channel.id == channel_id)
+        .map(|channel| channel.name.as_str())
+}
 
 impl ConversationView {
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,6 +64,7 @@ impl ConversationView {
             return;
         };
         self.channel_details_open = false;
+        self.close_thread_pane(None, cx);
         self.close_copilot();
         self.close_agents_chat();
         if let Some(panel) = &self.find_panel {
@@ -78,6 +108,68 @@ impl ConversationView {
     }
     pub(super) fn tabs_below_title(&self, window: &Window, cx: &App) -> bool {
         self.header_width(window, cx) < TABS_INLINE_MIN_WIDTH
+            || self.tabs_min_width().is_some_and(|tabs| {
+                self.title_and_tabs_room(window, cx) < self.title_min_width() + tabs
+            })
+    }
+    /// The width between the picture and the buttons, for the title and the tabs beside it.
+    fn title_and_tabs_room(&self, window: &Window, cx: &App) -> f32 {
+        let picture = if self.header_has_picture(window, cx) {
+            HEADER_LEAD_SIZE + HEADER_GAP
+        } else {
+            0.
+        };
+        self.room_beside_buttons(window, cx) - picture
+    }
+    fn room_beside_buttons(&self, window: &Window, cx: &App) -> f32 {
+        self.header_width(window, cx)
+            - 2. * HEADER_PADDING
+            - 2. * self.header_gap()
+            - self.header_buttons_width().get()
+    }
+    /// A channel gives up its picture only when the name needs the room.
+    fn header_has_picture(&self, window: &Window, cx: &App) -> bool {
+        if self.header_overflows() {
+            return false;
+        }
+        if self.channel_id().is_none() {
+            return true;
+        }
+        let back = if self.in_thread() {
+            BACK_ARROW_WIDTH
+        } else {
+            0.
+        };
+        let needed = back + HEADER_LEAD_SIZE + HEADER_GAP + self.title_min_width();
+        self.room_beside_buttons(window, cx) >= needed
+    }
+    /// As drawn last. Known from the first frame when a chat or channel is opened again.
+    fn header_buttons_width(&self) -> Rc<Cell<f32>> {
+        let id = self.conversation_id().unwrap_or_default();
+        self.header_buttons_width
+            .borrow_mut()
+            .entry(id)
+            .or_default()
+            .clone()
+    }
+    fn title_min_width(&self) -> f32 {
+        // Only the title of a chat has a badge or a rename button.
+        let extras = match self.channel_id() {
+            Some(_) => 0.,
+            None => self.header_fit.title_extras_room(),
+        };
+        self.header_title_width.get().min(TITLE_MIN_WIDTH) + extras
+    }
+    /// Notes the title and which buttons this frame draws, before anything asks whether they fit.
+    pub(super) fn note_header(&self, window: &Window, cx: &App) {
+        let state = self.app.read(cx);
+        self.header_in_meeting.set(self.is_in_meeting(state));
+        self.header_has_copilot.set(self.copilot_offered(cx));
+        let title_width = self.current.as_ref().map_or(0., |current| {
+            let title = channel_name(state, &current.selection).unwrap_or(&current.title);
+            header_text_width(title, px(TITLE_TEXT_SIZE), window)
+        });
+        self.header_title_width.set(title_width);
     }
     /// The list asks for a group's picture only for rows it draws, and not for a muted chat's row.
     fn request_group_picture(&self, current: &Current, cx: &mut Context<Self>) {
@@ -110,6 +202,10 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.request_group_picture(current, cx);
+        let has_picture = self.header_has_picture(window, cx);
+        let back = self
+            .in_thread()
+            .then(|| self.back_to_channel_button(window, cx));
         let app = self.app.read(cx);
         let directory = &app.directory;
         let me = directory.me.as_ref();
@@ -265,55 +361,26 @@ impl ConversationView {
                         .avatar(&teams_core::team_avatar_key(&entry.team.id))
                 });
                 lead = Some(team_avatar(photo, name, key, 36., 9.));
-                if let Some(channel) = team.and_then(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .find(|channel| &channel.id == channel_id)
-                }) {
-                    header_title = channel.name.clone();
+                if let Some(name) = channel_name(app, &current.selection) {
+                    header_title = name.to_owned();
                 }
             }
         }
-        let mut header = h_flex()
+        let header = h_flex()
             .w_full()
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .px(px(HEADER_PADDING))
-            .gap(px(HEADER_GAP))
             .items_center();
-        if matches!(current.mode, ViewMode::Thread(_)) {
-            header = header.child(
-                h_flex()
-                    .id("back-to-channel")
-                    .flex_none()
-                    .gap(px(2.))
-                    .pl(px(4.))
-                    .pr(px(8.))
-                    .py(px(4.))
-                    .items_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(theme::text_label())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::accent_text())
-                    .hover(|button| button.bg(theme::row_hover()))
-                    .on_click(cx.listener(|this, _, _, cx| this.back_to_threads(cx)))
-                    .child(icon(IconName::ChevronLeft, 16., theme::accent_text()))
-                    .child(tr("conversation.header.back_to_channel")),
-            );
-        }
         let channel_note = match current.mode {
             ViewMode::Flat => None,
-            ViewMode::ThreadList => Some(tr("conversation.tab.posts")),
+            ViewMode::ThreadList => Some(self.posts_label(cx)),
             ViewMode::Thread(_) => Some(tr("conversation.header.conversation")),
         };
         if let Some(note) = channel_note {
             subline = note;
             subline_device_icon = None;
         }
-        self.header_in_meeting.set(self.is_in_meeting(app));
-        self.header_has_copilot.set(self.copilot_offered(cx));
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
         } else {
@@ -350,7 +417,10 @@ impl ConversationView {
             });
         let has_title_extras = external.is_some() || rename.is_some();
         if let Some(fit) = fit {
-            fit.drawing(tabs.is_some(), has_title_extras);
+            fit.drawing(tabs.is_some());
+        }
+        if self.header_fit.drawing_title_extras(has_title_extras) {
+            window.request_animation_frame();
         }
         let title_extras = has_title_extras.then(|| {
             h_flex()
@@ -360,39 +430,61 @@ impl ConversationView {
                 .items_center()
                 .children(external)
                 .children(rename)
-                .children(fit.map(HeaderFit::record_title_extras))
+                .child(self.header_fit.record_title_extras())
         });
         let inline_tabs = tabs.map(|tabs| {
-            let tabs = match fit {
-                Some(fit) => h_flex()
-                    .relative()
-                    .h_full()
-                    .flex_none()
-                    .child(tabs)
-                    .child(fit.record_tabs())
-                    .into_any_element(),
-                None => tabs,
-            };
             h_flex()
                 .relative()
                 .h_full()
                 .flex_1()
+                .when_some(self.header_fit.folded_width(), |row, width| {
+                    row.min_w(px(width))
+                })
                 .child(tabs)
                 .when(draggable, |row| row.child(drag_area(div().flex_1())))
                 .children(fit.map(HeaderFit::record_tabs_slot))
+                .child(self.header_fit.record_tab_room())
         });
         let divided = !overflow
             && matches!(current.selection, Selection::Chat(_))
             && (!call_controls.is_empty() || stack.is_some());
+        let gap = self.header_gap();
+        let channel_more = self.channel_more_button(cx);
+        let details_in_menu = channel_more.is_some() && self.channel_details_in_menu();
+        let buttons = h_flex()
+            .relative()
+            .flex_none()
+            .gap(px(gap))
+            .items_center()
+            .child(record_width(&self.header_buttons_width()))
+            .children(call_controls)
+            .children(stack)
+            .when(divided, |buttons| buttons.child(header_divider()))
+            .when(!overflow, |buttons| {
+                buttons
+                    .children(self.copilot_button(cx))
+                    .children(self.chat_find_button(cx))
+            })
+            .children(self.channel_find_button(cx))
+            .when(!overflow && !details_in_menu, |buttons| {
+                buttons.children(self.channel_details_button(cx))
+            })
+            .children(channel_more)
+            .children(self.chat_more_button(overflow, cx))
+            .children(self.pop_in_button(current));
         header
             .relative()
+            .gap(px(gap))
             .child(record_width(&self.header_width))
             .children(fit.map(HeaderFit::record_header))
             .when(sync.shown_at.is_some() || loading_window, |header| {
                 header.child(progress_bar())
             })
-            .when(overflow, |header| header.gap(px(HEADER_COMPACT_GAP)))
-            .when(!overflow, |header| header.children(lead))
+            .children(back)
+            .when(has_picture, |header| {
+                let lead = lead.map(|lead| div().flex_none().mr(px(HEADER_GAP - gap)).child(lead));
+                header.children(lead)
+            })
             .child(
                 v_flex()
                     .map(|column| match inline_tabs {
@@ -414,7 +506,7 @@ impl ConversationView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(15.))
+                                    .text_size(px(TITLE_TEXT_SIZE))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .map(|title| match names_title {
@@ -445,22 +537,41 @@ impl ConversationView {
                     }),
             )
             .children(inline_tabs)
-            .children(call_controls)
-            .children(stack)
-            .when(divided, |header| header.child(header_divider()))
-            .when(!overflow, |header| {
-                header
-                    .children(self.copilot_button(cx))
-                    .children(self.chat_find_button(cx))
-            })
-            .children(self.channel_find_button(cx))
-            .when(!overflow, |header| {
-                header.children(self.channel_details_button(cx))
-            })
-            .children(self.channel_more_button(cx))
-            .children(self.chat_more_button(overflow, cx))
-            .children(self.pop_in_button(current))
+            .child(buttons)
             .children(fit.map(HeaderFit::content_end_marker))
+    }
+    /// Only the arrow in a narrow header, so the title keeps its room.
+    fn back_to_channel_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr("conversation.header.back_to_channel");
+        let room = self.title_and_tabs_room(window, cx) - self.title_min_width();
+        let label_width = header_text_width(&label, theme::text_label(), window);
+        let narrow = room < BACK_ARROW_WIDTH + BACK_LABEL_SPACING + label_width;
+        h_flex()
+            .id(BACK_TO_CHANNEL_TAG)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .debug_selector(|| BACK_TO_CHANNEL_TAG.into())
+            .flex_none()
+            .gap(px(2.))
+            .pl(px(4.))
+            .pr(px(if narrow { 4. } else { 8. }))
+            .py(px(4.))
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_size(theme::text_label())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::accent_text())
+            .hover(|button| button.bg(theme::row_hover()))
+            .on_click(cx.listener(|this, _, _, cx| this.back_to_threads(cx)))
+            .child(icon(IconName::ChevronLeft, 16., theme::accent_text()))
+            .map(|button| {
+                if narrow {
+                    button.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                } else {
+                    button.child(label)
+                }
+            })
     }
     pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
         if !self.popped_out {

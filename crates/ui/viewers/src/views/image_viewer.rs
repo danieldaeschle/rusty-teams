@@ -721,6 +721,9 @@ impl ImageViewer {
     }
 
     fn copy_image(&mut self, cx: &mut Context<Self>) {
+        if app_ui_kit::copy_guard::refused(cx) {
+            return;
+        }
         let Some(path) = self.current_path(cx) else {
             return;
         };

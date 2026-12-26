@@ -52,6 +52,9 @@ struct Payload {
     subject: Option<String>,
     mentions: Vec<MentionInput>,
     reply: Option<ReplyPreview>,
+    /// The quotes after the first one, apart so that older versions still read `reply`.
+    #[serde(default)]
+    more_replies: Vec<ReplyPreview>,
     files: Vec<OutgoingFile>,
     objects: Vec<StoredObject>,
     preview: Option<StoredPreview>,
@@ -109,7 +112,8 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         lines: outgoing.draft.to_lines(),
         subject: outgoing.subject.clone(),
         mentions: outgoing.mentions.clone(),
-        reply: outgoing.reply.clone(),
+        reply: outgoing.replies.first().cloned(),
+        more_replies: outgoing.replies.iter().skip(1).cloned().collect(),
         files: outgoing.files.clone(),
         objects: outgoing.images.iter().map(stored_object).collect(),
         preview: outgoing.link_preview.as_ref().map(|preview| StoredPreview {
@@ -153,6 +157,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         subject,
         mentions,
         reply,
+        more_replies,
         files,
         objects,
         preview,
@@ -172,7 +177,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         draft: Draft::from_lines(&lines),
         subject,
         mentions,
-        reply,
+        replies: reply.into_iter().chain(more_replies).collect(),
         edit: None,
         images,
         files,
@@ -203,11 +208,13 @@ mod tests {
             draft,
             subject: Some("Release plan".to_owned()),
             mentions: vec![MentionInput::user("user-1", "Ada Lovelace")],
-            reply: Some(ReplyPreview {
-                message_id: "message-1".to_owned(),
-                author: "Grace".to_owned(),
-                excerpt: "earlier".to_owned(),
-            }),
+            replies: ["message-1", "message-2"]
+                .map(|id| ReplyPreview {
+                    message_id: id.to_owned(),
+                    author: "Grace".to_owned(),
+                    excerpt: "earlier".to_owned(),
+                })
+                .to_vec(),
             edit: None,
             images: vec![
                 OutgoingImage::Inline(InlineImage {
@@ -267,7 +274,7 @@ mod tests {
         assert!(restored.draft.to_html().contains("<b>"));
         assert_eq!(restored.subject, original.subject);
         assert_eq!(restored.mentions, original.mentions);
-        assert_eq!(restored.reply, original.reply);
+        assert_eq!(restored.replies, original.replies);
         assert_eq!(restored.images, original.images);
         assert_eq!(restored.files, original.files);
         assert_eq!(restored.link_preview, original.link_preview);

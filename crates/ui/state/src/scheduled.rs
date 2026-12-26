@@ -184,6 +184,7 @@ mod tests {
             inner_thread_id: thread.to_owned(),
             send_at: now() + Duration::minutes(minutes_ahead),
             html: String::new(),
+            properties: serde_json::json!({}),
             delivery_state: failed.then(|| "failed".to_owned()),
         }
     }

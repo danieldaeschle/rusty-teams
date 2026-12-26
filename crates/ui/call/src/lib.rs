@@ -5,5 +5,5 @@ pub mod views;
 
 use app_base::fuzzy;
 use app_ui_kit::{emoticons, theme, window_corners};
-use app_widgets::{active_appearance, i18n};
+use app_widgets::{active_appearance, active_locale, i18n};
 use state::{app_state, data, notice, notify, rows};

@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
+use crate::command::COMMAND_ROUTE;
 use crate::hub::AgentHub;
 use crate::tokens::{Grant, Issued};
 
@@ -54,7 +55,8 @@ pub const RUN_PATH: &str = "/mcp-run";
 #[derive(Clone)]
 pub struct AuthState {
     pub port: u16,
-    /// The user's own token. It opens `/mcp` only, as do the session tokens of the hub.
+    /// The user's own token. It opens `/mcp` and, for the `teams` command, [`COMMAND_ROUTE`]. The
+    /// session tokens of the hub open `/mcp` only.
     pub token: String,
     /// Knows the tokens handed to single agents, for the other paths.
     pub hub: Arc<AgentHub>,
@@ -102,10 +104,15 @@ impl AuthState {
     /// `None` when the token is missing, unknown, or one for another path.
     fn access(&self, headers: &HeaderMap, path: &str) -> Option<Access> {
         let presented = header_text(headers, AUTHORIZATION)?.strip_prefix(BEARER_PREFIX)?;
-        if under(path, "/mcp") {
+        let is_command = under(path, COMMAND_ROUTE);
+        if is_command || under(path, "/mcp") {
             let same: bool = presented.as_bytes().ct_eq(self.token.as_bytes()).into();
             if same && !self.token.is_empty() {
                 return Some(Access::Full);
+            }
+            // A command writes as the user's own tool, with none of what binds an agent's run.
+            if is_command {
+                return None;
             }
             return self
                 .hub
@@ -246,6 +253,8 @@ mod tests {
             "/mcp-run",
             "/mcp-run/stream",
             "/mcp-runs",
+            "/command/v1/message/send",
+            "/command/v10",
             "/",
         ];
         let opened = |token: &str| -> Vec<&str> {
@@ -254,7 +263,10 @@ mod tests {
                 .filter(|path| opens(token, path))
                 .collect()
         };
-        assert_eq!(opened("secret"), ["/mcp", "/mcp/stream"]);
+        assert_eq!(
+            opened("secret"),
+            ["/mcp", "/mcp/stream", "/command/v1/message/send"]
+        );
         assert_eq!(opened(&reader), ["/mcp-readonly", "/mcp-readonly/stream"]);
         assert_eq!(opened(&run), ["/mcp-run", "/mcp-run/stream"]);
         for wrong in ["", "secre", "secrets"] {

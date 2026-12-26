@@ -7325,6 +7325,27 @@ pub(super) mod tests {
         }
 
         #[gpui_kit::test]
+        fn a_session_that_does_not_open_keeps_the_waiting_sends(cx: &mut TestAppContext) {
+            let (_, runs) = setup(cx, SESSION_COMMAND);
+            cx.update(|cx| {
+                runs.update(cx, |runs, _| {
+                    runs.settings.agents[0].open_session_command = "not-a-terminal".to_owned();
+                });
+            });
+            let (first, second, third, _) = send_chain(cx, &runs);
+            cx.update(|cx| runs.update(cx, |runs, cx| runs.stop_and_open_session(first, cx)));
+            for run_id in [first, second, third] {
+                wait_until_finished(cx, &runs, run_id);
+            }
+            cx.update(|cx| {
+                for run_id in [second, third] {
+                    let run = runs.read(cx).get(run_id).unwrap();
+                    assert_ne!(run.state, RunState::Stopped, "{}", run.current_step);
+                }
+            });
+        }
+
+        #[gpui_kit::test]
         fn a_requested_open_fires_whatever_the_outcome_of_the_run(cx: &mut TestAppContext) {
             let (_, runs) = setup(cx, "sh -c 'sleep 1; exit 3' --session-id {session_id}");
             let (first, second, _, session_id) = send_chain(cx, &runs);

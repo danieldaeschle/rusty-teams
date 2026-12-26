@@ -12,11 +12,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{BANNER_HEIGHT, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
+use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -25,7 +26,6 @@ use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
 
-const BANNER_TEXT: f32 = 13.;
 const PILL_HEIGHT: f32 = 26.;
 const LOBBY_LIST_WIDTH: f32 = 340.;
 const LOBBY_NAME_LIMIT: usize = 28;
@@ -64,15 +64,16 @@ pub(super) fn pill(
         .px(px(12.))
         .flex()
         .flex_none()
+        .max_w_full()
         .items_center()
         .rounded_full()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(BANNER_TEXT))
+        .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
-        .child(label.into())
+        .child(div().min_w_0().truncate().child(label.into()))
 }
 
 pub fn lobby_text(waiting: usize) -> String {
@@ -145,47 +146,43 @@ pub fn lobby_banner(
     let open_app = app.clone();
     let admit_app = app.clone();
     Some(
-        h_flex()
-            .id("call-lobby-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::amber())
-            .text_color(dark_text())
-            .text_size(px(BANNER_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(lobby_text(guests.len()))
+        call_banner("call-lobby-banner", theme::amber(), dark_text())
+            .child(banner_text(lobby_text(guests.len())))
             .child(
-                Popover::new("call-lobby-popover")
-                    .anchor(Anchor::TopLeft)
-                    .offset(px(8.))
-                    .open(list_open)
-                    .on_open_change(move |open, _, cx| {
-                        open_app.update(cx, |state, cx| state.set_call_lobby_list(*open, cx))
-                    })
-                    .trigger(
-                        Button::new("call-lobby-view")
-                            .ghost()
-                            .p_0()
-                            .h(px(PILL_HEIGHT))
-                            .rounded_full()
-                            .child(pill("call-lobby-view-face", tr("calls.chrome.view"), false)),
+                banner_buttons()
+                    .child(
+                        Popover::new("call-lobby-popover")
+                            .anchor(Anchor::TopLeft)
+                            .offset(px(8.))
+                            .open(list_open)
+                            .on_open_change(move |open, _, cx| {
+                                open_app
+                                    .update(cx, |state, cx| state.set_call_lobby_list(*open, cx))
+                            })
+                            .trigger(
+                                Button::new("call-lobby-view")
+                                    .ghost()
+                                    .p_0()
+                                    .h(px(PILL_HEIGHT))
+                                    .rounded_full()
+                                    .child(pill(
+                                        "call-lobby-view-face",
+                                        tr("calls.organizer.lobby_view"),
+                                        false,
+                                    )),
+                            )
+                            .content(move |_, _, _| lobby_list(&list_app, &guests)),
                     )
-                    .content(move |_, _, _| lobby_list(&list_app, &guests)),
-            )
-            .child(
-                pill(
-                    "call-lobby-admit-all",
-                    tr("calls.organizer.admit_all"),
-                    true,
-                )
-                .on_click(move |_, _, cx| {
-                    admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
-                }),
+                    .child(
+                        pill(
+                            "call-lobby-admit-all",
+                            tr("calls.organizer.admit_all"),
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
+                        }),
+                    ),
             )
             .into_any_element(),
     )
@@ -609,8 +606,16 @@ fn meeting_items(
     app: &Entity<AppState>,
     model: &CallModel,
 ) -> PopupMenu {
-    let (mute_app, captions_app, board_app) = (app.clone(), app.clone(), app.clone());
+    let (mute_app, captions_app, board_app, info_app) =
+        (app.clone(), app.clone(), app.clone(), app.clone());
     let captions_on = model.captions_on();
+    popup = popup.item(
+        PopupMenuItem::new(tr("calls.meeting_info.menu"))
+            .icon(IconName::Info)
+            .on_click(move |_, _, cx| {
+                info_app.update(cx, |state, cx| state.toggle_call_meeting_info(cx))
+            }),
+    );
     if model.organizes_meeting() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.people.mute_all"))
@@ -625,6 +630,16 @@ fn meeting_items(
                 .icon(IconName::Frame)
                 .on_click(move |_, _, cx| {
                     board_app.update(cx, |state, cx| state.open_call_whiteboard(cx))
+                }),
+        );
+    }
+    if model.can_edit_meeting_timer() {
+        let timer_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.timer.menu_item"))
+                .icon(IconName::Timer)
+                .on_click(move |_, _, cx| {
+                    timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
                 }),
         );
     }

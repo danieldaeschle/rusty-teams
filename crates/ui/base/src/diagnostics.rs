@@ -15,6 +15,8 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const RING_SLOTS: u32 = 2;
 const MERGE_CAP_BYTES: u64 = 1024 * 1024;
 const SLOW_UI_HANDLER: Duration = Duration::from_millis(30);
+const SLOW_FRAME: Duration = Duration::from_millis(100);
+const SLOW_FRAME_LINES: Duration = Duration::from_secs(2);
 
 const REPEAT_AFTER: Duration = Duration::from_secs(60);
 const CLIPPING: &str = "Possible clipping detected";
@@ -79,6 +81,66 @@ pub fn directory() -> Option<PathBuf> {
 
 pub fn path() -> Option<PathBuf> {
     PATH.get().cloned()
+}
+
+/// Hears about every frame. A slow one gets a line, at most one every two seconds, so a machine
+/// that draws everything slowly does not fill the log.
+pub fn note_frame(build: Duration, show: Duration) {
+    static SLOW: Mutex<SlowFrames> = Mutex::new(SlowFrames::new());
+    if build + show < SLOW_FRAME {
+        return;
+    }
+    let line = SLOW
+        .lock()
+        .ok()
+        .and_then(|mut slow| slow.note(build, show, Instant::now()));
+    if let Some(line) = line {
+        record(line);
+    }
+}
+
+struct SlowFrames {
+    last_line: Option<Instant>,
+    unsaid: u32,
+    unsaid_worst: Duration,
+}
+
+impl SlowFrames {
+    const fn new() -> Self {
+        SlowFrames {
+            last_line: None,
+            unsaid: 0,
+            unsaid_worst: Duration::ZERO,
+        }
+    }
+
+    fn note(&mut self, build: Duration, show: Duration, now: Instant) -> Option<String> {
+        if self
+            .last_line
+            .is_some_and(|last| now.duration_since(last) < SLOW_FRAME_LINES)
+        {
+            self.unsaid += 1;
+            self.unsaid_worst = self.unsaid_worst.max(build + show);
+            return None;
+        }
+        let mut line = format!(
+            "slow frame: built in {} ms, shown in {} ms",
+            build.as_millis(),
+            show.as_millis()
+        );
+        if self.unsaid > 0 {
+            line.push_str(&format!(
+                ", {} more since the last line, up to {} ms",
+                self.unsaid,
+                self.unsaid_worst.as_millis()
+            ));
+        }
+        *self = SlowFrames {
+            last_line: Some(now),
+            ..SlowFrames::new()
+        };
+        Some(line)
+    }
 }
 
 pub fn record_if_slow(label: &str, elapsed: Duration) {
@@ -374,6 +436,27 @@ fn is_endpoint_dump(text: &str) -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn slow_frames_in_a_row_share_a_line() {
+        let mut slow = SlowFrames::new();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(
+            slow.note(ms(120), ms(30), start).as_deref(),
+            Some("slow frame: built in 120 ms, shown in 30 ms")
+        );
+        assert_eq!(slow.note(ms(400), ms(50), start + ms(500)), None);
+        assert_eq!(slow.note(ms(90), ms(20), start + ms(900)), None);
+        assert_eq!(
+            slow.note(ms(110), ms(0), start + ms(2500)).as_deref(),
+            Some(
+                "slow frame: built in 110 ms, shown in 0 ms, 2 more since the last line, up to 450 ms"
+            )
+        );
+        let later = slow.note(ms(110), ms(0), start + ms(9000)).unwrap();
+        assert!(!later.contains("more"), "{later}");
+    }
 
     #[test]
     fn hardware_encoder_lines_are_kept() {

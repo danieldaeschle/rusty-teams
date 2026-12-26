@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use super::ConversationView;
 use super::chat_header_actions::CHAT_HEADER_COPILOT_TAG;
+use crate::active_locale::localized_input;
 use crate::agents::message_context;
 use crate::app_state::Selection;
 use crate::i18n::{tr, tr_with};
@@ -122,11 +123,14 @@ impl ConversationView {
         }
         self.copilot.open = !self.copilot.open;
         if self.copilot.open && self.copilot.input.is_none() {
-            let placeholder = tr_with(
-                "conversation.copilot.message_to",
-                &[("name", writer_display_name(cx).as_str())],
-            );
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let name = writer_display_name(cx);
+            let placeholder = move || {
+                tr_with(
+                    "conversation.copilot.message_to",
+                    &[("name", name.as_str())],
+                )
+            };
+            let input = localized_input(placeholder, window, cx);
             let subscription = cx.subscribe_in(
                 &input,
                 window,
@@ -145,6 +149,7 @@ impl ConversationView {
         }
         if self.copilot.open {
             self.channel_details_open = false;
+            self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             if let Some(input) = &self.copilot.input {
@@ -152,6 +157,10 @@ impl ConversationView {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn copilot_open(&self) -> bool {
+        self.copilot.open
     }
 
     pub(super) fn close_copilot(&mut self) {

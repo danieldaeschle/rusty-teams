@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use libwebrtc::media_stream_track::MediaStreamTrack;
@@ -7,7 +7,7 @@ use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
 use libwebrtc::rtp_sender::RtpSender;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use libwebrtc::rtp_sender::VideoEncoderBackend;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
@@ -40,6 +40,7 @@ use crate::send_control::{
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
+use crate::urgent::{FrameStop, Urgent};
 use crate::video_frame::{
     FrameGate, PERSON_FPS, SCREEN_FPS, VideoHub, VideoKey, picture_from_i420,
 };
@@ -52,6 +53,21 @@ const CAMERA_LABEL: &str = "camera";
 const SCREEN_LABEL: &str = "screen";
 pub const SCREEN_SHARE_FPS: u32 = 15;
 pub const MOTION_SHARE_FPS: u32 = 30;
+/// The mixer never allows a share more than 15 fps and names 3.75 or 7.5 while it still measures
+/// the line, but it passes on every frame it gets. Only its lowest step means a bad line.
+const MOTION_MIN_MIXER_FPS: f64 = 3.;
+
+/// How many frames of a share to send per second. A share optimized for video goes over the
+/// mixer's limit; the mixer's bitrate limit still holds.
+fn share_framerate(local: f64, mixer: Option<f64>) -> f64 {
+    match mixer {
+        Some(limit) if local > f64::from(SCREEN_SHARE_FPS) && limit >= MOTION_MIN_MIXER_FPS => {
+            local
+        }
+        Some(limit) => local.min(limit),
+        None => local,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VideoMode {
@@ -83,6 +99,7 @@ pub struct LocalSink {
     mirror: Option<Arc<BlurSettings>>,
     standout: Option<StandoutOverlay>,
     frame_size: Option<Arc<AtomicU64>>,
+    closed: Arc<AtomicBool>,
 }
 
 impl LocalSink {
@@ -105,6 +122,7 @@ impl LocalSink {
             mirror: None,
             standout: None,
             frame_size: None,
+            closed: Arc::default(),
         }
     }
 
@@ -124,6 +142,9 @@ impl LocalSink {
     }
 
     pub fn push(&mut self, buffer: I420Buffer) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         let buffer = match &mut self.standout {
             Some(overlay) => overlay.apply(buffer),
             None => buffer,
@@ -142,6 +163,9 @@ impl LocalSink {
         let Some((hub, key, gate)) = &mut self.self_view else {
             return;
         };
+        if *key == VideoKey::LocalCamera && !hub.self_view_enabled() {
+            return;
+        }
         if gate.admit(Instant::now())
             && let Some(mut picture) = picture_from_i420(frame.buffer, key.max_width())
         {
@@ -160,6 +184,9 @@ impl LocalSink {
     }
 
     pub fn push_screen(&mut self, frame: ScreenFrame) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         match frame {
             ScreenFrame::I420(buffer) => self.push(buffer),
             #[cfg(target_os = "linux")]
@@ -232,7 +259,14 @@ impl Outgoing {
         screencast: bool,
     ) -> Self {
         let (width, height) = kind.size();
-        let source = NativeVideoSource::new(VideoResolution { width, height }, screencast);
+        let resolution = VideoResolution { width, height };
+        // Black frames before the first camera picture would set the encoders up for their size,
+        // and the first picture would set them all up again.
+        let source = if screencast {
+            NativeVideoSource::new(resolution, true)
+        } else {
+            NativeVideoSource::new_without_keepalive(resolution, false)
+        };
         let track = factory.create_video_track(label, source.clone());
         Outgoing {
             source,
@@ -244,28 +278,28 @@ impl Outgoing {
     }
 }
 
-/// On Linux, screen share defaults to the software encoder (OpenH264 in screen-content mode) so
-/// shared text stays sharp instead of turning into 8x8 and 16x16 blocks under VA-API or NVENC at
-/// screen-share bitrates (#919). Setting `LK_ENABLE_VAAPI_DMABUF=1` on Wayland when VA-API and
-/// PipeWire are available keeps the automatic hardware encoder so PipeWire DMA-BUF frames stay
-/// zero-copy through VA-API VPP and H.264 encode (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+/// On Linux and Windows, screen share defaults to the software encoder (OpenH264 in screen-content
+/// mode): VA-API, NVENC and Media Foundation have no such mode, and shared text turns into 8x8 and
+/// 16x16 blocks (#919, #1708). Measured on Windows with fast scrolling code, 2124x888 at
+/// 1.8 Mbit/s: 27 dB and 11 fps with Media Foundation, 42 dB and 15 fps with OpenH264.
 /// libwebrtc still creates the first encoder automatically and switches to the software one at the
 /// first bitrate or resolution update, so the first frames of a default share may come from the
 /// hardware.
 ///
-/// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
-/// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
-/// platforms keep the automatic choice.
-#[cfg(target_os = "linux")]
+/// On Wayland, `LK_ENABLE_VAAPI_DMABUF=1` with VA-API and PipeWire available keeps the automatic
+/// hardware encoder so PipeWire DMA-BUF frames stay zero-copy through VA-API VPP and H.264 encode
+/// (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    #[cfg(target_os = "linux")]
     if crate::wayland_dmabuf::should_use_vaapi_share_encoder() {
         return;
     }
     sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 
-/// Outside Linux the encoder stays the automatic choice; see the Linux version for why.
-#[cfg(not(target_os = "linux"))]
+/// macOS keeps the automatic choice: nobody has seen blocks from VideoToolbox.
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn prefer_share_encoder(_sender: &RtpSender) {}
 
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
@@ -305,6 +339,7 @@ pub struct LocalVideo {
     /// The camera the running capture thread resolved to, once it listed
     /// the cameras. Each capture gets its own slot.
     camera_target: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
+    urgent: Option<Arc<Urgent>>,
 }
 
 impl LocalVideo {
@@ -341,7 +376,12 @@ impl LocalVideo {
             camera_bitrate_cap: None,
             missing_camera_reported: Arc::default(),
             camera_target: Arc::default(),
+            urgent: None,
         }
+    }
+
+    pub(crate) fn attach_urgent(&mut self, urgent: Arc<Urgent>) {
+        self.urgent = Some(urgent);
     }
 
     pub fn attach_commands(&mut self, commands: UnboundedSender<CallCommand>) {
@@ -413,7 +453,7 @@ impl LocalVideo {
             .as_ref()
             .and_then(|requested| requested.limits.first())
             .and_then(|limit| encoder_limits(limit, frame).max_framerate);
-        mixer.map_or(local, |limit| local.min(limit))
+        share_framerate(local, mixer)
     }
 
     fn apply_share_parameters(
@@ -451,6 +491,19 @@ impl LocalVideo {
         }
     }
 
+    /// The size a source sends. Before the first camera picture it is the size the camera is
+    /// opened with, so limits that came early are in place when the encoders start.
+    fn frame_size_of(&self, source: SendSource) -> Option<(u32, u32)> {
+        let outgoing = match source {
+            SendSource::Camera => &self.camera,
+            SendSource::Screen => &self.screen,
+        };
+        unpack_size(outgoing.frame_size.load(Ordering::Relaxed)).or_else(|| {
+            (source == SendSource::Camera && self.mode == VideoMode::Platform && self.camera_on())
+                .then(|| (self.quality.capture_width(), self.quality.capture_height()))
+        })
+    }
+
     fn sender_of(&self, source: SendSource) -> Option<RtpSender> {
         let lines = self.lines.as_ref()?;
         match source {
@@ -483,12 +536,8 @@ impl LocalVideo {
             return Ok(None);
         };
         let share_fps = self.share_fps_limit();
-        let outgoing = match source {
-            SendSource::Camera => &mut self.camera,
-            SendSource::Screen => &mut self.screen,
-        };
-        let frame = unpack_size(outgoing.frame_size.load(Ordering::Relaxed));
-        outgoing.requested = Some(RequestedLimits {
+        let frame = self.frame_size_of(source);
+        self.outgoing_mut(source).requested = Some(RequestedLimits {
             limits: limits.to_vec(),
             applied_for: frame,
         });
@@ -523,11 +572,7 @@ impl LocalVideo {
                 encoder.max_bitrate = Some(encoder.max_bitrate.map_or(cap, |max| max.min(cap)));
             }
         } else {
-            encoder.max_framerate = Some(
-                encoder
-                    .max_framerate
-                    .map_or(share_fps, |max| max.min(share_fps)),
-            );
+            encoder.max_framerate = Some(share_framerate(share_fps, encoder.max_framerate));
         }
         Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
@@ -555,7 +600,7 @@ impl LocalVideo {
     fn apply_framerate_cap_to_plans(plans: &mut [LayerPlan], cap: f64) {
         for plan in plans {
             if let Some(limits) = plan.limits.as_mut() {
-                limits.max_framerate = Some(limits.max_framerate.map_or(cap, |max| max.min(cap)));
+                limits.max_framerate = Some(share_framerate(cap, limits.max_framerate));
             }
         }
     }
@@ -568,7 +613,7 @@ impl LocalVideo {
                 SendSource::Camera => &self.camera,
                 SendSource::Screen => &self.screen,
             };
-            let frame = unpack_size(outgoing.frame_size.load(Ordering::Relaxed));
+            let frame = self.frame_size_of(source);
             let Some(requested) = outgoing
                 .requested
                 .as_ref()
@@ -939,6 +984,14 @@ impl LocalVideo {
         Ok(())
     }
 
+    /// `begin_sending` switched every layer on; the limits say which of them may run.
+    fn limit_camera_again(&mut self) {
+        if let Some(requested) = &mut self.camera.requested {
+            requested.applied_for = None;
+        }
+        self.record_refreshed_send_limits();
+    }
+
     fn camera_cap_for_begin(&self) -> BitrateCap {
         if self.camera.requested.is_none() {
             BitrateCap::Set(self.camera_bitrate_cap)
@@ -1277,6 +1330,7 @@ impl LocalVideo {
         self.hub.reset_camera_key();
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
+        let sink_closed = sink.closed.clone();
         let failed = self.camera_failure();
         let Some(taken) = camera.take_over(move |buffer| sink.push(buffer), failed) else {
             self.blur = own_blur;
@@ -1292,6 +1346,7 @@ impl LocalVideo {
                 format!("from the preview, {}", taken.label),
             );
         }
+        self.camera_started(sink_closed, &taken.capture);
         self.camera.capture = Some(taken.capture);
         self.camera_preview = true;
         background
@@ -1315,7 +1370,7 @@ impl LocalVideo {
             self.camera_cap_for_begin(),
         )?;
         self.camera_preview = false;
-        self.record_refreshed_send_limits();
+        self.limit_camera_again();
         Ok(())
     }
 
@@ -1454,7 +1509,8 @@ impl LocalVideo {
         self.hub.reset_camera_key();
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
-        Ok(match self.mode {
+        let sink_closed = sink.closed.clone();
+        let capture = match self.mode {
             VideoMode::Pattern => Capture::Task(spawn_pattern(
                 sink,
                 PatternKind::Camera,
@@ -1481,7 +1537,9 @@ impl LocalVideo {
                     checked,
                 )?
             }
-        })
+        };
+        self.camera_started(sink_closed, &capture);
+        Ok(capture)
     }
 
     /// A capture thread that cannot open its camera reports it in the call
@@ -1527,6 +1585,7 @@ impl LocalVideo {
                     &self.camera.track,
                     self.camera_cap_for_begin(),
                 )?;
+                self.limit_camera_again();
             }
         }
         Ok(())
@@ -1585,6 +1644,7 @@ impl LocalVideo {
         self.portal_bound = false;
         self.screen.capture = None;
         let mut sink = self.screen_sink();
+        let sink_closed = sink.closed.clone();
         let updates = self.updates.clone();
         // `stop_share` moves the generation on, so only an end the app did not
         // ask for switches the share off.
@@ -1612,6 +1672,7 @@ impl LocalVideo {
             ended,
         )?;
         self.portal_armed = true;
+        self.screen_started(sink_closed, &capture);
         self.screen.capture = Some(capture);
         Ok(())
     }
@@ -1634,6 +1695,7 @@ impl LocalVideo {
             self.portal_generation = self.portal_generation.wrapping_add(1);
             self.screen.capture = None;
             let mut sink = self.screen_sink();
+            let sink_closed = sink.closed.clone();
             let timeline = self.timeline.clone();
             let capture = match self.mode {
                 VideoMode::Pattern => Capture::Task(spawn_pattern(sink, PatternKind::Screen, None)),
@@ -1653,6 +1715,7 @@ impl LocalVideo {
                     ),
                 )?,
             };
+            self.screen_started(sink_closed, &capture);
             self.screen.capture = Some(capture);
         }
         match Self::begin_share_on(
@@ -1676,6 +1739,24 @@ impl LocalVideo {
         self.portal_keep = false;
         self.record_refreshed_send_limits();
         Ok(())
+    }
+
+    fn camera_started(&self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
+        if let Some(urgent) = &self.urgent {
+            urgent.camera_started(FrameStop {
+                sink_closed,
+                thread_stop: capture.stop_flag(),
+            });
+        }
+    }
+
+    fn screen_started(&self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
+        if let Some(urgent) = &self.urgent {
+            urgent.screen_started(FrameStop {
+                sink_closed,
+                thread_stop: capture.stop_flag(),
+            });
+        }
     }
 
     pub fn stop_share(&mut self) {
@@ -2055,6 +2136,9 @@ mod tests {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = VideoHub::new(sender);
         let mut video = platform_video(&hub);
+        let (updates, _updates) = tokio::sync::mpsc::unbounded_channel();
+        let urgent = Urgent::new(updates);
+        video.attach_urgent(urgent.clone());
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let note = closed.clone();
         let previewed = Arc::new(AtomicU64::new(0));
@@ -2075,6 +2159,10 @@ mod tests {
         device.push();
         assert_eq!(previewed.load(Ordering::SeqCst), 1);
         assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+        // Camera off acts on the taken over camera before the call loop reads the command.
+        let _queued = urgent.take(CallCommand::SetCamera(false));
+        device.push();
+        assert!(hub.drain().is_empty());
         video.stop_camera();
         assert!(closed.load(Ordering::SeqCst));
     }
@@ -2531,12 +2619,27 @@ mod tests {
             .apply_send_limit(
                 SendSource::Screen,
                 &[SendLimit {
-                    max_fps: Some(10.0),
+                    max_fps: Some(7.5),
                     ..SendLimit::default()
                 }],
             )
-            .expect("mixer 10 fps limit");
-        assert_share_sender(&share_detail, &share_track_id, 10.0);
+            .expect("mixer 7.5 fps limit");
+        assert_share_sender(&share_detail, &share_track_id, f64::from(MOTION_SHARE_FPS));
+
+        video.set_motion(false);
+        assert_share_sender(&share_detail, &share_track_id, 7.5);
+        video.set_motion(true);
+
+        video
+            .apply_send_limit(
+                SendSource::Screen,
+                &[SendLimit {
+                    max_fps: Some(1.87),
+                    ..SendLimit::default()
+                }],
+            )
+            .expect("lowest mixer limit");
+        assert_share_sender(&share_detail, &share_track_id, 1.87);
 
         let (camera_motion, share_motion) = make_lines();
         video
@@ -2546,13 +2649,13 @@ mod tests {
             })
             .expect("rebind lines under mixer cap");
         assert!(!share_detail.sender().parameters().encodings[0].active);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(false);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         video.set_motion(true);
-        assert_share_sender(&share_motion, &share_track_id, 10.0);
+        assert_share_sender(&share_motion, &share_track_id, 1.87);
 
         // Our hold: nothing that touches the sender meanwhile may switch it on again.
         assert!(video.set_share_paused(true).expect("pause"));

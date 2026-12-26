@@ -67,12 +67,13 @@ const SERVER_DEBOUNCE: Duration = Duration::from_millis(200);
 const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 580.;
 const CARD_TOP: f32 = 6.;
-const CHIPS: [SearchTab; 5] = [
+const CHIPS: [SearchTab; 6] = [
     SearchTab::Messages,
     SearchTab::Files,
     SearchTab::Channels,
     SearchTab::GroupChats,
     SearchTab::Meetings,
+    SearchTab::Images,
 ];
 const ROWS_EDGES: EdgeTags = EdgeTags {
     start: "shell/switcher/divider-scroll",
@@ -1351,6 +1352,7 @@ impl Render for Switcher {
             .justify_center()
             .items_start()
             .pt(px(CARD_TOP))
+            .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SwitcherEvent::Close)))
             .child(
                 v_flex()
@@ -1361,6 +1363,7 @@ impl Render for Switcher {
                     .rounded(px(10.))
                     .flyout_surface()
                     .overflow_hidden()
+                    .occlude()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .on_key_down(cx.listener(Self::on_key_down))
                     .capture_action(
@@ -1790,6 +1793,98 @@ mod tests {
             .unwrap()
         });
         switcher
+    }
+
+    /// The window with the search open. What lies behind counts what the mouse does to it.
+    struct Behind {
+        switcher: gpui_kit::Entity<Switcher>,
+        reached: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for Behind {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div,
+            };
+            let count = || {
+                let reached = self.reached.clone();
+                move || reached.set(reached.get() + 1)
+            };
+            let (moved, clicked) = (count(), count());
+            let rows = div().h(gpui_kit::px(5000.)).w_full();
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("behind")
+                        .absolute()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .on_mouse_move(move |_, _, _| moved())
+                        .on_click(move |_, _, _| clicked())
+                        .child(rows.on_scroll_wheel({
+                            let scrolled = count();
+                            move |_, _, _| scrolled()
+                        })),
+                )
+                .child(self.switcher.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_mouse_does_not_reach_what_lies_behind_the_search(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{
+            AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, VisualTestContext,
+            WindowOptions, point, px,
+        };
+        cx.update(gpui_kit::init);
+        let reached = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = reached.clone();
+        let (handle, behind) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| crate::app_state::AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let goal = Goal::AllResults;
+                let switcher =
+                    cx.new(|cx| Switcher::new(app, Vec::new(), "", None, goal, window, cx));
+                cx.new(|_| Behind {
+                    switcher,
+                    reached: counted,
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let switcher = behind.read_with(cx, |behind, _| behind.switcher.clone());
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let closes = closed.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&switcher, move |_, event: &SwitcherEvent, _| {
+                if matches!(event, SwitcherEvent::Close) {
+                    closes.set(closes.get() + 1);
+                }
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let width = visual.update(|window, _| window.viewport_size().width);
+        // Over the card, then beside it.
+        for place in [point(width / 2., px(24.)), point(px(8.), px(300.))] {
+            visual.simulate_mouse_move(place, None, Modifiers::default());
+            visual.simulate_event(ScrollWheelEvent {
+                position: place,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                ..Default::default()
+            });
+            assert_eq!(reached.get(), 0, "{place:?}");
+        }
+        assert_eq!(closed.get(), 0);
+        visual.simulate_click(point(px(8.), px(300.)), Modifiers::default());
+        assert_eq!((reached.get(), closed.get()), (0, 1));
     }
 
     fn answer_for_an_empty_field() -> Suggestions {

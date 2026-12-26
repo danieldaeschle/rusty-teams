@@ -37,6 +37,7 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
     commands::retry_share_continue(s, options, live, control, timeline);
+    let stats_started = std::time::Instant::now();
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
@@ -64,6 +65,15 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Speakers(speakers));
     }
     let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
+    if stats_started.elapsed() >= SLOW_STEP {
+        timeline.record(
+            "slow stats",
+            format!(
+                "WebRTC answered after {} ms",
+                stats_started.elapsed().as_millis()
+            ),
+        );
+    }
     s.ticks += 1;
     if s.video.retry_failed(std::time::Instant::now()) {
         send_receive_change(control, s.video.reselect(&s.roster));
@@ -182,6 +192,12 @@ pub(super) async fn on_stats(
         .is_multiple_of(TICKS_PER_SECOND * VIDEO_RECEIVE_LOG_SECONDS)
     {
         let router = s.video.router();
+        if let Some(line) = s
+            .video_receive_log
+            .missing(&router.used_mids(), &snapshot.video_decodes)
+        {
+            timeline.record("video missing", line);
+        }
         if let Some(line) = s.video_receive_log.line(
             &snapshot.video_decodes,
             f64::from(VIDEO_RECEIVE_LOG_SECONDS),
@@ -472,7 +488,9 @@ pub(super) fn refresh_devices(
         live.audio.as_ref(),
     );
     // Hold dropped the computer-sound bridge, which may also have run music mode.
-    if ((resuming || input_changed) && s.software_audio.is_some())
+    // WebRTC selects nothing when it cannot record, so then the list says whether to start over.
+    let own_input_changed = audio.device_track_failed() && previous.inputs != s.device_lists.inputs;
+    if ((resuming || input_changed || own_input_changed) && s.software_audio.is_some())
         || (resuming && wanted.is_some() && !s.mic.pending())
     {
         let on_hold = s.direct_hold(control);
@@ -918,6 +936,9 @@ pub(super) async fn restart_ice(
                 live.audio.as_ref(),
                 s.software_audio.as_ref(),
             );
+            // Nothing is sent any more; a second call need not stay silent for the rest.
+            control.finish();
+            let control = &*control;
             leave_then(
                 state,
                 control,

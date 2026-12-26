@@ -132,7 +132,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: vec![OutgoingImage::Inline(InlineImage {
             name: "pasted-image.png".into(),
@@ -191,7 +191,7 @@ fn outgoing_with(
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images,
         files: Vec::new(),
@@ -659,6 +659,66 @@ mod keys {
             "<p>@Aditya and <at id=\"0\">Aditya</at> (@Aditya)</p>"
         );
         assert_eq!(mentions[0].target, stored.mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let draft = app_widgets::views::proposal_parts::sample_entry(
+            "@Ann ask @Ann Lee and @Bo",
+            &[("u1", "Ann"), ("u2", "Ann Lee"), ("u3", "Bo")],
+            &[],
+        );
+        let cases = [
+            (
+                "@Bo, **please** ask @Ann Lee. Thanks, @Ann!",
+                "<p>@Bo, <b>please</b> ask @Ann Lee. Thanks, @Ann!</p>",
+                vec![("u3", "Bo"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            (
+                "@Ann, please ask Ann Lee.",
+                "<p>@Ann, please ask Ann Lee.</p>",
+                vec![("u1", "Ann")],
+            ),
+            (
+                "@Ann Lee, please check. Thanks, @Ann Lee and @Ann",
+                "<p>@Ann Lee, please check. Thanks, @Ann Lee and @Ann</p>",
+                vec![("u2", "Ann Lee"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            ("Please ask.", "<p>Please ask.</p>", vec![]),
+        ];
+        for (answer, html, named) in cases {
+            load(&mut typist, &draft);
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.replace_with_answer(answer, window, cx)
+                })
+            });
+            let outgoing = typist.outgoing();
+            assert_eq!(outgoing.html(), html);
+            let (_, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            let targets: Vec<_> = mentions.into_iter().map(|mention| mention.target).collect();
+            let expected: Vec<_> = named
+                .into_iter()
+                .map(|(id, name)| teams_core::MentionInput::user(id, name).target)
+                .collect();
+            assert_eq!(targets, expected, "{answer}");
+        }
+
+        // Emptied while the answer was on its way.
+        load(&mut typist, &draft);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_answer("@Bo, please check.", cx);
+                composer
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                composer.replace_with_rewrite(window, cx);
+            })
+        });
+        assert_eq!(typist.outgoing().mentions.len(), 1);
     }
 
     #[gpui_kit::test]
@@ -1495,6 +1555,62 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn the_placeholder_follows_the_language_in_every_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.type_text("half a message");
+        let composer = typist.composer.clone();
+        let mut shown_in = |language| {
+            let mut shown = String::new();
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|window, cx| {
+                let input = composer.read(cx).input.read(cx);
+                shown = input.presentation().placeholder().to_string();
+                assert_eq!(input.value().as_ref(), "half a message");
+                composer.update(cx, |composer, cx| {
+                    composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
+                });
+            });
+            shown
+        };
+        assert_eq!(shown_in("de"), "Nachricht eingeben");
+        // From here on it is the reply box of a post.
+        assert_eq!(shown_in("en"), "Reply in thread");
+        assert_eq!(shown_in("de"), "Im Thread antworten");
+        shown_in("en");
+    }
+
+    #[gpui_kit::test]
+    fn an_open_announcement_follows_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.toggle_announcement(window, cx));
+        });
+        for language in ["de", "en"] {
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|_, cx| {
+                let headline = &composer.read(cx).announcement.as_ref().unwrap().headline;
+                let shown = headline.read(cx).presentation().placeholder().to_string();
+                assert_eq!(shown, tr("composer.post.headline"));
+                let subject = composer.read(cx).subject_placeholder();
+                assert_eq!(subject, tr("composer.post.subheading"));
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn an_inserted_emoji_lands_at_the_cursor(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");
@@ -2058,7 +2174,7 @@ mod keys {
         };
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_reply(Some(reply.clone()), cx)
+                assert!(composer.add_reply(reply.clone(), cx));
             });
         });
         load(&mut typist, &entry);
@@ -2073,8 +2189,30 @@ mod keys {
             outgoing.mentions[0].target,
             teams_core::MentionInput::user("u1", "Ada Example").target
         );
-        assert_eq!(outgoing.reply, Some(reply));
+        assert_eq!(outgoing.replies, [reply]);
         assert!(outgoing.html().starts_with("<p>Thanks @Ada Example"));
+    }
+
+    #[gpui_kit::test]
+    fn a_message_quotes_up_to_five_others_in_the_order_they_were_added(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let reply = |index: usize| super::super::ReplyPreview {
+            message_id: format!("m{index}"),
+            author: "Bo".into(),
+            excerpt: "question".into(),
+        };
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                for index in 1..=5 {
+                    assert!(composer.add_reply(reply(index), cx));
+                }
+                assert!(!composer.add_reply(reply(6), cx));
+                assert!(composer.add_reply(reply(2), cx), "already quoted");
+                composer.retain_replies(|id| id != "m3", cx);
+                assert_eq!(composer.replies, [reply(1), reply(2), reply(4), reply(5)]);
+            });
+        });
     }
 
     #[gpui_kit::test]
@@ -4908,7 +5046,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old".into(),
@@ -4962,7 +5100,7 @@ two https://c.d"
                     subject: Some("Release plan".into()),
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -5013,7 +5151,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -5412,7 +5550,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "keep this".into(),
@@ -5524,6 +5662,308 @@ two https://c.d"
         composer.read_with(&visual, |composer, cx| {
             assert_eq!(composer.destination(cx), Destination::ExternalChat);
         });
+    }
+
+    /// The message box at the bottom of the window, as in a chat, or at its top, as in a channel.
+    struct Placed {
+        composer: gpui_kit::Entity<Composer>,
+        bottom: bool,
+    }
+
+    impl gpui_kit::Render for Placed {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _, prelude::FluentBuilder as _};
+
+            gpui_kit::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(self.bottom, |page| page.justify_end())
+                .child(self.composer.clone())
+        }
+    }
+
+    fn placed_composer(
+        bottom: bool,
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Composer>) {
+        let (_, composer) = demo_composer(cx);
+        let (handle, host) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let app = composer.read(cx).app.clone();
+                let composer = cx.new(|cx| Composer::new(app, window, cx));
+                cx.new(|_| Placed { composer, bottom })
+            })
+            .unwrap()
+        });
+        let composer = cx.read(|cx| host.read(cx).composer.clone());
+        (handle, composer)
+    }
+
+    const FORMAT_MENUS: [&str; 5] = [
+        "composer/format-Highlight",
+        "composer/format-FontColor",
+        "composer/format-FontSize",
+        "composer/format-ParagraphStyle",
+        "composer/format-Table",
+    ];
+
+    /// Clicks a button and tells which menus are open afterwards.
+    fn click_menu_button(
+        composer: &gpui_kit::Entity<Composer>,
+        visual: &mut gpui_kit::VisualTestContext,
+        tag: &'static str,
+    ) -> super::super::menu_press::OpenMenus {
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual.debug_bounds(tag).unwrap_or_else(|| panic!("{tag}"));
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        composer.read_with(visual, |composer, _| composer.open_menus())
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_its_button_closes_a_menu(cx: &mut TestAppContext) {
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use super::super::menu_press::OpenMenus;
+        use super::super::plus_menu::COMPOSER_PLUS_TAG;
+        use super::super::rewrite::ADJUST_CHIP_TAG;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            composer.set_format_bar(true, cx);
+            composer.rewrite.open = true;
+        });
+        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG, ADJUST_CHIP_TAG];
+        for tag in other_menus.into_iter().chain(FORMAT_MENUS) {
+            for _ in 0..2 {
+                let opened = click_menu_button(&composer, &mut visual, tag);
+                assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+                let closed = click_menu_button(&composer, &mut visual, tag);
+                assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_format_menu_leaves_its_button_free_at_the_top_of_a_window(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(false, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for tag in FORMAT_MENUS {
+            let opened = click_menu_button(&composer, &mut visual, tag);
+            assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+            let closed = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_another_button_moves_to_its_menu(cx: &mut TestAppContext) {
+        use super::super::format_menus::FormatPopup;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for (tag, popup) in [
+            ("composer/format-Highlight", FormatPopup::Highlight),
+            ("composer/format-FontColor", FormatPopup::FontColor),
+            ("composer/format-Highlight", FormatPopup::Highlight),
+        ] {
+            let open = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(open.format_popup, Some(popup));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_within_more_options_closes_first(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for height in [900., 650., 600.] {
+            visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(height)));
+            let mut click = |tag| click_menu_button(&composer, &mut visual, tag);
+            assert!(click("composer/format-More").format_overflow);
+            // The first and the last row with a menu.
+            for tag in ["composer/format-ParagraphStyle", "composer/format-Table"] {
+                let opened = click(tag);
+                assert!(
+                    opened.format_popup.is_some() || opened.table_picker,
+                    "{tag} opens at {height}"
+                );
+                let after = click(tag);
+                assert!(
+                    after.format_popup.is_none() && !after.table_picker && after.format_overflow,
+                    "{tag} closes at {height}"
+                );
+            }
+            assert_eq!(click("composer/format-More"), OpenMenus::default());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_one_format_menu_after_the_other(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(900.)));
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_format_bar(true, cx);
+            composer.focus(window, cx);
+        });
+        click_menu_button(&composer, &mut visual, "composer/format-More");
+        click_menu_button(&composer, &mut visual, "composer/format-ParagraphStyle");
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert!(open.format_popup.is_none() && open.format_overflow);
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert_eq!(open, OpenMenus::default());
+    }
+
+    /// A table menu left behind unseen would take the next Enter and delete a column.
+    #[gpui_kit::test]
+    fn escape_closes_a_table_menu_before_the_more_options_around_it(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+        use super::super::table::{TableLineMenu, TableMenu};
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_format_bar(true, cx);
+            composer.focus(window, cx);
+            composer.format_overflow = true;
+            composer.table_menu = Some(TableMenu::new(TableLineMenu::Remove));
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert!(open.table_menu.is_none() && open.format_overflow);
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert_eq!(open, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_the_link_button_closes_its_field(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for open in [true, false, true] {
+            click_menu_button(&composer, &mut visual, "composer/format-Link");
+            let shown = composer.read_with(&visual, |composer, _| composer.link_editor.is_some());
+            assert_eq!(shown, open);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_language_menu_of_a_code_block(cx: &mut TestAppContext) {
+        use super::super::code_language::CODE_LANGUAGE_TAG;
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let opened = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(opened.code_language, Some(0));
+        let closed = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(closed, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_format_menu_without_its_toolbar_takes_no_escape(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("hello");
+        let composer = typist.composer.clone();
+        for (selected, closes) in [(0..5, true), (5..5, false)] {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer
+                        .input
+                        .update(cx, |input, cx| input.set_selected_range(selected, cx));
+                    composer.format_popup = Some(super::super::format_menus::FormatPopup::FontSize);
+                    assert_eq!(composer.close_format_menu(cx), closes);
+                    assert!(composer.format_popup.is_none());
+                })
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_table_menus_of_the_format_bar(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        insert_table(&mut typist, 2, 2);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_format_bar(true, cx);
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        for tag in [
+            "composer/format-TableInsertLine",
+            "composer/format-TableRemoveLine",
+        ] {
+            let opened = click_menu_button(&composer, &mut visual, tag);
+            assert!(opened.table_menu.is_some(), "{tag} opens");
+            let closed = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_remove_menu_of_a_table(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        insert_table(&mut typist, 2, 2);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let tag = "composer/table-remove";
+        assert!(
+            click_menu_button(&composer, &mut visual, tag)
+                .table_menu
+                .is_some()
+        );
+        assert_eq!(
+            click_menu_button(&composer, &mut visual, tag),
+            OpenMenus::default()
+        );
     }
 
     #[gpui_kit::test]
@@ -5776,7 +6216,7 @@ two https://c.d"
             subject: None,
             mentions: Vec::new(),
             link_preview: None,
-            reply: None,
+            replies: Vec::new(),
             edit: Some(EditPreview {
                 message_id: "m1".into(),
                 excerpt: "original message".into(),

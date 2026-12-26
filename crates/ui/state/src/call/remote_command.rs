@@ -8,7 +8,6 @@ use teams_core::{MessageLinkTarget, PlaceLink};
 
 use super::join::JoinMode;
 use crate::app_state::{AppEvent, AppState, Selection};
-use crate::data::existing_one_on_one;
 use crate::org_actions::{OpenTarget, OrgRequest};
 
 pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
@@ -206,17 +205,23 @@ impl AppState {
     /// a channel or a team. False for every other link and for a place this org's lists do not
     /// have; those go to the browser.
     pub fn open_clicked_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
-        let find = |state: &Self, id: &str| crate::app_state::selection_for(&state.sidebar, id);
+        let find = |state: &Self, id: &str| {
+            crate::app_state::selection_for_or_store(&state.sidebar, &state.store, id)
+        };
         if let Some(target) = teams_core::parse_message_link(link) {
             let known = find(self, &target.conversation_id).is_some();
-            if known {
-                self.open_message_link(link, cx);
+            if !known {
+                return self.load_linked_chat(link, &target.conversation_id, cx);
             }
-            return known;
+            self.open_message_link(link, cx);
+            return true;
         }
         if let Some(place) = teams_core::parse_place_link(link) {
             let selection = match place {
-                PlaceLink::Conversation(id) => find(self, &id),
+                PlaceLink::Conversation(id) => match find(self, &id) {
+                    Some(selection) => Some(selection),
+                    None => return self.load_linked_chat(link, &id, cx),
+                },
                 PlaceLink::Team {
                     thread_id,
                     group_id,
@@ -227,24 +232,53 @@ impl AppState {
                         .find(|team| Some(&team.team.id) == group_id.as_ref())?;
                     Some(Selection::Channel(team.channels.first()?.id.clone()))
                 }),
-                PlaceLink::Person(address) => {
-                    let user_id = self.directory.user_id_for_address(&address);
-                    let me = self.directory.me.as_ref();
-                    user_id
-                        .and_then(|id| existing_one_on_one(&self.sidebar.chats, me, id))
-                        .map(|chat| Selection::Chat(chat.id.clone()))
-                }
+                PlaceLink::NewChat {
+                    addresses,
+                    name,
+                    text,
+                } => return self.open_new_chat_link(link, addresses, name, text, cx),
             };
             let Some(selection) = selection else {
                 return false;
             };
-            self.select(selection, cx);
+            self.show_conversation(selection, cx);
             return true;
         }
         if teams_core::opened_meeting_link(link).is_none() {
             return false;
         }
         self.join_meeting_link(link, cx);
+        true
+    }
+
+    /// Fetches the chat of a clicked link that the list does not have, then opens the link again.
+    /// The browser gets it when the user is not in the chat.
+    fn load_linked_chat(&mut self, link: &str, chat_id: &str, cx: &mut Context<Self>) -> bool {
+        let channel = chat_id.ends_with("@thread.tacv2") || chat_id.ends_with("@thread.skype");
+        let Some(engine) = self
+            .engine
+            .clone()
+            .filter(|_| chat_id.starts_with("19:") && !channel)
+        else {
+            return false;
+        };
+        let (link, chat_id) = (link.to_owned(), chat_id.to_owned());
+        let before = self.place();
+        let lookup = app_base::runtime::spawn(async move { engine.load_chat(&chat_id).await });
+        cx.spawn(async move |this, cx| {
+            let loaded = matches!(lookup.await, Ok(Ok(true)));
+            this.update(cx, |state, cx| {
+                // The user went somewhere else meanwhile.
+                if state.place() != before {
+                    return;
+                }
+                if !loaded || !state.open_clicked_link(&link, cx) {
+                    crate::external_browser::open_url(cx, &state.store.clone(), &link);
+                }
+            })
+            .ok();
+        })
+        .detach();
         true
     }
 
@@ -294,9 +328,11 @@ impl AppState {
             self.drop_pending_link(cx);
             return;
         }
-        let Some(selection) =
-            crate::app_state::selection_for(&self.sidebar, &pending.target.conversation_id)
-        else {
+        let Some(selection) = crate::app_state::selection_for_or_store(
+            &self.sidebar,
+            &self.store,
+            &pending.target.conversation_id,
+        ) else {
             if self.last_sync.is_some() {
                 self.drop_pending_link(cx);
             }
@@ -490,6 +526,38 @@ mod tests {
                 assert!(!state.open_clicked_link("https://example.com", cx));
                 assert!(state.notice.is_none());
             })
+        });
+    }
+
+    /// A link that is still looked up then opens nothing.
+    #[gpui_kit::test]
+    fn the_place_changes_with_every_way_to_go_somewhere_else(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, Context};
+        type Step = fn(&mut AppState, &mut Context<AppState>);
+
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let ways: [(&str, Step); 3] = [
+            ("another chat", |state, cx| {
+                state.select(Selection::Chat("ada".into()), cx)
+            }),
+            ("a new chat", |state, cx| state.start_new_chat(cx)),
+            ("another org and back", |state, cx| {
+                state.set_shown(false, cx);
+                state.set_shown(true, cx);
+            }),
+        ];
+        app.update(cx, |state, cx| {
+            for (way, go) in ways {
+                let before = state.place();
+                go(state, cx);
+                assert!(state.place() != before, "{way}");
+            }
+            let before = state.place();
+            state.set_shown(true, cx);
+            assert!(state.place() == before, "the shown org stays");
         });
     }
 

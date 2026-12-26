@@ -16,6 +16,7 @@ channel="stable"
 version=""
 prefix=""
 work=""
+staged_file=""
 
 usage() {
   cat <<'EOF'
@@ -217,17 +218,36 @@ Keywords=Teams;Chat;Microsoft;
 EOF
 }
 
+# Copies $1 to $folder/$2 through a hidden staging file inside $folder, setting the
+# mode to $3 when given. $work can be on another filesystem than $folder (a tmpfs
+# /tmp, or --prefix on another disk), where mv cannot rename and falls back to
+# unlink+copy: the destination disappears during the copy and an interrupted install
+# leaves it truncated. Staging inside $folder makes the publish a same-filesystem
+# rename, like install_macos does. The staging file gets a unique mktemp name so
+# concurrent installers never share one, and the EXIT trap removes it when the run
+# stops before the rename (errors and INT/TERM/HUP); a kill -9 or a power loss can
+# still leave it behind — hidden, with whatever mode the copy had reached, and not
+# removed by later runs, which never touch other runs' staging files.
+install_file() {
+  staged_file=$(mktemp "$folder/.$2.XXXXXX")
+  cp -p "$1" "$staged_file"
+  if [ $# -ge 3 ]; then
+    chmod "$3" "$staged_file"
+  fi
+  mv -f "$staged_file" "$folder/$2"
+  staged_file=""
+}
+
 # The plain binary, where the app's own installer and self-update keep it.
 install_linux_binary() {
   tarball="$1"
   folder="${prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/rusty-teams}"
   mkdir -p "$folder"
   tar --no-same-owner -xzf "$tarball" -C "$work"
-  mv -f "$work/teams" "$folder/teams"
-  chmod 755 "$folder/teams"
+  install_file "$work/teams" teams 755
   # Named after the app, because --prefix can be a shared folder. Releases up to 0.11.0 have none.
   for notice in LICENSE THIRD_PARTY_LICENSES; do
-    [ ! -f "$work/$notice" ] || mv -f "$work/$notice" "$folder/teams-$notice"
+    [ ! -f "$work/$notice" ] || install_file "$work/$notice" "teams-$notice"
   done
   write_desktop_entry "$folder/teams"
   say "Installed to $folder/teams. Start Rusty Teams from your app menu or run that file."
@@ -304,7 +324,7 @@ main() {
   work="$(mktemp -d)"
   # apt reads the package as its own user, so the folder must be readable.
   chmod 755 "$work"
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf "$work"; [ -z "$staged_file" ] || rm -f "$staged_file"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   json="$(fetch "$(releases_url)")" || fail "could not read the release from GitHub"

@@ -1197,6 +1197,34 @@ async fn folder_chats_load_once_without_advancing_recent_pages() {
 }
 
 #[tokio::test]
+async fn a_chat_beyond_the_list_loads_by_its_id() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = numbered_chats(10);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    let id = "19:older@unq.gbl.spaces";
+    fake.fetchable_chats
+        .lock()
+        .unwrap()
+        .push(chat(id, Some("Older"), 1, 0, ME, false));
+    assert!(engine.load_chat(id).await.unwrap());
+    assert!(engine.load_chat(id).await.unwrap());
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    assert!(!matches!(
+        engine.load_chat("19:foreign@unq.gbl.spaces").await,
+        Ok(true)
+    ));
+}
+
+#[tokio::test]
 async fn folder_chat_missing_from_lookup_uses_history() {
     let fake = Arc::new(Fake::default());
     let id = "19:older@unq.gbl.spaces";

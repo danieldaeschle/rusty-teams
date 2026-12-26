@@ -18,6 +18,7 @@ use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
 use app_agents_state::agents::errors::localize_agent_message;
+use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;
@@ -647,10 +648,11 @@ impl AgentsSettings {
         self.go_back(cx);
         // Its processes may still hold Teams tools tokens: they stop working now.
         crate::agent_api::revoke_agent_tokens(&id, cx);
+        let mut heir = None;
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
-                    settings.agents.retain(|agent| agent.id != id);
+                    heir = settings.remove_agent(&id);
                     settings.chat_agent_models.remove(&id);
                     if !settings.retired_agent_ids.contains(&id) {
                         settings.retired_agent_ids.push(id);
@@ -659,6 +661,12 @@ impl AgentsSettings {
                 cx,
             )
         });
+        if let Some(name) = heir {
+            raise_notice(
+                tr_with("agents.settings.actions_moved", &[("name", name.as_str())]),
+                cx,
+            );
+        }
     }
 
     fn open_folder(

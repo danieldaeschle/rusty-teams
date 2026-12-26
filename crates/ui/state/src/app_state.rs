@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
 use chatsvc::{
@@ -40,6 +40,7 @@ pub enum QuickView {
     Mentions,
     Drafts,
     Saved,
+    Reminders,
 }
 
 impl QuickView {
@@ -48,6 +49,7 @@ impl QuickView {
             QuickView::Mentions => app_base::ui_locale::tr("sidebar.quick_view.mentions"),
             QuickView::Drafts => app_base::ui_locale::tr("sidebar.quick_view.drafts"),
             QuickView::Saved => app_base::ui_locale::tr("sidebar.quick_view.saved"),
+            QuickView::Reminders => app_base::ui_locale::tr("sidebar.quick_view.reminders"),
         }
     }
 
@@ -56,6 +58,7 @@ impl QuickView {
             QuickView::Mentions => app_base::ui_locale::tr("sidebar.quick_view.mentions_empty"),
             QuickView::Drafts => app_base::ui_locale::tr("sidebar.quick_view.drafts_empty"),
             QuickView::Saved => app_base::ui_locale::tr("sidebar.quick_view.saved_empty"),
+            QuickView::Reminders => app_base::ui_locale::tr("sidebar.quick_view.reminders_empty"),
         }
     }
 }
@@ -107,6 +110,14 @@ pub enum CalendarRequest {
     DropPeekTarget,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewChatStart {
+    pub people: Vec<store::MemberRecord>,
+    pub group_name: Option<String>,
+    /// For the compose box. Nothing is sent.
+    pub text: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
@@ -124,6 +135,9 @@ pub enum AppEvent {
     Images(Vec<String>),
     CustomEmoji,
     Jump,
+    /// The user asked for the selected conversation or a new chat: the main window comes to the front and a
+    /// page that covers it closes.
+    ShowConversation,
     Status,
     Directory,
     Cards(String),
@@ -136,6 +150,10 @@ pub enum AppEvent {
     Scheduled,
     Pins(String),
     Saved,
+    /// A local message reminder was set, removed or came due.
+    Reminders,
+    /// A local message reminder came due: the notification center shows it.
+    ReminderDue(store::ReminderRecord),
     /// Download entries or their progress changed.
     Downloads,
     CallHistory,
@@ -150,6 +168,7 @@ pub enum AppEvent {
     StatusMessage,
     /// The session is there and `engine` is set.
     EngineReady,
+    PersonalSessionChanged,
     /// A caption line of the running call was said or changed.
     Caption(CaptionLine),
     CaptionsEnded {
@@ -169,6 +188,7 @@ pub enum AppEvent {
     CallTone(chatsvc::sounds::CallTone),
     SoundSettings,
     ChatSettings,
+    RailOrder,
     FollowedStatus {
         user_id: String,
         text: String,
@@ -247,12 +267,14 @@ pub struct AppState {
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,
+    pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
-    pub new_chat_people: Vec<store::MemberRecord>,
+    /// What the New chat page starts with, taken by the view that shows it.
+    pub new_chat_start: NewChatStart,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
@@ -294,6 +316,10 @@ pub struct AppState {
     pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
     pub shown: bool,
+    /// How often the user switched from this org to another one.
+    pub(crate) times_left: usize,
+    /// Cancel foreground library batches when the organization is left, even without a render.
+    pub(crate) org_leave_cancellations: Vec<Weak<AtomicBool>>,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
@@ -327,6 +353,7 @@ pub struct AppState {
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub join_teams: Option<crate::join_teams::JoinTeams>,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
@@ -335,6 +362,10 @@ pub struct AppState {
     pub(crate) draft_sync_retry: Option<Task<()>>,
     pub(crate) drafts_changed_in_teams: bool,
     pub saved: SavedSet,
+    pub reminders: crate::reminders::ReminderSet,
+    pub(crate) reminder_timer: Option<Task<()>>,
+    /// When this client last changed a reminder; a list read around then may be stale.
+    pub(crate) reminder_written_at: Option<std::time::Instant>,
     pub downloads: app_base::downloads::Downloads,
     pub downloads_open: bool,
     pub(crate) downloads_open_in_title: bool,
@@ -364,6 +395,8 @@ pub struct AppState {
     pub calls_list: crate::call::CallsList,
     pub speed_dial: Vec<crate::call::SpeedDialEntry>,
     pub pins: HashMap<String, Vec<PinnedMessage>>,
+    /// The tabs people added to a chat, read together with its pins.
+    pub chat_tabs: HashMap<String, Vec<store::ChannelTabRecord>>,
     pub post_follows: crate::post_follow::PostFollows,
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
@@ -421,6 +454,13 @@ pub struct AppState {
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
     pub status_icons: crate::chat_settings_actions::StatusIcons,
+    pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
+    /// The app bar is folded into the menu button at every window width.
+    pub app_bar_auto_collapse: bool,
+    rail_order: Option<String>,
+    app_bar_save_task: Option<Task<()>>,
+    app_bar_save_in_flight: bool,
+    app_bar_save_pending: Option<(String, Vec<String>)>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
@@ -429,12 +469,15 @@ pub struct AppState {
     /// Call reports a quit may still have to write.
     pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
+    pub caption_attribution: crate::call::CaptionAttribution,
+    pub(crate) caption_attribution_generation: u64,
     /// A dragged side panel width that the store does not have yet.
     pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
     pub call_output: calling::DeviceChoice,
+    pub call_speaker: crate::call::SpeakerLevel,
     /// The device that also rings on incoming calls.
     pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
     pub call_mic: calling::MicSettings,
@@ -587,7 +630,122 @@ impl AppState {
         cx.notify();
     }
 
+    /// Account settings read once at start; read again when the connection comes back after one failed.
+    fn refresh_account_settings(&mut self, cx: &mut Context<Self>) {
+        self.refresh_translation_settings(cx);
+        self.refresh_recording_policy(cx);
+        self.refresh_messaging_policy(cx);
+        self.refresh_sound_settings(cx);
+        self.refresh_chat_settings(cx);
+        self.refresh_app_bar_order(cx);
+    }
+
+    pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
+        let saving = self.app_bar_save_task.is_some() || self.app_bar_save_in_flight;
+        if saving || self.orgs.active_guest().is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
+        cx.spawn(async move |this, cx| {
+            let updated = match read.await {
+                Ok(Ok(Some(updated))) => updated,
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => {
+                    log::warn!("app bar order not read: {error}");
+                    this.update(cx, |state, _| state.account_settings_failed = true)
+                        .ok();
+                    return;
+                }
+                Err(_) => return,
+            };
+            this.update(cx, |state, cx| {
+                state.rail_order = Some(updated);
+                cx.emit(AppEvent::RailOrder);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn save_app_bar_order(
+        &mut self,
+        order: String,
+        visible_teams_keys: Vec<String>,
+        save_to_account: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail_order = Some(order.clone());
+        if let Err(error) = self.store.set_meta(teams_core::META_RAIL_ORDER, &order) {
+            log::warn!("app bar order not saved locally: {error}");
+        }
+        if !save_to_account
+            || self.mode.read_only
+            || self.orgs.active_guest().is_some()
+            || self.engine.is_none()
+        {
+            return;
+        }
+        self.app_bar_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                let done = state.app_bar_save_task.take();
+                state.flush_app_bar_order(order, visible_teams_keys, cx);
+                drop(done);
+            });
+        }));
+    }
+
+    fn flush_app_bar_order(
+        &mut self,
+        order: String,
+        visible_teams_keys: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.read_only || self.orgs.active_guest().is_some() {
+            self.app_bar_save_pending = None;
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        if self.app_bar_save_in_flight {
+            self.app_bar_save_pending = Some((order, visible_teams_keys));
+            return;
+        }
+        self.app_bar_save_in_flight = true;
+        let write = crate::runtime::spawn(async move {
+            engine.save_app_bar_order(&order, &visible_teams_keys).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = write.await {
+                log::warn!("app bar order not saved: {error}");
+            }
+            let _ = this.update(cx, |state, cx| {
+                state.app_bar_save_in_flight = false;
+                if let Some((next_order, next_visible)) = state.app_bar_save_pending.take() {
+                    state.flush_app_bar_order(next_order, next_visible, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn reload_rail_order(&mut self, cx: &mut Context<Self>) {
+        let current = self.store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
+        if current != self.rail_order {
+            self.rail_order = current;
+            cx.emit(AppEvent::RailOrder);
+        }
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
+        let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -599,10 +757,18 @@ impl AppState {
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
+        let quick_view_displays = crate::quick_view_display::QuickViewDisplays::stored(&store);
+        let app_bar_auto_collapse =
+            crate::chat_settings_actions::stored_app_bar_auto_collapse(&store);
+        // The cache of a guest org does not know the setting yet, so it must not unfold the bar.
+        if app_bar_auto_collapse {
+            app_ui_kit::layout::set_rail_auto_collapse(true);
+        }
         let mailbox_locale =
             crate::call::calendar_prefs::load_calendar_prefs(&store).mailbox_locale;
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let copilot_licence = crate::copilot_licence::load(&store);
+        let reminders = crate::reminders::ReminderSet::load(&store);
         let mut state = AppState {
             account: Account::default(),
             database: None,
@@ -628,12 +794,13 @@ impl AppState {
             personal_realtime_generation: 0,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
+            account_settings_failed: false,
             sidebar,
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
-            new_chat_people: Vec::new(),
+            new_chat_start: NewChatStart::default(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
             outbox_compose: Arc::new(Mutex::new(HashSet::new())),
@@ -663,6 +830,8 @@ impl AppState {
             org_live_blocked: HashSet::new(),
             gone_orgs: HashSet::new(),
             shown: true,
+            times_left: 0,
+            org_leave_cancellations: Vec::new(),
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
@@ -690,6 +859,7 @@ impl AppState {
             local_previews: HashMap::new(),
             quick_view: None,
             manage_team: None,
+            join_teams: None,
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
@@ -698,6 +868,9 @@ impl AppState {
             draft_sync_retry: None,
             drafts_changed_in_teams: false,
             saved: SavedSet::default(),
+            reminders,
+            reminder_timer: None,
+            reminder_written_at: None,
             downloads: Default::default(),
             downloads_history_loaded: false,
             downloads_open: false,
@@ -717,6 +890,7 @@ impl AppState {
             calls_list: crate::call::CallsList::default(),
             speed_dial,
             pins: HashMap::new(),
+            chat_tabs: HashMap::new(),
             post_follows: Default::default(),
             forward_request: None,
             forward_selection: None,
@@ -732,6 +906,10 @@ impl AppState {
             server_out_of_office: None,
             out_of_office_timer_target: None,
             out_of_office_timer: None,
+            rail_order,
+            app_bar_save_task: None,
+            app_bar_save_in_flight: false,
+            app_bar_save_pending: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),
@@ -768,6 +946,8 @@ impl AppState {
             channel_post_order,
             marking_channels_read: false,
             status_icons,
+            quick_view_displays,
+            app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
             call_share_standout: false,
@@ -775,11 +955,21 @@ impl AppState {
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
+            caption_attribution: if mode.demo && mode.capabilities().teams_and_channels {
+                crate::call::CaptionAttribution::Known {
+                    identify_me: true,
+                    saving: false,
+                }
+            } else {
+                crate::call::CaptionAttribution::Unknown
+            },
+            caption_attribution_generation: 0,
             call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
             call_output: calling::DeviceChoice::SystemDefault,
+            call_speaker: crate::call::SpeakerLevel::default(),
             second_ringer: None,
             call_mic: calling::MicSettings::default(),
             call_video_quality: calling::VideoQuality::default(),
@@ -1543,7 +1733,9 @@ impl AppState {
                                 .nth(1)
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
-                            log::warn!("image from {host} not loaded: {failure}");
+                            // The failure can carry the whole address of a shared file.
+                            let reason = failure.split(" (http").next().unwrap_or_default();
+                            log::warn!("image from {host} not loaded: {reason}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // Redraw the failed-image placeholder.
@@ -1691,7 +1883,7 @@ impl AppState {
     pub fn jump_to(&mut self, jump: MessageJump, cx: &mut Context<Self>) {
         let selection = jump.selection.clone();
         self.pending_jump = Some(jump);
-        if self.selection.as_ref() == Some(&selection) {
+        if self.is_open(&selection) {
             if self.close_pages() {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
@@ -1700,13 +1892,15 @@ impl AppState {
         } else {
             self.select(selection, cx);
         }
+        cx.emit(AppEvent::ShowConversation);
     }
 
     fn close_pages(&mut self) -> bool {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
+        let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
-        left_quick_view || left_manage_team || left_search_page
+        left_quick_view || left_manage_team || left_join_teams || left_search_page
     }
 
     fn on_done(
@@ -2662,8 +2856,10 @@ impl AppState {
         self.new_chat = false;
         self.search_page = None;
         self.quick_view = Some(view);
-        if view == QuickView::Saved {
-            self.refresh_saved(cx);
+        match view {
+            QuickView::Saved => self.refresh_saved(cx),
+            QuickView::Reminders => self.refresh_reminders(cx),
+            _ => {}
         }
         cx.emit(AppEvent::Sidebar);
         cx.notify();
@@ -2683,6 +2879,7 @@ impl AppState {
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
+        cx.emit(AppEvent::ShowConversation);
     }
 
     pub fn close_new_chat(&mut self, cx: &mut Context<Self>) {
@@ -2722,11 +2919,47 @@ impl AppState {
         self.refresh_partner_absence(&conversation_id, cx);
     }
 
+    /// Also shows a conversation that is selected already, behind Calls or another window.
+    pub fn show_conversation(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.select(selection, cx);
+        cx.emit(AppEvent::ShowConversation);
+    }
+
+    /// Changes when the user goes somewhere else, so that a slow answer does not take them back.
+    pub(crate) fn place(&self) -> (Option<Selection>, bool, usize) {
+        (self.selection.clone(), self.new_chat, self.times_left)
+    }
+
+    /// An empty `message_id` opens the conversation as a whole.
+    pub fn open_message(
+        &mut self,
+        selection: Selection,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !message_id.is_empty() {
+            self.jump_to_message(selection, message_id, cx);
+            return;
+        }
+        let already_open = self.is_open(&selection);
+        self.show_conversation(selection, cx);
+        if already_open {
+            // Still emitted so that the view scrolls to the newest message.
+            cx.emit(AppEvent::Selection);
+            cx.notify();
+        }
+    }
+
+    /// Whether the conversation is selected and no new chat covers it.
+    fn is_open(&self, selection: &Selection) -> bool {
+        !self.new_chat && self.selection.as_ref() == Some(selection)
+    }
+
     /// A click on a channel in the sidebar. A click on the channel already open also leaves an
     /// open post, as in Teams, where picking the same channel shows its posts again.
     pub fn select_channel_from_sidebar(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let selection = Selection::Channel(channel_id.to_owned());
-        let again = !self.new_chat && self.selection.as_ref() == Some(&selection);
+        let again = self.is_open(&selection);
         self.select(selection, cx);
         if again {
             // A post still opening from Activity or search must not open after this click.
@@ -2918,6 +3151,7 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        cx.emit(AppEvent::PersonalSessionChanged);
                         if let Some(launcher) = self.call_launcher.take() {
                             self.personal_call_stop = launcher.shutdown();
                         }
@@ -2958,6 +3192,9 @@ impl AppState {
                     // A read mark is only sent while online; the conversation view reads the
                     // open conversation again on a sidebar event.
                     self.work_read_marks.connection_back();
+                    if std::mem::take(&mut self.account_settings_failed) {
+                        self.refresh_account_settings(cx);
+                    }
                     cx.emit(AppEvent::Sidebar);
                 }
             }
@@ -2990,6 +3227,7 @@ impl AppState {
                     self.prepare_preview_backgrounds(cx);
                 }
                 self.load_own_time_zone(cx);
+                self.refresh_caption_attribution(cx);
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
@@ -3017,12 +3255,8 @@ impl AppState {
                 cx.emit(AppEvent::EngineReady);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
-                self.refresh_translation_settings(cx);
-                self.refresh_recording_policy(cx);
-                self.refresh_messaging_policy(cx);
                 self.refresh_copilot_licence(cx);
-                self.refresh_sound_settings(cx);
-                self.refresh_chat_settings(cx);
+                self.refresh_account_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
@@ -3224,6 +3458,7 @@ impl AppState {
                     return;
                 }
                 self.refresh_saved(cx);
+                self.refresh_reminders(cx);
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::SyncProgress(progress) => {
@@ -3317,6 +3552,7 @@ impl AppState {
                     .as_ref()
                     .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
+                cx.emit(AppEvent::PersonalSessionChanged);
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
                 // is asked for under up to three addresses.
@@ -4648,6 +4884,77 @@ mod tests {
         );
     }
 
+    /// A Teams page that is refused every token, so every read fails at once.
+    struct NoTokens;
+
+    impl session::Transport for NoTokens {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async move {
+                let mut tab = session::TabChannel::new(with_events);
+                tokio::spawn(async move {
+                    while let Some(call) = tab.commands.recv().await {
+                        let value = serde_json::json!({
+                            "noToken": true,
+                            "refreshError": "the app is not granted the scope",
+                        });
+                        call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                    }
+                });
+                Ok(Some((tab.control, tab.events)))
+            })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn account_settings_not_read_are_read_again_once_online(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        app.update(cx, |state, _| {
+            state.engine = Some(super::test_engine_in(Arc::new(NoTokens), store.clone()));
+            state.account_settings_failed = true;
+        });
+        let connection = |connection, cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                state.apply(BackendEvent::Connection(connection), cx)
+            });
+            app.read_with(cx, |state, _| state.account_settings_failed)
+        };
+        assert!(connection(ConnectionState::LoginRequired, cx));
+        assert!(!connection(ConnectionState::Online, cx));
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !app.read_with(cx, |state, _| state.account_settings_failed) {
+            assert!(
+                Instant::now() < deadline,
+                "the settings were not read again"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[gpui_kit::test]
     fn a_message_link_waits_for_its_chat_then_jumps(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
@@ -5048,6 +5355,40 @@ const ADDRESS_LOOKUP_GROUP: usize = 8;
 
 /// The user id of whoever has each address in the directory; `None` when nobody has it or the
 /// lookup failed. Only a person whose mail or sign-in name is the address counts.
+/// The people of `addresses` in the same order, `None` as soon as one is not in the directory.
+pub(crate) async fn people_of_addresses(
+    engine: Arc<Engine>,
+    addresses: Vec<String>,
+) -> Option<Vec<store::MemberRecord>> {
+    let mut people = Vec::new();
+    for group in addresses.chunks(ADDRESS_LOOKUP_GROUP) {
+        let lookups = group.iter().map(|address| {
+            let engine = engine.clone();
+            async move { user_of_address(&engine, address).await }
+        });
+        for user in futures_util::future::join_all(lookups).await {
+            let user = user?;
+            people.push(store::MemberRecord {
+                display_name: user.display_name.or(user.mail).unwrap_or_default(),
+                user_id: Some(user.id),
+            });
+        }
+    }
+    Some(people)
+}
+
+async fn user_of_address(engine: &Engine, address: &str) -> Option<graph::User> {
+    let users = engine.search_people(address).await.unwrap_or_default();
+    users.into_iter().find(|user| {
+        !user.id.is_empty()
+            && teams_core::native::user_has_address(
+                user.mail.as_deref(),
+                user.user_principal_name.as_deref(),
+                address,
+            )
+    })
+}
+
 async fn lookup_addresses(
     engine: Arc<Engine>,
     addresses: Vec<String>,
@@ -5056,19 +5397,8 @@ async fn lookup_addresses(
     for address in addresses.clone() {
         let engine = engine.clone();
         lookups.spawn(async move {
-            let users = engine.search_people(&address).await.unwrap_or_default();
-            let user_id = users
-                .into_iter()
-                .find(|user| {
-                    !user.id.is_empty()
-                        && teams_core::native::user_has_address(
-                            user.mail.as_deref(),
-                            user.user_principal_name.as_deref(),
-                            &address,
-                        )
-                })
-                .map(|user| user.id);
-            (address, user_id)
+            let user = user_of_address(&engine, &address).await;
+            (address, user.map(|user| user.id))
         });
     }
     let mut found = Vec::new();

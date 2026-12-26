@@ -612,6 +612,32 @@ impl<R: Remote> SyncEngine<R> {
         Ok(searched)
     }
 
+    /// Fetches a chat the list does not reach, such as an old one a link leads to. False when the
+    /// user is not in it or hid it.
+    pub async fn load_chat(&self, chat_id: &str) -> Result<bool> {
+        if self.store.chat(chat_id)?.is_some() {
+            return Ok(true);
+        }
+        let me = self.my_user_id().await?;
+        let asked = self.receipts.member_changes.ask();
+        let chat = self.remote.chat(chat_id).await?;
+        if chat.id != chat_id {
+            return Ok(false);
+        }
+        let page = ChatsPage {
+            items: vec![chat],
+            next_link: None,
+        };
+        self.resolve_bot_partners(&page.items, &me).await;
+        self.store_external_people().await?;
+        // A live message may have stored it during the fetch.
+        if self.store.chat(chat_id)?.is_none() {
+            self.store_older_page(&me, &page, asked)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(self.store.chat(chat_id)?.is_some())
+    }
+
     pub fn has_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().has_more()
     }
@@ -879,14 +905,54 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// Teams the user is not in, but has shared channels of. When they cannot be read, the ones
+    /// known from before stay as they are.
+    async fn channel_only_teams(&self, joined: &[String]) -> ChannelOnlyTeams {
+        let stored = || {
+            let ids = self.store.meta(META_CHANNEL_ONLY_TEAMS).ok().flatten();
+            ids.and_then(|ids| serde_json::from_str(&ids).ok())
+                .unwrap_or_default()
+        };
+        let Some(source) = &self.folder_source else {
+            return ChannelOnlyTeams::default();
+        };
+        let mut listed = match source.team_listing().await {
+            Ok(listed) => listed,
+            Err(error) => {
+                self.report(format!("cannot list teams with shared channels: {error}"));
+                return ChannelOnlyTeams {
+                    ids: stored(),
+                    listed: Vec::new(),
+                };
+            }
+        };
+        listed.retain(|team| {
+            team.channel_only && !team.channels.is_empty() && !joined.contains(&team.id)
+        });
+        let ids: Vec<String> = listed.iter().map(|team| team.id.clone()).collect();
+        let json = serde_json::to_string(&ids).unwrap_or_default();
+        if let Err(error) = self.store.set_meta(META_CHANNEL_ONLY_TEAMS, &json) {
+            self.report(format!(
+                "cannot store the teams with shared channels: {error}"
+            ));
+        }
+        ChannelOnlyTeams { ids, listed }
+    }
+
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
         let (teams, listed) = match self.remote.joined_teams().await {
-            Ok(teams) => (teams, None),
+            Ok(mut teams) => {
+                let left = self.left_team_ids();
+                teams.retain(|team| !left.contains_key(&team.id));
+                (teams, None)
+            }
             Err(error) if is_forbidden(&error) => {
                 let Some(source) = &self.folder_source else {
                     return Err(error);
                 };
-                let listed = source.team_listing().await?;
+                let mut listed = source.team_listing().await?;
+                let left = self.left_team_ids();
+                listed.retain(|team| !left.contains_key(&team.id));
                 let teams = listed
                     .iter()
                     .map(|team| graph::Team {
@@ -898,9 +964,14 @@ impl<R: Remote> SyncEngine<R> {
             }
             Err(error) => return Err(error),
         };
-        let records: Vec<_> = teams.iter().map(team_record).collect();
-        let team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
-        self.store.remove_teams_except(&team_ids)?;
+        let mut records: Vec<_> = teams.iter().map(team_record).collect();
+        let mut team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
+        let shared = match &listed {
+            Some(_) => ChannelOnlyTeams::default(),
+            None => self.channel_only_teams(&team_ids).await,
+        };
+        let kept: Vec<String> = team_ids.iter().chain(&shared.ids).cloned().collect();
+        self.store.remove_teams_except(&kept)?;
         let listings = match listed {
             Some(listed) => Ok(listed
                 .into_iter()
@@ -908,6 +979,17 @@ impl<R: Remote> SyncEngine<R> {
                 .collect()),
             None => self.remote.channels_for_teams(&team_ids).await,
         };
+        let listings = listings.map(|mut listings: Vec<_>| {
+            for team in shared.listed {
+                records.push(team_record(&graph::Team {
+                    id: team.id.clone(),
+                    display_name: team.name,
+                }));
+                team_ids.push(team.id);
+                listings.push(Ok(team.channels.into_iter().map(listed_channel).collect()));
+            }
+            listings
+        });
         // After the channels arrived: the window may read the store in between, and a team without
         // its channels would show as an empty one.
         self.store.upsert_teams(&records)?;
@@ -939,6 +1021,14 @@ impl<R: Remote> SyncEngine<R> {
         }
         Ok(())
     }
+}
+
+const META_CHANNEL_ONLY_TEAMS: &str = "channel_only_teams";
+
+#[derive(Default)]
+struct ChannelOnlyTeams {
+    ids: Vec<String>,
+    listed: Vec<chatsvc::ListedTeam>,
 }
 
 /// Chats a folder can hold. Channels (`@thread.tacv2`) and message links stay on the team list.

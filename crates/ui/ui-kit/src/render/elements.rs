@@ -607,6 +607,9 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     .build(window, cx)
                 })
                 .on_click(move |_, _, cx| {
+                    if crate::copy_guard::refused(cx) {
+                        return;
+                    }
                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
                     show_copied(copy_id.clone(), cx);
                 })

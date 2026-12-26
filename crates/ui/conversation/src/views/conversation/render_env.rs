@@ -16,12 +16,14 @@ use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::ChannelKind;
 use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
 use crate::views::attachments::ImageActions;
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
+use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
 use crate::views::message_row::{
@@ -35,7 +37,7 @@ use crate::views::translation_line::{LineAction, TranslationActions};
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
     pub app: Entity<AppState>,
-    pub highlighted: Option<String>,
+    pub highlight: Option<JumpHighlight>,
     pub drafting: bool,
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
@@ -59,7 +61,7 @@ impl RenderEnv {
 
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let show_own = self.show_own_sender(cx);
-        let (senders, missing_images, public_missing) = {
+        let (senders, missing_images, public_missing, loops) = {
             let app = self.app.read(cx);
             let directory = &app.directory;
             let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
@@ -113,9 +115,14 @@ impl RenderEnv {
             let public_missing = app.loads_public_images()
                 && public_card_images(&message.adaptive_cards)
                     .any(|image| directory.needs_image(&image.url));
-            (senders, missing_images, public_missing)
+            let loops: Vec<String> = directory
+                .loops_to_read(&message.files)
+                .map(|file| file.open_url.clone())
+                .collect();
+            (senders, missing_images, public_missing, loops)
         };
-        if !senders.is_empty() || !missing_images.is_empty() || public_missing {
+        if !senders.is_empty() || !missing_images.is_empty() || public_missing || !loops.is_empty()
+        {
             let app = self.app.clone();
             let cards = public_missing.then(|| message.adaptive_cards.clone());
             cx.defer(move |cx| {
@@ -125,6 +132,9 @@ impl RenderEnv {
                     }
                     if !missing_images.is_empty() {
                         state.request_images(missing_images, cx);
+                    }
+                    if !loops.is_empty() {
+                        state.read_loops(loops, cx);
                     }
                     if let Some(cards) = cards {
                         state.request_public_card_images(&cards, cx);
@@ -333,7 +343,16 @@ impl RenderEnv {
                     .filter(|chip| chip.mine)
                     .map(|chip| chip.glyph())
                     .collect();
-                let menu = this.message_menu(message, mine, None, view.clone(), cx);
+                let mut menu = this.message_menu(message, mine, None, view.clone(), cx);
+                if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
+                    // The same as the toolbar: Teams has only Reply in thread on these posts.
+                    menu.reply = None;
+                    let (view, key) = (view.clone(), message.key.clone());
+                    menu.open_thread = Some(Rc::new(move |window, cx| {
+                        view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
+                            .ok();
+                    }));
+                }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
             })
@@ -450,11 +469,23 @@ impl RenderEnv {
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
-            highlighted: self.highlighted.as_deref() == Some(message.key.as_str()),
+            highlight: self
+                .highlight
+                .clone()
+                .filter(|highlight| highlight.message_key == message.key),
             saved: self
                 .app
                 .read(cx)
                 .is_saved(&message.conversation_id, &message.key),
+            reminder: self
+                .app
+                .read(cx)
+                .reminder(&message.conversation_id, &message.key)
+                .map(|reminder| {
+                    let due = crate::reminders::due_label(reminder.remind_at, chrono::Local::now());
+                    crate::i18n::tr_with("message_row.reminder_due", &[("time", due.as_str())])
+                        .into()
+                }),
             pinned: self
                 .app
                 .read(cx)
@@ -537,6 +568,18 @@ impl RenderEnv {
             .map(|url| {
                 boxed(move |cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone())))
             });
+        let directory = &self.app.read(cx).directory;
+        let me = directory.me.as_ref().map(|me| me.user_id.clone());
+        let remove_expiration = recording
+            .filter(|recording| me.is_some() && recording.organizer_id == me)
+            .filter(|recording| recording.expires_in_days.is_some())
+            .map(|recording| {
+                let (view, message_id) = (self.view.clone(), recording.message_id.clone());
+                boxed(move |cx| {
+                    view.update(cx, |this, cx| this.keep_call_recording(&message_id, cx))
+                        .ok();
+                })
+            });
         CallActions {
             join,
             recap: RecapActions {
@@ -544,6 +587,7 @@ impl RenderEnv {
                 open_recording: recording.map(open),
                 transcript: recording.map(open),
                 share,
+                remove_expiration,
             },
         }
     }
@@ -640,6 +684,18 @@ impl RenderEnv {
                     actions.reply = Some(self.reply_in_thread(root_key.clone(), window));
                 }
             }
+        }
+        if post.summary.is_some()
+            && !is_local
+            && let Some(menu) = root.menu.as_mut()
+        {
+            let open: PostAction = self
+                .open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                });
+            menu.open_thread = Some(Rc::from(open));
+            // Teams has only Reply in thread on a post of a Threads channel.
+            menu.reply = None;
         }
         PostActions {
             root,

@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::{StripLoader, StripSource, emoji_presentation, resolve, still_image_url};
 use crate::emoji::fluent;
 use crate::image_memory;
-use crate::render::paint_inline_frames;
+use crate::render::{paint_inline_frames, round_length};
 use crate::theme;
 
 /// A reaction can group several skin tones in one label.
@@ -36,6 +36,7 @@ pub fn picture(glyph: &str, side: f32) -> impl IntoElement {
             let view = window.current_view();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && visible.contains(&event.position) != play {
+                    cx.default_global::<HoverPlay>().spot = None;
                     cx.notify(view);
                 }
             });
@@ -76,6 +77,38 @@ fn source_still(url: &str, view: EntityId, cx: &mut App) -> Still {
         return Still::Unavailable;
     }
     cx.update_global::<Stills, _>(|stills, cx| stills.0.still(url, view, cx))
+}
+
+/// Teams plays an emoji under the mouse three times, then shows its still again.
+const HOVER_ROUNDS: u32 = 3;
+
+/// The one emoji under the mouse: where it is, and when its animation started.
+#[derive(Default)]
+struct HoverPlay {
+    spot: Option<HoverSpot>,
+    started: Option<Instant>,
+}
+impl Global for HoverPlay {}
+
+#[derive(Clone, PartialEq)]
+struct HoverSpot {
+    view: EntityId,
+    glyph: String,
+    origin: Point<Pixels>,
+}
+
+impl HoverPlay {
+    /// When the animation at `spot` started, or `None` once its rounds are over.
+    fn start(&mut self, spot: HoverSpot, round: Duration, now: Instant) -> Option<Instant> {
+        if self.spot.as_ref() != Some(&spot) {
+            *self = HoverPlay {
+                spot: Some(spot),
+                started: None,
+            };
+        }
+        let started = *self.started.get_or_insert(now);
+        (now.duration_since(started) < round * HOVER_ROUNDS).then_some(started)
+    }
 }
 
 // Picker eviction must leave the same emoji playing in a jumbo message alone.
@@ -154,6 +187,25 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
     } else {
         Artwork::Unavailable
     };
+    let mut epoch = Instant::now();
+    let animation = match animation {
+        Artwork::Ready(image) => {
+            let spot = HoverSpot {
+                view: window.current_view(),
+                glyph: glyph.to_owned(),
+                origin: bounds.origin,
+            };
+            let play = cx.default_global::<HoverPlay>();
+            match play.start(spot, round_length(&image), epoch) {
+                Some(started) => {
+                    epoch = started;
+                    Artwork::Ready(image)
+                }
+                None => Artwork::Unavailable,
+            }
+        }
+        other => other,
+    };
     let artwork = animation.or_still(|| {
         if let Some(url) = still_image_url(glyph) {
             match source_still(&url, window.current_view(), cx) {
@@ -171,7 +223,7 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
     });
     match artwork {
         Artwork::Ready(image) => {
-            if paint_inline_frames(image, center, bounds.size.height, side, window, cx) {
+            if paint_inline_frames(image, center, bounds.size.height, side, epoch, window, cx) {
                 return;
             }
         }
@@ -284,6 +336,31 @@ mod tests {
             Ready(2).or_still(|| panic!("unnecessary still request")),
             Ready(2)
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_emoji_under_the_mouse_plays_three_rounds_and_again_on_the_next_visit(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use std::time::{Duration, Instant};
+        let view = cx.new(|_| ()).entity_id();
+        let at = |x: f32| super::HoverSpot {
+            view,
+            glyph: "❤".to_owned(),
+            origin: gpui_kit::point(gpui_kit::px(x), gpui_kit::px(0.)),
+        };
+        let round = Duration::from_secs(2);
+        let first = Instant::now();
+        let mut play = super::HoverPlay::default();
+        assert_eq!(play.start(at(0.), round, first), Some(first));
+        let playing = first + Duration::from_secs(5);
+        assert_eq!(play.start(at(0.), round, playing), Some(first));
+        let over = first + Duration::from_secs(6);
+        assert_eq!(play.start(at(0.), round, over), None);
+        assert_eq!(play.start(at(20.), round, over), Some(over));
+        play.spot = None;
+        assert_eq!(play.start(at(20.), round, over + round), Some(over + round));
     }
 
     struct FakeSource(std::rc::Rc<std::cell::RefCell<Vec<(String, gpui_kit::EntityId)>>>);

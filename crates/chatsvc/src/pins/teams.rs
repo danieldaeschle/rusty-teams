@@ -42,6 +42,7 @@ pub struct TeamRights {
     pub add_private_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
+    pub leave: bool,
 }
 
 /// A team with its channels as Teams lists them, for when Graph `/me/joinedTeams` is refused,
@@ -51,6 +52,8 @@ pub struct ListedTeam {
     /// The group id, as Graph names the team.
     pub id: String,
     pub name: String,
+    /// The user is not in the team, only in shared channels of it. Graph does not list it then.
+    pub channel_only: bool,
     pub channels: Vec<ListedChannel>,
 }
 
@@ -67,6 +70,7 @@ pub struct TeamLayout {
     pub team_id: String,
     pub group_id: Option<String>,
     pub hidden: bool,
+    pub copy_blocked: bool,
     pub rights: TeamRights,
     pub channels: Vec<ChannelLayout>,
 }
@@ -112,12 +116,16 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     let id = team
         .get("teamSiteInformation")
         .and_then(|site| text(site, "groupId"))?;
+    let channel_only = flag(team, "channelOnlyMember") == Some(true);
+    let general_id = text(team, "id");
     let channels = team
         .get("channels")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|channel| flag(channel, "isDeleted") != Some(true))
+        // Teams leaves the General channel of such a team out: the user cannot open it.
+        .filter(|channel| !channel_only || text(channel, "id") != general_id)
         .filter_map(|channel| {
             Some(ListedChannel {
                 id: text(channel, "id")?,
@@ -129,6 +137,7 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     Some(ListedTeam {
         id,
         name: text(team, "displayName")?,
+        channel_only,
         channels,
     })
 }
@@ -156,7 +165,7 @@ fn flag(value: &Value, key: &str) -> Option<bool> {
     value.get(key).and_then(Value::as_bool)
 }
 
-fn tab_open_url(settings: &Value) -> Option<String> {
+pub(super) fn tab_open_url(settings: &Value) -> Option<String> {
     TAB_URL_KEYS
         .iter()
         .filter_map(|key| settings.get(key).and_then(Value::as_str))
@@ -165,7 +174,7 @@ fn tab_open_url(settings: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn decode_tab_name(name: &str) -> String {
+pub(super) fn decode_tab_name(name: &str) -> String {
     percent_decode_str(name)
         .decode_utf8()
         .map_or_else(|_| name.to_owned(), |decoded| decoded.into_owned())
@@ -203,10 +212,18 @@ pub fn parse_channel_tabs(channel: &Value) -> Vec<ChannelTab> {
 }
 
 pub fn parse_team_rights(team: &Value) -> TeamRights {
-    if flag(team, "channelOnlyMember") == Some(true) || flag(team, "isArchived") == Some(true) {
+    if flag(team, "channelOnlyMember") == Some(true) {
         return TeamRights::default();
     }
     let owner = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+    // A dynamic team takes its members from a rule, nobody can leave it.
+    let dynamic = flag(team, "dynamicMembership") == Some(true);
+    if flag(team, "isArchived") == Some(true) {
+        return TeamRights {
+            leave: owner && !dynamic,
+            ..TeamRights::default()
+        };
+    }
     let settings = team.get("teamSettings").unwrap_or(&Value::Null);
     let allowed = |key: &str| owner || flag(settings, key) == Some(true);
     TeamRights {
@@ -215,6 +232,7 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
         add_private_channel: allowed("isPrivateChannelCreationEnabled"),
         edit_channel: allowed("updateTopic"),
         delete_channel: allowed("deleteTopic"),
+        leave: !dynamic,
     }
 }
 
@@ -266,6 +284,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         hidden: flag(team, "isFavorite") == Some(false),
+        copy_blocked: crate::copy_restriction::copy_blocked(team),
         rights: parse_team_rights(team),
         channels,
     })
@@ -305,6 +324,7 @@ mod tests {
             [ListedTeam {
                 id: "group-a".into(),
                 name: "Design".into(),
+                channel_only: false,
                 channels: vec![
                     ListedChannel {
                         id: "19:a@thread.tacv2".into(),
@@ -320,6 +340,26 @@ mod tests {
             }]
         );
         assert!(parse_team_listing(&json!({})).is_err());
+    }
+
+    #[test]
+    fn a_team_with_only_shared_channels_lists_them_without_general() {
+        let body = json!({"teams": [{
+            "id": "19:a@thread.tacv2",
+            "displayName": "Host",
+            "channelOnlyMember": true,
+            "teamSiteInformation": {"groupId": "group-a"},
+            "channels": [
+                {"id": "19:a@thread.tacv2", "displayName": "General", "channelType": 0},
+                {"id": "19:b@thread.tacv2", "displayName": "Partners", "channelType": 2, "isShared": true}
+            ]
+        }]});
+        let teams = parse_team_listing(&body).unwrap();
+        assert!(teams[0].channel_only);
+        let names: Vec<&str> = (teams[0].channels.iter())
+            .map(|channel| channel.name.as_str())
+            .collect();
+        assert_eq!(names, ["Partners"]);
     }
 
     #[test]
@@ -354,6 +394,7 @@ mod tests {
                 add_private_channel: false,
                 edit_channel: true,
                 delete_channel: false,
+                leave: true,
             }
         );
         let owner = json!({"memberRole": 2, "teamSettings": {}});
@@ -361,8 +402,16 @@ mod tests {
         assert!(
             owner_rights.owner && owner_rights.add_private_channel && owner_rights.delete_channel
         );
+        let only_leave = TeamRights {
+            leave: true,
+            ..TeamRights::default()
+        };
         let archived = json!({"memberRole": 2, "isArchived": true});
-        assert_eq!(parse_team_rights(&archived), TeamRights::default());
+        assert_eq!(parse_team_rights(&archived), only_leave);
+        let archived_member = json!({"memberRole": 1, "isArchived": true});
+        assert_eq!(parse_team_rights(&archived_member), TeamRights::default());
+        let dynamic = json!({"memberRole": 1, "dynamicMembership": true});
+        assert!(!parse_team_rights(&dynamic).leave);
         let channel_only =
             json!({"memberRole": 1, "channelOnlyMember": true, "teamSettings": settings});
         assert_eq!(parse_team_rights(&channel_only), TeamRights::default());

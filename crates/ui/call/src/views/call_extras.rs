@@ -8,19 +8,20 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_organizer::pill;
-use super::call_view::BANNER_HEIGHT;
 use super::call_view_menu::switch_item;
 use super::camera_menu::CameraMenu;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{CallKind, CallModel, RecordAction, RecordingChip};
+use crate::call::{CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
 const BACKDROP_OPACITY: f32 = 0.55;
 const CARD_WIDTH: f32 = 420.;
+const HELD_TITLE_MIN_WIDTH: f32 = 100.;
 
 fn dark_text() -> Hsla {
     hsla(0., 0., 0.08, 1.)
@@ -189,31 +190,29 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
 }
 
 pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    let held = state
-        .held_call
+    if state
+        .call
         .as_ref()
-        .filter(|call| call.model.kind == CallKind::Meeting)?;
+        .is_some_and(|call| call.consult.is_some())
+    {
+        return None;
+    }
+    let held = state.held_call.as_ref()?;
     let id = held.id;
     let resume = app.clone();
     let leave = app.clone();
     Some(
-        h_flex()
-            .id("held-meeting")
+        call_banner("held-meeting", theme::surface_raised(), theme::text())
             .debug_selector(|| "shell/islands/main/call-banners/held-meeting".into())
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
             .px(px(12.))
-            .gap(px(10.))
-            .items_center()
-            .bg(theme::surface_raised())
-            .text_color(theme::text())
-            .text_size(theme::text_label())
+            .gap_x(px(10.))
+            .justify_start()
+            .font_weight(FontWeight::NORMAL)
             .child(icon(IconName::Clock, 16., theme::text_muted()))
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(HELD_TITLE_MIN_WIDTH))
                     .truncate()
                     .child(held.model.title.clone()),
             )
@@ -224,23 +223,27 @@ pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<A
                     .child(tr("calls.chrome.on_hold")),
             )
             .child(
-                Button::new("resume-meeting")
-                    .label(tr("common.resume"))
-                    .disabled(!state.can_resume_meeting(id))
-                    .on_click(move |_, _, cx| {
-                        resume.update(cx, |state, cx| state.resume_meeting(id, cx))
-                    }),
-            )
-            .child(
-                Button::new("leave-held-meeting")
-                    .label(tr("common.leave"))
-                    .disabled(held.pending_leave)
-                    .on_click(move |_, _, cx| {
-                        leave.update(cx, |state, cx| {
-                            state.leave_held_meeting(id);
-                            cx.notify();
-                        })
-                    }),
+                banner_buttons()
+                    .gap_x(px(10.))
+                    .child(
+                        Button::new("resume-meeting")
+                            .label(tr("common.resume"))
+                            .disabled(!state.can_resume_meeting(id))
+                            .on_click(move |_, _, cx| {
+                                resume.update(cx, |state, cx| state.resume_meeting(id, cx))
+                            }),
+                    )
+                    .child(
+                        Button::new("leave-held-meeting")
+                            .label(tr("common.leave"))
+                            .disabled(held.pending_leave || state.call_switch_in_flight())
+                            .on_click(move |_, _, cx| {
+                                leave.update(cx, |state, cx| {
+                                    state.leave_held_meeting(id);
+                                    cx.notify();
+                                })
+                            }),
+                    ),
             )
             .into_any_element(),
     )
@@ -279,23 +282,10 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
     .debug_selector(|| "shell/islands/main/call-banners/call-consult/resume".into())
     .on_click(move |_, _, cx| resume_app.update(cx, |state, cx| state.resume_held_call(cx)));
     Some(
-        h_flex()
-            .id("call-consult-banner")
+        call_banner("call-consult-banner", theme::amber(), dark_text())
             .debug_selector(|| "shell/islands/main/call-banners/call-consult".into())
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::amber())
-            .text_color(dark_text())
-            .text_size(theme::text_label())
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(div().min_w_0().truncate().child(consult.banner_text()))
-            .child(transfer)
-            .child(resume)
+            .child(banner_text(consult.banner_text()))
+            .child(banner_buttons().child(transfer).child(resume))
             .into_any_element(),
     )
 }

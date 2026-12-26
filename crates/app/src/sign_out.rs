@@ -70,9 +70,6 @@ const SET_ASIDE_EXTENSION: &str = "removing";
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
-/// Start flags that point the app at a session or cache other than the default ones, which a
-/// sign-out does not know how to remove.
-const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
 /// How long a sign-out waits for the call to end before it restarts anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
@@ -165,10 +162,12 @@ fn confirm_with(
     });
 }
 
+/// The app runs on a session or cache other than the default ones, which a sign-out does not know
+/// how to remove. With `--chrome-approval` the user's own Chrome keeps the session, so the restart
+/// after a sign-out would sign straight back in.
 fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
-    arguments
-        .into_iter()
-        .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
+    crate::parse_arguments(arguments.into_iter().skip(1))
+        .is_ok_and(|arguments| arguments.database.is_some() || arguments.external_browser())
 }
 
 /// Hangs up a running call and waits for it to end, then restarts into the sign-out. With
@@ -1266,7 +1265,13 @@ mod tests {
             "/tmp/x"
         ])));
         assert!(custom_session(arguments(&["teams", "--endpoint", "x"])));
+        assert!(custom_session(arguments(&["teams", "--chrome-approval"])));
         assert!(!custom_session(arguments(&["teams", "--channels-tab"])));
+        assert!(!custom_session(arguments(&[
+            "teams",
+            "--type",
+            "--chrome-approval"
+        ])));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

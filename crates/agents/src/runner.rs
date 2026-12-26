@@ -75,12 +75,7 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     if let Some(redirected) = crate::panel_session::wsl_teardown_tests::redirected(invocation) {
         return command_for(&redirected);
     }
-    let program = crate::catalog::resolve_program(&invocation.program)
-        .unwrap_or_else(|| PathBuf::from(&invocation.program));
-    let mut command = Command::new(program);
-    command
-        .args(&invocation.args)
-        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
+    let mut command = Command::from(user_command(invocation));
     if let Some(cwd) = &invocation.cwd {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
@@ -93,6 +88,24 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
         }
         command.current_dir(cwd);
     }
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(CREATION_FLAGS);
+    // Its own process group, so a stop can end what the agent started too (`kill_process_group`).
+    #[cfg(unix)]
+    command.process_group(0);
+    command
+}
+
+/// The program of `invocation` as the user's shell would find and start it, without the
+/// environment changes the app makes for itself.
+pub fn user_command(invocation: &Invocation) -> std::process::Command {
+    let program = crate::catalog::resolve_program(&invocation.program)
+        .unwrap_or_else(|| PathBuf::from(&invocation.program));
+    let mut command = std::process::Command::new(program);
+    command
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
     prepend_user_bin(&mut command);
     // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
     #[cfg(target_os = "linux")]
@@ -111,12 +124,6 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
         }
         command.env_remove(OWN_FONT_FILE);
     }
-    command.kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATION_FLAGS);
-    // Its own process group, so a stop can end what the agent started too (`kill_process_group`).
-    #[cfg(unix)]
-    command.process_group(0);
     command
 }
 
@@ -202,7 +209,7 @@ pub(crate) async fn kill_process_group(process_id: u32) {
     run_stop_invocation_within(&invocation, std::time::Duration::from_secs(5)).await;
 }
 
-fn prepend_user_bin(command: &mut Command) {
+fn prepend_user_bin(command: &mut std::process::Command) {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return;
     };

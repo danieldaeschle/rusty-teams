@@ -383,16 +383,36 @@ fn edit_body(message_id: &str, html: &str) -> Value {
     })
 }
 
-fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
-    json!({
-        "clientmessageid": new_client_message_id(),
+pub(crate) fn message_body(
+    client_message_id: &str,
+    html: &str,
+    display_name: &str,
+    properties: &Value,
+    message_id: Option<&str>,
+) -> Value {
+    let mut body = json!({
+        "clientmessageid": client_message_id,
         "content": html,
         "messagetype": "RichText/Html",
         "contenttype": "text",
         "imdisplayname": display_name,
         "amsreferences": [],
         "properties": properties,
-    })
+    });
+    if let Some(id) = message_id {
+        body["id"] = json!(id);
+    }
+    body
+}
+
+fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
+    message_body(
+        &new_client_message_id(),
+        html,
+        display_name,
+        properties,
+        None,
+    )
 }
 
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;

@@ -66,6 +66,16 @@ impl MentionInput {
         }
     }
 
+    pub fn contact(user_id: &str, text: &str) -> Self {
+        MentionInput {
+            occurrence: None,
+            target: MentionTarget::Contact {
+                user_id: user_id.to_owned(),
+            },
+            text: text.to_owned(),
+        }
+    }
+
     pub fn channel(channel_id: &str, text: &str) -> Self {
         MentionInput {
             occurrence: None,
@@ -389,7 +399,10 @@ pub(crate) fn ensure_allowed_in_chat(inputs: &[MentionInput]) -> Result<()> {
     if inputs.iter().any(|input| {
         !matches!(
             input.target,
-            MentionTarget::User { .. } | MentionTarget::Everyone { .. } | MentionTarget::Bot { .. }
+            MentionTarget::User { .. }
+                | MentionTarget::Contact { .. }
+                | MentionTarget::Everyone { .. }
+                | MentionTarget::Bot { .. }
         )
     }) {
         return Err(Error::Unsupported(

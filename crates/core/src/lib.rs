@@ -4,6 +4,7 @@ mod adaptive_card;
 mod ams_video;
 mod announcement;
 mod announcement_post;
+mod app_bar_sync;
 mod avatars;
 mod bot_partners;
 mod call_event;
@@ -26,6 +27,7 @@ mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
+mod copy_restriction;
 mod default_reactions;
 mod download;
 mod draft;
@@ -50,6 +52,7 @@ mod library;
 mod line_fill;
 mod link_sync;
 mod links;
+mod loop_component;
 mod mapping;
 mod markdown;
 mod markdown_preview;
@@ -98,12 +101,14 @@ pub use announcement::{
     ANNOUNCEMENT_APP_ID, ANNOUNCEMENT_BANNER_TYPE, AnnouncementBanner, BannerBackground,
     TeamsBannerImage, teams_theme,
 };
+pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
+    sharepoint_thumbnail_url,
 };
 pub use card_actions::{CardActionOutcome, DialogIdentity, TaskDialog, TaskDialogKind};
 pub use card_chart::{
@@ -139,18 +144,24 @@ pub use chatsvc::{
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{
     CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList, ForcedAvailability,
-    ForcedKind, ForwardResult, Gif, PinnedMessage, PostFollowState, PresenceStatus, SavedMessage,
-    ScheduledDraft, StatusNote, WindowDirection, WorkLocation, WorkLocationKind,
-    WorkLocationSource,
+    ForcedKind, ForwardResult, Gif, MessageReminder, PinnedMessage, PostFollowState,
+    PresenceStatus, ReminderChange, SavedMessage, ScheduledDraft, StatusNote, WindowDirection,
+    WorkLocation, WorkLocationKind, WorkLocationSource,
 };
-pub use chatsvc::{ChannelPrivacy, ChatSection, ChatSectionSettings, RecordingPolicy};
+pub use chatsvc::{
+    ChannelPrivacy, ChatSection, ChatSectionSettings, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
+    RecordingPolicy, TeamMemberChange, TeamMemberOutcome,
+};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
-pub use compose_drafts::{ComposeContent, compose_content, compose_draft_record};
+pub use compose_drafts::{
+    ComposeContent, compose_content, compose_draft_record, scheduled_draft_record,
+};
+pub use copy_restriction::copy_blocked;
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
@@ -163,7 +174,7 @@ pub use draft::{
     reverse_edits,
 };
 pub use emoticon_tags::{EmoticonTag, emoticon_tags};
-pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine};
+pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine, cached_user_id};
 pub use error::{Error, Result};
 pub use events::CoreEvent;
 pub use external_image::external_image_url;
@@ -182,15 +193,16 @@ pub use graph::{
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use links::{
-    LinkPreview, first_public_link, is_public_link, link_preview, link_preview_with_attachments,
-    public_links,
+    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    link_preview_with_attachments, public_links,
 };
+pub use loop_component::loop_component_spans;
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, opened_meeting_link, parse_meeting_link,
+    meeting_link_in_html, meetup_join_url, opened_meeting_link, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
 pub use message_link::{

@@ -12,7 +12,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mcp::install::{InstallReport, InstallState, Location, Target};
 use mcp::{Access, AgentPolicy};
+use state::account_context::TeamsContext;
 
+use crate::active_locale::localized_input;
 use crate::agent_api::{self, ServerStatus};
 use crate::app_state::AppState;
 use crate::data::is_one_on_one;
@@ -191,7 +193,12 @@ fn wsl_warning() -> Div {
                     .text_color(theme::amber())
                     .child("!"),
             )
-            .child(div().flex_1().child(tr("settings.mcp.wsl_warning"))),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(tr("settings.mcp.wsl_warning")),
+            ),
         4.,
     )
 }
@@ -217,8 +224,7 @@ impl McpView {
         port_input.update(cx, |input, cx| {
             input.set_value(port.to_string(), window, cx)
         });
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("common.search")));
+        let search_input = localized_input(|| tr("common.search"), window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(&port_input, window, Self::on_port_event),
             cx.subscribe_in(&search_input, window, |_, _, event, _, cx| {
@@ -421,7 +427,7 @@ fn note_box(content: impl IntoElement, margin_top: f32) -> Div {
         .bg(theme::surface_raised())
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(content)
+        .child(div().flex_1().min_w_0().child(content))
 }
 
 fn masked_token(token: &str) -> String {
@@ -577,7 +583,7 @@ impl McpView {
                                 .text_color(theme::red_soft())
                                 .child("!"),
                         )
-                        .child(div().flex_1().child(text)),
+                        .child(div().flex_1().min_w_0().child(text)),
                     4.,
                 )
             }))
@@ -890,6 +896,7 @@ impl McpView {
             .into_iter()
             .map(|(label, candidate)| (candidate.selection.conversation_id().to_owned(), label))
             .collect();
+        let personal = self.app.read(cx).mode.context == TeamsContext::Personal;
         let toggles: [(
             &'static str,
             String,
@@ -971,23 +978,37 @@ impl McpView {
         v_flex()
             .w_full()
             .child(self.scope_block(Scope::Chats, &policy, &titles, cx))
-            .child(self.scope_block(Scope::Channels, &policy, &titles, cx))
-            .children(toggles.map(|(id, title, detail, color, on, flip)| {
-                if id == "mcp-calendar-details" && !policy.calendar {
-                    return locked_toggle_row(
-                        id,
-                        title,
-                        tr("settings.mcp.calendar_details_needs_calendar"),
-                        color,
-                        false,
-                    )
-                    .opacity(DISABLED_OPACITY)
-                    .into_any_element();
-                }
-                toggle_row(id, title, detail, color, on)
-                    .on_click(cx.listener(move |_, _, _, cx| agent_api::update_policy(cx, flip)))
-                    .into_any_element()
-            }))
+            .when(!personal, |page| {
+                page.child(self.scope_block(Scope::Channels, &policy, &titles, cx))
+            })
+            .children(
+                toggles
+                    .into_iter()
+                    .filter_map(|(id, title, detail, color, on, flip)| {
+                        // A personal account has only its chats here.
+                        if personal && !matches!(id, "mcp-write" | "mcp-review") {
+                            return None;
+                        }
+                        let row = if id == "mcp-calendar-details" && !policy.calendar {
+                            locked_toggle_row(
+                                id,
+                                title,
+                                tr("settings.mcp.calendar_details_needs_calendar"),
+                                color,
+                                false,
+                            )
+                            .opacity(DISABLED_OPACITY)
+                            .into_any_element()
+                        } else {
+                            toggle_row(id, title, detail, color, on)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    agent_api::update_policy(cx, flip)
+                                }))
+                                .into_any_element()
+                        };
+                        Some(row)
+                    }),
+            )
             .child(note_box(
                 if policy.review {
                     tr("settings.mcp.note_review")
@@ -1042,6 +1063,7 @@ impl McpView {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .text_size(theme::text_body())

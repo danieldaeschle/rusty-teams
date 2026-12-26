@@ -678,6 +678,14 @@ impl VideoRouter {
         }
     }
 
+    /// The lines that carry somebody's picture now, in order.
+    pub fn used_mids(&self) -> Vec<String> {
+        let routes = self.routes.lock().expect("router lock");
+        let mut mids: Vec<String> = routes.keys.keys().cloned().collect();
+        mids.sort_by_key(|mid| (mid.len(), mid.clone()));
+        mids
+    }
+
     pub fn key_for(&self, mid: &str) -> Option<VideoKey> {
         self.route_for(mid).map(|(key, _)| key)
     }

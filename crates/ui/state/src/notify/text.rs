@@ -73,11 +73,13 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     };
     let subtitle = match &model.org {
         Some(org) => org.name.clone(),
+        None if model.reminder => app_base::ui_locale::tr("state.reminder.toast_subtitle"),
         None => subtitle_of(&model.kind),
     };
     let body = match model.preview.text() {
         Some(text) if preview_on || model.status_change => text.to_owned(),
         None if preview_on => app_base::ui_locale::tr("state.notify.image"),
+        _ if model.reminder => app_base::ui_locale::tr("state.reminder.toast_hidden"),
         _ => app_base::ui_locale::tr("state.notify.new_message"),
     };
     let prefix = if preview_on && model.kind != ChatKind::Direct {
@@ -159,6 +161,7 @@ mod tests {
             timer: ToastTimer::new(Instant::now(), false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            answering: None,
             hovered: false,
             time: "14:30".into(),
             queued: false,
@@ -166,6 +169,7 @@ mod tests {
             fade: Fade::shown(Instant::now()),
             agent: None,
             status_change: false,
+            reminder: false,
             urgent: false,
             org: None,
             source: None,
@@ -181,6 +185,16 @@ mod tests {
         assert_eq!(text.title, "Priya Nair");
         assert_eq!(text.subtitle, "Direct");
         assert_eq!(text.preview, "Hello");
+    }
+
+    #[test]
+    fn a_reminder_says_so_and_hides_the_text_when_previews_are_off() {
+        let mut reminder = model(ChatKind::Direct, Preview::Text("Numbers?".into()));
+        reminder.reminder = true;
+        let shown = describe(&reminder, true);
+        assert_eq!(shown.subtitle, "Reminder");
+        assert_eq!(shown.preview, "Numbers?");
+        assert_ne!(describe(&reminder, false).preview, "Numbers?");
     }
 
     #[test]

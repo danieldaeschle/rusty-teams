@@ -212,9 +212,15 @@ impl LoadedOrgs {
                     });
                 }
             }
+            // Asked for in a chat window that stayed open when the user switched orgs.
+            AppEvent::ShowConversation if state != self.shown => self.show_state(state, None, cx),
             AppEvent::Status | AppEvent::OrgMessage(_) if state == self.home => {
                 self.share_account_orgs(cx);
                 self.start_waiting(cx);
+            }
+            // The order is shared, but it is only read with the home account.
+            AppEvent::RailOrder if state == self.home && self.shown != self.home => {
+                self.shown.update(cx, |_, cx| cx.emit(AppEvent::RailOrder));
             }
             AppEvent::Sidebar => self.share_unread(&state, cx),
             AppEvent::Call => self.follow_call(cx),
@@ -686,7 +692,7 @@ mod tests {
     use store::account::Account;
 
     use super::{GuestSetup, install};
-    use crate::app_state::{AppHandle, AppState, Mode};
+    use crate::app_state::{AppEvent, AppHandle, AppState, Mode};
 
     fn org(id: &str, name: &str, guest: bool) -> app_base::orgs::Org {
         app_base::orgs::Org {
@@ -730,6 +736,24 @@ mod tests {
             assert_eq!(shown.read(cx).org(), Some(&guest));
             assert_eq!(shown.read(cx).database, Some("copy.sqlite3".into()));
             assert!(shown.read(cx).shown && !home.read(cx).shown);
+        });
+
+        let order_changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _subscription = cx.update(|cx| {
+            let shown = orgs.read(cx).shown().clone();
+            let seen = order_changes.clone();
+            cx.subscribe(&shown, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::RailOrder) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+        home.update(cx, |_, cx| cx.emit(AppEvent::RailOrder));
+        cx.run_until_parked();
+        assert_eq!(order_changes.get(), 1, "the org on screen hears of it");
+
+        cx.update(|cx| {
+            let shown = orgs.read(cx).shown().clone();
             assert_eq!(cx.global::<AppHandle>().0, shown);
             assert_eq!(orgs.read(cx).states().len(), 2);
 
@@ -756,6 +780,73 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states().len(), 2);
             assert!(!home.read(cx).org_needs_sign_in(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_org_switch_cancels_the_old_preflight_even_when_returning(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-test").unwrap(),
+            mode,
+            database: Some("copy.sqlite3".into()),
+            start_org: Some(guest.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let shown = orgs.read(cx).shown().clone();
+            assert_ne!(shown, home);
+            let epoch = shown.read(cx).org_visibility_epoch();
+            let pending = Arc::new(AtomicBool::new(false));
+            let second = Arc::new(AtomicBool::new(false));
+            shown.update(cx, |state, _| {
+                assert!(state.register_org_leave_cancellation(epoch, &pending));
+                assert!(state.register_org_leave_cancellation(epoch, &second));
+            });
+            orgs.update(cx, |orgs, cx| orgs.show_state(home.clone(), None, cx));
+            // No render, Status callback or background poll is needed.
+            assert!(pending.load(Ordering::Acquire));
+            assert!(second.load(Ordering::Acquire));
+            assert!(!shown.read(cx).shown);
+            let hidden = Arc::new(AtomicBool::new(false));
+            shown.update(cx, |state, _| {
+                assert!(!state.register_org_leave_cancellation(epoch, &hidden));
+            });
+            assert!(hidden.load(Ordering::Acquire));
+            orgs.update(cx, |orgs, cx| orgs.show_state(shown.clone(), None, cx));
+            assert!(shown.read(cx).shown);
+            let current_epoch = shown.read(cx).org_visibility_epoch();
+            assert_ne!(current_epoch, epoch);
+            let stale = Arc::new(AtomicBool::new(false));
+            let new_batch = Arc::new(AtomicBool::new(false));
+            shown.update(cx, |state, _| {
+                assert!(!state.register_org_leave_cancellation(epoch, &stale));
+                assert!(state.register_org_leave_cancellation(current_epoch, &new_batch));
+            });
+            assert!(stale.load(Ordering::Acquire));
+            assert!(pending.load(Ordering::Acquire));
+            assert!(!new_batch.load(Ordering::Acquire));
         });
     }
 

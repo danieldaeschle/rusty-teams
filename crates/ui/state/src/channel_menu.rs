@@ -31,6 +31,7 @@ pub enum TeamMenuItem {
     Hide,
     ManageTeam,
     CopyLink,
+    Leave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,7 @@ impl TeamMenuItem {
             TeamMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             TeamMenuItem::ManageTeam => app_base::ui_locale::tr("state.channel.manage_team"),
             TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            TeamMenuItem::Leave => app_base::ui_locale::tr("state.channel.leave_team"),
         }
     }
 }
@@ -155,6 +157,7 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
 pub struct TeamMenuState {
     pub hidden: bool,
     pub can_add_channel: bool,
+    pub can_leave: bool,
 }
 
 pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
@@ -172,6 +175,9 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
         MenuEntry::Item(TeamMenuItem::ManageTeam),
         MenuEntry::Item(TeamMenuItem::CopyLink),
     ]);
+    if state.can_leave {
+        entries.push(MenuEntry::Item(TeamMenuItem::Leave));
+    }
     entries
 }
 
@@ -690,12 +696,20 @@ mod tests {
     #[test]
     fn add_channel_leads_the_team_menu_when_the_team_allows_it() {
         let state = TeamMenuState {
-            hidden: false,
             can_add_channel: true,
+            ..TeamMenuState::default()
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
             ["Add channel", "Hide", "-", "Manage team", "Copy link"]
+        );
+        let state = TeamMenuState {
+            can_leave: true,
+            ..TeamMenuState::default()
+        };
+        assert_eq!(
+            labels(&team_menu_entries(state), TeamMenuItem::label),
+            ["Hide", "-", "Manage team", "Copy link", "Leave team"]
         );
     }
 

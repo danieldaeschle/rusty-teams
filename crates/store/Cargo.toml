@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 chrono.workspace = true
 directories.workspace = true
+flate2 = "1"
 rusqlite.workspace = true
 scraper.workspace = true
 serde = { workspace = true, features = ["derive"] }

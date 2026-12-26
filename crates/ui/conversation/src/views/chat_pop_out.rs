@@ -177,7 +177,7 @@ pub fn return_to_main_window(
     forget(window.window_handle(), cx);
     app.update(cx, |state, cx| match thread_root {
         Some(root) => state.jump_to_message(selection, root, cx),
-        None => state.select(selection, cx),
+        None => state.show_conversation(selection, cx),
     });
     if let Some(main_window) = main_window(cx) {
         main_window

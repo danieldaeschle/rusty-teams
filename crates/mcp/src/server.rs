@@ -25,7 +25,9 @@ type McpService = StreamableHttpService<TeamsTools, LocalSessionManager>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    #[error("port {port} is already in use, choose another port in rusty-teams Settings > MCP")]
+    #[error(
+        "port {port} is already in use, choose another port in rusty-teams Settings > MCP and CLI"
+    )]
     PortInUse { port: u16 },
     #[error("cannot start the MCP server on port {port}: {source}")]
     Bind { port: u16, source: std::io::Error },
@@ -134,6 +136,7 @@ pub async fn start(
         hub: hub.clone(),
     };
     let shutdown = CancellationToken::new();
+    let commands = crate::command::router(hub.clone(), source.clone());
     let agents = AgentServices {
         auth: auth.clone(),
         source: source.clone(),
@@ -150,6 +153,7 @@ pub async fn start(
         .route(RUN_PATH, any(serve_agent))
         .with_state(agents)
         .nest_service("/mcp", service)
+        .nest(crate::command::COMMAND_ROUTE, commands)
         .layer(from_fn_with_state(auth, require_auth))
         .route("/healthz", get(healthz));
     let graceful = shutdown.clone();
@@ -176,7 +180,9 @@ mod tests {
     use crate::hub::AgentHub;
     use crate::policy::AgentPolicy;
     use crate::remote::ToolSession;
-    use crate::source::{EncodedImage, MessageExtras, SourceError, SourceFuture, TeamsSource};
+    use crate::source::{
+        EncodedImage, MessageExtras, PresenceInfo, SourceError, SourceFuture, TeamsSource,
+    };
     use crate::tools::PANEL_READ_ONLY_TOOLS;
     use crate::{McpEndpoint, start};
 
@@ -189,6 +195,10 @@ mod tests {
 
         fn me_id(&self) -> Option<String> {
             None
+        }
+
+        fn presences<'a>(&'a self, _people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
+            Box::pin(async { Ok(Vec::new()) })
         }
 
         fn message_extras(

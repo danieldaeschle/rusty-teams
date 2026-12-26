@@ -92,6 +92,110 @@ pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
     entries
 }
 
+/// Presentation only: an index always refers to the original library listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibrarySortField {
+    #[default]
+    Name,
+    Type,
+    Modified,
+    ModifiedBy,
+    Size,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LibrarySort {
+    pub field: LibrarySortField,
+    pub descending: bool,
+}
+
+impl LibrarySort {
+    pub fn select(self, field: LibrarySortField) -> Self {
+        Self {
+            field,
+            descending: if field == self.field {
+                !self.descending
+            } else {
+                false
+            },
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum LibrarySortValue {
+    Text(store::NameSortKey),
+    Date(DateTime<Utc>),
+    Size(u64),
+}
+
+fn file_extension(name: &str) -> Option<&str> {
+    name.rsplit_once('.').and_then(|(stem, extension)| {
+        (!stem.is_empty() && !extension.is_empty()).then_some(extension)
+    })
+}
+
+fn library_sort_value(entry: &DriveEntry, field: LibrarySortField) -> Option<LibrarySortValue> {
+    use LibrarySortValue::*;
+    match field {
+        LibrarySortField::Name => Some(Text(store::name_sort_key(&entry.name))),
+        LibrarySortField::Type => (!entry.is_folder())
+            .then(|| file_extension(&entry.name))
+            .flatten()
+            .map(|extension| Text(store::name_sort_key(extension))),
+        LibrarySortField::Modified => entry.modified_at.map(Date),
+        LibrarySortField::ModifiedBy => entry
+            .modified_by
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(|author| Text(store::name_sort_key(author))),
+        LibrarySortField::Size => (!entry.is_folder()).then_some(Size(entry.size)),
+    }
+}
+
+pub fn library_name_matches(entry: &DriveEntry, query: &str) -> bool {
+    store::folded_name(&entry.name).contains(&store::folded_name(query.trim()))
+}
+
+/// Keep folders first and missing values last, in either direction. Retain the
+/// original index for selection, menus, downloads and mutation guards.
+pub fn visible_library_indices(
+    entries: &[DriveEntry],
+    query: &str,
+    sort: LibrarySort,
+) -> Vec<usize> {
+    let query = store::folded_name(query.trim());
+    let mut keys: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| store::folded_name(&entry.name).contains(&query))
+        .map(|(index, entry)| {
+            (
+                index,
+                !entry.is_folder(),
+                library_sort_value(entry, sort.field),
+                store::name_sort_key(&entry.name),
+            )
+        })
+        .collect();
+    keys.sort_by(|left, right| {
+        left.1
+            .cmp(&right.1)
+            .then_with(|| left.2.is_none().cmp(&right.2.is_none()))
+            .then_with(|| {
+                let order = left.2.cmp(&right.2);
+                if sort.descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            })
+            .then_with(|| left.3.cmp(&right.3))
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    keys.into_iter().map(|(index, ..)| index).collect()
+}
+
 pub fn file_card(entry: &DriveEntry) -> FileCard {
     FileCard {
         kind: teams_core::FileKind::from_name(&entry.name),
@@ -130,6 +234,35 @@ impl SharedItem {
             SharedContent::File(card) => &card.name,
             SharedContent::Link(url) => url,
         }
+    }
+
+    /// The original URL from the message only: never generate a sharing link
+    /// or copy a Graph-resolved, preauthenticated download URL.
+    pub fn copy_url(&self) -> Option<&str> {
+        let raw = match &self.content {
+            SharedContent::Link(url) => url.as_str(),
+            SharedContent::File(card) => card.open_url.as_str(),
+        };
+        let parsed = url::Url::parse(raw).ok()?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.port().is_some()
+            || raw.trim() != raw
+            || raw.contains('\\')
+            || raw.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let allowed = match &self.content {
+            SharedContent::Link(_) => teams_core::is_public_link(raw),
+            SharedContent::File(_) => teams_core::is_cloud_file_link(raw),
+        };
+        allowed.then_some(raw)
+    }
+
+    pub fn matches_query(&self, filter: MessageFilter, query: &str) -> bool {
+        self.matches(filter)
+            && store::folded_name(self.name()).contains(&store::folded_name(query.trim()))
     }
 
     fn matches(&self, filter: MessageFilter) -> bool {
@@ -220,15 +353,15 @@ pub fn group_of(created_at: DateTime<Utc>, today: NaiveDate, offset: FixedOffset
 pub fn grouped_items(
     items: &[SharedItem],
     filter: MessageFilter,
+    query: &str,
     today: NaiveDate,
     offset: FixedOffset,
 ) -> Vec<(SharedGroup, Vec<usize>)> {
+    let query = store::folded_name(query.trim());
     let mut groups: Vec<(SharedGroup, Vec<usize>)> = Vec::new();
-    for (index, item) in items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.matches(filter))
-    {
+    for (index, item) in items.iter().enumerate().filter(|(_, item)| {
+        item.matches(filter) && store::folded_name(item.name()).contains(&query)
+    }) {
         let group = group_of(item.created_at, today, offset);
         match groups.iter_mut().find(|(known, _)| *known == group) {
             Some((_, members)) => members.push(index),
@@ -244,6 +377,54 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn shared_message_copy_uses_original_safe_reference_only() {
+        let item = |content| SharedItem {
+            content,
+            author: "Test".into(),
+            post_label: String::new(),
+            message_id: "message".into(),
+            created_at: Utc::now(),
+        };
+        let link = item(SharedContent::Link("https://example.com/a?q=1".into()));
+        assert_eq!(link.copy_url(), Some("https://example.com/a?q=1"));
+        assert!(link.matches_query(MessageFilter::Links, "EXAMPLE"));
+        assert!(!link.matches_query(MessageFilter::Files, "EXAMPLE"));
+        for bad in [
+            "https://user:pass@example.com/a",
+            "https://example.com:8443/a",
+            "https://example.com/\nother",
+            "javascript:alert(1)",
+            "https://localhost/a",
+            "https://tenant.sharepoint.com/a",
+        ] {
+            assert!(
+                item(SharedContent::Link(bad.into())).copy_url().is_none(),
+                "{bad}"
+            );
+        }
+        let file = |url: &str| {
+            item(SharedContent::File(FileCard {
+                kind: teams_core::FileKind::Word,
+                name: "Report.docx".into(),
+                content_type: None,
+                size: None,
+                open_url: url.into(),
+            }))
+        };
+        let original = "https://tenant.sharepoint.com/:w:/r/sites/test/Report.docx";
+        assert_eq!(file(original).copy_url(), Some(original));
+        for bad in [
+            "http://tenant.sharepoint.com/Report.docx",
+            "https://tenant.sharepoint.com.evil.example/Report.docx",
+            "https://evilsharepoint.com/Report.docx",
+            "https://user@tenant.sharepoint.com/Report.docx",
+            "https://graph.microsoft.com/v1.0/me/drive/content",
+        ] {
+            assert!(file(bad).copy_url().is_none(), "{bad}");
+        }
+    }
 
     fn folder(id: &str) -> DriveFolder {
         DriveFolder {
@@ -263,6 +444,9 @@ mod tests {
             modified_by: None,
             child_count,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
+            folder_color: None,
         }
     }
 
@@ -299,6 +483,107 @@ mod tests {
     fn today() -> (NaiveDate, FixedOffset) {
         let offset = FixedOffset::east_opt(0).unwrap();
         (NaiveDate::from_ymd_opt(2026, 10, 9).unwrap(), offset)
+    }
+
+    #[test]
+    fn library_filter_and_sort_preserve_original_indices_and_folder_group() {
+        let entries = vec![
+            entry("Été.pdf", None, 2),
+            entry("Docs", Some(5), 0),
+            entry("Budget.xlsx", None, 30),
+            entry("Photo.pdf", None, 8),
+        ];
+        assert_eq!(
+            visible_library_indices(&entries, "ete", LibrarySort::default()),
+            vec![0]
+        );
+        assert_eq!(
+            visible_library_indices(&entries, "", LibrarySort::default()),
+            vec![1, 2, 0, 3]
+        );
+        assert_eq!(
+            visible_library_indices(
+                &entries,
+                "",
+                LibrarySort {
+                    field: LibrarySortField::Size,
+                    descending: true
+                }
+            ),
+            vec![1, 2, 3, 0]
+        );
+        assert_eq!(
+            visible_library_indices(
+                &entries,
+                "pdf",
+                LibrarySort {
+                    field: LibrarySortField::Size,
+                    descending: true
+                }
+            ),
+            vec![3, 0]
+        );
+    }
+
+    #[test]
+    fn library_type_and_modified_sort_keep_missing_values_last() {
+        let mut entries = vec![
+            entry("Z.txt", None, 1),
+            entry("A.pdf", None, 1),
+            entry("Unknown", None, 1),
+        ];
+        entries[0].modified_at = Some(Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap());
+        entries[1].modified_at = Some(Utc.with_ymd_and_hms(2026, 10, 8, 12, 0, 0).unwrap());
+        for field in [LibrarySortField::Type, LibrarySortField::Modified] {
+            let asc = LibrarySort {
+                field,
+                descending: false,
+            };
+            assert_eq!(visible_library_indices(&entries, "", asc), vec![1, 0, 2]);
+            assert_eq!(
+                visible_library_indices(&entries, "", asc.select(field)),
+                vec![0, 1, 2]
+            );
+        }
+    }
+
+    #[test]
+    fn library_author_sort_uses_accent_aware_names_and_keeps_unknown_last() {
+        let mut entries = vec![
+            entry("A.docx", None, 1),
+            entry("B.docx", None, 1),
+            entry("C.docx", None, 1),
+        ];
+        entries[0].modified_by = Some("Zoë".into());
+        entries[1].modified_by = Some("Élodie".into());
+        let sort = LibrarySort {
+            field: LibrarySortField::ModifiedBy,
+            descending: false,
+        };
+        assert_eq!(visible_library_indices(&entries, "", sort), vec![1, 0, 2]);
+        assert_eq!(
+            visible_library_indices(&entries, "", sort.select(sort.field)),
+            vec![0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn shared_message_query_respects_kind_and_preserves_indices() {
+        let records = [
+            with_file(record("1", None, 0, "<p>text</p>"), "Été.pdf"),
+            with_file(record("2", None, 1, "<p>text</p>"), "Budget.xlsx"),
+        ];
+        let items = shared_items(&records);
+        let (day, offset) = today();
+        let indices = |filter, query| {
+            grouped_items(&items, filter, query, day, offset)
+                .into_iter()
+                .flat_map(|(_, indices)| indices)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(indices(MessageFilter::Files, "budget"), vec![1]);
+        assert_eq!(indices(MessageFilter::All, "ete"), vec![0]);
+        assert!(indices(MessageFilter::Links, "ete").is_empty());
     }
 
     #[test]
@@ -401,7 +686,7 @@ mod tests {
         ];
         let items = shared_items(&records);
         let (day, offset) = today();
-        let groups = grouped_items(&items, MessageFilter::All, day, offset);
+        let groups = grouped_items(&items, MessageFilter::All, "", day, offset);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].0, SharedGroup::ThisWeek);
         let week: Vec<&str> = groups[0]
@@ -423,7 +708,7 @@ mod tests {
         let items = shared_items(&records);
         let (day, offset) = today();
         let count = |filter| -> usize {
-            grouped_items(&items, filter, day, offset)
+            grouped_items(&items, filter, "", day, offset)
                 .iter()
                 .map(|(_, members)| members.len())
                 .sum()

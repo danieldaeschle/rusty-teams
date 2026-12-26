@@ -224,6 +224,17 @@ pub fn public_links(record: &MessageRecord) -> Vec<String> {
     links
 }
 
+/// A file in SharePoint or OneDrive, over https.
+pub fn is_cloud_file_link(url: &str) -> bool {
+    const FILE_HOSTS: [&str; 3] = ["sharepoint.com", "onedrive.com", "1drv.ms"];
+    url.to_ascii_lowercase().starts_with("https://")
+        && link_host(url).is_some_and(|host| {
+            FILE_HOSTS
+                .iter()
+                .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+        })
+}
+
 pub fn is_public_link(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {

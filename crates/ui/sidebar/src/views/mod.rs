@@ -2,6 +2,7 @@ pub mod activity_panel;
 pub mod create_channel_dialog;
 pub mod downloads_dialog;
 pub mod last_views;
+mod leave_team_dialog;
 pub mod rail;
 pub mod section_dialog;
 mod section_icon;

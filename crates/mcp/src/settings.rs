@@ -30,6 +30,26 @@ pub fn load(store: &Store) -> AgentPolicy {
     policy
 }
 
+/// Where the running app listens, for the `teams` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalServer {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Reads the app's data without writing to it. None when local access is off.
+pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalServer>> {
+    let read = |key| store::read_meta(database, key);
+    let (Some(settings), Some(token)) = (read(SETTINGS_KEY)?, read(TOKEN_KEY)?) else {
+        return Ok(None);
+    };
+    let policy = parse(&settings);
+    Ok(policy.enabled.then_some(LocalServer {
+        port: policy.port,
+        token,
+    }))
+}
+
 pub fn save(store: &Store, policy: &AgentPolicy) {
     let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
 }

@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use crate::active_locale::localized_input;
 use crate::i18n::tr;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
@@ -81,8 +82,8 @@ impl FindPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let title = panel_title(&selection);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(title));
+        let searched = selection.clone();
+        let input = localized_input(move || panel_title(&searched), window, cx);
         let subscription = cx.subscribe_in(&input, window, Self::on_input);
         let senders = senders_of(app.read(cx), selection.conversation_id());
         FindPanel {

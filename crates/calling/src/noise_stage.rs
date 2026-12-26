@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,29 @@ static HOOK_CALLS: Mutex<HookCalls> = Mutex::new(HookCalls::new());
 /// Both stages in one value, so the audio thread never sees half of a change.
 static HOOK_WORK: AtomicU8 = AtomicU8::new(0);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
+static SILENCES: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the microphone silent while it lives, without waiting for a libwebrtc thread. Every
+/// call shares the microphone, so a call next to this one is silent for that moment too.
+pub(crate) struct MicrophoneSilence(());
+
+impl MicrophoneSilence {
+    pub(crate) fn start() -> Self {
+        SILENCES.fetch_add(1, Ordering::SeqCst);
+        webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
+        MicrophoneSilence(())
+    }
+}
+
+impl Drop for MicrophoneSilence {
+    fn drop(&mut self) {
+        SILENCES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn microphone_silenced() -> bool {
+    SILENCES.load(Ordering::SeqCst) > 0
+}
 
 fn load_model() -> Option<DfTract> {
     let mut model = DfTract::new(DfParams::default(), &runtime_params(ATTENUATION_LIMIT_DB))
@@ -216,6 +239,10 @@ fn with_pcm(pcm: &mut Vec<i16>, samples: &mut [f32], stage: impl FnOnce(&mut [i1
 }
 
 fn capture_hook(channel_index: usize, samples: &mut [f32]) {
+    if microphone_silenced() {
+        samples.fill(0.0);
+        return;
+    }
     let work = HookWork::armed();
     if work == HookWork::default() {
         return;
@@ -336,8 +363,8 @@ fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
         && work != HookWork::armed()
     {
         HOOK_WORK.store(work.bits(), Ordering::Relaxed);
-        let armed = work != HookWork::default();
-        webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
+        // Stays installed without work: `MicrophoneSilence` may need it at any moment.
+        webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
     }
     if calls.calls.is_empty() {
         // After the hook is off, so later frames do not fill the new stage.
@@ -583,6 +610,16 @@ pub(crate) mod tests {
             channels: vec![Some(model)],
             ..NoiseStage::new()
         }
+    }
+
+    #[test]
+    fn a_silenced_microphone_stays_silent_until_the_last_one_lets_go() {
+        let mut samples = vec![100.0; FRAME_SAMPLES];
+        let (first, second) = (MicrophoneSilence::start(), MicrophoneSilence::start());
+        drop(first);
+        capture_hook(0, &mut samples);
+        assert!(samples.iter().all(|sample| *sample == 0.0));
+        drop(second);
     }
 
     #[test]

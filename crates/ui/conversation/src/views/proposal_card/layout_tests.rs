@@ -15,7 +15,8 @@ use super::{
     ASKED_LINE_HEIGHT, BODY_LINE_HEIGHT, BODY_MIN_LINES, BUTTON_HEIGHT, CARD_PADDING, CardActions,
     FeedbackField, MAX_HEIGHT_SHARE, PROPOSAL_ASKED, PROPOSAL_ASKED_TEXT, PROPOSAL_BEFORE,
     PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_CONTENT, PROPOSAL_MORE, PROPOSAL_MORE_ASKED,
-    PROPOSAL_MORE_BUTTONS, PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, render, sample_entry, sample_png,
+    PROPOSAL_MORE_BUTTONS, PROPOSAL_PICTURE_ROWS, PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, render,
+    sample_entry, sample_png,
 };
 use crate::agent_api::{ProposalEntry, ProposalStatus};
 use crate::render::{
@@ -497,6 +498,34 @@ fn all_pictures_show_side_by_side_or_in_rows(cx: &mut TestAppContext) {
         assert_eq!(
             pictures.size.height,
             px(rows * 48. + (rows - 1.) * 8.),
+            "{size:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_text_does_not_hide_a_picture_read_by_path(cx: &mut TestAppContext) {
+    let mut entry = sample_entry(
+        &"A long answer.\n\n".repeat(40),
+        &[],
+        &[sample_png(8, 0), sample_png(8, 0)],
+    );
+    entry.images[0].path = Some(r"C:\Projects\Release 43\Very Long Folder Name\chart.png".into());
+    entry.proposal.subject = Some("A subject\nof many lines".repeat(10));
+    let mut card = open(cx, entry);
+    for size in SIZES {
+        card.resize(size);
+        card.check(&format!("picture by path {size:?}"));
+        card.wheel(100_000.);
+        let (picture, view) = (
+            card.bounds(PROPOSAL_PICTURE_ROWS),
+            card.bounds(PROPOSAL_VIEW),
+        );
+        assert!(picture.right() <= view.right() + ROUNDING, "{size:?}");
+        assert!(picture.top() >= view.top() - ROUNDING, "{size:?}");
+        assert!(picture.bottom() <= view.bottom() + ROUNDING, "{size:?}");
+        assert!(
+            card.bounds(PROPOSAL_THUMBNAILS).top() > view.bottom(),
             "{size:?}"
         );
     }

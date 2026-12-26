@@ -2715,6 +2715,39 @@ time.sleep(300)
         }
 
         #[test]
+        fn kills_what_the_agent_started_too() {
+            use std::os::unix::process::CommandExt;
+            let folder = tempfile::tempdir().unwrap();
+            let mark = folder.path().join("child");
+            let mut agent = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"sleep 30 </dev/null >/dev/null 2>&1 & echo $! >"$1.new"; mv "$1.new" "$1"; wait"#,
+                    "fake-session-3",
+                ])
+                .arg(&mark)
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            while !mark.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let child = std::fs::read_to_string(&mark).unwrap().trim().to_owned();
+            run_kill(agent.id(), "fake-session-3");
+            agent.wait().unwrap();
+            let gone = (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let state = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &child])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+                state.is_empty() || state.starts_with('Z')
+            });
+            assert!(gone);
+        }
+
+        #[test]
         fn leaves_a_process_without_the_session_id_alone() {
             let mut child = spawn_sleeper("other-session");
             run_kill(child.id(), "fake-session-2");

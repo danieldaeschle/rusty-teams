@@ -8,35 +8,45 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
 use super::reaction_pills::quick_reaction;
+use super::reminder_time_dialog::open_reminder_time;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::{tr, tr_with};
 use crate::post_follow::follow_label;
+use crate::reminders::ReminderChoice;
 use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
+pub const TOOLBAR_REPLY_TAG: &str = "message-toolbar-reply";
+pub const TOOLBAR_THREAD_TAG: &str = "message-toolbar-reply-in-thread";
 const BAR_BUTTON: f32 = 32.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
+/// The smiley has more room around it in its picture than the other icons.
+const PICKER_ICON: f32 = 18.;
 const QUICK_REACTION_SIZE: f32 = 18.;
 const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_ITEM_WIDTH: f32 = 188.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
+const REMIND_ITEM_WIDTH: f32 = 188.;
 const ADD_REACTION_ICON: f32 = 15.;
 const ADD_REACTION_EXTRA_WIDTH: f32 = 8.;
 
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Sets a reminder at the time the menu showed for the picked choice.
+pub type RemindAction = Rc<dyn Fn(chrono::DateTime<chrono::Utc>, &mut Window, &mut App)>;
 pub type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(Clone)]
@@ -51,6 +61,8 @@ pub struct MessageMenu {
     pub key: String,
     pub react: PickHandler,
     pub reply: Option<Action>,
+    /// A post of a Threads channel opens its thread without a quote.
+    pub open_thread: Option<Action>,
     pub forward: Option<Action>,
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
@@ -60,6 +72,9 @@ pub struct MessageMenu {
     pub share_to_outlook: Option<Action>,
     pub save: Option<Action>,
     pub saved: bool,
+    pub remind: Option<RemindAction>,
+    pub remove_reminder: Option<Action>,
+    pub reminder_at: Option<chrono::DateTime<chrono::Utc>>,
     pub toggle_pinned: Option<Action>,
     pub pinned: bool,
     pub toggle_follow: Option<Action>,
@@ -199,9 +214,10 @@ fn picker_popover(
 
 pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
-        .child(symbol("mood", BAR_ICON, theme::text_soft()))
+        .child(symbol("mood", PICKER_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
         .rounded(px(7.))
+        .p_0()
         .size(px(BAR_BUTTON));
     picker_popover(
         menu.reaction_adder(),
@@ -222,6 +238,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
                 .active(theme::popup_hover()),
         )
         .rounded(px(height / 2.))
+        .p_0()
         .h(px(height))
         .w(px(height + ADD_REACTION_EXTRA_WIDTH));
     picker_popover(adder, "pill-reaction-picker", trigger, Anchor::TopLeft)
@@ -231,6 +248,7 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
 #[derive(Clone)]
 pub struct MenuActions {
     reply: Option<Action>,
+    open_thread: Option<Action>,
     forward: Option<Action>,
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
@@ -239,6 +257,9 @@ pub struct MenuActions {
     translate_label: SharedString,
     save: Option<Action>,
     saved: bool,
+    remind: Option<RemindAction>,
+    remove_reminder: Option<Action>,
+    reminder_at: Option<chrono::DateTime<chrono::Utc>>,
     toggle_pinned: Option<Action>,
     pinned: bool,
     toggle_follow: Option<Action>,
@@ -258,6 +279,7 @@ impl MenuActions {
     pub fn of(menu: &MessageMenu) -> Self {
         MenuActions {
             reply: menu.reply.clone(),
+            open_thread: menu.open_thread.clone(),
             forward: menu.forward.clone(),
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
@@ -266,6 +288,9 @@ impl MenuActions {
             translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
             saved: menu.saved,
+            remind: menu.remind.clone(),
+            remove_reminder: menu.remove_reminder.clone(),
+            reminder_at: menu.reminder_at,
             toggle_pinned: menu.toggle_pinned.clone(),
             pinned: menu.pinned,
             toggle_follow: menu.toggle_follow.clone(),
@@ -287,6 +312,9 @@ impl MenuActions {
         if let Some(selection) = selection {
             let text = selection.to_owned();
             actions.copy = Rc::new(move |_, cx| {
+                if app_ui_kit::copy_guard::refused(cx) {
+                    return;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             });
         }
@@ -310,6 +338,13 @@ impl MenuActions {
                 PopupMenuItem::new(tr("message_menu.reply"))
                     .icon(IconName::Reply)
                     .on_click(move |_, window, cx| reply(window, cx)),
+            );
+        }
+        if right_click && let Some(open_thread) = self.open_thread.clone() {
+            popup = popup.item(
+                PopupMenuItem::new(tr("composer.reply_in_thread"))
+                    .icon(IconName::MessageSquare)
+                    .on_click(move |_, window, cx| open_thread(window, cx)),
             );
         }
         if right_click && self.manage_agents.is_some() {
@@ -385,6 +420,23 @@ impl MenuActions {
             } else {
                 item(tr("message_menu.save"), IconName::Bookmark, save)
             });
+        }
+        if let Some(remind) = self.remind.clone() {
+            // Teams: "Remind me", or "Edit reminder" once one is set, with Remove reminder last.
+            let remove = self.remove_reminder.clone();
+            let reminder_at = self.reminder_at;
+            let label = if remove.is_some() {
+                tr("message_menu.edit_reminder")
+            } else {
+                tr("message_menu.remind_me")
+            };
+            popup = popup.submenu_with_icon(
+                Some(IconName::AlarmClock.into()),
+                label,
+                window,
+                cx,
+                move |submenu, _, _| remind_entries(submenu, &remind, reminder_at, remove.clone()),
+            );
         }
         if let Some(toggle_pinned) = self.toggle_pinned.clone() {
             popup = popup.item(if self.pinned {
@@ -486,6 +538,56 @@ fn more_button(menu: &MessageMenu, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Teams' choices, each with the time it lands on, like the scheduled-send presets.
+fn remind_entries(
+    popup: PopupMenu,
+    remind: &RemindAction,
+    set_at: Option<chrono::DateTime<chrono::Utc>>,
+    remove: Option<Action>,
+) -> PopupMenu {
+    let now = chrono::Local::now();
+    let mut popup = popup;
+    for choice in ReminderChoice::ALL {
+        let (label, time, at) = (
+            choice.label(),
+            choice.hint(now).unwrap_or_default(),
+            choice.at(now),
+        );
+        let remind = remind.clone();
+        popup = popup.item(
+            PopupMenuItem::element(move |_, _| {
+                h_flex()
+                    .w(px(REMIND_ITEM_WIDTH))
+                    .gap(px(12.))
+                    .items_center()
+                    .justify_between()
+                    .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(DELEGATE_AGENT_SIZE))
+                            .text_color(theme::text_faint())
+                            .child(time.clone()),
+                    )
+            })
+            .on_click(move |_, window, cx| remind(at, window, cx)),
+        );
+    }
+    let custom = remind.clone();
+    popup = popup.item(
+        PopupMenuItem::new(tr("composer.schedule.custom"))
+            .on_click(move |_, window, cx| open_reminder_time(set_at, custom.clone(), window, cx)),
+    );
+    if let Some(remove) = remove {
+        popup = popup.separator().item(
+            PopupMenuItem::new(tr("message_menu.remove_reminder"))
+                .icon(IconName::Trash)
+                .on_click(move |_, window, cx| remove(window, cx)),
+        );
+    }
+    popup
+}
+
 fn delegate_entries(
     popup: PopupMenu,
     entries: &[DelegateEntry],
@@ -584,10 +686,26 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     } else if let Some(reply) = menu.reply.clone() {
         children.push(
             bar_button(element_id("toolbar-reply", &menu.key))
+                .debug_selector(|| TOOLBAR_REPLY_TAG.into())
                 .child(icon(IconName::Reply, 16., theme::text_soft()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     reply(window, cx);
+                })
+                .into_any_element(),
+        );
+    }
+    if let Some(open_thread) = menu.open_thread.clone() {
+        children.push(
+            bar_button(element_id("toolbar-reply-in-thread", &menu.key))
+                .debug_selector(|| TOOLBAR_THREAD_TAG.into())
+                .tooltip(|window, cx| {
+                    Tooltip::new(tr("composer.reply_in_thread")).build(window, cx)
+                })
+                .child(icon(IconName::MessageSquare, 16., theme::text_soft()))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_thread(window, cx);
                 })
                 .into_any_element(),
         );

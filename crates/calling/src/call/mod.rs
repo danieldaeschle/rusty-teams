@@ -1,6 +1,10 @@
 mod audio_switch;
 mod bots;
 mod commands;
+mod consent;
+#[cfg(test)]
+#[path = "tests/consent_drive.rs"]
+mod consent_drive;
 mod description_resend;
 mod escalation;
 mod followed_streams;
@@ -33,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use self::consent::ConsentGate;
 use self::description_resend::{
     DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
     on_description_outcome, resend_refused_descriptions,
@@ -92,6 +97,7 @@ use crate::hold::{
     stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
+use crate::meeting_timer::{self, TimerStatusOutcome};
 use crate::mic_processing::MicSettings;
 use crate::mute::{MuteCommand, MuteEffect, sync_server_mute};
 use crate::notices::{
@@ -103,15 +109,15 @@ use crate::notices::{
     CONSENT_FIRST_NOTICE, DENY_FAILED_NOTICE, ECHO_TEST_FAILED_NOTICE, HOLD_CHANGE_FAILED_NOTICE,
     HOLD_FAILED_NOTICE, INVITE_PERSON_FAILED_NOTICE, LOWER_ALL_HANDS_FAILED_NOTICE,
     LOWER_HAND_FAILED_NOTICE, LOWER_THAT_HAND_FAILED_NOTICE, MEETING_LOCK_FAILED_NOTICE,
-    MIC_SETTING_FAILED_NOTICE, MUTE_ALL_FAILED_NOTICE, MUTE_PARTICIPANT_FAILED_NOTICE,
-    NOT_CONNECTED_FOR_VIDEO, ON_HOLD_NOTICE, RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE,
-    RECORDING_JOIN_FAILED_NOTICE, RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE,
-    RECORDING_STOP_FAILED_NOTICE, REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE,
-    SHARE_QUEUED_NOTICE, SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE,
-    SHARING_START_NOTICE, SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE,
-    TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE,
-    TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE, WHITEBOARD_OPEN_FAILED_NOTICE,
-    WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
+    MEETING_TIMER_FAILED_NOTICE, MIC_SETTING_FAILED_NOTICE, MUTE_ALL_FAILED_NOTICE,
+    MUTE_PARTICIPANT_FAILED_NOTICE, NOT_CONNECTED_FOR_VIDEO, ON_HOLD_NOTICE,
+    RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE, RECORDING_JOIN_FAILED_NOTICE,
+    RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE, RECORDING_STOP_FAILED_NOTICE,
+    REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE, SHARE_QUEUED_NOTICE,
+    SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE, SHARING_START_NOTICE,
+    SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE, TRANSFER_CALL_FAILED_NOTICE,
+    TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE, TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE,
+    WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
 use crate::organizer::{MeetingCapability, Modality, StateStep, Target, modality_steps};
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
@@ -132,7 +138,7 @@ use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
     Answer, Attached, Callee, Conversation, DescriptionsAnswer, Invitation, InviteTarget,
     LeaveReason, MeetingTarget, NegotiationFailure, Participant, Signaling, TenantRouting,
-    chat_thread_id, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
+    chat_group, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
     renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
@@ -463,6 +469,7 @@ impl CallEngine {
             match control.until_hangup(inner.gate.lock()).await {
                 Ok(guard) => Some(guard),
                 Err(_) => {
+                    control.finish();
                     if let Plan::Incoming(incoming) = &plan {
                         inner.unregister_route(incoming.links.call_id());
                         if let Some(call_leg) = incoming.attached.links.get("callLeg") {
@@ -475,6 +482,10 @@ impl CallEngine {
                 }
             }
         };
+        // Not while waiting above: every call shares the microphone, so a mute there would silence
+        // the call that still runs.
+        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
+        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let timeline = Timeline::new(options.trace);
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(
@@ -502,7 +513,7 @@ impl CallEngine {
                 &mut state,
                 &mut report,
                 #[cfg(test)]
-                |_, _| {},
+                |_, _, _| {},
             )
         })
         .await;
@@ -534,6 +545,10 @@ impl CallEngine {
                     reason: crate::state::EndReason::Cancelled
                 }
             );
+        if let Some(audio) = &live.audio {
+            audio.set_track_enabled(false);
+        }
+        control.finish();
         tear_down(live, inner, &timeline, &mut report, cancelled).await;
         let recording = recording.lock().await;
         report.recorded_samples = recording.samples.len();
@@ -620,7 +635,8 @@ async fn drive(
     control: &mut CallControl,
     state: &mut CallState,
     report: &mut CallReport,
-    #[cfg(test)] mut before_tick: impl FnMut(&mut setup::DriveState, &CallState) + Send,
+    #[cfg(test)] mut before_tick: impl FnMut(&mut setup::DriveState, &CallState, &mut CallControl)
+    + Send,
 ) -> Result<()> {
     let mut resolved = options.clone();
     // A cloned watch receiver retains unread changes, including message loss
@@ -645,12 +661,17 @@ async fn drive(
         inner.record_recovery(detail);
     };
     let options = &resolved;
+    let mut working: Option<(&'static str, std::time::Instant)> = None;
     loop {
+        let reconnecting = endpoints.has_changed().unwrap_or(false) || recovery.reconnecting;
+        consent::settle(&mut session, live, control, timeline, reconnecting);
         #[cfg(test)]
-        before_tick(&mut session, state);
+        before_tick(&mut session, state, control);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
         commands::settle_share_pause(&mut session, control, timeline);
         commands::settle_direct_hold(&mut session, control);
+        // After the lines above have silenced what the command asked for.
+        control.command_done();
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,
@@ -741,6 +762,7 @@ async fn drive(
             && session.same_peer.is_none()
             && session.next.is_none()
             && session.glare_resend.is_none();
+        record_slow_step(timeline, working.take());
         let wake = tokio::select! {
             outcome = media_probe.complete() => {
                 record_recovery(match outcome {
@@ -754,11 +776,13 @@ async fn drive(
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(Incoming::Push(callback)),
             Ok(()) = endpoints.changed() => {
                 recovery.reconnect(session.is_meeting);
+                session.consent.forget_microphone();
                 continue;
             }
             result = recovery.next() => {
                 if endpoints.has_changed().unwrap_or(false) {
                     recovery.reconnect(session.is_meeting);
+                    session.consent.forget_microphone();
                     continue;
                 }
                 let Some(mut result) = result else {
@@ -829,6 +853,7 @@ async fn drive(
                 DriveWake::DescriptionResend
             }
         };
+        working = Some((wake.name(), std::time::Instant::now()));
         let step = match wake {
             DriveWake::Callback(callback) => {
                 on_heap(|| {
@@ -1143,6 +1168,7 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
     }
+    record_slow_step(timeline, working.take());
     if session.software_audio.is_some() {
         timeline.record("software audio", "stopping before tear down");
         drop(session.software_audio);
@@ -1179,6 +1205,48 @@ enum DriveWake {
     ShareCarry,
     DescriptionOutcome(DescriptionOutcome),
     DescriptionResend,
+}
+
+impl DriveWake {
+    fn name(&self) -> &'static str {
+        match self {
+            DriveWake::Callback(_) => "Trouter callback",
+            DriveWake::EchoAdd(_) => "echo bot",
+            DriveWake::Peer(_) => "peer event",
+            DriveWake::NextPeer(_) => "next peer event",
+            DriveWake::Command(_) => "command",
+            DriveWake::MicrophoneOpened(_) => "microphone opened",
+            DriveWake::Stats => "stats",
+            DriveWake::Device(_) | DriveWake::DeviceSettle => "devices",
+            DriveWake::RestartIce | DriveWake::RestartDue => "ICE restart",
+            DriveWake::Reconnect => "reconnect",
+            DriveWake::Leave => "leave",
+            DriveWake::NextPeerTimeout => "next peer timeout",
+            DriveWake::Glare => "glare",
+            DriveWake::SamePeerTimeout | DriveWake::SamePeerGrace => "same peer timeout",
+            DriveWake::OutgoingTimeout => "outgoing timeout",
+            DriveWake::KeepAlive => "keep alive",
+            DriveWake::DescriptionOutcome(_) | DriveWake::DescriptionResend => "media description",
+            DriveWake::ShareCarry => "share on its own line",
+        }
+    }
+}
+
+const SLOW_STEP: Duration = Duration::from_millis(500);
+
+/// Names each step that kept the call loop from its next event, for the call report.
+fn record_slow_step(timeline: &Timeline, step: Option<(&'static str, std::time::Instant)>) {
+    if let Some((name, started)) = step
+        && started.elapsed() >= SLOW_STEP
+    {
+        timeline.record(
+            "call loop busy",
+            format!(
+                "{} ms in {name}, network waits included",
+                started.elapsed().as_millis()
+            ),
+        );
+    }
 }
 
 fn far_future() -> Instant {

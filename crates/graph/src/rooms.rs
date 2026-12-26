@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use session::Scope;
 
+use crate::User;
 use crate::client::Graph;
 use crate::error::Result;
 use crate::urls;
@@ -93,6 +94,34 @@ fn pick(
     }
 }
 
+fn is_valid_room_address(address: &str) -> bool {
+    let trimmed = address.trim();
+    trimmed.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && !domain.is_empty() && !trimmed.chars().any(char::is_whitespace)
+    })
+}
+
+fn pick_room_user_id(users: &[User], address: &str) -> Option<String> {
+    let address = address.trim();
+    let upn_match = users.iter().find(|user| {
+        !user.id.trim().is_empty()
+            && user
+                .user_principal_name
+                .as_deref()
+                .is_some_and(|upn| upn.trim().eq_ignore_ascii_case(address))
+    });
+    let mail_match = upn_match.or_else(|| {
+        users.iter().find(|user| {
+            !user.id.trim().is_empty()
+                && user
+                    .mail
+                    .as_deref()
+                    .is_some_and(|mail| mail.trim().eq_ignore_ascii_case(address))
+        })
+    });
+    mail_match.map(|user| user.id.trim().to_owned())
+}
+
 impl Graph {
     /// The rooms of the organization, by name. Both lists are asked at once: which of them the
     /// account may read is only known from the answer.
@@ -103,6 +132,17 @@ impl Graph {
             self.get_all::<FoundRoom>(&found, Scope::graph(FIND_ROOMS_SCOPE)),
         );
         pick(places.map(from_places), found.map(from_found))
+    }
+
+    /// Resolves a room's mailbox address to its directory object id so calling can invite
+    /// `8:orgid:<id>` when joining a meeting with room audio.
+    pub async fn room_user_id(&self, address: &str) -> Result<Option<String>> {
+        let address = address.trim();
+        if !is_valid_room_address(address) {
+            return Ok(None);
+        }
+        let users = self.search_people(address).await?;
+        Ok(pick_room_user_id(&users, address))
     }
 }
 
@@ -156,5 +196,29 @@ mod tests {
         assert_eq!(pick(Ok(Vec::new()), Ok(found())).unwrap(), found());
         assert!(pick(Ok(Vec::new()), Err(refused())).unwrap().is_empty());
         assert!(pick(Err(refused()), Err(refused())).is_err());
+    }
+
+    #[test]
+    fn room_user_id_matches_address_and_prefers_upn() {
+        let users: Vec<User> = serde_json::from_value(json!([
+            {"id": "   ", "displayName": "Blank", "userPrincipalName": "boardroom@example.com"},
+            {"id": "other-id", "displayName": "Unrelated", "mail": "other@example.com"},
+            {"id": "mail-id", "displayName": "Contact", "mail": "Boardroom@Example.com"},
+            {"id": " 11111111-2222-3333-4444-555555555555 ", "displayName": "Boardroom", "userPrincipalName": "boardroom@example.com"}
+        ]))
+        .unwrap();
+        assert_eq!(
+            pick_room_user_id(&users, "BOARDROOM@example.com"),
+            Some("11111111-2222-3333-4444-555555555555".into())
+        );
+        assert_eq!(
+            pick_room_user_id(&users[..3], "boardroom@example.com"),
+            Some("mail-id".into())
+        );
+        assert_eq!(pick_room_user_id(&users, "missing@example.com"), None);
+        assert!(is_valid_room_address("room@example.com"));
+        assert!(!is_valid_room_address("@"));
+        assert!(!is_valid_room_address("room@"));
+        assert!(!is_valid_room_address("room @example.com"));
     }
 }

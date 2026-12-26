@@ -21,7 +21,7 @@ use crate::presence_follow::{
 };
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_row, select, stacked_field, text_button, toggle_row,
+    Choice, caption, control_group, control_row, select, stacked_field, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -198,6 +198,7 @@ pub fn render(
             sounds.notification_sound_type,
             sounds.notification_sound,
             |settings| &mut settings.sounds.notification_sound_type,
+            cx,
         ))
         .child(urgent_sound)
         .child(sound_row(
@@ -211,6 +212,7 @@ pub fn render(
             sounds.urgent_sound_type,
             sounds.urgent_sound,
             |settings| &mut settings.sounds.urgent_sound_type,
+            cx,
         ))
         .children(call_sounds)
         .child(caption(tr("settings.caption.teams_and_channels")))
@@ -510,6 +512,7 @@ fn sound_row(
     current: AlertSound,
     enabled: bool,
     field: SoundAccessor,
+    cx: &App,
 ) -> Div {
     let choices = options
         .iter()
@@ -518,27 +521,43 @@ fn sound_row(
             Choice::new(alert_sound_label(sound), sound == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| *field(settings) = sound);
-                    center.preview_sound(sound.file_name(), cx);
+                    center.preview_sound(preview_id, sound.file_name(), cx);
                 })
             })
         })
         .collect();
-    let preview_center = center.clone();
     control_row(
         title,
         "",
-        h_flex()
-            .gap(px(8.))
-            .items_center()
+        control_group()
             .child(select(id, alert_sound_label(current), !enabled, choices))
-            .child(
-                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
-                    preview_center.update(cx, |center, cx| {
-                        center.preview_sound(current.file_name(), cx)
-                    })
-                }),
-            ),
+            .child(preview_button(center, preview_id, current.file_name(), cx)),
     )
+}
+
+/// Plays the sound of a row, or stops it while it plays, as in Teams.
+pub(super) fn preview_button(
+    center: &Entity<NotificationCenter>,
+    id: &'static str,
+    file_name: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    let playing = center.read(cx).is_previewing(id);
+    let label = if playing {
+        tr("common.stop_preview")
+    } else {
+        tr("common.preview")
+    };
+    let center = center.clone();
+    text_button(id, label).on_click(move |_, _, cx| {
+        center.update(cx, |center, cx| {
+            if playing {
+                center.stop_preview(cx)
+            } else {
+                center.preview_sound(id, file_name, cx)
+            }
+        })
+    })
 }
 
 fn alert_sound_label(sound: AlertSound) -> String {
