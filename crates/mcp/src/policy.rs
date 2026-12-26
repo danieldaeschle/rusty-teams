@@ -96,7 +96,9 @@ impl AgentPolicy {
     /// Whether the user may still accept this change.
     pub fn can_change(&self, change: &ReviewedChange, conversation_id: &str) -> bool {
         match change {
-            ReviewedChange::Respond(_) => self.can_organize_meetings(),
+            ReviewedChange::Respond(_)
+            | ReviewedChange::DeleteMeeting { .. }
+            | ReviewedChange::ForwardMeeting(_) => self.can_organize_meetings(),
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
             }

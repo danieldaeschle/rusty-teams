@@ -173,6 +173,26 @@ pub struct CalendarEvent {
 }
 
 impl CalendarEvent {
+    /// Outlook lists the organizer among the attendees, often without the organizer response, so
+    /// they are also known by address or, without one, by name.
+    pub fn is_organizer(&self, attendee: &EventAttendee) -> bool {
+        if attendee.response == ResponseType::Organizer {
+            return true;
+        }
+        match (&attendee.address, &self.organizer_address) {
+            (Some(address), Some(organizer)) => address.eq_ignore_ascii_case(organizer),
+            _ => self.organizer_name.as_deref() == Some(attendee.name.as_str()),
+        }
+    }
+
+    /// Whether there are others in it. A list without the guests says it with `appointment`;
+    /// without that an online event counts as a meeting.
+    pub fn is_meeting(&self) -> bool {
+        let mut attendees = self.attendees.iter();
+        attendees.any(|attendee| !self.is_organizer(attendee))
+            || !self.appointment.unwrap_or(!self.online)
+    }
+
     pub fn outlook_defaults() -> (
         CalendarSource,
         Option<String>,

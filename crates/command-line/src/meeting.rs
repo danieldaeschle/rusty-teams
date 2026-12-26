@@ -22,6 +22,31 @@ pub enum MeetingVerb {
         #[command(flatten)]
         extents: Extents,
     },
+    /// One meeting with its people and its text. Needs the Calendar details setting.
+    Get {
+        /// Its `id` in `meeting list -o json`.
+        meeting: String,
+    },
+    /// Removes a meeting from your calendar. One you organize is cancelled for everybody. You
+    /// confirm it in the app.
+    Delete {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Sends an invitation on to more people. They get a mail. You confirm it in the app.
+    Forward {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[arg(long, value_name = "EMAIL", required = true, num_args = 1..)]
+        to: Vec<String>,
+        /// A message for them.
+        #[arg(long, value_name = "TEXT")]
+        comment: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Creates a Teams meeting in your calendar and invites people.
     Create {
         title: String,
@@ -194,6 +219,28 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             ]);
             let asked = Value::Object(asked);
             write::run(&client, ["meeting", "create"], &asked, &review, printer).await
+        }
+        MeetingVerb::Get { meeting } => {
+            let asked = json!({"meeting": meeting});
+            let item = client.ask("meeting", "get", &asked).await?;
+            printer.single(&item, fields)
+        }
+        MeetingVerb::Delete { meeting, review } => {
+            let asked = json!({"meeting": meeting});
+            write::run(&client, ["meeting", "delete"], &asked, &review, printer).await
+        }
+        MeetingVerb::Forward {
+            meeting,
+            to,
+            comment,
+            review,
+        } => {
+            let asked = json!({
+                "meeting": meeting,
+                "to": to,
+                "comment": comment.unwrap_or_default(),
+            });
+            write::run(&client, ["meeting", "forward"], &asked, &review, printer).await
         }
         MeetingVerb::Respond {
             meeting,

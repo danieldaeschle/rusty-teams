@@ -1280,6 +1280,12 @@ mod tests {
         assert!(!parses("teams call join"));
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));
+        assert!(parses("teams meeting get ID"));
+        assert!(parses("teams meeting delete ID --no-wait"));
+        assert!(parses(
+            "teams meeting forward ID --to a@example.com b@example.com"
+        ));
+        assert!(!parses("teams meeting forward ID"));
         assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));

@@ -13,7 +13,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex};
 use gpui_kit::*;
 
-use super::{EventPeek, is_organizer, reminder_label};
+use super::{EventPeek, reminder_label};
 use crate::CalendarState;
 use crate::call::can_forward;
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
@@ -94,7 +94,7 @@ fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
     };
     let people = |required| {
         let guests = (event.attendees.iter())
-            .filter(|attendee| attendee.required == required && !is_organizer(event, attendee));
+            .filter(|attendee| attendee.required == required && !event.is_organizer(attendee));
         guests.map(|attendee| attendee.name.clone()).collect()
     };
     let mut rows = MeetingPrint {

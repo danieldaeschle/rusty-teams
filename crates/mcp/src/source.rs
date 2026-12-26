@@ -302,6 +302,9 @@ pub struct Invitation {
     pub start: DateTime<Utc>,
     /// The user organizes it, so there is nobody to answer.
     pub own: bool,
+    pub cancelled: bool,
+    /// Not an appointment of the user alone: deleting it as the organizer cancels it for others.
+    pub meeting: bool,
 }
 
 /// Somebody who was in a meeting.
@@ -570,6 +573,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// The newest first.
     fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
         Box::pin(async { Err(SourceError::Unsupported("the call list")) })
+    }
+
+    /// The same meeting with its details, as `calendar` gives it.
+    fn meeting<'a>(&'a self, _meeting_id: &'a str) -> SourceFuture<'a, Option<Meeting>> {
+        Box::pin(async { Err(SourceError::Unsupported("calendar")) })
     }
 
     /// The meeting with this id from `calendar`, of yesterday or the next two months.

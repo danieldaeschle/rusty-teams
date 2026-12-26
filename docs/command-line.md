@@ -168,7 +168,7 @@ teams event watch -o jsonl --type new_message | jq -r '.preview'
 
 Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
 
-`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
+`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**, as do `meeting delete ID` and `meeting forward ID --to EMAIL...`, which wait on the same card. Deleting a meeting you organize cancels it for everybody; deleting another one removes it from your calendar only. `meeting get ID` shows the people and the text and needs **Calendar details**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
 
 `event watch` runs until you stop it and shows only what happens from then on.
 

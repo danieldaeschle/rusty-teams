@@ -19,7 +19,7 @@ use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
 };
-use super::calendar_event_dialog::{is_organizer, known_details, open_calendar_event};
+use super::calendar_event_dialog::{known_details, open_calendar_event};
 use super::calendar_month::month_grid;
 use super::calendar_picker;
 use super::forward_meeting_dialog::open_forward_meeting;
@@ -2093,15 +2093,9 @@ fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMen
         })
 }
 
-/// Teams deletes an appointment and cancels a meeting. A list without the guests says which it is
-/// (`appointment`); without that an online event counts as a meeting.
+/// Teams deletes an appointment and cancels a meeting.
 fn cancels_meeting(event: &CalendarEvent) -> bool {
-    let guests = event
-        .attendees
-        .iter()
-        .any(|attendee| !is_organizer(event, attendee));
-    let meeting = guests || !event.appointment.unwrap_or(!event.online);
-    event.response == ResponseType::Organizer && !event.cancelled && meeting
+    event.response == ResponseType::Organizer && !event.cancelled && event.is_meeting()
 }
 
 /// A menu item that changes the user's own copy of the event.

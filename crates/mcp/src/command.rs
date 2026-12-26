@@ -18,15 +18,17 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, CallRequest, EventKind, ForwardedFrom, MeetingAnswer, MeetingResponse,
-    ProposalMention, ReviewedChange, StatusChange, StatusChoice,
+    AbsenceChange, AgentHub, CallRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
+    MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
-    CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
-    meeting_draft,
+    CreateMeetingParams, FindAvailabilityParams, MAX_ATTENDEES, MEETINGS_DISABLED,
+    availability_request, clean_emails, meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
-use crate::source::{ActivityInfo, DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource};
+use crate::source::{
+    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, SourceError, TeamsSource,
+};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
@@ -295,6 +297,18 @@ async fn answer(
             Ok(asked) => commands.create_meeting(asked).await,
             Err(error) => Err(error),
         },
+        ("meeting", "get") => match parse(&body) {
+            Ok(asked) => commands.meeting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("meeting", "delete") => match parse(&body) {
+            Ok(asked) => commands.delete_meeting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("meeting", "forward") => match parse(&body) {
+            Ok(asked) => commands.forward_meeting(asked).await,
+            Err(error) => Err(error),
+        },
         ("meeting", "respond") => match parse(&body) {
             Ok(asked) => commands.respond(asked).await,
             Err(error) => Err(error),
@@ -519,6 +533,19 @@ struct StartCallAsked {
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MeetingIdAsked {
+    meeting: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ForwardMeetingAsked {
+    meeting: String,
+    to: Vec<String>,
+    #[serde(default)]
+    comment: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -759,6 +786,31 @@ fn kind_word(kind: ConversationKind) -> &'static str {
         ConversationKind::Meeting => "meeting",
         ConversationKind::Channel => "channel",
     }
+}
+
+const CALENDAR_DETAILS_DISABLED: &str =
+    "The calendar details are turned off (enable them in rusty-teams Settings > MCP and CLI)";
+
+fn no_such_meeting() -> Failure {
+    Failure::not_found("no such meeting from yesterday on or in the next 60 days")
+}
+
+fn chosen(id: String, found: Invitation) -> ChosenMeeting {
+    ChosenMeeting {
+        id,
+        title: found.title,
+        start: found.start,
+    }
+}
+
+fn short_comment(comment: &str) -> Result<String, Failure> {
+    let comment = comment.trim();
+    if comment.chars().count() > MAX_PROPOSAL_CHARACTERS {
+        return Err(Failure::argument(format!(
+            "the comment may have at most {MAX_PROPOSAL_CHARACTERS} characters"
+        )));
+    }
+    Ok(comment.to_owned())
 }
 
 impl Commands {
@@ -2351,33 +2403,91 @@ impl Commands {
         self.call(CallRequest::TurnOff { microphone, camera }).await
     }
 
-    async fn respond(&self, asked: RespondAsked) -> Answer {
-        if !self.policy().can_organize_meetings() {
-            return Err(Failure::new("access_off", MEETINGS_DISABLED));
+    fn may_organize_meetings(&self) -> Result<(), Failure> {
+        if self.policy().can_organize_meetings() {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", MEETINGS_DISABLED))
         }
-        let comment = asked.comment.trim();
-        if comment.chars().count() > MAX_PROPOSAL_CHARACTERS {
-            return Err(Failure::argument(format!(
-                "the comment may have at most {MAX_PROPOSAL_CHARACTERS} characters"
-            )));
-        }
-        let invitation = self
-            .source
-            .invitation(&asked.meeting)
+    }
+
+    async fn invitation(&self, meeting_id: &str) -> Result<Invitation, Failure> {
+        self.source
+            .invitation(meeting_id)
             .await
             .map_err(Failure::from_source)?
-            .ok_or_else(|| {
-                Failure::not_found("no such meeting from yesterday on or in the next 60 days")
-            })?;
-        if invitation.own {
+            .ok_or_else(no_such_meeting)
+    }
+
+    /// An invitation of somebody else that still takes place.
+    async fn open_invitation(&self, meeting_id: &str) -> Result<Invitation, Failure> {
+        let found = self.invitation(meeting_id).await?;
+        if found.cancelled {
+            return Err(Failure::argument("this meeting is cancelled"));
+        }
+        if found.own {
             return Err(Failure::argument("you organize this meeting yourself"));
         }
+        Ok(found)
+    }
+
+    fn may_read_details(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.calendar && policy.calendar_details {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", CALENDAR_DETAILS_DISABLED))
+        }
+    }
+
+    async fn meeting(&self, asked: MeetingIdAsked) -> Answer {
+        self.may_read_details()?;
+        let meeting = self.source.meeting(&asked.meeting).await;
+        // The permission may have been revoked while the calendar was read.
+        self.may_read_details()?;
+        let meeting = meeting
+            .map_err(Failure::from_source)?
+            .ok_or_else(no_such_meeting)?;
+        Ok(own_names(
+            serde_json::to_value(meeting).map_err(Failure::internal)?,
+        ))
+    }
+
+    async fn delete_meeting(&self, asked: MeetingIdAsked) -> Answer {
+        self.may_organize_meetings()?;
+        let found = self.invitation(&asked.meeting).await?;
+        let cancels = found.own && found.meeting && !found.cancelled;
+        let meeting = chosen(asked.meeting, found);
+        let change = ReviewedChange::DeleteMeeting { meeting, cancels };
+        self.propose(String::new(), change)
+    }
+
+    async fn forward_meeting(&self, asked: ForwardMeetingAsked) -> Answer {
+        self.may_organize_meetings()?;
+        let comment = short_comment(&asked.comment)?;
+        let to = clean_emails(&asked.to, MAX_ATTENDEES).map_err(Failure::argument)?;
+        if to.is_empty() {
+            return Err(Failure::argument("name at least one email address"));
+        }
+        let found = self.open_invitation(&asked.meeting).await?;
+        let forward = MeetingForward {
+            meeting: chosen(asked.meeting, found),
+            to,
+            comment,
+        };
+        self.propose(String::new(), ReviewedChange::ForwardMeeting(forward))
+    }
+
+    async fn respond(&self, asked: RespondAsked) -> Answer {
+        self.may_organize_meetings()?;
+        let comment = short_comment(&asked.comment)?;
+        let invitation = self.open_invitation(&asked.meeting).await?;
         let response = MeetingResponse {
             meeting_id: asked.meeting,
             title: invitation.title,
             start: invitation.start,
             answer: asked.answer,
-            comment: comment.to_owned(),
+            comment,
         };
         self.propose(String::new(), ReviewedChange::Respond(response))
     }

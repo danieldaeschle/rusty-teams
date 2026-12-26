@@ -8,7 +8,7 @@ pub const MEETINGS_DISABLED: &str =
     "organizing meetings is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MAX_AVAILABILITY_PEOPLE: usize = 20;
 const MAX_AVAILABILITY_DAYS: i64 = 14;
-const MAX_ATTENDEES: usize = 50;
+pub(crate) const MAX_ATTENDEES: usize = 50;
 const MAX_SUBJECT_CHARACTERS: usize = 255;
 const MAX_DESCRIPTION_CHARACTERS: usize = 20_000;
 const MAX_MEETING_HOURS: i64 = 24;
@@ -53,7 +53,7 @@ pub(crate) fn valid_email(address: &str) -> bool {
             .any(|character| character.is_whitespace() || character == ',')
 }
 
-fn clean_emails(addresses: &[String], limit: usize) -> Result<Vec<String>, String> {
+pub(crate) fn clean_emails(addresses: &[String], limit: usize) -> Result<Vec<String>, String> {
     let mut cleaned: Vec<String> = Vec::new();
     for address in addresses {
         let address = address.trim().to_lowercase();

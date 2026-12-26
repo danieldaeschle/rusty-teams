@@ -348,6 +348,22 @@ pub struct CallNow {
 
 pub type CallAnswer = Result<Option<CallNow>, String>;
 
+/// A meeting of the user's calendar, as the card names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChosenMeeting {
+    pub id: String,
+    pub title: String,
+    pub start: DateTime<Utc>,
+}
+
+/// An invitation goes to more people. They get it as a mail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingForward {
+    pub meeting: ChosenMeeting,
+    pub to: Vec<String>,
+    pub comment: String,
+}
+
 /// The answer to a meeting invitation. The organizer gets it as a mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingResponse {
@@ -400,6 +416,12 @@ pub enum ReviewedChange {
     SetAbsence(AbsenceChange),
     ClearAbsence,
     Respond(MeetingResponse),
+    DeleteMeeting {
+        meeting: ChosenMeeting,
+        /// It is cancelled for everybody who is invited.
+        cancels: bool,
+    },
+    ForwardMeeting(MeetingForward),
     /// Of the chat it waits in: its people ring.
     Call {
         video: bool,

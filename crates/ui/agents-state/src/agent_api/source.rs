@@ -88,6 +88,21 @@ impl AppSource {
         Ok(Calendar::new(session))
     }
 
+    /// The event with this id, of yesterday or the next two months.
+    async fn chosen_event(
+        &self,
+        event_id: &str,
+    ) -> Result<Option<chatsvc::CalendarEvent>, SourceError> {
+        let now = Utc::now();
+        let (from, until) = (
+            now - chrono::Duration::days(1),
+            now + chrono::Duration::days(60),
+        );
+        let events = (self.calendar_api()?.calendar_view(from, until).await)
+            .map_err(|error| SourceError::Failed(error.to_string()))?;
+        Ok(events.into_iter().find(|event| event.object_id == event_id))
+    }
+
     /// A picture of `message` as it was sent, fetched when it is not cached.
     async fn stored_picture(
         &self,
@@ -748,23 +763,31 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn meeting<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<Meeting>> {
+        Box::pin(async move {
+            let Some(mut event) = self.chosen_event(meeting_id).await? else {
+                return Ok(None);
+            };
+            let details = self
+                .calendar_api()?
+                .event_details(&event.object_id, event.ical_uid.as_deref())
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            apply_event_details(&mut event, &details);
+            Ok(Some(meeting_from_event(event, true)))
+        })
+    }
+
     fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<Invitation>> {
         Box::pin(async move {
-            let now = Utc::now();
-            let (from, until) = (
-                now - chrono::Duration::days(1),
-                now + chrono::Duration::days(60),
-            );
-            let events = (self.calendar_api()?.calendar_view(from, until).await)
-                .map_err(|error| SourceError::Failed(error.to_string()))?;
-            Ok(events
-                .into_iter()
-                .find(|event| event.object_id == meeting_id && !event.cancelled)
-                .map(|event| Invitation {
-                    title: event.subject,
-                    start: event.start,
-                    own: event.response == ResponseType::Organizer,
-                }))
+            let event = self.chosen_event(meeting_id).await?;
+            Ok(event.map(|event| Invitation {
+                own: event.response == ResponseType::Organizer,
+                meeting: event.is_meeting(),
+                cancelled: event.cancelled,
+                title: event.subject,
+                start: event.start,
+            }))
         })
     }
 
@@ -833,6 +856,25 @@ impl TeamsSource for AppSource {
                     return self
                         .calendar_api()?
                         .respond(&response.meeting_id, None, reply, true, &response.comment)
+                        .await
+                        .map_err(|error| SourceError::Failed(error.to_string()));
+                }
+                ReviewedChange::DeleteMeeting { meeting, .. } => {
+                    return self
+                        .calendar_api()?
+                        .delete_event(&meeting.id, None)
+                        .await
+                        .map_err(|error| SourceError::Failed(error.to_string()));
+                }
+                ReviewedChange::ForwardMeeting(forward) => {
+                    let people = (forward.to.iter()).map(|address| chatsvc::Attendee {
+                        name: address.clone(),
+                        address: address.clone(),
+                    });
+                    let people: Vec<_> = people.collect();
+                    return self
+                        .calendar_api()?
+                        .forward(&forward.meeting.id, None, &people, &forward.comment)
                         .await
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }

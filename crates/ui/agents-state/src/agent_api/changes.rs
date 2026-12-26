@@ -9,8 +9,8 @@ use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use mcp::{
-    AbsenceChange, ChangeOutcome, ChangeProposal, MeetingAnswer, MeetingResponse, ReviewedChange,
-    StatusChange, StatusChoice, TeamsSource,
+    AbsenceChange, ChangeOutcome, ChangeProposal, MeetingAnswer, ReviewedChange, StatusChange,
+    StatusChoice, TeamsSource,
 };
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
@@ -40,6 +40,9 @@ pub fn action_label(change: &ReviewedChange) -> String {
             MeetingAnswer::No => "calendar.peek.decline",
             MeetingAnswer::Maybe => "calendar.peek.tentative_action",
         },
+        ReviewedChange::DeleteMeeting { cancels: true, .. } => "calendar.actions.cancel_meeting",
+        ReviewedChange::DeleteMeeting { cancels: false, .. } => "common.delete",
+        ReviewedChange::ForwardMeeting(_) => "calendar.peek.forward",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
     })
@@ -90,17 +93,19 @@ fn status_detail(change: &StatusChange) -> String {
     .join("\n")
 }
 
-fn response_detail(response: &MeetingResponse) -> String {
-    let start = response.start.with_timezone(&chrono::Local);
+fn meeting_detail<const COUNT: usize>(
+    title: &str,
+    start: chrono::DateTime<chrono::Utc>,
+    more: [String; COUNT],
+) -> String {
+    let start = start.with_timezone(&chrono::Local);
     let when = format!(
         "{} {}",
         app_base::format::weekday_date_label(start.date_naive()),
         app_base::format::clock_label(&start)
     );
-    let mut lines = vec![response.title.clone(), when];
-    if !response.comment.is_empty() {
-        lines.push(response.comment.clone());
-    }
+    let mut lines = vec![title.to_owned(), when];
+    lines.extend(more.into_iter().filter(|line| !line.is_empty()));
     lines.join("\n")
 }
 
@@ -207,7 +212,22 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         }
         ReviewedChange::SetStatus(change) => Some(status_detail(change)),
         ReviewedChange::SetAbsence(change) => Some(absence_detail(change)),
-        ReviewedChange::Respond(response) => Some(response_detail(response)),
+        ReviewedChange::Respond(response) => Some(meeting_detail(
+            &response.title,
+            response.start,
+            [response.comment.clone()],
+        )),
+        ReviewedChange::DeleteMeeting { meeting, .. } => {
+            Some(meeting_detail(&meeting.title, meeting.start, []))
+        }
+        ReviewedChange::ForwardMeeting(forward) => {
+            let people = tr_with("forward.to", &[("title", &forward.to.join(", "))]);
+            Some(meeting_detail(
+                &forward.meeting.title,
+                forward.meeting.start,
+                [people, forward.comment.clone()],
+            ))
+        }
         ReviewedChange::Leave
         | ReviewedChange::ResetStatus
         | ReviewedChange::ClearAbsence
@@ -338,7 +358,10 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
     };
     let label = action_label(&change);
     let leaves = change == ReviewedChange::Leave;
-    let responds = matches!(change, ReviewedChange::Respond(_));
+    let in_calendar = matches!(
+        change,
+        ReviewedChange::Respond(_) | ReviewedChange::DeleteMeeting { .. }
+    );
     let absence = match &change {
         ReviewedChange::SetAbsence(change) => Some(Some(change.clone())),
         ReviewedChange::ClearAbsence => Some(None),
@@ -356,7 +379,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
                 app.update(cx, |state, cx| state.chat_left(&conversation_id, cx))
                     .ok();
             }
-            if responds {
+            if in_calendar {
                 app.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
             }
         }

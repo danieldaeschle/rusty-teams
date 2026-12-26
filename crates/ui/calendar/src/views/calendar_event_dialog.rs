@@ -1076,7 +1076,7 @@ impl EventPeek {
             .event
             .attendees
             .iter()
-            .filter(|attendee| !is_organizer(&self.event, attendee))
+            .filter(|attendee| !self.event.is_organizer(attendee))
             .cloned()
             .collect();
         let (shown, hidden) = attendee_names(&self.organizer_label(), &invited)?;
@@ -1114,7 +1114,7 @@ impl EventPeek {
             .event
             .attendees
             .iter()
-            .filter(|attendee| !is_organizer(&self.event, attendee))
+            .filter(|attendee| !self.event.is_organizer(attendee))
             .collect();
         panel = panel.child(section_heading(tr("calendar.peek.attendees")));
         if let Some(reply) = self.your_reply() {
@@ -1314,7 +1314,7 @@ fn accepted_count(event: &CalendarEvent) -> Option<(u32, u32)> {
     let invited: Vec<&EventAttendee> = event
         .attendees
         .iter()
-        .filter(|attendee| !is_organizer(event, attendee))
+        .filter(|attendee| !event.is_organizer(attendee))
         .collect();
     let (accepted, total) = if invited.is_empty() {
         let counts = event.response_counts.filter(|counts| !counts.is_empty())?;
@@ -1330,18 +1330,6 @@ fn accepted_count(event: &CalendarEvent) -> Option<(u32, u32)> {
         (accepted as u32, invited.len() as u32)
     };
     (total > 0).then_some((accepted, total))
-}
-
-/// Outlook lists the organizer among the attendees, often without the organizer response, so
-/// they are also known by address or, without one, by name.
-pub(super) fn is_organizer(event: &CalendarEvent, attendee: &EventAttendee) -> bool {
-    if attendee.response == ResponseType::Organizer {
-        return true;
-    }
-    match (&attendee.address, &event.organizer_address) {
-        (Some(address), Some(organizer)) => address.eq_ignore_ascii_case(organizer),
-        _ => event.organizer_name.as_deref() == Some(attendee.name.as_str()),
-    }
 }
 
 /// The first names for the attendee line, organizer first, and how many are left out. The caller

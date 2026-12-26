@@ -222,11 +222,13 @@ impl TeamsSource for FakeSource {
     }
 
     fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<mcp::Invitation>> {
-        let found = ["invited", "own"].contains(&meeting_id);
+        let found = ["invited", "own", "cancelled"].contains(&meeting_id);
         let invitation = found.then(|| mcp::Invitation {
             title: "Sprint review".to_owned(),
             start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
             own: meeting_id == "own",
+            meeting: true,
+            cancelled: meeting_id == "cancelled",
         });
         Box::pin(async { Ok(invitation) })
     }
@@ -3410,6 +3412,7 @@ async fn an_answer_to_an_invitation_waits_for_the_user() {
         (answer("invited", "perhaps"), 400),
         (answer("own", "yes"), 400),
         (answer("unknown", "yes"), 404),
+        (answer("cancelled", "yes"), 400),
         (answer("invited", "no"), 200),
     ] {
         let (status, body) = command(&harness, "meeting/respond", asked.clone()).await;
@@ -3426,6 +3429,58 @@ async fn an_answer_to_an_invitation_waits_for_the_user() {
         ("Sprint review", "Later")
     );
     assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+}
+
+#[tokio::test]
+async fn deleting_and_forwarding_a_meeting_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let forward = |meeting: &str, to: &[&str]| json!({"meeting": meeting, "to": to, "comment": ""});
+    for (path, asked) in [
+        ("meeting/get", json!({"meeting": "own"})),
+        ("meeting/delete", json!({"meeting": "own"})),
+        ("meeting/forward", forward("invited", &["ada@example.com"])),
+    ] {
+        let (status, _) = command(&harness, path, asked).await;
+        assert_eq!(status, 403, "{path}");
+    }
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..policy
+    });
+    for (path, asked, expected) in [
+        ("meeting/get", json!({"meeting": "own"}), 403),
+        ("meeting/delete", json!({"meeting": "unknown"}), 404),
+        ("meeting/forward", forward("invited", &[]), 400),
+        ("meeting/forward", forward("invited", &["ada"]), 400),
+        ("meeting/forward", forward("own", &["ada@example.com"]), 400),
+        ("meeting/delete", json!({"meeting": "own"}), 200),
+        ("meeting/delete", json!({"meeting": "cancelled"}), 200),
+        (
+            "meeting/forward",
+            forward("invited", &["ada@example.com"]),
+            200,
+        ),
+    ] {
+        let (status, body) = command(&harness, path, asked.clone()).await;
+        assert_eq!(status, expected, "{path} {asked}: {body}");
+    }
+    let changes: Vec<_> = (harness.hub.pending_changes().into_iter())
+        .map(|pending| pending.change)
+        .collect();
+    let cancels: Vec<bool> = changes
+        .iter()
+        .filter_map(|change| match change {
+            mcp::ReviewedChange::DeleteMeeting { cancels, .. } => Some(*cancels),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cancels, [true, false]);
+    let mcp::ReviewedChange::ForwardMeeting(forward) = &changes[2] else {
+        panic!("{changes:?}");
+    };
+    assert_eq!(forward.to, ["ada@example.com"]);
+    assert!((changes.iter()).all(|change| harness.hub.policy().can_change(change, "")));
 }
 
 #[tokio::test]
