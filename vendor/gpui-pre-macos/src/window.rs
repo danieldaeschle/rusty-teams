@@ -130,7 +130,10 @@ unsafe fn build_classes() {
         VIEW_CLASS = {
             let mut decl = ClassDecl::new("GPUIView", class!(NSView)).unwrap();
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
-            decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&mut Object, Sel));
+            decl.add_method(
+                sel!(dealloc),
+                dealloc_view as extern "C" fn(&mut Object, Sel),
+            );
 
             decl.add_method(
                 sel!(performKeyEquivalent:),
@@ -442,7 +445,10 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
     unsafe {
         let mut decl = ClassDecl::new(name, superclass).unwrap();
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
-        decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&mut Object, Sel));
+        decl.add_method(
+            sel!(dealloc),
+            dealloc_window as extern "C" fn(&mut Object, Sel),
+        );
 
         decl.add_method(
             sel!(canBecomeMainWindow),
@@ -1464,6 +1470,36 @@ impl PlatformWindow for MacWindow {
                         width: size.width.as_f32() as f64,
                         height: size.height.as_f32() as f64,
                     });
+                })
+            })
+            .detach();
+    }
+
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let screen = NSWindow::screen(window);
+                    if screen == nil {
+                        return;
+                    }
+                    let screen_frame = NSScreen::frame(screen);
+                    let frame = NSRect::new(
+                        NSPoint::new(
+                            screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
+                            screen_frame.origin.y + screen_frame.size.height
+                                - bounds.origin.y.as_f32() as f64
+                                - bounds.size.height.as_f32() as f64,
+                        ),
+                        NSSize::new(
+                            bounds.size.width.as_f32() as f64,
+                            bounds.size.height.as_f32() as f64,
+                        ),
+                    );
+                    window.setFrame_display_(frame, YES);
                 })
             })
             .detach();
