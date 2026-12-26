@@ -485,6 +485,26 @@ async fn refresh_message_upserts_an_edit_older_than_the_newest_cached() {
     assert!(engine.refresh_message(CHAT, "m0999").await.is_err());
 }
 #[tokio::test]
+async fn missing_messages_are_loaded_or_named_as_an_error() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "<p>question</p>")]);
+    let wanted = ["m0001".to_owned()];
+    engine.load_missing_messages(CHAT, &wanted).await.unwrap();
+    let store = engine.store();
+    assert!(
+        store
+            .messages_by_id(CHAT, &wanted)
+            .unwrap()
+            .contains_key("m0001")
+    );
+    fake.set_chat_messages(Vec::new());
+    engine.load_missing_messages(CHAT, &wanted).await.unwrap();
+    let unknown = ["m0999".to_owned()];
+    assert!(engine.load_missing_messages(CHAT, &unknown).await.is_err());
+}
+
+#[tokio::test]
 async fn refresh_message_marks_a_message_it_stores_first_as_late() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(3));

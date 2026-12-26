@@ -16,7 +16,7 @@ use crate::scheduled::{conversation_of, thread_root_of};
 use crate::scheduled_rows::{
     draft_id_of, draft_key, scheduled_feed_rows, scheduled_outgoing, scheduled_rows,
 };
-use crate::views::composer::{EditPreview, Outgoing, ReplyPreview};
+use crate::views::composer::{Composer, EditPreview, Outgoing, ReplyPreview};
 
 use crate::views::message_actions::Action;
 use crate::views::message_row::{DeliveryActions, RowAction};
@@ -172,15 +172,69 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(inner_thread_id), Some(conversation_id)) =
-            (self.scheduled_thread_id(), self.conversation_id())
-        else {
+        let Some(inner_thread_id) = self.scheduled_thread_id() else {
             return;
         };
-        if self.in_feed() && self.has_subject(cx) {
+        let thread_root_id = match self.current.as_ref().map(|current| &current.mode) {
+            Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
+            _ => None,
+        };
+        let composer = self.composer.clone();
+        self.schedule_with_target(
+            inner_thread_id,
+            thread_root_id,
+            outgoing,
+            send_at,
+            composer,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn schedule_in_thread(
+        &mut self,
+        root_id: String,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let inner_thread_id = format!("{conversation_id};messageid={root_id}");
+        self.schedule_with_target(
+            inner_thread_id,
+            Some(root_id),
+            outgoing,
+            send_at,
+            composer,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn schedule_with_target(
+        &mut self,
+        inner_thread_id: String,
+        thread_root_id: Option<String>,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        inline_reply: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        if !inline_reply && self.in_feed() && self.has_subject(cx) {
             self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
             cx.notify();
             return;
         }
@@ -191,17 +245,12 @@ impl ConversationView {
             let draft = demo_draft(&inner_thread_id, &html, &mentions, &replies, send_at);
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-            self.finish_scheduling(&conversation_id, None, window, cx);
+            self.finish_scheduling(&conversation_id, None, &composer, inline_reply, window, cx);
             return;
         }
         let Some(engine) = self.scheduled_engine(cx) else {
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
             return;
-        };
-        let thread_root_id = match self.current.as_ref().map(|current| &current.mode) {
-            Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
-            _ => None,
         };
         let quoted_ids: Vec<String> = replies.into_iter().map(|reply| reply.message_id).collect();
         let target = conversation_id.clone();
@@ -223,10 +272,17 @@ impl ConversationView {
                 Ok(Ok((draft, recovered))) => {
                     this.app
                         .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-                    this.finish_scheduling(&conversation_id, recovered.as_ref(), window, cx);
+                    this.finish_scheduling(
+                        &conversation_id,
+                        recovered.as_ref(),
+                        &composer,
+                        inline_reply,
+                        window,
+                        cx,
+                    );
                 }
-                Ok(Err(error)) => this.fail_scheduling(&short_error(&error), cx),
-                Err(error) => this.fail_scheduling(&short_error(&error), cx),
+                Ok(Err(error)) => this.fail_scheduling(&composer, &short_error(&error), cx),
+                Err(error) => this.fail_scheduling(&composer, &short_error(&error), cx),
             })
             .ok();
         })
@@ -237,30 +293,38 @@ impl ConversationView {
         &mut self,
         conversation_id: &str,
         recovered: Option<&teams_core::RecoveredChat>,
+        composer: &Entity<Composer>,
+        inline_reply: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
-        self.composer.update(cx, |composer, cx| {
+        composer.update(cx, |composer, cx| {
             composer.finish_schedule(conversation_id, recovered, window, cx)
         });
-        if self.in_feed() {
+        if inline_reply {
+            self.end_reply_editor(composer, cx);
+        } else if !inline_reply && self.in_feed() {
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);
-        if !self.feed_newest_first(cx) {
+        if !inline_reply && !self.feed_newest_first(cx) {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
     }
 
-    fn fail_scheduling(&mut self, error: &str, cx: &mut Context<Self>) {
+    fn fail_scheduling(
+        &mut self,
+        composer: &Entity<Composer>,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = Some(crate::i18n::tr_with(
             "conversation.notice.schedule_failed",
             &[("error", error)],
         ));
-        self.composer
-            .update(cx, |composer, cx| composer.fail_schedule(cx));
+        composer.update(cx, |composer, cx| composer.fail_schedule(cx));
         cx.notify();
     }
 
@@ -402,6 +466,16 @@ impl ConversationView {
                         .with_graph_ids(
                             conversation_of(&call_draft.inner_thread_id),
                             &outgoing.mentions,
+                        )
+                        .await?;
+                    // Without them the message could no longer go out as it was written.
+                    let quoted_ids: Vec<String> = (outgoing.replies.iter())
+                        .map(|reply| reply.message_id.clone())
+                        .collect();
+                    engine
+                        .load_missing_messages(
+                            conversation_of(&call_draft.inner_thread_id),
+                            &quoted_ids,
                         )
                         .await?;
                     engine.cancel_scheduled(&call_draft.id).await?;

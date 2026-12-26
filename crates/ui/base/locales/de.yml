@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
     blocked_notes: "In Ihren Notizen nicht verfügbar"
     blocked_read_only: "Schreibgeschützter Modus"
-    blocked_reply: "Öffnen Sie die Unterhaltung, um eine Antwort zu planen"
     confirm: "Planen"
     custom: "Benutzerdefiniert..."
     send: "Senden planen"

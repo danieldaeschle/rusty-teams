@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"
-    blocked_reply: "Ak chcete naplánovať odpoveď, otvorte konverzáciu"
     confirm: "Naplánovať"
     custom: "Vlastné..."
     send: "Naplánovať odoslanie"
