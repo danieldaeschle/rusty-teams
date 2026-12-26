@@ -19,7 +19,7 @@ use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
 };
-use super::calendar_event_dialog::{known_details, open_calendar_event};
+use super::calendar_event_dialog::{is_organizer, known_details, open_calendar_event};
 use super::calendar_month::month_grid;
 use super::calendar_picker;
 use super::forward_meeting_dialog::open_forward_meeting;
@@ -2075,8 +2075,7 @@ fn forward_entry(
 
 fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
     let (state, key) = (state.clone(), event.object_id.clone());
-    let cancels = event.response == ResponseType::Organizer && !event.cancelled;
-    let label = tr(if cancels {
+    let label = tr(if cancels_meeting(event) {
         "calendar.actions.cancel_meeting"
     } else {
         "common.delete"
@@ -2092,6 +2091,15 @@ fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMen
         .on_click(move |_, window, cx| {
             confirm_delete(state.clone(), key.clone(), title.clone(), window, cx);
         })
+}
+
+/// An appointment is deleted, a meeting cancelled. The grid may not list a Teams meeting's guests yet.
+fn cancels_meeting(event: &CalendarEvent) -> bool {
+    let guests = event
+        .attendees
+        .iter()
+        .any(|attendee| !is_organizer(event, attendee));
+    event.response == ResponseType::Organizer && !event.cancelled && (event.online || guests)
 }
 
 /// A menu item that changes the user's own copy of the event.
@@ -2958,6 +2966,44 @@ mod tests {
         // While the dialog is open, calendar shortcuts do not run.
         press(&mut visual, "alt-shift-1");
         assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Month);
+    }
+
+    #[test]
+    fn only_a_meeting_with_other_people_is_cancelled() {
+        let person = |name: &str, response| chatsvc::EventAttendee {
+            name: name.into(),
+            address: None,
+            response,
+            required: true,
+        };
+        let appointment = CalendarEvent {
+            organizer_name: Some("Mara Lindqvist".into()),
+            response: super::ResponseType::Organizer,
+            ..Default::default()
+        };
+        let alone = CalendarEvent {
+            attendees: vec![person("Mara Lindqvist", super::ResponseType::NotResponded)],
+            ..appointment.clone()
+        };
+        let meeting = CalendarEvent {
+            attendees: vec![person("Jonas Ortega", super::ResponseType::NotResponded)],
+            ..appointment.clone()
+        };
+        assert!(!super::cancels_meeting(&appointment));
+        assert!(!super::cancels_meeting(&alone));
+        assert!(super::cancels_meeting(&meeting));
+        assert!(super::cancels_meeting(&CalendarEvent {
+            online: true,
+            ..appointment.clone()
+        }));
+        assert!(!super::cancels_meeting(&CalendarEvent {
+            cancelled: true,
+            ..meeting.clone()
+        }));
+        assert!(!super::cancels_meeting(&CalendarEvent {
+            response: super::ResponseType::Accepted,
+            ..meeting
+        }));
     }
 
     #[test]
