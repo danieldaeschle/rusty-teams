@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use super::errors::{describe_invocation, localize_agent_message};
-use super::lanes::{Admit, Lanes, RestoreInfo};
+use super::lanes::{Admit, Kill, Lanes, RestoreInfo};
 use super::{
     MCP_POLL_INTERVAL, MCP_WAIT_LIMIT, demo, kills, mcp_bridge, mcp_config_directory,
     message_context, open_run_session, raise_notice, store as run_store,
@@ -700,6 +700,8 @@ pub struct AgentRuns {
     resume_queue: VecDeque<u64>,
     lanes: Lanes,
     startup_kills: Vec<(u64, agents::ProcessStop)>,
+    /// By run, until each has ended: the stops counted in `lanes` when the app started.
+    startup_stops: HashMap<u64, Kill>,
     resuming: HashSet<u64>,
     stopping: HashSet<u64>,
     open_after_stop: HashSet<u64>,
@@ -840,10 +842,11 @@ impl AgentRuns {
                 }
             }
         }
-        let (lanes, resume_queue, startup_kills) = (
+        let (lanes, resume_queue, startup_kills, startup_stops) = (
             restored.lanes,
             VecDeque::from(restored.resume_queue),
             restored.kills,
+            restored.started,
         );
         // Also what an earlier version saved: from here on its runs are known.
         let unknown = !runs.is_empty()
@@ -874,6 +877,7 @@ impl AgentRuns {
             resume_queue,
             lanes,
             startup_kills,
+            startup_stops,
             resuming: HashSet::new(),
             stopping: HashSet::new(),
             open_after_stop: HashSet::new(),
@@ -1062,12 +1066,12 @@ impl AgentRuns {
         let Some(run) = self.get(run_id).cloned() else {
             return;
         };
+        let kill = self.startup_stops.remove(&run_id);
         if !run.is_running() {
-            self.finish_kill(&run.session_id, cx);
+            self.finish_kill(kill, cx);
             return;
         }
         self.resuming.insert(run_id);
-        let session_id = run.session_id.clone();
         let stop = kills::launch_stop(&self.settings, &run);
         cx.spawn(async move |this, cx| {
             let stop = kills::execute(stop).await;
@@ -1087,14 +1091,14 @@ impl AgentRuns {
                     };
                     match planned {
                         Ok(launch) => {
-                            runs.finish_kill(&session_id, cx);
+                            runs.finish_kill(kill, cx);
                             runs.spawn(run_id, launch, cx);
                             return;
                         }
                         Err(message) => runs.finish(run_id, Some(failed_outcome(message)), cx),
                     }
                 }
-                runs.finish_kill(&session_id, cx);
+                runs.finish_kill(kill, cx);
             })
             .ok();
         })
@@ -1170,8 +1174,7 @@ impl AgentRuns {
             })
             .map(|run| (run.id, kills::launch_stop(&self.settings, run)))
             .collect();
-        self.lanes.kill_started(session_id);
-        let session_id = session_id.to_owned();
+        let kill = self.lanes.kill_started(session_id);
         cx.spawn(async move |this, cx| {
             let mut results = Vec::with_capacity(stops.len());
             for (run_id, stop) in stops {
@@ -1183,7 +1186,7 @@ impl AgentRuns {
                     runs.note_stop(run_id, stop, cx);
                 }
                 then(runs, confirmed, cx);
-                runs.finish_kill(&session_id, cx);
+                runs.finish_kill(Some(kill), cx);
             })
             .ok();
         })
@@ -1732,11 +1735,12 @@ impl AgentRuns {
         }
     }
 
-    fn finish_kill(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let session_id = &self.lanes.resolve(session_id);
-        self.lanes.kill_done(session_id);
-        self.open_deferred_for(session_id, cx);
-        self.release(session_id, cx);
+    fn finish_kill(&mut self, kill: Option<Kill>, cx: &mut Context<Self>) {
+        let Some(session_id) = kill.and_then(|kill| self.lanes.kill_done(kill)) else {
+            return;
+        };
+        self.open_deferred_for(&session_id, cx);
+        self.release(&session_id, cx);
     }
 
     fn open_deferred_for(&mut self, session_id: &str, cx: &mut Context<Self>) {
@@ -1767,15 +1771,14 @@ impl AgentRuns {
         ready
     }
 
+    /// The stop of what `run_id` left when the app ended last, counted since the start.
     fn run_kill(&mut self, run_id: u64, stop: Option<agents::ProcessStop>, cx: &mut Context<Self>) {
-        let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) else {
-            return;
-        };
+        let kill = self.startup_stops.remove(&run_id);
         cx.spawn(async move |this, cx| {
             let stop = kills::execute(stop).await;
             this.update(cx, |runs, cx| {
                 runs.note_stop(run_id, stop, cx);
-                runs.finish_kill(&session_id, cx);
+                runs.finish_kill(kill, cx);
             })
             .ok();
         })
@@ -1818,8 +1821,7 @@ impl AgentRuns {
             // Asked for again while this stop was under way. Those requests wait for it to be
             // counted done and would then open the session in a second terminal: this one answers
             // them.
-            let session_id = runs.lanes.resolve(&run.session_id);
-            runs.take_deferred_opens(&session_id);
+            runs.take_deferred_opens(&run.session_id);
             runs.open_and_cancel_now(&run, cx);
         });
     }
@@ -2308,6 +2310,10 @@ impl AgentRuns {
             }
             RunUpdate::PromptSent => {
                 self.accept(run_id, cx);
+                // Last: a call of its agent finds what the run brought it marked as had.
+                if let Some(token) = self.run_tokens.get(&run_id) {
+                    mcp_bridge::prompt_taken(token, cx);
+                }
                 return;
             }
             RunUpdate::StopFailed(left) => {
@@ -3204,11 +3210,11 @@ pub(super) mod tests {
                     ..finished_run(2)
                 };
                 runs.runs.push(second.clone());
-                runs.lanes.kill_started(&first.session_id);
+                let kill = runs.lanes.kill_started(&first.session_id);
                 runs.open_finished(&first, cx);
                 runs.open_finished(&second, cx);
                 assert_eq!(runs.open_deferred.len(), 2);
-                runs.finish_kill(&first.session_id, cx);
+                runs.finish_kill(Some(kill), cx);
                 assert!(runs.open_deferred.is_empty());
             })
         });
@@ -3672,8 +3678,14 @@ pub(super) mod tests {
                 runs.apply_update(2, started(), cx);
                 assert!(runs.is_in_terminal(&session_id));
                 assert!(runs.held_wakeups.contains(&session_id));
-                // It asks for a wakeup before that: the session keeps the one it has.
+                // It asks for a wakeup before that: the session keeps the one it has. Also when
+                // the terminal has given the session back.
                 assert!(ask(runs, 2, cx).is_err());
+                let terminal = std::mem::take(&mut runs.in_terminal);
+                runs.run_mut(2).unwrap().unaccepted_prompt = Some("change it".to_owned());
+                assert!(!runs.is_in_terminal(&session_id));
+                assert!(ask(runs, 2, cx).unwrap_err().contains("its prompt yet"));
+                runs.in_terminal = terminal;
                 assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
                 let failed = runs.run_mut(2).unwrap();
                 failed.state = RunState::Failed {
@@ -6102,11 +6114,11 @@ pub(super) mod tests {
                 runs.wakeups.push(wakeup.clone());
                 runs.save_wakeups(cx);
                 runs.woke_for.insert(2, wakeup.clone());
-                runs.lanes.kill_started(&session_id);
+                let kill = runs.lanes.kill_started(&session_id);
                 runs.lanes.admit(&session_id, 2);
                 runs.stop_and_open_session(1, cx);
                 assert!(runs.open_deferred.contains(&1));
-                runs.finish_kill(&session_id, cx);
+                runs.finish_kill(Some(kill), cx);
                 // The run that waited is cancelled. Its wakeup is not spent, the user did not
                 // stop it: it waits for the session, and the run before says so.
                 assert_eq!(runs.get(2).unwrap().state, RunState::Stopped);

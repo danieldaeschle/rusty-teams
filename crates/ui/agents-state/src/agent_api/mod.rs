@@ -319,7 +319,7 @@ pub fn read_only_mcp_endpoint_for(
 
 /// An endpoint with a new token for one run of `agent_id`. Whatever session id the agent sends,
 /// the server treats its calls as those of the app session `session_id`. Give the token back with
-/// [`revoke_token`] when the run ends. `None` when the MCP server is not backed by `store`, as in
+/// [`revoke_token`] when the run ends. Its calls wait for [`prompt_taken`]. `None` when the MCP server is not backed by `store`, as in
 /// [`read_only_mcp_endpoint_for`].
 pub fn run_mcp_endpoint(
     agent_id: &str,
@@ -332,11 +332,22 @@ pub fn run_mcp_endpoint(
         return None;
     }
     match api.status {
-        ServerStatus::Running(port) => Some(McpEndpoint {
-            url: agent_endpoint_url(port, mcp::RUN_PATH),
-            token: api.hub.tokens().for_run(agent_id, session_id),
-        }),
+        ServerStatus::Running(port) => {
+            let token = api.hub.tokens().for_run(agent_id, session_id);
+            api.hub.tokens().hold(&token);
+            Some(McpEndpoint {
+                url: agent_endpoint_url(port, mcp::RUN_PATH),
+                token,
+            })
+        }
         _ => None,
+    }
+}
+
+/// The run with the token `token` took up its prompt: the server handles its calls from now on.
+pub fn prompt_taken(token: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.prompt_taken(token);
     }
 }
 

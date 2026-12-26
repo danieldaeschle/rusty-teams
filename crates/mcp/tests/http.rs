@@ -2247,6 +2247,35 @@ async fn a_renamed_run_does_not_act_as_a_new_run_under_its_old_id() {
 }
 
 #[tokio::test]
+async fn a_run_that_has_no_prompt_yet_does_not_take_the_changes_asked_of_its_session() {
+    let harness = Harness::start(true).await;
+    let write = |text: &str| json!({"conversation_id": ALLOWED_CHAT, "text": text});
+    let earlier = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "mine"))
+        .await;
+    let (is_error, text) = call(&earlier, "write_message", write("First")).await;
+    assert!(!is_error, "{text}");
+    let first = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    let revision = harness.hub.request_revision(&first.id, "shorter").unwrap();
+
+    // The adapter of the run that brings them writes before it has loaded the session.
+    let token = harness.hub.tokens().for_run("acp", "mine");
+    harness.hub.tokens().hold(&token);
+    let next = harness.run_client(&token).await;
+    let early = tokio::spawn(async move { call(&next, "write_message", write("Shorter")).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!early.is_finished());
+    assert_eq!(harness.hub.revision(ALLOWED_CHAT), Some(revision));
+    // It took up its prompt: the same call answers them.
+    harness.hub.prompt_taken(&token);
+    let (is_error, text) = early.await.unwrap();
+    assert!(!is_error, "{text}");
+    assert!(harness.hub.revision(ALLOWED_CHAT).is_none());
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.text, "Shorter");
+}
+
+#[tokio::test]
 async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
     let harness = Harness::start(true).await;
     harness

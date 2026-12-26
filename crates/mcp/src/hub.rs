@@ -726,7 +726,7 @@ pub struct AgentHub {
 pub struct WriteInFlight {
     hub: Arc<AgentHub>,
     credential: String,
-    /// The session it is counted for, as that was called when the call began.
+    /// The session it was counted for, as that was called when the call began.
     session_id: String,
     number: u64,
 }
@@ -734,6 +734,12 @@ pub struct WriteInFlight {
 impl WriteInFlight {
     pub(crate) fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    /// Its session as that is called now: the count moves along when it gets another id.
+    fn session_now<'a>(&self, state: &'a HubState) -> Option<&'a String> {
+        let mut counted = state.writes.iter();
+        counted.find_map(|(id, calls)| calls.contains(&self.number).then_some(id))
     }
 }
 
@@ -820,6 +826,33 @@ impl AgentHub {
     /// token until it is taken back, the global token (`None`) always.
     pub fn call_live(&self, credential: Option<&str>) -> bool {
         credential.is_none_or(|credential| self.credential_live(&self.lock(), credential))
+    }
+
+    /// The run with the token `credential` took up its prompt: its calls go on
+    /// ([`AgentTokens::hold`]).
+    pub fn prompt_taken(&self, credential: &str) {
+        self.tokens.set_held(credential, false);
+        self.wake.notify_waiters();
+    }
+
+    /// Waits until the run that `credential` was given to took up its prompt, `limit` at most.
+    /// Tells whether it did. The app hears of that from the adapter and the call from the agent,
+    /// so a call can be a little early.
+    pub(crate) async fn has_prompt(&self, credential: Option<&str>, limit: Duration) -> bool {
+        let Some(credential) = credential else {
+            return true;
+        };
+        let taken = async {
+            loop {
+                // Made before the check, so what happens in between still wakes it.
+                let changed = self.wake.notified();
+                if !self.tokens.is_held(credential) {
+                    return;
+                }
+                changed.await;
+            }
+        };
+        tokio::time::timeout(limit, taken).await.is_ok()
     }
 
     /// Whether a call that came with `credential` may name a file of this computer to attach. Not
@@ -1116,10 +1149,7 @@ impl AgentHub {
         {
             let state = self.lock();
             // As its session is called now: it may have got another id since the call began.
-            let session = state
-                .writes
-                .iter()
-                .find_map(|(id, calls)| calls.contains(&write.number).then_some(id));
+            let session = write.session_now(&state);
             match session.and_then(|id| state.app_sessions.get(id)) {
                 None => return Err(NOT_AN_APP_SESSION.to_owned()),
                 Some(session) if !session.can_be_woken => return Err(CANNOT_BE_WOKEN.to_owned()),
@@ -1443,8 +1473,17 @@ impl AgentHub {
         Ok(())
     }
 
-    pub fn add_proposal(&self, mut new: NewProposal) -> Result<Proposal, String> {
-        follow_rename(&self.lock(), &mut new.writer, &mut new.session_id);
+    pub fn add_proposal(&self, new: NewProposal) -> Result<Proposal, String> {
+        self.add_proposal_by(new, None)
+    }
+
+    /// `by` is the call that proposes it, when that is counted: the draft is its session's.
+    pub(crate) fn add_proposal_by(
+        &self,
+        mut new: NewProposal,
+        by: Option<&WriteInFlight>,
+    ) -> Result<Proposal, String> {
+        own_now(&self.lock(), by, &mut new.writer, &mut new.session_id);
         // The app may read files the agent itself may not, so the user sees them before they leave.
         let direct = new.direct
             && new.files.iter().all(|file| file.path.is_none())
@@ -1470,7 +1509,7 @@ impl AgentHub {
         {
             let state = self.lock();
             // The session may have got another id since the lock above.
-            follow_rename(&state, &mut proposal.writer, &mut proposal.session_id);
+            own_now(&state, by, &mut proposal.writer, &mut proposal.session_id);
             if is_uploading(&state, &proposal.conversation_id) {
                 return Err(UPLOAD_RUNNING.to_owned());
             }
@@ -1484,7 +1523,7 @@ impl AgentHub {
             )?;
         }
         self.store_draft(&proposal)?;
-        self.publish_draft(proposal)
+        self.publish_draft(proposal, by)
     }
 
     /// Stores a draft with its images and files, which can be large, without the hub's lock. It does not
@@ -1534,10 +1573,14 @@ impl AgentHub {
     }
 
     /// Makes a stored draft the one that waits for the user, in the store and here under one lock.
-    fn publish_draft(&self, mut proposal: Proposal) -> Result<Proposal, String> {
+    fn publish_draft(
+        &self,
+        mut proposal: Proposal,
+        by: Option<&WriteInFlight>,
+    ) -> Result<Proposal, String> {
         let mut state = self.lock();
         // Its session may have got another id while the draft was being stored.
-        let renamed = follow_rename(&state, &mut proposal.writer, &mut proposal.session_id);
+        let renamed = own_now(&state, by, &mut proposal.writer, &mut proposal.session_id);
         // The files of what waits may be on their way up since.
         if is_uploading(&state, &proposal.conversation_id) {
             self.store_outcome(&proposal.id, Outcome::Superseded);
@@ -2117,8 +2160,20 @@ impl AgentHub {
         &self,
         new: NewReactionProposal,
     ) -> Result<ReactionProposal, String> {
-        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
-        let mut reaction = ReactionProposal {
+        self.add_reaction_proposal_by(new, None)
+    }
+
+    /// `by` as for [`AgentHub::add_proposal_by`].
+    pub(crate) fn add_reaction_proposal_by(
+        &self,
+        mut new: NewReactionProposal,
+        by: Option<&WriteInFlight>,
+    ) -> Result<ReactionProposal, String> {
+        let mut state = self.lock();
+        own_now(&state, by, &mut new.writer, &mut new.session_id);
+        let direct =
+            new.direct && !needs_review(&state, &new.conversation_id, new.writer.as_deref());
+        let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
@@ -2129,8 +2184,6 @@ impl AgentHub {
             created_at: now_millis(),
             direct,
         };
-        let mut state = self.lock();
-        follow_rename(&state, &mut reaction.writer, &mut reaction.session_id);
         session_saved(
             &state,
             reaction.writer.as_deref(),
@@ -2595,11 +2648,23 @@ impl AgentHub {
         &self,
         draft: MeetingDraft,
         agent: Option<String>,
+        session_id: Option<String>,
+        writer: Option<String>,
+    ) -> Result<MeetingProposal, String> {
+        self.propose_meeting_by(draft, agent, session_id, writer, None)
+    }
+
+    /// `by` as for [`AgentHub::add_proposal_by`].
+    pub(crate) fn propose_meeting_by(
+        &self,
+        draft: MeetingDraft,
+        agent: Option<String>,
         mut session_id: Option<String>,
         mut writer: Option<String>,
+        by: Option<&WriteInFlight>,
     ) -> Result<MeetingProposal, String> {
         let mut state = self.lock();
-        follow_rename(&state, &mut writer, &mut session_id);
+        own_now(&state, by, &mut writer, &mut session_id);
         session_saved(&state, writer.as_deref(), session_id.as_deref())?;
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
@@ -2893,6 +2958,29 @@ fn session_saved(
         }
         _ => Ok(()),
     }
+}
+
+/// Gives what the call `by` writes to its session as that is called now. Not by the id the call
+/// began with: the session can have left it since, and another run have it. Tells whether it had
+/// to change something. What no counted call writes goes by [`follow_rename`].
+fn own_now(
+    state: &HubState,
+    by: Option<&WriteInFlight>,
+    writer: &mut Option<String>,
+    session_id: &mut Option<String>,
+) -> bool {
+    let Some(session) = by.and_then(|by| by.session_now(state)) else {
+        return follow_rename(state, writer, session_id);
+    };
+    let owner = (
+        Some(format!("{SESSION_WRITER}{session}")),
+        Some(session.clone()),
+    );
+    if (&*writer, &*session_id) == (&owner.0, &owner.1) {
+        return false;
+    }
+    (*writer, *session_id) = owner;
+    true
 }
 
 /// Gives what a call writes as a session under its old id to the id the session has now
@@ -4183,7 +4271,7 @@ mod tests {
         let late = draft("late", "session:run", 2);
         // Both passed the first check while nothing waited, and the app ends before the second.
         hub.store_draft(&first).unwrap();
-        hub.publish_draft(first.clone()).unwrap();
+        hub.publish_draft(first.clone(), None).unwrap();
         hub.store_draft(&late).unwrap();
 
         let (restarted, mut ui) = restart(&store);
@@ -4193,7 +4281,10 @@ mod tests {
         let left = store.close_agent_proposals_in(UNPUBLISHED_STATE, now_millis());
         assert_eq!(left.unwrap(), 0, "the start closed it");
 
-        assert_eq!(hub.publish_draft(late), Err(OTHER_WRITERS_DRAFT.to_owned()));
+        assert_eq!(
+            hub.publish_draft(late, None),
+            Err(OTHER_WRITERS_DRAFT.to_owned())
+        );
         assert_eq!(hub.pending_proposal("c1").unwrap().id, "first");
         assert_eq!(store.pending_agent_proposals().unwrap().len(), 1);
     }
@@ -4465,7 +4556,7 @@ mod tests {
         assert!(hub.begin_upload(&report));
         assert_eq!(restored(), [report.id.clone()]);
 
-        let refused = hub.publish_draft(next);
+        let refused = hub.publish_draft(next, None);
         assert!(refused.unwrap_err().contains("uploading"));
         assert_eq!(restored(), [report.id]);
         assert_eq!(store.agent_proposal_image_count("next").unwrap(), 0);
@@ -4837,6 +4928,51 @@ mod tests {
         }
         assert_eq!(hub.session_of(None), None);
         assert_eq!(hub.session_of(Some(&hub.tokens().read_only("a"))), None);
+    }
+
+    #[test]
+    fn a_write_renamed_on_its_way_is_not_the_new_runs_of_the_old_id() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let calls = [hub.session_token("s1"), hub.tokens().for_run("acp", "s1")]
+            .map(|token| hub.begin_write(&token).unwrap());
+        // While its files are read the session gets another id, and a new run has the old one.
+        hub.rename_session("s1", "s2", true);
+        hub.session_token("s1");
+        let theirs = write_as(&hub, "c1", "session:s1");
+        let as_s1 = |conversation_id: &str| NewProposal {
+            conversation_id: conversation_id.to_owned(),
+            text: "mine".to_owned(),
+            writer: Some("session:s1".to_owned()),
+            session_id: Some("s1".to_owned()),
+            ..NewProposal::default()
+        };
+        for by in &calls {
+            let refused = hub.add_proposal_by(as_s1("c1"), Some(by)).unwrap_err();
+            assert_eq!(refused, OTHER_WRITERS_DRAFT);
+            assert_eq!(hub.pending_proposal("c1").unwrap().id, theirs.id);
+            let mine = hub.add_proposal_by(as_s1("c2"), Some(by)).unwrap();
+            assert_eq!(mine.writer.as_deref(), Some("session:s2"));
+            assert_eq!(mine.session_id.as_deref(), Some("s2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_held_token_has_its_prompt_only_once_the_app_says_so() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let (acp, other) = (
+            hub.tokens().for_run("acp", "s1"),
+            hub.tokens().for_run("acp", "s2"),
+        );
+        hub.tokens().hold(&acp);
+        assert!(!hub.has_prompt(Some(&acp), SHORT).await);
+        for free in [None, Some(other.as_str())] {
+            assert!(hub.has_prompt(free, SHORT).await);
+        }
+        let waits = hub.has_prompt(Some(&acp), Duration::from_secs(5));
+        tokio::pin!(waits);
+        assert!(tokio::time::timeout(SHORT, &mut waits).await.is_err());
+        hub.prompt_taken(&acp);
+        assert!(waits.await);
     }
 
     #[tokio::test]
@@ -5438,7 +5574,7 @@ mod tests {
         drop(call);
         assert!(!hub.writes_pending("named-by-cli", u64::MAX));
         for stored in [own, new] {
-            let published = hub.publish_draft(stored).unwrap();
+            let published = hub.publish_draft(stored, None).unwrap();
             assert_eq!(published.writer.as_deref(), Some(renamed));
         }
         // `draft` is a copy from before the rename, as the app keeps one.

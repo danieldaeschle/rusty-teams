@@ -21,6 +21,8 @@ pub(crate) struct Issued {
     /// Cancelled when the token is revoked, which also ends the open connections it made.
     pub(crate) revoked: CancellationToken,
     agent_id: String,
+    /// Its run has not taken up its prompt yet: the calls that come with it wait.
+    held: bool,
 }
 
 /// Tokens the app hands to one agent each, so one can be taken back without the others noticing.
@@ -64,6 +66,24 @@ impl AgentTokens {
             Grant::Session(session_id) => Some(session_id),
             Grant::ReadOnly => None,
         }
+    }
+
+    /// Holds the calls that come with `token` until its run took up its prompt
+    /// ([`AgentHub::prompt_taken`](crate::AgentHub::prompt_taken)). An adapter has its token
+    /// before it loaded the session: were it to write, or to hear what became of its drafts, and
+    /// then fail to load it, the run that comes next would not have that.
+    pub fn hold(&self, token: &str) {
+        self.set_held(token, true);
+    }
+
+    pub(crate) fn set_held(&self, token: &str, held: bool) {
+        for known in self.lock().iter_mut().filter(|known| known.token == token) {
+            known.held = held;
+        }
+    }
+
+    pub(crate) fn is_held(&self, token: &str) -> bool {
+        self.find(token).is_some_and(|known| known.held)
     }
 
     /// The app session `from` is called `to` now: its runs go on as that one.
@@ -110,6 +130,7 @@ fn issue(issued: &mut Vec<Issued>, agent_id: &str, grant: Grant) -> String {
         grant,
         revoked: CancellationToken::new(),
         agent_id: agent_id.to_owned(),
+        held: false,
     });
     token
 }

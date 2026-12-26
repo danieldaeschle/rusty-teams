@@ -848,7 +848,7 @@ impl Commands {
         };
         let result = self
             .tools
-            .edit_message_as(params, Some(AGENT.to_owned()))
+            .edit_message_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await;
         self.started(since, result)
     }
@@ -862,7 +862,7 @@ impl Commands {
         };
         let result = self
             .tools
-            .delete_message_as(params, Some(AGENT.to_owned()))
+            .delete_message_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await;
         self.started(since, result)
     }
@@ -878,7 +878,9 @@ impl Commands {
                 emoji,
                 session_id: None,
             };
-            self.tools.add_reaction_as(params, agent).await
+            self.tools
+                .add_reaction_as(params, agent, CountedWrite::default())
+                .await
         } else {
             let params = RemoveReactionParams {
                 conversation_id,
@@ -886,7 +888,9 @@ impl Commands {
                 emoji,
                 session_id: None,
             };
-            self.tools.remove_reaction_as(params, agent).await
+            self.tools
+                .remove_reaction_as(params, agent, CountedWrite::default())
+                .await
         };
         self.started(since, result)
     }

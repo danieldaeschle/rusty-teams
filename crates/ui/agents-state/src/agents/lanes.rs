@@ -2,16 +2,21 @@ use std::collections::{HashMap, VecDeque};
 
 use agents::ProcessStop;
 
+/// One stop under way. It ends in the lane it is counted in, whatever that session is called by
+/// then: another session can have the id it was started under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kill(u64);
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Lane {
     pub active: Vec<u64>,
-    pub kills_pending: u32,
+    pub kills: Vec<Kill>,
     pub waiting: VecDeque<u64>,
 }
 
 impl Lane {
     fn is_idle(&self) -> bool {
-        self.active.is_empty() && self.kills_pending == 0
+        self.active.is_empty() && self.kills.is_empty()
     }
 }
 
@@ -33,12 +38,14 @@ pub struct Restored {
     pub resume_queue: Vec<u64>,
     pub interrupted: Vec<u64>,
     pub kills: Vec<(u64, ProcessStop)>,
+    /// By run: the stop of what it left, those of `resume_queue` included.
+    pub started: HashMap<u64, Kill>,
 }
 
 #[derive(Debug, Default)]
 pub struct Lanes {
     lanes: HashMap<String, Lane>,
-    renamed: HashMap<String, String>,
+    next_kill: u64,
 }
 
 impl Lanes {
@@ -61,7 +68,7 @@ impl Lanes {
     pub fn has_kills_pending(&self, session_id: &str) -> bool {
         self.lanes
             .get(session_id)
-            .is_some_and(|lane| lane.kills_pending > 0)
+            .is_some_and(|lane| !lane.kills.is_empty())
     }
 
     pub fn admit(&mut self, session_id: &str, run_id: u64) -> Admit {
@@ -99,35 +106,20 @@ impl Lanes {
         None
     }
 
-    pub fn kill_started(&mut self, session_id: &str) {
-        self.lanes
-            .entry(session_id.to_owned())
-            .or_default()
-            .kills_pending += 1;
+    pub fn kill_started(&mut self, session_id: &str) -> Kill {
+        let kill = Kill(self.next_kill);
+        self.next_kill += 1;
+        let lane = self.lanes.entry(session_id.to_owned()).or_default();
+        lane.kills.push(kill);
+        kill
     }
 
-    /// The lane that counts a kill started under `session_id`: the one it was renamed to since.
-    /// An older run can go on under an id that a session left. What was started for it is
-    /// counted under that id, and ends there.
-    pub fn resolve(&self, session_id: &str) -> String {
-        if self.has_kills_pending(session_id) {
-            return session_id.to_owned();
-        }
-        let mut current = session_id;
-        for _ in 0..=self.renamed.len() {
-            match self.renamed.get(current) {
-                Some(next) => current = next,
-                None => break,
-            }
-        }
-        current.to_owned()
-    }
-
-    pub fn kill_done(&mut self, session_id: &str) {
-        let session_id = self.resolve(session_id);
-        if let Some(lane) = self.lanes.get_mut(&session_id) {
-            lane.kills_pending = lane.kills_pending.saturating_sub(1);
-        }
+    /// The session of the kill now, or `None` when it was counted done before.
+    pub fn kill_done(&mut self, kill: Kill) -> Option<String> {
+        let mut lanes = self.lanes.iter_mut();
+        let (session_id, lane) = lanes.find(|(_, lane)| lane.kills.contains(&kill))?;
+        lane.kills.retain(|pending| *pending != kill);
+        Some(session_id.clone())
     }
 
     pub fn remove_waiting(&mut self, session_id: &str, run_id: u64) {
@@ -147,11 +139,10 @@ impl Lanes {
         let Some(lane) = self.lanes.remove(from) else {
             return Vec::new();
         };
-        self.renamed.insert(from.to_owned(), to.to_owned());
         let moved: Vec<u64> = lane.waiting.iter().copied().collect();
         let target = self.lanes.entry(to.to_owned()).or_default();
         target.active.extend(lane.active);
-        target.kills_pending += lane.kills_pending;
+        target.kills.extend(lane.kills);
         target.waiting.extend(lane.waiting);
         moved
     }
@@ -161,18 +152,19 @@ impl Lanes {
         let mut resume_queue = Vec::new();
         let mut interrupted = Vec::new();
         let mut kills = Vec::new();
+        let mut started = HashMap::new();
         for info in infos.iter().filter(|info| !info.queued) {
             let has_active = lanes
                 .get(&info.session_id)
                 .is_some_and(|lane| !lane.active.is_empty());
             if !has_active && can_resume(info.id) {
                 lanes.admit(&info.session_id, info.id);
-                lanes.kill_started(&info.session_id);
+                started.insert(info.id, lanes.kill_started(&info.session_id));
                 resume_queue.push(info.id);
             } else {
                 interrupted.push(info.id);
                 if let Some(kill) = &info.kill {
-                    lanes.kill_started(&info.session_id);
+                    started.insert(info.id, lanes.kill_started(&info.session_id));
                     kills.push((info.id, kill.clone()));
                 }
             }
@@ -186,7 +178,7 @@ impl Lanes {
                 .push_back(info.id);
             // Its agent was started, and is again once this one is gone.
             if let Some(kill) = &info.kill {
-                lanes.kill_started(&info.session_id);
+                started.insert(info.id, lanes.kill_started(&info.session_id));
                 kills.push((info.id, kill.clone()));
             }
         }
@@ -195,6 +187,7 @@ impl Lanes {
             resume_queue,
             interrupted,
             kills,
+            started,
         }
     }
 }
@@ -244,10 +237,10 @@ mod tests {
     #[test]
     fn a_pending_kill_blocks_admission_and_release() {
         let mut lanes = Lanes::default();
-        lanes.kill_started("s");
+        let kill = lanes.kill_started("s");
         assert_eq!(lanes.admit("s", 1), Admit::Queued);
         assert_eq!(lanes.next("s", |_| true), None);
-        lanes.kill_done("s");
+        lanes.kill_done(kill);
         assert_eq!(lanes.next("s", |_| true), Some(1));
     }
 
@@ -282,14 +275,13 @@ mod tests {
     #[test]
     fn kills_are_counted_not_flagged() {
         let mut lanes = Lanes::default();
-        lanes.kill_started("s");
-        lanes.kill_started("s");
+        let (first, second) = (lanes.kill_started("s"), lanes.kill_started("s"));
         lanes.admit("s", 1);
-        lanes.kill_done("s");
+        lanes.kill_done(first);
+        lanes.kill_done(first);
         assert!(lanes.has_kills_pending("s"));
         assert_eq!(lanes.next("s", |_| true), None);
-        lanes.kill_done("s");
-        lanes.kill_done("s");
+        lanes.kill_done(second);
         assert!(!lanes.has_kills_pending("s"));
         assert_eq!(lanes.next("s", |_| true), Some(1));
     }
@@ -326,13 +318,13 @@ mod tests {
         lanes.admit("x", 2);
         lanes.admit("y", 3);
         lanes.admit("y", 4);
-        lanes.kill_started("x");
+        let kill = lanes.kill_started("x");
         assert_eq!(lanes.rename("x", "y"), [2]);
         let lane = lanes.get("y").unwrap();
         assert_eq!(lane.active, [3, 1]);
-        assert_eq!(lane.kills_pending, 1);
+        assert_eq!(lane.kills, [kill]);
         assert_eq!(waiting(&lanes, "y"), [4, 2]);
-        lanes.kill_done("y");
+        lanes.kill_done(kill);
         assert!(lanes.finished("y", 3));
         assert_eq!(lanes.next("y", |_| true), None);
         assert!(lanes.finished("y", 1));
@@ -340,32 +332,21 @@ mod tests {
     }
 
     #[test]
-    fn a_kill_pending_across_a_rename_is_released_under_the_old_id() {
+    fn a_kill_ends_in_the_lane_its_session_moved_to() {
         let mut lanes = Lanes::default();
         lanes.admit("x", 1);
-        lanes.kill_started("x");
+        let before = lanes.kill_started("x");
         lanes.rename("x", "y");
-        assert_eq!(lanes.resolve("x"), "y");
         assert!(lanes.has_kills_pending("y"));
-        lanes.kill_done("x");
-        assert!(!lanes.has_kills_pending("y"));
-    }
-
-    #[test]
-    fn a_kill_started_under_an_id_a_session_left_is_released_there() {
-        let mut lanes = Lanes::default();
-        lanes.admit("x", 1);
-        lanes.rename("x", "y");
-        lanes.kill_started("y");
-        lanes.kill_started("x");
-        // Sent to the old id meanwhile: it waits for that kill, not for the one of the other.
+        // An older run goes on under the id the session left, and is stopped too.
+        let after = lanes.kill_started("x");
         assert_eq!(lanes.admit("x", 2), Admit::Queued);
-        assert_eq!(lanes.resolve("x"), "x");
-        lanes.kill_done("x");
-        assert_eq!(lanes.next("x", |_| true), Some(2));
-        assert!(lanes.has_kills_pending("y"));
-        lanes.kill_done("y");
+        assert_eq!(lanes.kill_done(before).as_deref(), Some("y"));
         assert!(!lanes.has_kills_pending("y"));
+        assert_eq!(lanes.next("x", |_| true), None);
+        assert_eq!(lanes.kill_done(after).as_deref(), Some("x"));
+        assert_eq!(lanes.next("x", |_| true), Some(2));
+        assert_eq!(lanes.kill_done(after), None);
     }
 
     #[test]
@@ -386,10 +367,10 @@ mod tests {
         let lanes = restored.lanes;
         let shared = lanes.get("shared").unwrap();
         assert_eq!(shared.active, [5]);
-        assert_eq!(shared.kills_pending, 2);
+        assert_eq!(shared.kills, [5, 6].map(|id| restored.started[&id]));
         assert_eq!(waiting(&lanes, "shared"), [7, 8]);
-        assert_eq!(lanes.get("dead").unwrap().kills_pending, 1);
-        assert_eq!(lanes.get("other").unwrap().kills_pending, 1);
+        assert_eq!(lanes.get("dead").unwrap().kills.len(), 1);
+        assert_eq!(lanes.get("other").unwrap().kills.len(), 1);
         assert!(lanes.idle_sessions().is_empty());
     }
 

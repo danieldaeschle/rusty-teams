@@ -52,6 +52,10 @@ pub(crate) const NOT_LOADED: &str =
     "this conversation could not be loaded: check conversation_id, or try again later";
 pub(crate) const WRITE_DISABLED: &str =
     "writing is turned off (enable it in rusty-teams Settings > MCP and CLI)";
+/// How long a call of a run waits for the app to hear that the run took up its prompt.
+const PROMPT_WAIT: Duration = Duration::from_secs(10);
+const NO_PROMPT_YET: &str =
+    "this run has not taken up its prompt yet, nothing was done; call again while you work on it";
 pub(crate) const TAKEN_BACK: &str =
     "this token is no longer valid: the run it was given to has ended, or the app took it back";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
@@ -506,6 +510,12 @@ fn authenticated_caller(context: &RequestContext<RoleServer>) -> Caller {
 #[derive(Clone, Default)]
 pub(crate) struct CountedWrite {
     guard: Option<Arc<WriteInFlight>>,
+}
+
+impl CountedWrite {
+    fn write(&self) -> Option<&WriteInFlight> {
+        self.guard.as_deref()
+    }
 }
 
 /// A session_id in the arguments is only a claim: a run's own credential decides it, the global token gets none.
@@ -1142,9 +1152,10 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<AddReactionParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         let agent = self.agent(params.session_id.as_deref(), &client);
-        self.add_reaction_as(params, agent).await
+        self.add_reaction_as(params, agent, counted).await
     }
 
     #[tool(
@@ -1155,9 +1166,10 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<RemoveReactionParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         let agent = self.agent(params.session_id.as_deref(), &client);
-        self.remove_reaction_as(params, agent).await
+        self.remove_reaction_as(params, agent, counted).await
     }
 
     #[tool(
@@ -1168,9 +1180,10 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<EditMessageParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         let agent = self.agent(params.session_id.as_deref(), &client);
-        self.edit_message_as(params, agent).await
+        self.edit_message_as(params, agent, counted).await
     }
 
     #[tool(
@@ -1181,9 +1194,10 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<DeleteMessageParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         let agent = self.agent(params.session_id.as_deref(), &client);
-        self.delete_message_as(params, agent).await
+        self.delete_message_as(params, agent, counted).await
     }
 
     #[tool(
@@ -1267,7 +1281,7 @@ impl TeamsTools {
             ("prompt", &params.prompt),
         ])?;
         // Only the call of a run is counted; its token, not `session_id`, says which one asks.
-        let write = counted.guard.as_deref().ok_or(NOT_AN_APP_SESSION)?;
+        let write = counted.write().ok_or(NOT_AN_APP_SESSION)?;
         let delay = Duration::from_secs(params.delay_seconds);
         let wakeup = self
             .hub
@@ -1308,6 +1322,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<CreateMeetingParams>,
         client: Peer<RoleServer>,
+        Extension(counted): Extension<CountedWrite>,
     ) -> Result<String, String> {
         if !self.hub.policy().can_organize_meetings() {
             return Err(MEETINGS_DISABLED.to_owned());
@@ -1321,7 +1336,9 @@ impl TeamsTools {
             let session_id = params.session_id;
             let agent = self.agent(session_id.as_deref(), &client);
             let writer = Some(self.writer(session_id.as_deref()));
-            let proposal = self.hub.propose_meeting(draft, agent, session_id, writer)?;
+            let proposal =
+                self.hub
+                    .propose_meeting_by(draft, agent, session_id, writer, counted.write())?;
             return Ok(render(
                 json!({ "state": "pending", "proposal_id": proposal.id }),
             ));
@@ -1686,7 +1703,7 @@ impl TeamsTools {
                 });
         let text = text.to_owned();
         let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
-            let _held = (permit, counted);
+            let _permit = permit;
             let people = people_of(&store, &conversation_id)?;
             let explicit = validate_mentions(
                 source.as_ref(),
@@ -1706,20 +1723,23 @@ impl TeamsTools {
             let image_bytes = images.iter().map(|image| image.bytes.len()).sum();
             let files = read_files(raw_files, image_bytes)?;
             let proposal = hub
-                .add_proposal(NewProposal {
-                    conversation_id,
-                    text,
-                    reply_to_message_id,
-                    subject,
-                    mentions,
-                    images,
-                    files,
-                    free_writing_ask,
-                    agent,
-                    writer,
-                    session_id,
-                    direct,
-                })
+                .add_proposal_by(
+                    NewProposal {
+                        conversation_id,
+                        text,
+                        reply_to_message_id,
+                        subject,
+                        mentions,
+                        images,
+                        files,
+                        free_writing_ask,
+                        agent,
+                        writer,
+                        session_id,
+                        direct,
+                    },
+                    counted.write(),
+                )
                 .map_err(failure)?;
             Ok((proposal, not_mentioned))
         })
@@ -1745,6 +1765,7 @@ impl TeamsTools {
         &self,
         params: AddReactionParams,
         agent: Option<String>,
+        counted: CountedWrite,
     ) -> Result<String, String> {
         let target = self.message_target(
             &params.conversation_id,
@@ -1769,6 +1790,7 @@ impl TeamsTools {
             },
             params.session_id,
             agent,
+            &counted,
         )
         .map(render)
     }
@@ -1777,6 +1799,7 @@ impl TeamsTools {
         &self,
         params: RemoveReactionParams,
         agent: Option<String>,
+        counted: CountedWrite,
     ) -> Result<String, String> {
         let target = self.message_target(
             &params.conversation_id,
@@ -1796,6 +1819,7 @@ impl TeamsTools {
             },
             params.session_id,
             agent,
+            &counted,
         )
         .map(render)
     }
@@ -1804,6 +1828,7 @@ impl TeamsTools {
         &self,
         params: EditMessageParams,
         agent: Option<String>,
+        counted: CountedWrite,
     ) -> Result<String, String> {
         let target = self.message_target(
             &params.conversation_id,
@@ -1850,6 +1875,7 @@ impl TeamsTools {
             MessageAction::Edit { text, mentions },
             params.session_id,
             agent,
+            &counted,
         )?;
         if !not_mentioned.is_empty() {
             result["not_mentioned"] = json!(not_mentioned);
@@ -1861,6 +1887,7 @@ impl TeamsTools {
         &self,
         params: DeleteMessageParams,
         agent: Option<String>,
+        counted: CountedWrite,
     ) -> Result<String, String> {
         let target = self.message_target(
             &params.conversation_id,
@@ -1875,6 +1902,7 @@ impl TeamsTools {
             MessageAction::Delete,
             params.session_id,
             agent,
+            &counted,
         )
         .map(render)
     }
@@ -1945,20 +1973,24 @@ impl TeamsTools {
         action: MessageAction,
         session_id: Option<String>,
         agent: Option<String>,
+        counted: &CountedWrite,
     ) -> Result<serde_json::Value, String> {
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let proposal = self
             .hub
-            .add_reaction_proposal(NewReactionProposal {
-                conversation_id,
-                message_id,
-                action,
-                agent,
-                writer,
-                session_id,
-                direct,
-            })
+            .add_reaction_proposal_by(
+                NewReactionProposal {
+                    conversation_id,
+                    message_id,
+                    action,
+                    agent,
+                    writer,
+                    session_id,
+                    direct,
+                },
+                counted.write(),
+            )
             .map_err(failure)?;
         let mut result =
             json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
@@ -2029,6 +2061,9 @@ impl TeamsTools {
         // Any call is refused when its token was taken back after the server let its request in:
         // its run has ended, and what the call would see or take belongs to the session's next run.
         let token = caller.credential().map(str::to_owned);
+        if !self.hub.has_prompt(token.as_deref(), PROMPT_WAIT).await {
+            return Err(ErrorData::invalid_request(NO_PROMPT_YET, None));
+        }
         if !self.hub.call_live(token.as_deref()) {
             return Err(ErrorData::invalid_request(TAKEN_BACK, None));
         }
@@ -2380,6 +2415,9 @@ impl ServerHandler for TeamsTools {
             // As for a tool call, see `call_with_outcomes`.
             let caller = authenticated_caller(&context);
             let credential = caller.credential();
+            if !self.hub.has_prompt(credential, PROMPT_WAIT).await {
+                return Err(ErrorData::invalid_request(NO_PROMPT_YET, None));
+            }
             if !self.hub.call_live(credential) {
                 return Err(ErrorData::invalid_request(TAKEN_BACK, None));
             }

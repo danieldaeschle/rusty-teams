@@ -46,6 +46,10 @@ pub fn run_endpoint(
     })
 }
 
+pub fn prompt_taken(token: &str, cx: &App) {
+    crate::agent_api::prompt_taken(token, cx);
+}
+
 pub fn revoke_token(token: &str, cx: &App) {
     crate::agent_api::revoke_token(token, cx);
 }
