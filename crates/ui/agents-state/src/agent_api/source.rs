@@ -317,6 +317,26 @@ impl TeamsSource for AppSource {
 
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
         Box::pin(async move {
+            // A personal account has no engine.
+            let personal = self.personal.lock().unwrap().clone();
+            if let Some(session) = personal {
+                if session.is_revoked() {
+                    return Err(SourceError::NotConnected);
+                }
+                let mut loaded = true;
+                for id in &conversation_ids {
+                    loaded &=
+                        state::outbox::refresh_personal_conversation(&session, &self.store, id)
+                            .await;
+                }
+                return if loaded {
+                    Ok(())
+                } else {
+                    Err(SourceError::Failed(
+                        "the messages were not loaded".to_owned(),
+                    ))
+                };
+            }
             let engine = self.engine()?;
             let mut result = Ok(());
             for conversation_id in conversation_ids {
@@ -884,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_presence_uses_the_personal_session_without_a_work_engine() {
+    fn a_personal_account_uses_its_own_session_without_a_work_engine() {
         let source = source();
         let engine = crate::app_state::test_engine(source.store.clone());
         let session = engine.remote().session().clone();
@@ -896,8 +916,11 @@ mod tests {
         source.set_personal_session(Some(session.clone()));
         // The test transport has no browser tab, so the lookup reaches the transport and fails.
         assert!(matches!(lookup(), Err(mcp::SourceError::Failed(_))));
+        let refresh = || runtime.block_on(source.refresh_recent(vec!["19:chat".to_owned()]));
+        assert!(matches!(refresh(), Err(mcp::SourceError::Failed(_))));
         session.revoke();
         assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
+        assert!(matches!(refresh(), Err(mcp::SourceError::NotConnected)));
         source.set_personal_session(None);
         assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
     }
