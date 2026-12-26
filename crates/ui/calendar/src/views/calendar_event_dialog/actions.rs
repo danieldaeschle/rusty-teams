@@ -1,7 +1,8 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
 use chatsvc::{
-    CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType, ShowAs,
+    CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
+    ShowAs,
 };
 use chrono::{Duration, Local, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
@@ -27,10 +28,10 @@ use crate::views::propose_time_dialog::open_propose_time;
 const REMINDER_MINUTES: [u32; 11] = [0, 5, 10, 15, 30, 60, 120, 720, 1440, 2880, 10080];
 /// Outlook names this choice "1 week before", not "7 days before".
 const WEEK_MINUTES: u32 = 10080;
-const SWATCH_SIZE: f32 = 10.;
+pub(crate) const SWATCH_SIZE: f32 = 10.;
 const DIVIDER_HEIGHT: f32 = 20.;
 
-fn confirm_delete(
+pub(crate) fn confirm_delete(
     calendar: Entity<CalendarState>,
     key: String,
     title: String,
@@ -69,6 +70,56 @@ fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) 
                 name: attendee.name.clone(),
                 ..email_pick(&address)?
             })
+        })
+        .collect()
+}
+
+pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<MeetingCopy> {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (first, after_last) = all_day_dates(event, Local);
+        // Only shown when the user turns All day off again.
+        let half_hour = Duration::minutes(30);
+        let morning = NaiveTime::MIN + Duration::hours(9);
+        let last = after_last - Duration::days(1);
+        (first.and_time(morning), last.and_time(morning + half_hour))
+    } else {
+        (
+            event.start.with_timezone(&Local).naive_local(),
+            event.end.with_timezone(&Local).naive_local(),
+        )
+    };
+    if start.date() != end.date() {
+        return None;
+    }
+    Some(MeetingCopy {
+        title: event.subject.clone(),
+        people: copied_people(&event.attendees, true, me),
+        optional_people: copied_people(&event.attendees, false, me),
+        start,
+        end,
+        all_day,
+        show_as: ShowAs::Busy,
+        details: event
+            .body_html
+            .as_deref()
+            .map(chatsvc::reusable_event_text)
+            .unwrap_or_default(),
+    })
+}
+
+pub(crate) fn category_choices(
+    presets: &std::collections::HashMap<String, u8>,
+    current: &[String],
+) -> Vec<(String, Option<Hsla>)> {
+    let mut names: Vec<String> = presets.keys().chain(current).cloned().collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let color = presets.get(&name).copied().and_then(theme::category_color);
+            (name, color)
         })
         .collect()
 }
@@ -173,24 +224,11 @@ impl EventPeek {
     /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
-        let all_day = is_effective_all_day(event, Local);
-        let (start, end) = if all_day {
-            let (first, after_last) = all_day_dates(event, Local);
-            // Only shown when the user turns All day off again.
-            let half_hour = Duration::minutes(30);
-            let morning = NaiveTime::MIN + Duration::hours(9);
-            let last = after_last - Duration::days(1);
-            (first.and_time(morning), last.and_time(morning + half_hour))
-        } else {
-            (
-                event.start.with_timezone(&Local).naive_local(),
-                event.end.with_timezone(&Local).naive_local(),
-            )
-        };
-        let offered = !self.state.read(cx).mode.read_only
-            && !event.source.is_read_only()
-            && start.date() == end.date();
-        offered.then(|| {
+        if self.state.read(cx).mode.read_only || event.source.is_read_only() {
+            return None;
+        }
+        duplicate_copy(event, None)?;
+        Some(
             Button::new("calendar-peek-duplicate")
                 .ghost()
                 .icon(IconName::Copy)
@@ -199,27 +237,14 @@ impl EventPeek {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
                     let me = me.map(|me| me.display_name.as_str());
-                    let attendees = &this.event.attendees;
-                    let copy = MeetingCopy {
-                        title: this.event.subject.clone(),
-                        people: copied_people(attendees, true, me),
-                        optional_people: copied_people(attendees, false, me),
-                        start,
-                        end,
-                        all_day,
-                        show_as: ShowAs::Busy,
-                        details: this
-                            .event
-                            .body_html
-                            .as_deref()
-                            .map(chatsvc::reusable_event_text)
-                            .unwrap_or_default(),
+                    let Some(copy) = duplicate_copy(&this.event, me) else {
+                        return;
                     };
                     this.close(cx);
                     open_meeting_copy(state, copy, window, cx);
                 }))
-                .into_any_element()
-        })
+                .into_any_element(),
+        )
     }
 
     /// Accept and Decline in one click until the meeting is answered. A series keeps only the
@@ -421,19 +446,10 @@ impl EventPeek {
     fn categories_button(&self, busy: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let presets = &self.calendar.read(cx).category_presets;
         let current = self.event.categories.clone();
-        let mut names: Vec<String> = presets.keys().chain(&current).cloned().collect();
-        names.sort();
-        names.dedup();
-        if names.is_empty() {
+        let choices = category_choices(presets, &current);
+        if choices.is_empty() {
             return None;
         }
-        let choices: Vec<(String, Option<Hsla>)> = names
-            .into_iter()
-            .map(|name| {
-                let color = presets.get(&name).copied().and_then(theme::category_color);
-                (name, color)
-            })
-            .collect();
         let peek = cx.entity();
         Some(
             Button::new("calendar-peek-categories")
