@@ -188,9 +188,11 @@ impl ConversationView {
             InputEvent::PressEnter { .. } => self
                 .composer
                 .update(cx, |composer, cx| composer.focus(window, cx)),
-            InputEvent::Change => self
-                .composer
-                .update(cx, |composer, cx| composer.schedule_draft_save(cx)),
+            InputEvent::Change => self.composer.update(cx, |composer, cx| {
+                #[cfg(target_os = "macos")]
+                composer.apply_macos_subject_typing_aid(window, cx);
+                composer.schedule_draft_save(cx);
+            }),
             _ => {}
         }
     }

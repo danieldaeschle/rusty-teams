@@ -337,6 +337,8 @@ pub struct Composer {
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
+    #[cfg(target_os = "macos")]
+    previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
@@ -500,6 +502,8 @@ impl Composer {
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
+            #[cfg(target_os = "macos")]
+            previous_subject: String::new(),
             announcement: None,
             audience: None,
             active_cell: None,
@@ -641,7 +645,10 @@ impl Composer {
         if matches!(typed, Some(' ' | '\n')) && self.convert_link(cursor, window, cx) {
             return;
         }
-        self.convert_emoji(typed, cursor, window, cx);
+        if !self.convert_emoji(typed, cursor, window, cx) {
+            #[cfg(target_os = "macos")]
+            self.apply_macos_typing_aid(typed, cursor, window, cx);
+        }
     }
 
     fn convert_link(&mut self, cursor: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -691,14 +698,14 @@ impl Composer {
         cursor: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.draft.in_code(cursor) {
-            return;
+            return false;
         }
         if typed == Some(':') {
             self.app.update(cx, AppState::load_custom_emoji);
             if self.convert_custom_emoji(cursor..cursor, window, cx) {
-                return;
+                return true;
             }
         }
         let value = self.draft.text();
@@ -709,12 +716,13 @@ impl Composer {
             _ => None,
         };
         let Some((range, glyph)) = found else {
-            return;
+            return false;
         };
         let before = self.draft.clone();
         self.draft.replace(range.clone(), glyph);
         self.finish_conversion(before, cursor + glyph.len() - range.len(), window, cx);
         self.remember_emoji(glyph, cx);
+        true
     }
 
     fn finish_conversion(
