@@ -5,6 +5,8 @@ use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::CallSummary;
 
+use crate::app_state::AppEvent;
+
 pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
@@ -61,6 +63,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     Some(false) => state.remove_from_speed_dial(&user_id, cx),
                     None => {}
                 }
+                None
+            }
+            AppRequest::ShowCalendar { calendar_id, shown } => {
+                cx.emit(AppEvent::ShowCalendar { calendar_id, shown });
                 None
             }
             AppRequest::Show {

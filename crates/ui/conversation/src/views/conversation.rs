@@ -1386,6 +1386,7 @@ impl ConversationView {
             | AppEvent::StatusMessage
             | AppEvent::SyncProgress
             | AppEvent::Calendar(_)
+            | AppEvent::ShowCalendar { .. }
             | AppEvent::Caption(_)
             | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)

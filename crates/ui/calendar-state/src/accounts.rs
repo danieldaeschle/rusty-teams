@@ -333,6 +333,21 @@ impl CalendarState {
         self.save_outlook_selection(&accounts, cx);
     }
 
+    pub(crate) fn show_other_outlook_calendar(
+        &mut self,
+        calendar_id: &str,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let accounts = self.calendar_accounts();
+        let mut calendars = accounts.outlook_calendars.iter();
+        if let Some(calendar) = calendars.find(|calendar| calendar.id == calendar_id)
+            && calendar.selected != shown
+        {
+            self.toggle_other_outlook_calendar(calendar_id, calendar.group, cx);
+        }
+    }
+
     /// Group check box: "My calendars" turns the default calendar and the mailbox's other
     /// calendars on or off; "Groups" turns every group calendar on or off.
     pub fn set_outlook_calendars_selected(
@@ -580,5 +595,38 @@ mod own_calendar_tests {
         assert!(own_calendars_shown(&accounts));
         turn_own_calendars_off(&mut accounts);
         assert!(!own_calendars_shown(&accounts));
+    }
+
+    #[gpui_kit::test]
+    fn the_command_ticks_a_calendar_only_when_it_is_not(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppEvent, Mode};
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut accounts = store::load_calendar_accounts(&store);
+        accounts.outlook_calendars = vec![store::OutlookCalendarInfo {
+            id: "team".into(),
+            name: "Team".into(),
+            group: true,
+            selected: false,
+            shared: false,
+            no_access: false,
+        }];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let (app, calendar) =
+            crate::test_support::calendar_with(store.clone(), Mode::default(), cx);
+        let ticked = |cx: &mut gpui_kit::TestAppContext, shown: bool| {
+            app.update(cx, |_, cx| {
+                let calendar_id = "team".to_owned();
+                cx.emit(AppEvent::ShowCalendar { calendar_id, shown })
+            });
+            calendar.read_with(cx, |state, _| {
+                let accounts = state.calendar_accounts();
+                let mut calendars = accounts.outlook_calendars.into_iter();
+                calendars.find(|it| it.id == "team").unwrap().selected
+            })
+        };
+        for shown in [true, true, false, false, true] {
+            assert_eq!(ticked(cx, shown), shown);
+        }
     }
 }

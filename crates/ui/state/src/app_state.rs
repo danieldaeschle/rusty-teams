@@ -177,6 +177,11 @@ pub enum AppEvent {
     },
     /// For the calendar of this org, which lives above this crate.
     Calendar(CalendarRequest),
+    /// The `teams` command ticks or unticks one of the other Outlook calendars.
+    ShowCalendar {
+        calendar_id: String,
+        shown: bool,
+    },
     Settings(crate::settings_section::SettingsSection),
     Profile,
     Call,

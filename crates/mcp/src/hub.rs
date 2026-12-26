@@ -346,6 +346,11 @@ pub enum AppRequest {
         followed: Option<bool>,
         speed_dial: Option<bool>,
     },
+    /// Ticks one of the other calendars of the mailbox in the app's calendar, or unticks it.
+    ShowCalendar {
+        calendar_id: String,
+        shown: bool,
+    },
     /// Shows a conversation in the main window, at a message or at its end.
     Show {
         conversation_id: String,

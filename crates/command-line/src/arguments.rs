@@ -1486,6 +1486,8 @@ mod tests {
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
         assert!(parses("teams calendar list"));
+        assert!(parses("teams calendar set ID --shown off"));
+        assert!(!parses("teams calendar set ID"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
         assert!(parses("teams app report"));

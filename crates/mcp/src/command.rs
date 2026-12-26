@@ -315,6 +315,10 @@ async fn answer(
             Ok(asked) => commands.react(asked, false).await,
             Err(error) => Err(error),
         },
+        ("calendar", "set") => match parse(&body) {
+            Ok(asked) => commands.show_calendar(asked).await,
+            Err(error) => Err(error),
+        },
         ("calendar", "list") => parse(&body).and_then(|asked| commands.calendars(asked)),
         ("meeting", "list") => match parse(&body) {
             Ok(asked) => commands.meetings(asked).await,
@@ -622,6 +626,12 @@ struct EditMeetingAsked {
     categories: Option<Vec<String>>,
     #[serde(default)]
     options: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShowCalendarAsked {
+    calendar: String,
+    shown: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2632,6 +2642,28 @@ impl Commands {
         asked.cut(items.collect::<Result<_, _>>()?)
     }
 
+    /// Only on this computer, so it needs no answer of the user.
+    async fn show_calendar(&self, asked: ShowCalendarAsked) -> Answer {
+        self.may_organize()?;
+        self.may_read_calendar()?;
+        self.known_calendar(&asked.calendar)?;
+        let show = AppRequest::ShowCalendar {
+            calendar_id: asked.calendar.clone(),
+            shown: asked.shown,
+        };
+        self.ask_app(show).await?;
+        Ok(json!({"id": asked.calendar, "shown": asked.shown}))
+    }
+
+    fn known_calendar(&self, calendar: &str) -> Result<(), Failure> {
+        let known = self.source.calendars().map_err(Failure::from_source)?;
+        if known.iter().any(|known| known.id == calendar) {
+            Ok(())
+        } else {
+            Err(Failure::not_found(format!("no calendar {calendar}")))
+        }
+    }
+
     async fn other_meetings(
         &self,
         calendar: &str,
@@ -2639,10 +2671,7 @@ impl Commands {
         until: DateTime<Utc>,
     ) -> Result<Vec<Value>, Failure> {
         self.may_read_calendar()?;
-        let known = self.source.calendars().map_err(Failure::from_source)?;
-        if !known.iter().any(|known| known.id == calendar) {
-            return Err(Failure::not_found(format!("no calendar {calendar}")));
-        }
+        self.known_calendar(calendar)?;
         let meetings = self.source.other_calendar(calendar, since, until).await;
         // The permission may have been revoked while the calendar was read.
         self.may_read_calendar()?;

@@ -3543,6 +3543,12 @@ async fn other_calendars_need_the_calendar_and_must_be_known() {
         (true, "calendar/list", json!({}), 200),
         (true, "meeting/list", of("team"), 200),
         (true, "meeting/list", of("other"), 404),
+        (
+            true,
+            "calendar/set",
+            json!({"calendar": "team", "shown": false}),
+            403,
+        ),
     ] {
         harness.hub.set_policy(AgentPolicy {
             calendar,
