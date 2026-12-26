@@ -480,7 +480,7 @@ impl CallLauncher {
     ) {
         use calling::call::prejoin::RosterSource;
         let (view, live) = match &source {
-            RosterSource::Banner(_) => ("banner", true),
+            RosterSource::Banner(..) => ("banner", true),
             RosterSource::Prejoin(url) => ("prejoin", url.is_some()),
         };
         let started = std::time::Instant::now();

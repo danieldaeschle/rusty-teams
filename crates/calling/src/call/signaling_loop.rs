@@ -1643,6 +1643,14 @@ pub(super) async fn on_callback(
             } else {
                 s.roster.apply(&body)
             };
+            let full = (snapshot || body["type"] == "MultiPartyEndpoint")
+                && body["participants"].is_object()
+                && !crate::roster::snapshot_is_partial(&body);
+            if changed || full || body["participantCounts"]["lobbyParticipants"].is_u64() {
+                control.send(CallUpdate::WaitingGuests(
+                    s.waiting_guests.update(&s.roster, &body, full, &s.own_mri),
+                ));
+            }
             if changed {
                 let entries = s.roster.entries();
                 if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {

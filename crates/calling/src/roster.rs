@@ -166,6 +166,7 @@ pub struct Member {
     pub(crate) joined_elsewhere: bool,
     /// A name edit can confirm membership without confirming a lobby endpoint.
     pub(crate) lobby_confirmed_at: u64,
+    pub(crate) lobby_since: u64,
     pub(crate) membership_since: u64,
     /// Last roster sequence confirming this membership, independent of the
     /// participant's version. A name edit confirms presence without a new join.
@@ -219,6 +220,9 @@ pub struct Roster {
     // A count drop invalidates names without proving anyone specific left.
     // A full list at that same sequence can still confirm them.
     preview_cutoffs: BTreeMap<String, u64>,
+    /// After a count-only drop, hold the candidates until a departure
+    /// identifies the survivors. Queued name edits cannot identify them.
+    pub(crate) preview_name_floor: Option<u64>,
     /// Present people a partial answer listed: updates at or below its sequence number are
     /// older than the answer's state for them.
     listed_floors: BTreeMap<String, u64>,
@@ -347,6 +351,15 @@ impl Roster {
                 continue;
             }
             let sequence = body["sequenceNumber"].as_u64().unwrap_or(version);
+            if !departed
+                && full_sequence.is_none()
+                && self
+                    .preview_name_floor
+                    .is_some_and(|floor| sequence <= floor)
+                && participant.get("endpoints").is_none()
+            {
+                continue;
+            }
             if known.is_some_and(|index| {
                 let member = &self.members[index];
                 member.version > version
@@ -385,10 +398,13 @@ impl Roster {
                 version,
                 known.map(|index| &self.members[index]),
             );
-            if self.preview {
-                if member.in_lobby && participant.get("endpoints").is_some() {
-                    member.lobby_confirmed_at = sequence;
+            if member.in_lobby && participant.get("endpoints").is_some() {
+                member.lobby_confirmed_at = sequence;
+                if !known.is_some_and(|index| self.members[index].in_lobby) {
+                    member.lobby_since = sequence;
                 }
+            }
+            if self.preview {
                 if let Some(local) = &self.preview_endpoint
                     && let Some(endpoints) = participant.get("endpoints")
                 {
@@ -1128,6 +1144,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         joined,
         joined_elsewhere: previous.is_some_and(|member| member.joined_elsewhere),
         lobby_confirmed_at: previous.map_or(0, |member| member.lobby_confirmed_at),
+        lobby_since: previous.map_or(0, |member| member.lobby_since),
         // Metadata changes do not start a new stay, but lobby admission does.
         membership_since: previous
             .filter(|member| member.joined == joined)

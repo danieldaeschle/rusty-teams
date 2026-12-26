@@ -343,6 +343,7 @@ pub struct CallModel {
     pub mic_status: MicStatus,
     pub audio_off: bool,
     pub lobby: bool,
+    pub waiting_guests: Option<calling::call::prejoin::Lobby>,
     pub can_end_meeting: bool,
     /// A group chat's own room, opened without ringing anyone.
     pub group_room: bool,
@@ -427,6 +428,7 @@ impl CallModel {
             mic_status: MicStatus::Ready,
             audio_off: false,
             lobby: false,
+            waiting_guests: None,
             can_end_meeting: false,
             group_room: false,
             incoming: false,
@@ -591,6 +593,7 @@ impl CallModel {
                 self.refresh_layout(Instant::now());
             }
             CallUpdate::Lobby(lobby) => self.lobby = lobby,
+            CallUpdate::WaitingGuests(guests) => self.waiting_guests = Some(guests),
             CallUpdate::OwnIdentity { mri } => self.own_mri = Some(mri),
             CallUpdate::ScreenShare(sharer) => {
                 self.screen_sharer = sharer;

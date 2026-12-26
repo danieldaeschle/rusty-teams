@@ -32,6 +32,7 @@ pub struct BannerRoster {
     owner: String,
     started: std::time::Instant,
     receiver: watch::Receiver<Arc<Attendance>>,
+    fallback: watch::Sender<()>,
 }
 
 impl BannerRoster {
@@ -193,6 +194,7 @@ pub struct PendingJoin {
     pub background: BackgroundPick,
     pub quality: calling::VideoQuality,
     attendance: watch::Receiver<Arc<Attendance>>,
+    _fallback: Option<watch::Receiver<()>>,
 }
 
 pub(crate) struct ConfirmedJoin {
@@ -244,6 +246,7 @@ impl AppState {
 
     fn start_banner_roster(&mut self, thread: &str) -> Option<Rc<BannerRoster>> {
         if self.mode.demo
+            || self.mode.read_only
             || self.mode.context != crate::account_context::TeamsContext::Work
             || self.call.is_some()
             || self.held_call.is_some()
@@ -276,7 +279,9 @@ impl AppState {
         }
         let launcher = self.call_launcher.clone()?;
         let (updates, receiver) = watch::channel(Arc::default());
+        let fallback = watch::channel(()).0;
         let roster = Rc::new(BannerRoster {
+            fallback: fallback.clone(),
             target: target.clone(),
             owner: owner.clone(),
             started: std::time::Instant::now(),
@@ -285,7 +290,7 @@ impl AppState {
         self.banner_roster = Rc::downgrade(&roster);
         crate::runtime::handle().spawn(async move {
             launcher
-                .watch_attendance(target, RosterSource::Banner(owner), updates)
+                .watch_attendance(target, RosterSource::Banner(owner, fallback), updates)
                 .await;
         });
         Some(roster)
@@ -323,8 +328,9 @@ impl AppState {
             .and_then(|launcher| launcher.prepare_meeting(join.target.clone()));
         self.prejoin_count += 1;
         self.call_end = None;
-        let attendance = self.prejoin_attendance(&join);
+        let (attendance, fallback) = self.prejoin_attendance(&join);
         self.prejoin = Some(PendingJoin {
+            _fallback: fallback,
             id: self.prejoin_count,
             join,
             separate_window: self.call.is_some(),
@@ -344,7 +350,13 @@ impl AppState {
         cx.notify();
     }
 
-    fn prejoin_attendance(&self, join: &MeetingJoin) -> watch::Receiver<Arc<Attendance>> {
+    fn prejoin_attendance(
+        &self,
+        join: &MeetingJoin,
+    ) -> (
+        watch::Receiver<Arc<Attendance>>,
+        Option<watch::Receiver<()>>,
+    ) {
         let (updates, attendance) = watch::channel(Arc::default());
         if self.mode.demo {
             let people: Vec<_> = demo_guests(join.demo.guests)
@@ -373,10 +385,10 @@ impl AppState {
                 // may still fail. Explicit Join must retain its service fallback.
                 && matches!(roster.receiver.has_changed(), Ok(true))
             {
-                return roster.receiver.clone();
+                return (roster.receiver.clone(), Some(roster.fallback.subscribe()));
             }
             let Some(launcher) = self.call_launcher.clone() else {
-                return attendance;
+                return (attendance, None);
             };
             crate::runtime::handle().spawn(async move {
                 launcher
@@ -384,7 +396,7 @@ impl AppState {
                     .await;
             });
         }
-        attendance
+        (attendance, None)
     }
 
     pub fn adopt_preview_camera_list(
@@ -692,6 +704,7 @@ mod tests {
     fn banner_roster_distinguishes_pending_empty_and_disconnected() {
         let (updates, receiver) = watch::channel(Arc::default());
         let roster = BannerRoster {
+            fallback: watch::channel(()).0,
             target: MeetingTarget {
                 thread_id: "channel".into(),
                 message_id: Some("42".into()),
@@ -733,6 +746,7 @@ mod tests {
                     .unwrap();
             let (updates, receiver) = watch::channel(Arc::default());
             let roster = Rc::new(BannerRoster {
+                fallback: watch::channel(()).0,
                 owner: live.prejoin_url(&target).unwrap(),
                 target,
                 started: std::time::Instant::now(),
@@ -780,6 +794,8 @@ mod tests {
             updates.send_replace(Arc::default());
             state.join_meeting_link(&link, cx);
             assert_eq!(updates.receiver_count(), 2);
+            let permit = roster.fallback.clone();
+            assert!(!permit.is_closed());
             drop(roster);
             updates.send_replace(Arc::new(Attendance {
                 count: 3,
@@ -789,6 +805,7 @@ mod tests {
             let pending = state.prejoin.as_ref().unwrap();
             assert_eq!(pending.attendance().count, 3);
             state.cancel_prejoin(pending.id, cx);
+            assert!(permit.is_closed());
             assert!(updates.is_closed());
         });
     }
@@ -805,6 +822,7 @@ mod tests {
             let target = live.target().unwrap();
             let (updates, receiver) = watch::channel(Arc::default());
             let roster = Rc::new(BannerRoster {
+                fallback: watch::channel(()).0,
                 owner: live.prejoin_url(&target).unwrap(),
                 target,
                 started: std::time::Instant::now(),
@@ -825,6 +843,7 @@ mod tests {
             assert!(state.observe_banner_roster(thread).is_none());
             state.shown = true;
             state.mode.read_only = true;
+            assert!(state.start_banner_roster(thread).is_none());
             assert!(state.observe_banner_roster(thread).is_none());
             state.mode.read_only = false;
             state.call_elsewhere = true;

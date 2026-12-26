@@ -70,7 +70,7 @@ fn connected_people(model: &CallModel, own_name: Option<&str>) -> LiveAttendance
                 attendance.count += 1;
                 &mut attendance.people
             }
-            TileState::InLobby if model.can_admit() => {
+            TileState::InLobby if model.can_admit() && model.waiting_guests.is_none() => {
                 attendance.lobby.count += 1;
                 &mut attendance.lobby.people
             }
@@ -82,6 +82,11 @@ fn connected_people(model: &CallModel, own_name: Option<&str>) -> LiveAttendance
                 name: tile.name.clone(),
             });
         }
+    }
+    if model.can_admit()
+        && let Some(waiting) = &model.waiting_guests
+    {
+        attendance.lobby = waiting.clone();
     }
     attendance
 }
@@ -307,5 +312,17 @@ mod tests {
         assert_eq!(organizer.people[0].user_id.as_deref(), Some("me"));
         assert_eq!(organizer.lobby.count, 1);
         assert_eq!(organizer.lobby.people[0].name, "8:orgid:bo");
+        for count in [3, 0] {
+            model.apply(calling::CallUpdate::WaitingGuests(
+                calling::call::prejoin::Lobby {
+                    count,
+                    people: vec![],
+                },
+            ));
+            assert_eq!(connected_people(&model, None).lobby.count, count);
+            model.can_end_meeting = false;
+            assert_eq!(connected_people(&model, None).lobby.count, 0);
+            model.can_end_meeting = true;
+        }
     }
 }

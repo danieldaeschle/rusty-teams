@@ -301,7 +301,7 @@ async fn banner_roster_uses_only_the_running_owner_and_leaves_after_prejoin() {
     let (updates, mut banner) = tokio::sync::watch::channel(Arc::default());
     let follow = engine.watch_attendance(
         &target,
-        crate::call::prejoin::RosterSource::Banner(owner.into()),
+        crate::call::prejoin::RosterSource::Banner(owner.into(), tokio::sync::watch::channel(()).0),
         updates,
         |_| {},
     );
@@ -341,11 +341,13 @@ async fn banner_roster_never_falls_back_to_creating_a_conversation() {
     };
     let owner = "https://teams.microsoft.com/conv/stale-owner";
     let (updates, _banner) = tokio::sync::watch::channel(Arc::default());
+    let (permit, prejoin) = tokio::sync::watch::channel(());
+    drop(prejoin);
     tokio::time::timeout(
         Duration::from_secs(5),
         engine.watch_attendance(
             &target,
-            crate::call::prejoin::RosterSource::Banner(owner.into()),
+            crate::call::prejoin::RosterSource::Banner(owner.into(), permit),
             updates,
             |_| {},
         ),
@@ -355,6 +357,36 @@ async fn banner_roster_never_falls_back_to_creating_a_conversation() {
     let requests = tab.requests.lock().unwrap();
     assert!(requests.iter().any(|r| r.contains(owner)));
     assert!(!requests.iter().any(|r| r.contains("/epconv")));
+}
+
+#[tokio::test]
+async fn banner_roster_can_recover_a_failed_owner_during_explicit_prejoin() {
+    let tab = Arc::new(MeetingTab::default());
+    let (engine, _events, _stop) = demo_engine(tab.clone()).await;
+    let Plan::Outgoing(CallSpec::Meeting(target)) = demo_meeting() else {
+        unreachable!()
+    };
+    let owner = "https://teams.microsoft.com/conv/stale-owner";
+    let (permit, _prejoin) = tokio::sync::watch::channel(());
+    let (updates, mut attendance) = tokio::sync::watch::channel(Arc::default());
+    let follow = engine.watch_attendance(
+        &target,
+        crate::call::prejoin::RosterSource::Banner(owner.into(), permit),
+        updates,
+        |_| {},
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(follow, async {
+            attendance.changed().await.unwrap();
+            assert_eq!(attendance.borrow().count, 1);
+            drop(attendance);
+        });
+    })
+    .await
+    .unwrap();
+    let requests = tab.requests.lock().unwrap();
+    assert!(requests.iter().any(|r| r.contains(owner)));
+    assert_eq!(requests.iter().filter(|r| r.contains("/epconv")).count(), 1);
 }
 
 #[tokio::test]
