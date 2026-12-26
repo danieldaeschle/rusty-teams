@@ -83,6 +83,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: TabVerb,
     },
+    /// Finds GIFs for message send, as the picker of the message box does.
+    Gif {
+        #[command(subcommand)]
+        verb: GifVerb,
+    },
     /// The people of a conversation.
     Member {
         #[command(subcommand)]
@@ -393,6 +398,15 @@ pub enum OrgVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum GifVerb {
+    Search {
+        query: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum TabVerb {
     List {
         /// A channel.
@@ -635,6 +649,9 @@ pub enum MessageVerb {
         /// Urgent notifies everyone in the chat every 2 minutes for 20 minutes.
         #[arg(long)]
         importance: Option<Importance>,
+        /// A GIF by its address from teams gif search.
+        #[arg(long, value_name = "URL")]
+        gif: Option<String>,
         /// A picture in the message, up to 4.
         #[arg(long = "image", value_name = "PATH")]
         images: Vec<String>,
@@ -643,7 +660,7 @@ pub enum MessageVerb {
         files: Vec<String>,
         /// Teams sends it at this time, at most 7 days ahead. Only with text.
         #[arg(long, value_name = "T", value_parser = time::parse,
-            conflicts_with_all = ["images", "files", "subject", "importance"])]
+            conflicts_with_all = ["images", "files", "subject", "importance", "gif"])]
         at: Option<DateTime<Utc>>,
         #[command(flatten)]
         review: Review,
@@ -1025,6 +1042,19 @@ pub async fn org(verb: OrgVerb, printer: &mut Printer) -> Result<(), Failure> {
     .await
 }
 
+pub async fn gif(verb: GifVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let GifVerb::Search { query, extents } = verb;
+    list(
+        &Client::new()?,
+        ["gif", "search"],
+        asked([("query", json!(query))]),
+        &extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "url")),
+    )
+    .await
+}
+
 pub async fn tab(verb: TabVerb, printer: &mut Printer) -> Result<(), Failure> {
     let TabVerb::List {
         conversation,
@@ -1311,6 +1341,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             reply_to,
             subject,
             importance,
+            gif,
             images,
             files,
             at,
@@ -1322,6 +1353,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("reply_to", json!(reply_to)),
                 ("subject", json!(subject)),
                 ("importance", json!(importance.map(Importance::word))),
+                ("gif", json!(gif)),
                 ("images", json!(write::absolute(images)?)),
                 ("files", json!(write::absolute(files)?)),
                 ("at", json!(at)),
@@ -1609,6 +1641,10 @@ mod tests {
         assert!(parses("teams person set ID --followed on --speed-dial off"));
         assert!(!parses("teams person set ID"));
         assert!(parses("teams tab list 19:x --limit 5"));
+        assert!(parses("teams gif search party --limit 5"));
+        assert!(parses(
+            "teams message send 19:x --gif https://media.giphy.com/a.gif"
+        ));
         assert!(parses("teams meeting delete ID --no-wait"));
         assert!(parses(
             "teams meeting forward ID --to a@example.com b@example.com"

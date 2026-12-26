@@ -275,7 +275,7 @@ impl Composer {
         })
         .detach();
     }
-    pub(super) fn insert_remote_image(
+    pub fn insert_remote_image(
         &mut self,
         image: RemoteImage,
         window: &mut Window,

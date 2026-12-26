@@ -54,10 +54,10 @@ pub use models::{
     AgentReactionRecord, AttachmentImage, AvatarRecord, BOT_MRI_PREFIX, ChannelLayoutRecord,
     ChannelMentions, ChannelNotificationLevel, ChannelNotifications, ChannelReadState,
     ChannelRecord, ChannelTabRecord, ChatPreview, ChatRecord, ConversationHit, DraftRecord,
-    FolderRecord, ImageRecord, MemberRecord, MessageImportance, MessageRecord, OutboxRecord,
-    OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, ReminderRecord, SavedRecording,
-    SearchHit, Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights,
-    UNKNOWN_USER_NAME, is_bot_id,
+    FolderRecord, GifRecord, ImageRecord, MemberRecord, MessageImportance, MessageRecord,
+    OutboxRecord, OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, ReminderRecord,
+    SavedRecording, SearchHit, Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord,
+    TeamRights, UNKNOWN_USER_NAME, is_bot_id,
 };
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};

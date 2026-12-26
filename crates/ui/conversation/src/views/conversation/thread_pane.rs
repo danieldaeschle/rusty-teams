@@ -898,7 +898,7 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
+                    (Vec::new(), &[], None),
                     (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
@@ -934,7 +934,7 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
+                    (Vec::new(), &[], None),
                     (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
@@ -971,7 +971,7 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
+                    (Vec::new(), &[], None),
                     (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,

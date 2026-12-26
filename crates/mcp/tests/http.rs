@@ -626,6 +626,17 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            Ok(vec![store::GifRecord {
+                url: format!("https://media.giphy.com/{query}.gif"),
+                title: query,
+                width: 200,
+                height: 100,
+            }])
+        })
+    }
+
     fn calendar_page(
         &self,
         start: DateTime<Utc>,
@@ -3764,6 +3775,22 @@ async fn a_message_can_be_important_and_urgent_only_in_a_chat() {
         let (status, body) = command(&harness, "message/send", asked).await;
         assert_eq!(status, 400, "{body}");
     }
+}
+
+#[tokio::test]
+async fn a_message_can_carry_a_gif_that_was_searched_before() {
+    let harness = Harness::start(true).await;
+    let url = "https://media.giphy.com/party.gif";
+    let send = json!({"conversation": ALLOWED_CHAT, "gif": url});
+    let (status, body) = command(&harness, "message/send", send.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = command(&harness, "gif/search", json!({"query": "party"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["items"][0]["url"], url);
+    let (status, body) = command(&harness, "message/send", send).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.gif.unwrap().title, "party");
 }
 
 #[tokio::test]

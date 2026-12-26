@@ -76,6 +76,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Agent { verb } => run::agent(verb, &mut printer).await,
         Noun::Run { verb } => run::run(verb, &mut printer).await,
         Noun::Tab { verb } => arguments::tab(verb, &mut printer).await,
+        Noun::Gif { verb } => arguments::gif(verb, &mut printer).await,
         Noun::Member { verb } => arguments::member(verb, &mut printer).await,
         Noun::Activity { verb } => arguments::activity(verb, &mut printer).await,
         Noun::Person { verb } => arguments::person(verb, &mut printer).await,

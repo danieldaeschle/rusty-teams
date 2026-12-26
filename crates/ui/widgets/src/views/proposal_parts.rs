@@ -118,6 +118,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             forward: None,
             messages: Vec::new(),
             importance: Default::default(),
+            gif: None,
             mentions: mentions
                 .iter()
                 .map(|(user_id, name)| mcp::ProposalMention {

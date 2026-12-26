@@ -12,6 +12,7 @@ use teams_core::{Draft, OBJECT_MARK};
 
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
 use crate::i18n::{tr, tr_with};
+use crate::remote_image::{RemoteImage, RemoteKind, capped, image_source};
 use crate::render::render_blocks_in_full;
 use crate::theme;
 use crate::views::attachment_tray::{
@@ -48,6 +49,8 @@ const QUOTE_BAR_WIDTH: f32 = 2.;
 const THUMBNAIL_HEIGHT: f32 = 48.;
 const THUMBNAIL_MAX_WIDTH: f32 = 120.;
 const THUMBNAIL_RADIUS: f32 = 6.;
+const GIF_HEIGHT: f32 = 96.;
+const GIF_MAX_WIDTH: f32 = 240.;
 pub const PROPOSAL_CARD: &str = "shell/islands/main/proposal-card";
 /// The visible part of what will be sent, and all of it.
 pub const PROPOSAL_VIEW: &str = "shell/islands/main/proposal-card/view";
@@ -347,6 +350,28 @@ pub fn needs_upload(entry: &ProposalEntry, destination: Destination) -> bool {
     inline_flags(&entry.images, destination).contains(&false)
 }
 
+pub(crate) fn remote_gif(gif: &store::GifRecord) -> RemoteImage {
+    let (width, height) = capped(gif.width, gif.height);
+    RemoteImage {
+        kind: RemoteKind::Gif,
+        url: gif.url.clone(),
+        title: gif.title.clone(),
+        width,
+        height,
+    }
+}
+
+fn gif_preview(gif: &store::GifRecord) -> Div {
+    let width = GIF_HEIGHT * gif.width as f32 / gif.height.max(1) as f32;
+    div().child(
+        img(image_source(&gif.url))
+            .w(px(width.min(GIF_MAX_WIDTH)))
+            .h(px(GIF_HEIGHT))
+            .object_fit(ObjectFit::Contain)
+            .rounded(px(THUMBNAIL_RADIUS)),
+    )
+}
+
 /// Carries only the images the composer would send inline; `needs_upload` tells when others are left.
 pub fn outgoing_for(
     entry: &ProposalEntry,
@@ -354,6 +379,7 @@ pub fn outgoing_for(
     destination: Destination,
 ) -> Outgoing {
     let flags = inline_flags(&entry.images, destination);
+    let gif = entry.proposal.gif.as_ref().map(remote_gif);
     let images: Vec<OutgoingImage> = entry
         .images
         .iter()
@@ -361,10 +387,13 @@ pub fn outgoing_for(
         .filter(|(_, inline)| **inline)
         .filter_map(|(picture, _)| inline_image(picture.name.clone(), picture.bytes.to_vec()))
         .map(OutgoingImage::Inline)
+        .chain(gif.map(OutgoingImage::Remote))
         .collect();
     let mut markdown = entry.proposal.text.trim().to_owned();
     for _ in &images {
-        markdown.push_str("\n\n");
+        if !markdown.is_empty() {
+            markdown.push_str("\n\n");
+        }
         markdown.push(OBJECT_MARK);
     }
     Outgoing {
@@ -769,6 +798,7 @@ pub fn render(
         .children(quote)
         .children(scheduled)
         .child(draft)
+        .children(entry.proposal.gif.as_ref().map(gif_preview))
         .children(images);
     let chips_shown = allow_chips.is_some();
     let session = entry

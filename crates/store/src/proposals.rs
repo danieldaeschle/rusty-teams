@@ -12,7 +12,7 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 
 const PENDING_STATE: &str = "pending";
 
-const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject, writer, send_at, forward, messages, importance";
+const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject, writer, send_at, forward, messages, importance, gif";
 
 const REACTION_COLUMNS: &str = "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at, action, text, mentions, writer";
 
@@ -22,7 +22,7 @@ impl Store {
         let transaction = connection.transaction()?;
         transaction.execute(
             &format!(
-                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
             ),
             params![
                 proposal.id,
@@ -43,6 +43,7 @@ impl Store {
                 }),
                 serde_json::to_string(&proposal.messages).unwrap_or_else(|_| "[]".to_owned()),
                 proposal.importance.stored(),
+                (proposal.gif.as_ref()).and_then(|gif| serde_json::to_string(gif).ok()),
             ],
         )?;
         replace_images(&transaction, PROPOSAL_OWNER, &proposal.id, &proposal.images)?;
@@ -234,6 +235,8 @@ fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<AgentProposalRecord> {
             .and_then(|stored| serde_json::from_str(&stored).ok())
             .unwrap_or_default(),
         importance: MessageImportance::from_stored(row.get::<_, Option<String>>(15)?.as_deref()),
+        gif: (row.get::<_, Option<String>>(16)?)
+            .and_then(|stored| serde_json::from_str(&stored).ok()),
     })
 }
 

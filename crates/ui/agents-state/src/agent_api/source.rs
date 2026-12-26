@@ -520,6 +520,22 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            let found = self.engine()?.search_gifs(&query).await;
+            let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(found
+                .into_iter()
+                .map(|gif| store::GifRecord {
+                    url: gif.url,
+                    title: gif.title,
+                    width: gif.width,
+                    height: gif.height,
+                })
+                .collect())
+        })
+    }
+
     fn availability(
         &self,
         emails: Vec<String>,

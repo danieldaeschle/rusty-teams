@@ -17,6 +17,7 @@ const NOUNS: &[&str] = &[
     "event",
     "file",
     "folder",
+    "gif",
     "help",
     "meeting",
     "member",

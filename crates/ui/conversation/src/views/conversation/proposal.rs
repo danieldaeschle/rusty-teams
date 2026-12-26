@@ -207,7 +207,7 @@ impl ConversationView {
         if self.load_draft(
             &revision.original_text,
             &mentions,
-            (pictures, &files),
+            (pictures, &files, revision.gif.as_ref()),
             (
                 revision.reply_to_message_id.as_deref(),
                 revision.subject.as_deref(),
@@ -502,7 +502,7 @@ impl ConversationView {
         let loaded = self.load_draft(
             &entry.proposal.text,
             &mentions,
-            (pictures, &entry.proposal.files),
+            (pictures, &entry.proposal.files, entry.proposal.gif.as_ref()),
             (
                 reply_to,
                 entry.proposal.subject.as_deref(),
@@ -520,7 +520,11 @@ impl ConversationView {
         &mut self,
         text: &str,
         mentions: &[MentionInput],
-        (pictures, files): (Vec<(String, Vec<u8>)>, &[mcp::ProposalFile]),
+        (pictures, files, gif): (
+            Vec<(String, Vec<u8>)>,
+            &[mcp::ProposalFile],
+            Option<&store::GifRecord>,
+        ),
         (reply_to, subject, importance): (Option<&str>, Option<&str>, MessageImportance),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -574,13 +578,19 @@ impl ConversationView {
                 composer.add_reply(quoted, cx);
             }
             // A revision is dismissed once loaded: keep it unless everything fits.
-            if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
+            if !composer.has_room_for_proposal(
+                pictures.len() + files.len() + usize::from(gif.is_some()),
+                cx,
+            ) {
                 return false;
             }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
             // A draft with files left the agent already: keep them even if a picture is missing.
             composer.add_proposal_files(files, cx);
             composer.set_importance(importance);
+            if let Some(gif) = gif {
+                composer.insert_remote_image(proposal_card::remote_gif(gif), window, cx);
+            }
             if !loaded || !composer.save_draft_now(cx) {
                 return false;
             }

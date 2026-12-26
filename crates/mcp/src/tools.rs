@@ -216,6 +216,9 @@ pub struct WriteMessageParams {
     pub reply_to_message_id: Option<String>,
     /// Subject of a new channel post. Only for a channel without reply_to_message_id.
     pub subject: Option<String>,
+    /// Only the command sends one.
+    #[serde(skip)]
+    pub gif: Option<store::GifRecord>,
     /// "important" marks the message as important. "urgent" also notifies everyone in a chat every 2 minutes for 20 minutes: only when the user asked for it. Not with messages or send_at.
     pub importance: Option<String>,
     /// Send later with Teams' scheduled send: ISO 8601 with offset, in the future and at most 7 days ahead. The same review as a normal write applies; accepting schedules it in Teams instead of sending now. Not with images, files or a subject, and not in the notes chat.
@@ -1657,6 +1660,7 @@ impl TeamsTools {
                     .images
                     .as_ref()
                     .is_some_and(|images| !images.is_empty())
+                    || params.gif.is_some()
                     || params.files.as_ref().is_some_and(|files| !files.is_empty()),
             )?;
         }
@@ -1680,7 +1684,7 @@ impl TeamsTools {
             &params.text,
             subject.is_some(),
             has_images,
-            !raw_files.is_empty(),
+            !raw_files.is_empty() || params.gif.is_some(),
             params.send_at.is_some(),
         )?;
         let permit = self
@@ -1700,6 +1704,7 @@ impl TeamsTools {
             params.session_id,
             params.send_at,
         );
+        let gif = params.gif;
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
@@ -1747,6 +1752,7 @@ impl TeamsTools {
                     forward: None,
                     messages,
                     importance,
+                    gif,
                     mentions,
                     images,
                     files,

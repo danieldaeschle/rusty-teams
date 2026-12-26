@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use store::MessageImportance;
 use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use store::{GifRecord, MessageImportance};
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore, oneshot};
@@ -24,6 +24,7 @@ const PENDING_STATE: &str = "pending";
 const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
+const MAX_FOUND_GIFS: usize = 500;
 const MAX_PENDING_CHANGES: usize = 5;
 const APP_ANSWER: Duration = Duration::from_secs(5);
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -120,6 +121,8 @@ pub struct Revision {
     /// `high` or `urgent`, as Teams names them.
     #[serde(default)]
     pub importance: Option<String>,
+    #[serde(default)]
+    pub gif: Option<GifRecord>,
     /// The scheduled send the draft asked for, so the rewrite can keep it.
     #[serde(default)]
     pub send_at: Option<DateTime<Utc>>,
@@ -153,6 +156,7 @@ pub struct Proposal {
     /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
     pub messages: Vec<String>,
     pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -184,6 +188,9 @@ impl Proposal {
         if !self.text.is_empty() {
             return self.text.clone();
         }
+        if self.files.is_empty() && self.gif.is_some() {
+            return "GIF".to_owned();
+        }
         let names: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
         names.join(", ")
     }
@@ -192,7 +199,9 @@ impl Proposal {
 impl Revision {
     /// As `Proposal::summary`.
     pub fn summary(&self) -> String {
-        if self.original_text.is_empty() {
+        if self.original_text.is_empty() && self.files.is_empty() && self.gif.is_some() {
+            "GIF".to_owned()
+        } else if self.original_text.is_empty() {
             self.files.join(", ")
         } else {
             self.original_text.clone()
@@ -210,6 +219,7 @@ pub struct NewProposal {
     pub forward: Option<ForwardedFrom>,
     pub messages: Vec<String>,
     pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -960,6 +970,8 @@ struct HubState {
     uploading: HashMap<String, String>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     executing_reactions: HashSet<String>,
+    /// What GIF searches found, by address.
+    found_gifs: HashMap<String, GifRecord>,
     events: VecDeque<Event>,
     last_seq: u64,
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
@@ -1016,6 +1028,19 @@ impl AgentHub {
             ui,
             epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
+    }
+
+    /// Keeps what a search found, so a message can name one of them by its address.
+    pub(crate) fn found_gifs(&self, gifs: &[GifRecord]) {
+        let known = &mut self.lock().found_gifs;
+        if known.len() > MAX_FOUND_GIFS {
+            known.clear();
+        }
+        known.extend(gifs.iter().map(|gif| (gif.url.clone(), gif.clone())));
+    }
+
+    pub(crate) fn found_gif(&self, url: &str) -> Option<GifRecord> {
+        self.lock().found_gifs.get(url).cloned()
     }
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
@@ -1414,6 +1439,7 @@ impl AgentHub {
             forward: new.forward,
             messages: new.messages,
             importance: new.importance,
+            gif: new.gif,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1445,6 +1471,7 @@ impl AgentHub {
                     .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
                 messages: proposal.messages.clone(),
                 importance: proposal.importance,
+                gif: proposal.gif.clone(),
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1816,6 +1843,7 @@ impl AgentHub {
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
             importance: proposal.importance.stored().map(str::to_owned),
+            gif: proposal.gif.clone(),
             send_at: proposal.send_at,
             asked_at: now_millis(),
             delivered: false,
@@ -3126,6 +3154,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
         }),
         messages: record.messages,
         importance: record.importance,
+        gif: record.gif,
         mentions: record
             .mentions
             .into_iter()
@@ -4598,6 +4627,7 @@ mod tests {
                 forward: None,
                 messages: Vec::new(),
                 importance: Default::default(),
+                gif: None,
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),

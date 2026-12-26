@@ -125,6 +125,8 @@ teams message send "19:abc@thread.v2" "The build is **green**"
 tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
 teams message send "19:abc@thread.v2" "Good morning" --at +12h
 teams message send "19:abc@thread.v2" "The server is down" --importance important
+teams gif search party --limit 5
+teams message send "19:abc@thread.v2" --gif "https://media1.giphy.com/media/abc/giphy.gif"
 teams message forward "19:abc@thread.v2" 1700000000000 --to "19:def@thread.v2" --comment "FYI"
 teams reaction add "19:abc@thread.v2" 1700000000000 👍
 ```

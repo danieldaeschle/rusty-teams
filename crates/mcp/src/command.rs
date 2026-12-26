@@ -290,6 +290,10 @@ async fn answer(
             Ok(asked) => commands.read_activity(asked).await,
             Err(error) => Err(error),
         },
+        ("gif", "search") => match parse(&body) {
+            Ok(asked) => commands.gifs(asked).await,
+            Err(error) => Err(error),
+        },
         ("tab", "list") => parse(&body).and_then(|asked| commands.tabs(asked)),
         ("person", "get") => match parse(&body) {
             Ok(asked) => commands.person(asked).await,
@@ -475,6 +479,13 @@ struct ConversationsAsked {
     unread: bool,
     team: Option<String>,
     folder: Option<String>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct GifsAsked {
+    query: String,
     #[serde(flatten)]
     page: Page,
 }
@@ -822,6 +833,7 @@ struct SendAsked {
     reply_to: Option<String>,
     subject: Option<String>,
     importance: Option<String>,
+    gif: Option<String>,
     #[serde(default)]
     images: Vec<String>,
     #[serde(default)]
@@ -2676,8 +2688,21 @@ impl Commands {
         Ok(answer)
     }
 
+    async fn gifs(&self, asked: GifsAsked) -> Answer {
+        let found = self.source.gifs(asked.query).await;
+        let found = found.map_err(Failure::from_source)?;
+        self.hub.found_gifs(&found);
+        asked.page.cut(found.iter().map(|gif| json!(gif)).collect())
+    }
+
     async fn send(&self, asked: SendAsked) -> Answer {
         let since = self.hub.last_seq();
+        let gif = match asked.gif {
+            Some(url) => Some(self.hub.found_gif(&url).ok_or_else(|| {
+                Failure::argument("take the address of a GIF from teams gif search".to_owned())
+            })?),
+            None => None,
+        };
         let images = asked.images.into_iter().map(|path| ImageParams {
             path: Some(path),
             data_base64: None,
@@ -2695,6 +2720,7 @@ impl Commands {
             reply_to_message_id: asked.reply_to,
             subject: asked.subject,
             importance: asked.importance,
+            gif,
             session_id: None,
             mentions: None,
             images: Some(images.collect()),
