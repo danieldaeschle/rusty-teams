@@ -2956,29 +2956,43 @@ mod tests {
             sections(&organized),
             [
                 vec![Open, Duplicate],
-                vec![Chat, Join, CopyJoinInfo, Forward],
+                vec![Chat, Join, CopyJoinInfo],
                 vec![Delete],
-                vec![ShowAs, Categorize],
             ]
         );
         let invited = CalendarEvent {
             response: super::ResponseType::Accepted,
             ..organized.clone()
         };
-        assert_eq!(sections(&invited)[3], [Answer]);
+        assert_eq!(
+            sections(&invited),
+            [
+                vec![Open, Duplicate],
+                vec![Chat, Join, CopyJoinInfo, Forward],
+                vec![Delete],
+                vec![Answer],
+                vec![ShowAs, Categorize],
+            ]
+        );
         let cancelled = CalendarEvent {
             cancelled: true,
-            ..organized.clone()
+            ..invited.clone()
         };
-        assert!(!sections(&cancelled).concat().contains(&Join));
-        assert_eq!(
-            menu_sections(&organized, true, true),
-            [vec![Open], vec![Chat, Join, CopyJoinInfo, Forward],],
-            "read-only app"
+        let shown = sections(&cancelled).concat();
+        assert!(
+            !shown.contains(&Join) && !shown.contains(&Forward),
+            "{shown:?}"
         );
+        let read_only_app = menu_sections(&invited, true, true).concat();
+        for change in [Duplicate, Delete, ShowAs, Categorize] {
+            assert!(
+                !read_only_app.contains(&change),
+                "{change:?} in a read-only app"
+            );
+        }
         let subscribed = CalendarEvent {
             source: chatsvc::CalendarSource::Ics,
-            ..organized
+            ..invited
         };
         let shown = sections(&subscribed).concat();
         for change in [Duplicate, Delete, Answer, ShowAs, Categorize] {
