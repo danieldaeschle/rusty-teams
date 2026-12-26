@@ -37,9 +37,9 @@ pub use source::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, CreatedMeeting, DirectoryPerson,
     DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo, ImageInfo,
     ImageKind, Invitation, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
-    MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    MentionInfo, MessageExtras, PersonAvailability, PersonDetails, PresenceInfo, QuoteInfo,
+    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

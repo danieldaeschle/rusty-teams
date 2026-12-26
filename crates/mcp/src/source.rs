@@ -29,6 +29,23 @@ pub struct PresenceInfo {
     pub activity: Option<String>,
 }
 
+/// What the profile card of a person shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PersonDetails {
+    pub email: Option<String>,
+    pub job_title: Option<String>,
+    pub department: Option<String>,
+    pub company: Option<String>,
+    pub office: Option<String>,
+    pub work_phones: Vec<String>,
+    pub mobile_phone: Option<String>,
+    pub manager: Option<String>,
+    pub time_zone: Option<String>,
+    pub status_message: Option<String>,
+    /// The automatic reply, empty when it has no text.
+    pub out_of_office: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Meeting {
     pub title: String,
@@ -386,6 +403,10 @@ pub trait TeamsSource: Send + Sync + 'static {
     }
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>>;
+
+    fn person<'a>(&'a self, _user_id: &'a str) -> SourceFuture<'a, PersonDetails> {
+        Box::pin(async { Err(SourceError::Unsupported("profiles")) })
+    }
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras;
 

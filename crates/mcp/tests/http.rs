@@ -119,6 +119,14 @@ impl TeamsSource for FakeSource {
         Some("user-me".to_owned())
     }
 
+    fn person<'a>(&'a self, user_id: &'a str) -> SourceFuture<'a, mcp::PersonDetails> {
+        let details = mcp::PersonDetails {
+            email: Some(format!("{user_id}@example.com")),
+            ..Default::default()
+        };
+        Box::pin(async { Ok(details) })
+    }
+
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
         assert!(
             people.iter().all(|id| id.starts_with("user-")),
@@ -3558,6 +3566,60 @@ async fn the_command_finds_only_people_of_allowed_chats() {
     ] {
         let (status, answer) = command(&harness, path, asked).await;
         assert_eq!(status, expected, "{path}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn the_command_shows_a_known_person_and_the_tabs_of_a_channel() {
+    let harness = Harness::start(true).await;
+    let asked = json!({"person": "user-ada"});
+    let (status, person) = command(&harness, "person/get", asked).await;
+    assert_eq!(status, 200, "{person}");
+    assert_eq!(
+        [&person["name"], &person["email"], &person["me"]],
+        [
+            &json!("Ada Example"),
+            &json!("user-ada@example.com"),
+            &json!(false)
+        ]
+    );
+    let (status, own) = command(&harness, "person/get", json!({"person": "me"})).await;
+    assert_eq!((status, &own["me"]), (200, &json!(true)), "{own}");
+    let (status, _) = command(&harness, "person/get", json!({"person": "user-eve"})).await;
+    assert_eq!(status, 404);
+
+    let tab = store::ChannelTabRecord {
+        tab_id: "t1".into(),
+        name: "Plan".into(),
+        definition_id: "web".into(),
+        open_url: Some("https://plan.example".into()),
+    };
+    let team = &harness.store.sidebar().unwrap().teams[0];
+    let layout = store::TeamLayoutRecord {
+        copy_blocked: false,
+        rights: Default::default(),
+        team_id: team.team.id.clone(),
+        hidden: false,
+        channels: vec![store::ChannelLayoutRecord {
+            substrate_group_id: None,
+            threaded: false,
+            channel_id: CHANNEL.into(),
+            general: false,
+            hidden: false,
+            tabs: vec![tab],
+            notifications: Default::default(),
+        }],
+    };
+    harness.store.replace_team_layout(&[layout]).unwrap();
+    let asked = json!({"conversation": CHANNEL});
+    let (status, tabs) = command(&harness, "tab/list", asked).await;
+    assert_eq!(status, 200, "{tabs}");
+    let expected = json!([{"id": "t1", "title": "Plan", "url": "https://plan.example"}]);
+    assert_eq!(tabs["items"], expected);
+    for (conversation, expected) in [(ALLOWED_CHAT, 400), (HIDDEN_CHAT, 404)] {
+        let asked = json!({"conversation": conversation});
+        let (status, answer) = command(&harness, "tab/list", asked).await;
+        assert_eq!(status, expected, "{answer}");
     }
 }
 

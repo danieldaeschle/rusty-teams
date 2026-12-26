@@ -237,6 +237,11 @@ async fn answer(
             Ok(asked) => commands.read_activity(asked).await,
             Err(error) => Err(error),
         },
+        ("tab", "list") => parse(&body).and_then(|asked| commands.tabs(asked)),
+        ("person", "get") => match parse(&body) {
+            Ok(asked) => commands.person(asked).await,
+            Err(error) => Err(error),
+        },
         ("person", "search") => parse(&body).and_then(|asked| commands.people(asked)),
         ("presence", "get") => match parse(&body) {
             Ok(asked) => commands.presence(asked).await,
@@ -491,6 +496,18 @@ struct MembersAsked {
 #[derive(Debug, Deserialize)]
 struct PeopleAsked {
     query: String,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct PersonAsked {
+    person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TabsAsked {
+    conversation: String,
     #[serde(flatten)]
     page: Page,
 }
@@ -1464,6 +1481,48 @@ impl Commands {
                     "chat_id": person.chat_id.filter(|_| !me),
                 })
             })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    fn known_name(&self, id: &str) -> Result<Option<String>, Failure> {
+        match self.known_people()?.remove(id) {
+            Some(person) => Ok(Some(person.name)),
+            None if self.is_me(id) => Ok(None),
+            None => Err(Failure::not_found(format!("no person {id}"))),
+        }
+    }
+
+    async fn person(&self, asked: PersonAsked) -> Answer {
+        let id = match asked.person.as_str() {
+            "me" => (self.source.me_id())
+                .ok_or_else(|| Failure::from_source(SourceError::NotConnected))?,
+            _ => asked.person,
+        };
+        self.known_name(&id)?;
+        let details = tokio::time::timeout(REFRESH_TIMEOUT, self.source.person(&id))
+            .await
+            .map_err(|_| Failure::new("unavailable", "the profile lookup timed out"))?
+            .map_err(Failure::from_source)?;
+        // The user may have changed the settings meanwhile.
+        let name = self.known_name(&id)?;
+        let mut item = json!({"id": id, "name": name, "me": self.is_me(&id)});
+        let details = serde_json::to_value(details).map_err(Failure::internal)?;
+        if let (Some(item), Value::Object(details)) = (item.as_object_mut(), details) {
+            item.extend(details);
+        }
+        Ok(item)
+    }
+
+    fn tabs(&self, asked: TabsAsked) -> Answer {
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Channel {
+            return Err(Failure::argument("only channels have tabs"));
+        }
+        let tabs = (store.channel_tabs(&asked.conversation)).map_err(Failure::internal)?;
+        let items = tabs
+            .into_iter()
+            .map(|tab| json!({"id": tab.tab_id, "title": tab.name, "url": tab.open_url}))
             .collect();
         asked.page.cut(items)
     }

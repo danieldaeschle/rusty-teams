@@ -57,6 +57,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: TeamVerb,
     },
+    /// The apps and pages at the top of a channel.
+    Tab {
+        #[command(subcommand)]
+        verb: TabVerb,
+    },
     /// The people of a conversation.
     Member {
         #[command(subcommand)]
@@ -288,6 +293,16 @@ pub enum TeamVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum TabVerb {
+    List {
+        /// A channel.
+        conversation: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum MemberVerb {
     /// Of a channel, the people who wrote in it.
     List {
@@ -341,6 +356,11 @@ pub enum On {
 
 #[derive(Debug, Subcommand)]
 pub enum PersonVerb {
+    /// What the profile card in the app shows.
+    Get {
+        /// Its id, as in `person search`, or `me`.
+        person: String,
+    },
     /// By a part of the name.
     Search {
         query: String,
@@ -789,6 +809,22 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
     .await
 }
 
+pub async fn tab(verb: TabVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let TabVerb::List {
+        conversation,
+        extents,
+    } = verb;
+    list(
+        &Client::new()?,
+        ["tab", "list"],
+        asked([("conversation", json!(conversation))]),
+        &extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "url")),
+    )
+    .await
+}
+
 fn person_line(item: &Value) -> String {
     let own = if item["me"] == true { " (me)" } else { "" };
     let state = match item["availability"].as_str() {
@@ -839,8 +875,14 @@ pub async fn activity(verb: ActivityVerb, printer: &mut Printer) -> Result<(), F
 }
 
 pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let PersonVerb::Search { query, extents } = verb;
     let client = Client::new()?;
+    let (query, extents) = match verb {
+        PersonVerb::Search { query, extents } => (query, extents),
+        PersonVerb::Get { person } => {
+            let item = (client.ask("person", "get", &json!({"person": person}))).await?;
+            return printer.single(&item, fields);
+        }
+    };
     let asked = asked([("query", json!(query))]);
     list(
         &client,
@@ -1281,6 +1323,8 @@ mod tests {
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
+        assert!(parses("teams person get me"));
+        assert!(parses("teams tab list 19:x --limit 5"));
         assert!(parses("teams meeting delete ID --no-wait"));
         assert!(parses(
             "teams meeting forward ID --to a@example.com b@example.com"

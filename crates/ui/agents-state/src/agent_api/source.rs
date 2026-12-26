@@ -13,8 +13,9 @@ use mcp::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
     Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
-    PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile,
-    SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
+    ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
+    Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -149,6 +150,26 @@ impl TeamsSource for AppSource {
 
     fn connected(&self) -> bool {
         self.engine().is_ok()
+    }
+
+    fn person<'a>(&'a self, user_id: &'a str) -> SourceFuture<'a, PersonDetails> {
+        Box::pin(async move {
+            let profile = (self.engine()?.person_profile(user_id).await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(PersonDetails {
+                email: profile.email,
+                job_title: profile.job_title,
+                department: profile.department,
+                company: profile.company,
+                office: profile.office_location,
+                work_phones: profile.work_phones,
+                mobile_phone: profile.mobile_phone,
+                manager: profile.manager.and_then(|manager| manager.display_name),
+                time_zone: profile.time_zone,
+                status_message: profile.status_message,
+                out_of_office: profile.out_of_office,
+            })
+        })
     }
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
