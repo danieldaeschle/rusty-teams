@@ -609,6 +609,8 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  upcoming_events: "예정된 일정"
+  all_events: "모든 일정"
   up_next: "다음 일정"
   now: "지금"
   back_to_meeting: 모임으로 돌아가기

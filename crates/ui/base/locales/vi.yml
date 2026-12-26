@@ -609,6 +609,8 @@ quit:
   always_ask: "Luôn hỏi trước khi thoát"
   hang_up_and_quit: "Gác máy và thoát"
 tray:
+  upcoming_events: "Sự kiện sắp tới"
+  all_events: "Tất cả sự kiện"
   up_next: "Tiếp theo"
   now: "Bây giờ"
   back_to_meeting: "Quay lại cuộc họp"

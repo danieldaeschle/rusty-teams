@@ -609,6 +609,8 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  upcoming_events: "Événements à venir"
+  all_events: "Tous les événements"
   up_next: "À suivre"
   now: "Maintenant"
   back_to_meeting: Revenir à la réunion

@@ -25,6 +25,16 @@ pub(super) struct Choice {
     pub action: Action,
 }
 
+pub(super) enum TrayAction {
+    Join(String, String),
+    Open(CalendarEvent),
+}
+
+pub(super) struct TrayChoice {
+    pub shortcut: MeetingShortcut,
+    pub action: TrayAction,
+}
+
 struct Current<'a> {
     id: u64,
     thread: Option<&'a str>,
@@ -174,6 +184,65 @@ fn build(
     items
 }
 
+pub(super) fn tray_choices(home: &AppState) -> Vec<TrayChoice> {
+    let events = if home.mode.read_only {
+        &[][..]
+    } else {
+        &home.calendar_events
+    };
+    build_tray(events, Utc::now())
+}
+
+pub(super) fn build_tray(events: &[CalendarEvent], now: DateTime<Utc>) -> Vec<TrayChoice> {
+    let today = now.with_timezone(&Local).date_naive();
+    let mut scheduled = Vec::new();
+    for event in events {
+        if event.cancelled
+            || event.source == chatsvc::CalendarSource::OutlookOther
+            || event.all_day
+            || event.is_series_master
+            || event.response == ResponseType::Declined
+            || event.end <= event.start
+            || event.start.with_timezone(&Local).date_naive() != today
+            || event.end <= now
+        {
+            continue;
+        }
+        scheduled.push(event);
+    }
+    scheduled.sort_by_key(|event| event.start);
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for event in scheduled {
+        if items.len() == 3 {
+            break;
+        }
+        if !seen.insert((&event.object_id, event.start)) {
+            continue;
+        }
+        let title = match event.sensitivity.as_deref() {
+            Some(s) if s.eq_ignore_ascii_case("normal") => event.subject.as_str(),
+            _ => "",
+        };
+        let action = match event
+            .join_url
+            .as_deref()
+            .filter(|url| parse_meeting_link(url).is_some())
+        {
+            Some(url) => TrayAction::Join(url.to_owned(), event.subject.clone()),
+            None => TrayAction::Open(event.clone()),
+        };
+        items.push(TrayChoice {
+            shortcut: MeetingShortcut {
+                key: KEYS.hash_one((&event.object_id, event.start)),
+                label: label(title, Some(event.start)),
+            },
+            action,
+        });
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +385,21 @@ mod tests {
         assert_eq!(menu[0].shortcut.key, key);
         b.join_url = event("changed", 20).join_url;
         assert_ne!(build(&[b], None, noon())[0].shortcut.key, key);
+    }
+
+    #[test]
+    fn tray_events_picks_three_today_events_including_non_teams_ones() {
+        let mut non_link = event("1on1", 15);
+        non_link.join_url = None;
+        let a = event("a", 5);
+        let b = event("b", 25);
+        let c = event("c", 35);
+        let tomorrow = event("tomorrow", 1440);
+        let ended = event("ended", -40);
+        let items = build_tray(&[c, ended, b, non_link, a, tomorrow], noon());
+        assert_eq!(items.len(), 3);
+        assert!(matches!(items[0].action, TrayAction::Join(_, _)));
+        assert!(matches!(items[1].action, TrayAction::Open(_)));
+        assert!(matches!(items[2].action, TrayAction::Join(_, _)));
     }
 }

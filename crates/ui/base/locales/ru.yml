@@ -609,6 +609,8 @@ quit:
   always_ask: Всегда спрашивать перед выходом
   hang_up_and_quit: Завершить звонок и выйти
 tray:
+  upcoming_events: "Предстоящие события"
+  all_events: "Все события"
   up_next: "Далее"
   now: "Сейчас"
   back_to_meeting: Вернуться к собранию

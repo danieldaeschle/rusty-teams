@@ -53,7 +53,7 @@ const FEATURES: &[(&str, &[&str])] = &[
         "app-call",
         &["app-conversation", "app-people", "app-viewers"],
     ),
-    ("app-notify", &[]),
+    ("app-notify", &["app-calendar-state"]),
     ("app-sidebar", &["app-agents", "app-people"]),
     (
         "app-settings",

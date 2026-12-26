@@ -609,6 +609,8 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  upcoming_events: "Upcoming events"
+  all_events: "All events"
   up_next: "Up next"
   now: "Now"
   back_to_meeting: Back to meeting

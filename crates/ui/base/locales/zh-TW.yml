@@ -609,6 +609,8 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  upcoming_events: "即將舉行的活動"
+  all_events: "所有活動"
   up_next: "接下來"
   now: "現在"
   back_to_meeting: 返回會議

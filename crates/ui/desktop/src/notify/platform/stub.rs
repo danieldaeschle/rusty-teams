@@ -149,6 +149,8 @@ impl Tray {
 
     pub fn sync(&self, _presence: super::TrayPresence) {}
 
+    pub fn sync_meetings(&self, _meetings: &[super::MeetingShortcut]) {}
+
     pub fn relocalize(&self) {}
 }
 
