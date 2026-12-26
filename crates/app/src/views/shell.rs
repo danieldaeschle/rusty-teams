@@ -1551,6 +1551,8 @@ impl AppShell {
             .map(|agent| agent.name.clone())
             .unwrap_or_default();
         self.switcher = None;
+        // The `teams` command can ask while the settings are open; they would cover the dialog.
+        self.settings_dialog = None;
         let app = self.state.clone();
         let dialog = cx.new(|cx| StartDialog::new(app, request, action, &agent_name, window, cx));
         cx.subscribe_in(

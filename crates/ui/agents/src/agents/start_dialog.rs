@@ -676,6 +676,7 @@ impl Render for StartDialog {
             .child(
                 v_flex()
                     .id("agent-dialog-card")
+                    .debug_selector(|| "agent-dialog-card".into())
                     .w(px(CARD_WIDTH))
                     .max_w(relative(1.))
                     .max_h(relative(1.))

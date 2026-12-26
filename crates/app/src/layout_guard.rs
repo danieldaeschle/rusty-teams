@@ -9213,6 +9213,34 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_start_dialog_of_an_agent_is_not_behind_the_settings(cx: &mut TestAppContext) {
+        use crate::agents::runs::{AgentRunsEvent, StartRequest};
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "escape");
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::Mcp, cx)
+            })
+        });
+        collect(&mut visual, Some("settings"));
+        assert!(visual.debug_bounds("settings").is_some());
+        visual.update(|_, cx| {
+            let runs = crate::agents::runs_handle(cx).expect("agents");
+            let request = StartRequest {
+                action_id: "answer-this".into(),
+                conversation_id: "demo-chat-release".into(),
+                message_id: "m1".into(),
+            };
+            runs.update(cx, |_, cx| cx.emit(AgentRunsEvent::StartRequested(request)));
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some("agent-dialog-card"));
+        assert!(visual.debug_bounds("agent-dialog-card").is_some());
+        assert!(visual.debug_bounds("settings").is_none());
+    }
+
+    #[gpui_kit::test]
     fn calendar_keys_work_in_month_view_after_a_click_in_the_week_grid(cx: &mut TestAppContext) {
         use crate::call::week_grid::CalendarSpan;
         let (handle, state) = mount(cx);
