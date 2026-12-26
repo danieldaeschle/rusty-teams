@@ -26,6 +26,7 @@ On a pull request the macOS check runs only when a changed file looks like macOS
 - No data from a real Teams account in code, tests, logs or screenshots. Use `--demo`.
 - Testing on a real account follows the table in `GUARDRAILS.md`: nothing to other people without the account owner's yes, clean up afterwards.
 - Teams behaviour you copy needs a source. `docs/research/` is local and may be missing. Name the source in the PR (Teams docs, a screenshot, the web client). If you have none, ask in the issue.
+- A request that writes to Teams is compared with what Teams web sends: `crates/chatsvc/tests/teams_requests.rs`. Add or change its entry in `fixtures/teams_requests.json` together with the request, with the source. No data of a real account.
 - `vendor/` holds our patched forks. Change it only when the fix belongs there, and say so in the commit body. `cargo fmt --all` would rewrite it.
 
 ## Where a change lives

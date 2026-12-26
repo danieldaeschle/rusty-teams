@@ -1,0 +1,128 @@
+{
+  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. No data of a real account.",
+  "requests": {
+    "send a message": {
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages",
+      "body": {
+        "id?": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "imdisplayname": "<string>",
+        "clientmessageid": "<string>",
+        "replyChainId?": "<string>",
+        "amsreferences?": "<array>",
+        "fromSipUri?": "<string>",
+        "toSipUri?": "<string>",
+        "properties": {
+          "importance?": "<string>",
+          "subject?": "<string>",
+          "cards?": "<string>",
+          "links?": "<string>",
+          "mentions?": "<string>",
+          "onBehalfOf?": "<string>",
+          "files?": "<string>",
+          "policyViolation?": "<string>",
+          "interopType?": "<string>",
+          "skipfanouttobots?": "<string>",
+          "qtdMsgs?": "<string>"
+        }
+      }
+    },
+    "edit a message": {
+      "source": "chunk 129368 `eu`, the same body as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}",
+      "body": {
+        "id": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "imdisplayname?": "<string>",
+        "clientmessageid?": "<string>",
+        "amsreferences?": "<array>",
+        "properties": {
+          "importance?": "<string>",
+          "subject?": "<string>",
+          "cards?": "<string>",
+          "links?": "<string>",
+          "mentions?": "<string>",
+          "files?": "<string>",
+          "qtdMsgs?": "<string>"
+        }
+      },
+      "differs": {
+        "properties.edittime": "the script only reads this property; whether it also sends it is not visible there"
+      }
+    },
+    "delete a message": {
+      "source": "chunk 129368 `eT`",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}?behavior=softDelete",
+      "body": null
+    },
+    "take a deletion back": {
+      "source": "chunk 129368 `ey` with the property deletetime",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=deletetime",
+      "body": { "deletetime": "<null>" }
+    },
+    "react": {
+      "source": "chunk 129368 `eh`, body in services-chat `emotions`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": { "emotions": { "key": "<string>", "value": "<number>" } }
+    },
+    "take a reaction back": {
+      "source": "chunk 129368 `ey` with the property emotions",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": { "emotions": { "key": "<string>" } }
+    },
+    "forward messages": {
+      "source": "chunk 129368 `en`",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages/forward",
+      "body": "<object>"
+    },
+    "add people to a chat": {
+      "source": "chunk 129368 `k`, members in services-chat `addMembersToThread`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "role?": "<string>",
+            "shareHistoryTime?": "<number>",
+            "isModerator?": "<boolean>",
+            "expiration?": "<string>"
+          }
+        ]
+      }
+    },
+    "remove somebody from a chat": {
+      "source": "chunk 129368 `D`",
+      "method": "DELETE",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": null
+    },
+    "rename a chat": {
+      "source": "chunk 129368 `e$`, services-chat `setConversationTitle`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/properties?name=topic",
+      "body": { "topic": "<string>" }
+    },
+    "create a group chat": {
+      "source": "chunk 129368 `b`",
+      "method": "POST",
+      "path": "v1/threads",
+      "body": {
+        "members": [{ "id": "<string>", "role": "<string>" }],
+        "properties": "<object>"
+      }
+    }
+  }
+}
