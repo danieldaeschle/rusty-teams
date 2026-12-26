@@ -45,6 +45,7 @@ pub fn seed(store: &Store) {
         reply_to_message_id: Some("m1".to_owned()),
         subject: None,
         text: AGENT_DEMO_PROPOSAL.to_owned(),
+        send_at: None,
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
             name: "Mara Lindqvist".to_owned(),
@@ -79,6 +80,7 @@ pub fn seed(store: &Store) {
         subject: Some("Release 43 checklist".to_owned()),
         text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
             .to_owned(),
+        send_at: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),

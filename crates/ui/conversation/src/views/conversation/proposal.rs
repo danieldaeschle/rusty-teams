@@ -283,8 +283,9 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
-        self.send_proposal(window, cx);
+        if self.try_send_proposal(window, cx) {
+            agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
+        }
     }
 
     pub(super) fn report_composer_activity(&self, event: &ComposerEvent, cx: &App) {
@@ -305,8 +306,12 @@ impl ConversationView {
     }
 
     fn send_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.try_send_proposal(window, cx);
+    }
+
+    fn try_send_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
-            return;
+            return false;
         };
         let state = self.app.read(cx);
         let destination = Destination::of(Some(&conversation_id), &state.store);
@@ -319,16 +324,23 @@ impl ConversationView {
         };
         if let Some(reason) = refusal {
             agent_api::fail_proposal(&conversation_id, reason, cx);
-            return;
+            return false;
         }
         if needs_upload(&entry, destination) {
             self.show_notice(&crate::i18n::tr("conversation.notice.large_images"), cx);
             self.edit_proposal(window, cx);
-            return;
+            return false;
         }
-        if !entry.proposal.files.is_empty() {
-            crate::agent_direct::send_message(&self.app, entry, cx);
-            return;
+        if entry
+            .proposal
+            .send_at
+            .is_some_and(|send_at| send_at <= Utc::now())
+        {
+            agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+            return false;
+        }
+        if !entry.proposal.files.is_empty() || entry.proposal.send_at.is_some() {
+            return crate::agent_direct::send_message(&self.app, entry, cx);
         }
         let target = entry
             .proposal
@@ -355,6 +367,7 @@ impl ConversationView {
         }
         self.send_as(outbox_id, outgoing, thread_root, window, cx);
         agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
+        true
     }
 
     /// The composer uploads right away and replaces what it holds.
@@ -441,7 +454,8 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        if entry.status == agent_api::ProposalStatus::Uploading {
+        if entry.status == agent_api::ProposalStatus::Uploading || entry.proposal.send_at.is_some()
+        {
             return;
         }
         let reply_to = entry.proposal.reply_to_message_id.as_deref();

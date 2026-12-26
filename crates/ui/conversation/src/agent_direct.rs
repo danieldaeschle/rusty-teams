@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 mod files;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
+use mcp::{MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome, ReactionProposal};
 use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
@@ -98,17 +98,24 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
     }
 }
 
-pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
+pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) -> bool {
     let conversation_id = entry.proposal.conversation_id.clone();
     let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
     let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
         agent_api::hold_for_review(&conversation_id, cx);
-        return;
+        return false;
     };
     if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, reason, cx);
-        return;
+        return false;
+    }
+    if let Some(send_at) = entry.proposal.send_at
+        && send_at <= Utc::now()
+    {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+        return false;
     }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
@@ -116,13 +123,13 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         .reply_to_message_id
         .as_deref()
         .and_then(|message_id| message(state, &conversation_id, message_id, cx));
-    if !entry.proposal.files.is_empty()
+    if (!entry.proposal.files.is_empty() || (in_channel && entry.proposal.send_at.is_some()))
         && entry.proposal.reply_to_message_id.is_some()
         && target_message.is_none()
     {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
-        return;
+        return false;
     }
     let Route {
         target,
@@ -144,16 +151,20 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         thread_root_id,
         outgoing: outgoing_for(&entry, quote, destination),
     };
+    if let Some(send_at) = entry.proposal.send_at {
+        return schedule(state, engine, entry.proposal, delivery, send_at, cx);
+    }
     agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
-        return;
+        return true;
     }
     if let Some(record) = delivery.record() {
         state.read(cx).store.put_outbox(&record).ok();
     }
     agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
+    true
 }
 
 /// Why the draft's files cannot go to this conversation: the composer refuses them there too.
@@ -196,6 +207,106 @@ pub(crate) fn delivery_result(
         Ok(Err(error)) => Err(short_error(error)),
         Err(error) => Err(short_error(error)),
     }
+}
+
+/// The draft stays on its card until Teams has taken it, so a failure can be tried again.
+fn schedule(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    delivery: Delivery,
+    send_at: DateTime<Utc>,
+    cx: &mut App,
+) -> bool {
+    if !agent_api::owns_store(engine.store(), cx) {
+        agent_api::hold_for_review(&proposal.conversation_id, cx);
+        return false;
+    }
+    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+        return false;
+    };
+    if !hub.may_upload(&proposal, delivery.target) {
+        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        return false;
+    }
+    agent_api::expect_delivery(&proposal.id, &delivery.id, cx);
+    let Delivery {
+        id: delivery_id,
+        conversation_id,
+        thread_root_id,
+        outgoing,
+        ..
+    } = delivery;
+    let html = outgoing.html();
+    let mentions = outgoing.mentions;
+    let quoted_ids: Vec<String> = (outgoing.replies.into_iter())
+        .map(|reply| reply.message_id)
+        .collect();
+    let receiver = runtime::spawn({
+        let engine = engine.clone();
+        async move {
+            engine
+                .schedule_message_with_extras(
+                    &conversation_id,
+                    thread_root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    teams_core::ScheduledExtras {
+                        quoted_ids: &quoted_ids,
+                        files: &[],
+                    },
+                    send_at,
+                )
+                .await
+        }
+    });
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let result = match receiver.await {
+            Ok(Ok((draft, _))) => Ok(draft),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        };
+        cx.update(|cx| match result {
+            Ok(draft) if agent_api::take_scheduled(&proposal, cx) => {
+                state
+                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                    .ok();
+                agent_api::settle_delivery(&delivery_id, Ok(None), cx);
+            }
+            // Discarded while the request was on its way.
+            Ok(draft) if !draft.id.is_empty() => cancel(&state, engine, draft, cx),
+            // Teams did not name it yet, so it cannot be taken back here.
+            Ok(draft) => {
+                state
+                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                    .ok();
+            }
+            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+        });
+    })
+    .detach();
+    true
+}
+
+/// When this fails too, the message shows in the conversation, where the user can delete it.
+fn cancel(
+    state: &WeakEntity<AppState>,
+    engine: Arc<Engine>,
+    draft: teams_core::ScheduledDraft,
+    cx: &mut App,
+) {
+    let draft_id = draft.id.clone();
+    let receiver = runtime::spawn(async move { engine.cancel_scheduled(&draft_id).await });
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        if !matches!(receiver.await, Ok(Ok(()))) {
+            state
+                .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                .ok();
+        }
+    })
+    .detach();
 }
 
 fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {
