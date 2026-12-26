@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "Dự kiến và đề xuất thời gian mới"
     decline_and_propose: "Từ chối và đề xuất thời gian mới"
     delete_title: "Xóa \"%{title}\"?"
+    cancel_meeting: "Hủy cuộc họp"
     duplicate: "Nhân bản"
     err_read_only: "Chế độ chỉ đọc: cuộc họp chưa được thay đổi"
     err_failed: "Không thay đổi được cuộc họp"

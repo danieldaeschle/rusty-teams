@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "Predbežne prijať a navrhnúť nový čas"
     decline_and_propose: "Odmietnuť a navrhnúť nový čas"
     delete_title: "Odstrániť \"%{title}\"?"
+    cancel_meeting: "Zrušiť schôdzu"
     duplicate: "Duplikovať"
     err_read_only: "Režim iba na čítanie: schôdza nebola zmenená"
     err_failed: "Schôdzu sa nepodarilo zmeniť"

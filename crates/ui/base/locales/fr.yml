@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "Provisoire et proposer un nouvel horaire"
     decline_and_propose: "Refuser et proposer un nouvel horaire"
     delete_title: "Supprimer \"%{title}\" ?"
+    cancel_meeting: "Annuler la réunion"
     duplicate: "Dupliquer"
     err_read_only: "Mode lecture seule : réunion non modifiée"
     err_failed: "Impossible de modifier la réunion"

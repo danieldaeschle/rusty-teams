@@ -4,24 +4,30 @@ use std::time::Duration;
 
 use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::outlook_cloud_settings::ShortenEvents;
-use chatsvc::{CalendarEvent, ResponseType, join_info_text};
+use chatsvc::{CalendarEvent, EventChange, ResponseType, ShowAs, join_info_text};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Selectable as _, Sizable as _};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::calendar_date_picker::date_picker_button;
+use super::calendar_event_dialog::actions::{
+    SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
+};
 use super::calendar_event_dialog::open_calendar_event;
 use super::calendar_month::month_grid;
 use super::calendar_picker;
+use super::forward_meeting_dialog::open_forward_meeting;
 use super::join_dialog::open_join_with_id;
 use super::meeting_proposal_card::meeting_proposal_cards;
-use super::new_meeting_dialog::{open_new_meeting, open_new_meeting_at};
+use super::new_meeting_dialog::{
+    open_meeting_copy, open_new_meeting, open_new_meeting_at, show_as_label,
+};
 use super::rsvp_menu::rsvp_menu;
 use super::scroll_edge::scroll_offset;
 use super::shortcuts::{
@@ -34,6 +40,7 @@ use crate::call::calendar_now::{
     DEFAULT_GRID_VIEWPORT, FollowNow, MANUAL_SCROLL_EPSILON, NOW_BIAS_FRACTION, hour_height,
     now_scroll_offset_y, offset_differs, shows_hour_grid, work_start_scroll_offset_y,
 };
+use crate::call::can_forward;
 use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
 use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at};
 use crate::call::week_grid::{
@@ -41,7 +48,8 @@ use crate::call::week_grid::{
     calendar_index, event_look, hour_label, month_shown, week_days,
 };
 use crate::event_change::can_move_series;
-use crate::i18n::tr;
+use crate::event_change::{can_change_own_copy, toggled_category};
+use crate::i18n::{tr, tr_with};
 use crate::people_calendars::PeopleCalendars;
 use crate::theme;
 use crate::views::widgets::icon;
@@ -1189,12 +1197,14 @@ impl CalendarView {
                                                                 cx,
                                                             );
                                                         })
-                                                        .context_menu(move |menu, _, _| {
+                                                        .context_menu(move |menu, window, cx| {
                                                             event_menu(
                                                                 menu,
                                                                 &menu_state,
                                                                 &menu_event,
                                                                 send_response,
+                                                                window,
+                                                                cx,
                                                             )
                                                         }),
                                                 ),
@@ -1343,8 +1353,8 @@ impl CalendarView {
                 }
                 open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
             })
-            .context_menu(move |menu, _, _| {
-                event_menu(menu, &menu_state, &menu_event, send_response)
+            .context_menu(move |menu, window, cx| {
+                event_menu(menu, &menu_state, &menu_event, send_response, window, cx)
             })
     }
 
@@ -1873,8 +1883,18 @@ pub(super) fn event_menu(
     state: &Entity<CalendarState>,
     event: &CalendarEvent,
     send_response: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let mut menu = menu;
+    let (open_state, open_event) = (state.clone(), event.clone());
+    menu = menu.item(
+        PopupMenuItem::new(tr("common.open"))
+            .icon(IconName::ExternalLink)
+            .on_click(move |_, window, cx| {
+                open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
+            }),
+    );
     if let Some(join_url) = event
         .join_url
         .clone()
@@ -1913,19 +1933,192 @@ pub(super) fn event_menu(
                 }),
         );
     }
-    if event.source.is_read_only()
-        || event.response == ResponseType::Organizer
-        || event.organizer_name.is_none()
+    if !event.source.is_read_only()
+        && event.response != ResponseType::Organizer
+        && event.organizer_name.is_some()
     {
+        menu = rsvp_menu(
+            menu.separator(),
+            state,
+            &event.object_id,
+            event.response,
+            send_response,
+        );
+    }
+
+    let cal = state.read(cx);
+    let read_only = cal.is_read_only();
+    let app = cal.app();
+    let busy = cal.calendar_changes_in_flight.contains(&event.object_id);
+    let own_copy = can_change_own_copy(event) && !read_only;
+    let categories = if own_copy {
+        category_choices(&cal.category_presets, &event.categories)
+    } else {
+        Vec::new()
+    };
+    let can_duplicate =
+        !read_only && !event.source.is_read_only() && duplicate_copy(event, None).is_some();
+    let can_fwd = can_forward(event) && app.is_some();
+    let can_delete = !event.source.is_read_only();
+
+    if !own_copy && !can_duplicate && !can_fwd && !can_delete {
         return menu;
     }
-    rsvp_menu(
-        menu.separator(),
-        state,
-        &event.object_id,
-        event.response,
-        send_response,
-    )
+
+    menu = menu.separator();
+    if own_copy {
+        let (show_cal, show_event, current_show_as) = (state.clone(), event.clone(), event.show_as);
+        menu = menu.submenu(tr("calls.meeting.show_as"), window, cx, move |sub, _, _| {
+            ShowAs::ALL.into_iter().fold(sub, |sub, show_as| {
+                let (cal, ev) = (show_cal.clone(), show_event.clone());
+                sub.item(
+                    PopupMenuItem::new(show_as_label(show_as))
+                        .disabled(busy)
+                        .checked(show_as == current_show_as)
+                        .on_click(move |_, _, cx| {
+                            cal.update(cx, |cal, cx| {
+                                cal.change_calendar_event(&ev, EventChange::ShowAs(show_as), cx);
+                            });
+                        }),
+                )
+            })
+        });
+        if !categories.is_empty() {
+            let (cat_cal, cat_event, current_cats) =
+                (state.clone(), event.clone(), event.categories.clone());
+            menu = menu.submenu_with_icon(
+                Some(Icon::new(IconName::Tag)),
+                tr("calendar.actions.categorize"),
+                window,
+                cx,
+                move |sub, _, _| {
+                    let sub = categories.iter().fold(sub, |sub, (name, color)| {
+                        let (label, color) = (name.clone(), *color);
+                        let (cal, ev) = (cat_cal.clone(), cat_event.clone());
+                        let next = toggled_category(&current_cats, name);
+                        let item = PopupMenuItem::element(move |_, _| {
+                            h_flex()
+                                .gap(px(8.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .size(px(SWATCH_SIZE))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(color.unwrap_or_else(theme::text_muted)),
+                                )
+                                .child(label.clone())
+                        })
+                        .disabled(busy)
+                        .checked(current_cats.contains(name))
+                        .on_click(move |_, _, cx| {
+                            cal.update(cx, |cal, cx| {
+                                cal.change_calendar_event(
+                                    &ev,
+                                    EventChange::Categories(next.clone()),
+                                    cx,
+                                );
+                            });
+                        });
+                        sub.item(item)
+                    });
+                    if current_cats.is_empty() {
+                        return sub;
+                    }
+                    let (cal, ev) = (cat_cal.clone(), cat_event.clone());
+                    sub.separator().item(
+                        PopupMenuItem::new(tr("calendar.actions.clear_categories"))
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| {
+                                cal.update(cx, |cal, cx| {
+                                    cal.change_calendar_event(
+                                        &ev,
+                                        EventChange::Categories(Vec::new()),
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                },
+            );
+        }
+    }
+
+    if can_duplicate && let Some(app) = app.clone() {
+        let dup_event = event.clone();
+        menu = menu.item(
+            PopupMenuItem::new(tr("calendar.actions.duplicate"))
+                .icon(IconName::Copy)
+                .on_click(move |_, window, cx| {
+                    let me = app
+                        .read(cx)
+                        .directory
+                        .me
+                        .as_ref()
+                        .map(|me| me.display_name.as_str());
+                    if let Some(copy) = duplicate_copy(&dup_event, me) {
+                        open_meeting_copy(app.clone(), copy, window, cx);
+                    }
+                }),
+        );
+    }
+
+    if can_fwd && let Some(app) = app {
+        if event.series_master_id.is_none() {
+            let fwd_event = event.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr("calendar.peek.forward"))
+                    .icon(IconName::Forward)
+                    .on_click(move |_, window, cx| {
+                        open_forward_meeting(app.clone(), fwd_event.clone(), false, window, cx);
+                    }),
+            );
+        } else {
+            let fwd_event = event.clone();
+            menu = menu.submenu_with_icon(
+                Some(Icon::new(IconName::Forward)),
+                tr("calendar.peek.forward"),
+                window,
+                cx,
+                move |sub, _, _| {
+                    [
+                        ("calendar.peek.forward_occurrence", false),
+                        ("calendar.peek.forward_series", true),
+                    ]
+                    .into_iter()
+                    .fold(sub, |sub, (label, series)| {
+                        let (app, ev) = (app.clone(), fwd_event.clone());
+                        sub.item(
+                            PopupMenuItem::new(tr(label)).on_click(move |_, window, cx| {
+                                open_forward_meeting(app.clone(), ev.clone(), series, window, cx);
+                            }),
+                        )
+                    })
+                },
+            );
+        }
+    }
+
+    if can_delete {
+        let (del_state, key) = (state.clone(), event.object_id.clone());
+        let label = if event.response == ResponseType::Organizer && !event.cancelled {
+            tr("calendar.actions.cancel_meeting")
+        } else {
+            tr("common.delete")
+        };
+        let subject = if event.subject.trim().is_empty() {
+            tr("calendar.peek.no_title")
+        } else {
+            event.subject.clone()
+        };
+        let title = tr_with("calendar.actions.delete_title", &[("title", &subject)]);
+        menu = menu.item(PopupMenuItem::new(label).icon(IconName::Trash).on_click(
+            move |_, window, cx| {
+                confirm_delete(del_state.clone(), key.clone(), title.clone(), window, cx);
+            },
+        ));
+    }
+    menu
 }
 
 fn event_fill(look: EventLook, color: Hsla) -> Hsla {
@@ -2674,5 +2867,66 @@ mod tests {
         // While the dialog is open, calendar shortcuts do not run.
         press(&mut visual, "alt-shift-1");
         assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Month);
+    }
+
+    #[gpui_kit::test]
+    fn event_menu_builds_actions_for_organizer_attendee_and_read_only(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let visual = cx.add_empty_window();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (app, cal) = visual.update(|_, cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            let cal = app_calendar_state::calendar(&app, cx);
+            cal.update(cx, |cal, _| {
+                cal.category_presets.insert("Blue".into(), 0);
+            });
+            (app, cal)
+        });
+        let _keep = app;
+        let base = CalendarEvent {
+            object_id: "ev-1".into(),
+            subject: "Standup".into(),
+            start: chrono::Utc::now(),
+            end: chrono::Utc::now() + chrono::Duration::minutes(30),
+            online: true,
+            join_url: Some("https://teams.microsoft.com/l/meetup-join/1".into()),
+            organizer_name: Some("Alice".into()),
+            response: super::ResponseType::Organizer,
+            source: chatsvc::CalendarSource::Outlook,
+            ..Default::default()
+        };
+        visual.update(|window, cx| {
+            let org_menu =
+                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
+                    super::event_menu(menu, &cal, &base, true, w, cx)
+                });
+            assert!(!org_menu.read(cx).is_empty());
+
+            let mut attendee = base.clone();
+            attendee.response = super::ResponseType::Accepted;
+            attendee.series_master_id = Some("master-1".into());
+            let att_menu =
+                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
+                    super::event_menu(menu, &cal, &attendee, true, w, cx)
+                });
+            assert!(!att_menu.read(cx).is_empty());
+
+            let mut cancelled = base.clone();
+            cancelled.cancelled = true;
+            let can_menu =
+                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
+                    super::event_menu(menu, &cal, &cancelled, true, w, cx)
+                });
+            assert!(!can_menu.read(cx).is_empty());
+
+            let mut read_only = base.clone();
+            read_only.source = chatsvc::CalendarSource::Ics;
+            let ro_menu = gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
+                super::event_menu(menu, &cal, &read_only, true, w, cx)
+            });
+            assert!(!ro_menu.read(cx).is_empty());
+        });
     }
 }

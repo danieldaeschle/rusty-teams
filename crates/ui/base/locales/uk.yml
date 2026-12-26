@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "Під питанням і запропонувати новий час"
     decline_and_propose: "Відхилити й запропонувати новий час"
     delete_title: "Видалити \"%{title}\"?"
+    cancel_meeting: "Скасувати нараду"
     duplicate: "Дублювати"
     err_read_only: "Режим лише читання: нараду не змінено"
     err_failed: "Не вдалося змінити нараду"

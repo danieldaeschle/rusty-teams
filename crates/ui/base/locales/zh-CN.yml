@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "暂定并建议新时间"
     decline_and_propose: "拒绝并建议新时间"
     delete_title: "删除\"%{title}\"?"
+    cancel_meeting: "取消会议"
     duplicate: "复制会议"
     err_read_only: "只读模式：未更改会议"
     err_failed: "无法更改会议"

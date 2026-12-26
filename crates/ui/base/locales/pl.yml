@@ -1422,6 +1422,7 @@ calendar:
     tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
     decline_and_propose: "Odrzuć i zaproponuj nowy czas"
     delete_title: "Usunąć \"%{title}\"?"
+    cancel_meeting: "Anuluj spotkanie"
     duplicate: "Duplikuj"
     err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
     err_failed: "Nie można zmienić spotkania"

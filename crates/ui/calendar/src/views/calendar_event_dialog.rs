@@ -1,4 +1,4 @@
-mod actions;
+pub(crate) mod actions;
 
 use std::collections::HashMap;
 use std::sync::Arc;
