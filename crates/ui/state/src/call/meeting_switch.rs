@@ -434,6 +434,8 @@ mod tests {
             state.next_demo_call = Some(handle);
             state.join_chat_meeting("demo-chat-meeting-retro", cx);
             join_preview(state, cx);
+            state.set_call_speaker(SpeakerLevel::at(90), cx);
+            assert_eq!(state.call_speaker().heard(), 0, "not during the switch");
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
             state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call_speaker(), SpeakerLevel::at(40));

@@ -1536,6 +1536,11 @@ impl AppState {
 
     /// How loud the others are in this call.
     pub fn set_call_speaker(&mut self, level: SpeakerLevel, cx: &mut Context<Self>) {
+        // The call being left could still set the output after the other one took it over.
+        if self.call_switch_in_flight() {
+            cx.notify();
+            return;
+        }
         let Some(call) = self.call.as_mut().filter(|call| call.speaker != level) else {
             return;
         };
