@@ -280,6 +280,15 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// Somebody who was in a meeting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttendanceInfo {
+    pub name: String,
+    pub joined_at: Option<DateTime<Utc>>,
+    pub left_at: Option<DateTime<Utc>>,
+    pub duration_seconds: u64,
+}
+
 /// The automatic replies as they are set now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AbsenceInfo {
@@ -523,6 +532,15 @@ pub trait TeamsSource: Send + Sync + 'static {
         _time: DateTime<Utc>,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("marking as unread")) })
+    }
+
+    /// Who was in the newest meeting of this chat. None when Teams gives no report, as to anybody
+    /// but the organizer.
+    fn attendance<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+    ) -> SourceFuture<'a, Option<Vec<AttendanceInfo>>> {
+        Box::pin(async { Err(SourceError::Unsupported("attendance reports")) })
     }
 
     fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {

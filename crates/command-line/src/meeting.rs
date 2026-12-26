@@ -56,6 +56,26 @@ pub enum AvailabilityVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum RecordingVerb {
+    /// The newest first, as far as the app has the messages of the chat.
+    List {
+        /// The meeting chat, as in `meeting list`.
+        conversation: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AttendanceVerb {
+    /// Of the newest meeting in this chat.
+    Get {
+        /// The meeting chat, as in `meeting list`.
+        conversation: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum TranscriptVerb {
     /// Of the newest recording, or live captions while you are in the meeting.
     Get {
@@ -159,6 +179,47 @@ pub async fn availability(verb: AvailabilityVerb, printer: &mut Printer) -> Resu
         lines.join("\n")
     })?;
     printer.end(None)
+}
+
+pub async fn recording(verb: RecordingVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let RecordingVerb::List {
+        conversation,
+        extents,
+    } = verb;
+    let client = Client::new()?;
+    let asked = asked([("conversation", json!(conversation))]);
+    list(
+        &client,
+        ["recording", "list"],
+        asked,
+        &extents,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            format!("{}  {}  {}", part("start"), part("name"), part("id"))
+        },
+    )
+    .await
+}
+
+pub async fn attendance(verb: AttendanceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let AttendanceVerb::Get { conversation } = verb;
+    let client = Client::new()?;
+    let everybody = Extents::everything();
+    let asked = asked([("conversation", json!(conversation))]);
+    list(
+        &client,
+        ["attendance", "get"],
+        asked,
+        &everybody,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            let minutes = item["duration_seconds"].as_u64().unwrap_or_default() / 60;
+            format!("{}  {minutes} min  {}", part("joined_at"), part("name"))
+        },
+    )
+    .await
 }
 
 pub async fn transcript(verb: TranscriptVerb, printer: &mut Printer) -> Result<(), Failure> {

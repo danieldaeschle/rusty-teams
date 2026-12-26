@@ -160,11 +160,13 @@ Turn on **Change group chats** in Settings first. The others in the chat notice 
 teams meeting list --until +2d
 teams availability list mara@example.com jonas@example.com --since 2026-12-28 --until 2026-12-29
 teams meeting create "Release sync" --start 2026-12-28T10:00:00+01:00 --end 2026-12-28T10:30:00+01:00 --invite mara@example.com
+teams recording list "19:meeting_abc@thread.v2"
 teams transcript get "19:meeting_abc@thread.v2"
+teams attendance get "19:meeting_abc@thread.v2"
 teams event watch -o jsonl --type new_message | jq -r '.preview'
 ```
 
-Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
 
 ## Export a chat with its pictures and files
 

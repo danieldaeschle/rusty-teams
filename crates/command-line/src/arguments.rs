@@ -7,7 +7,9 @@ use serde_json::{Map, Value, json};
 use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
-use crate::meeting::{AvailabilityVerb, MeetingVerb, TranscriptVerb};
+use crate::meeting::{
+    AttendanceVerb, AvailabilityVerb, MeetingVerb, RecordingVerb, TranscriptVerb,
+};
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
 use crate::{save, time};
@@ -105,6 +107,16 @@ pub enum Noun {
         #[command(subcommand)]
         verb: AvailabilityVerb,
     },
+    /// Recordings of a meeting.
+    Recording {
+        #[command(subcommand)]
+        verb: RecordingVerb,
+    },
+    /// Who was in a meeting you organized.
+    Attendance {
+        #[command(subcommand)]
+        verb: AttendanceVerb,
+    },
     /// What was said in a meeting.
     Transcript {
         #[command(subcommand)]
@@ -131,6 +143,15 @@ pub struct Extents {
 }
 
 impl Extents {
+    /// For a list that is always given whole.
+    pub fn everything() -> Extents {
+        Extents {
+            limit: 1,
+            cursor: None,
+            all: true,
+        }
+    }
+
     fn extent(&self) -> Extent {
         Extent {
             limit: (!self.all).then_some(self.limit as usize),
@@ -884,11 +905,7 @@ pub async fn presence(verb: PresenceVerb, printer: &mut Printer) -> Result<(), F
             return write::run(&client, command, &json!({}), &review, printer).await;
         }
     };
-    let extents = Extents {
-        limit: 1,
-        cursor: None,
-        all: true,
-    };
+    let extents = Extents::everything();
     let asked = asked([("people", json!(people))]);
     list(
         &client,
@@ -1247,6 +1264,8 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams recording list 19:meeting_x --limit 3"));
+        assert!(parses("teams attendance get 19:meeting_x"));
         assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));

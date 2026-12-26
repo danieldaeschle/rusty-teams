@@ -30,9 +30,9 @@ use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
     MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT,
-    ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools, WRITE_DISABLED,
-    WriteMessageParams, allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id,
-    mentions_in, message_view, people_of, timestamp,
+    ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED,
+    TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
+    is_one_on_one_chat_id, meeting_chat_readable, mentions_in, message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -296,6 +296,11 @@ async fn answer(
             Ok(asked) => commands.availability(asked).await,
             Err(error) => Err(error),
         },
+        ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
+        ("attendance", "get") => match parse(&body) {
+            Ok(asked) => commands.attendance(asked).await,
+            Err(error) => Err(error),
+        },
         ("transcript", "get") => match parse(&body) {
             Ok(asked) => commands.transcript(asked).await,
             Err(error) => Err(error),
@@ -465,6 +470,18 @@ struct SetPresenceAsked {
     message: Option<String>,
     location: Option<Place>,
     for_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RecordingsAsked {
+    conversation: String,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct AttendanceAsked {
+    conversation: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2217,6 +2234,61 @@ impl Commands {
         availability_request(&params).map_err(Failure::argument)?;
         let answer = self.tools.find_availability(Parameters(params)).await;
         asked.page.cut(items_of(answer, "people")?)
+    }
+
+    /// The finished ones in the messages the app has, the newest first.
+    fn recordings(&self, asked: RecordingsAsked) -> Answer {
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        let items = store
+            .saved_recordings(&asked.conversation, None)
+            .map_err(Failure::internal)?
+            .into_iter()
+            .map(|recording| {
+                json!({
+                    "id": recording.message_id,
+                    "name": recording.name,
+                    "start": timestamp(recording.began_at.unwrap_or_else(|| recording.estimated_start())),
+                    "duration_seconds": recording.duration_seconds,
+                    "link": recording.url,
+                })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    async fn attendance(&self, asked: AttendanceAsked) -> Answer {
+        if !self.policy().transcripts {
+            return Err(Failure::new("access_off", TRANSCRIPTS_DISABLED));
+        }
+        let store = self.store()?;
+        if !meeting_chat_readable(&store, &self.policy(), &asked.conversation)
+            .map_err(Failure::internal)?
+        {
+            return Err(Failure::conversation());
+        }
+        let people = self
+            .source
+            .attendance(&asked.conversation)
+            .await
+            .map_err(Failure::from_source)?
+            .ok_or_else(|| {
+                Failure::not_found(
+                    "no attendance report, Teams gives it only to the organizer".to_owned(),
+                )
+            })?;
+        let items: Vec<Value> = people
+            .into_iter()
+            .map(|person| {
+                json!({
+                    "name": person.name,
+                    "joined_at": person.joined_at.map(timestamp),
+                    "left_at": person.left_at.map(timestamp),
+                    "duration_seconds": person.duration_seconds,
+                })
+            })
+            .collect();
+        Ok(json!({"items": items, "next_cursor": null}))
     }
 
     async fn transcript(&self, asked: TranscriptAsked) -> Answer {

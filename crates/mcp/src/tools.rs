@@ -104,7 +104,7 @@ const DEFAULT_MEETING_DAYS: i64 = 7;
 pub(crate) const MAX_MEETING_DAYS: i64 = 62;
 const CALENDAR_DISABLED: &str =
     "calendar access is turned off (enable it in rusty-teams Settings > MCP and CLI)";
-const TRANSCRIPTS_DISABLED: &str =
+pub(crate) const TRANSCRIPTS_DISABLED: &str =
     "meeting transcripts are turned off (enable them in rusty-teams Settings > MCP and CLI)";
 
 #[derive(Clone)]
@@ -2227,7 +2227,7 @@ impl TeamsTools {
 
 /// Whether the agent may read the meeting chat, also before it is cached: a meeting chat the
 /// user allowed counts even when the app has not stored it yet.
-fn meeting_chat_readable(
+pub(crate) fn meeting_chat_readable(
     store: &Store,
     policy: &AgentPolicy,
     chat_id: &str,

@@ -10,11 +10,11 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    AbsenceInfo, ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson,
-    DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft,
-    MessageExtras, PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo,
-    ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, ConversationKind, CreatedMeeting,
+    DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee,
+    MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ProposalMention,
+    ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -691,6 +691,33 @@ impl TeamsSource for AppSource {
                 .mark_unread_from(conversation_id, time)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn attendance<'a>(
+        &'a self,
+        meeting_chat_id: &'a str,
+    ) -> SourceFuture<'a, Option<Vec<AttendanceInfo>>> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let report = chatsvc::Recap::new(engine.remote().session())
+                .attendance(meeting_chat_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            let chatsvc::Attendance::Report(people) = report else {
+                return Ok(None);
+            };
+            Ok(Some(
+                people
+                    .into_iter()
+                    .map(|person| AttendanceInfo {
+                        name: person.name,
+                        joined_at: person.joined_at,
+                        left_at: person.left_at,
+                        duration_seconds: person.duration_seconds,
+                    })
+                    .collect(),
+            ))
         })
     }
 

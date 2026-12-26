@@ -201,6 +201,20 @@ impl TeamsSource for FakeSource {
         Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
     }
 
+    fn attendance<'a>(
+        &'a self,
+        meeting_chat_id: &'a str,
+    ) -> SourceFuture<'a, Option<Vec<mcp::AttendanceInfo>>> {
+        let ada = mcp::AttendanceInfo {
+            name: "Ada Example".to_owned(),
+            joined_at: None,
+            left_at: None,
+            duration_seconds: 1800,
+        };
+        let report = (meeting_chat_id == MEETING_CHAT).then(|| vec![ada]);
+        Box::pin(async { Ok(report) })
+    }
+
     fn activity(&self) -> Result<Vec<mcp::ActivityInfo>, SourceError> {
         let entry = |id: &str, conversation: &str, read: bool| mcp::ActivityInfo {
             id: id.to_owned(),
@@ -3320,6 +3334,35 @@ async fn the_own_status_waits_for_the_user_and_needs_its_own_right() {
     let policy = harness.hub.policy();
     assert!(policy.can_change(&expected, ""));
     assert!(!policy.can_change(&mcp::ReviewedChange::Leave, ALLOWED_CHAT));
+}
+
+#[tokio::test]
+async fn the_command_lists_recordings_and_who_was_there() {
+    let harness = Harness::start_with(true, false, false).await;
+    seed_recordings(&harness.store);
+    let here = json!({"conversation": MEETING_CHAT});
+    let (status, list) = command(&harness, "recording/list", here.clone()).await;
+    assert_eq!(status, 200, "{list}");
+    let items = list["items"].as_array().unwrap();
+    let ids: Vec<&str> = items.iter().map(|it| it["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        (ids.first(), ids.last()),
+        (Some(&"b1"), Some(&"r0")),
+        "newest first"
+    );
+    assert_eq!(items[ids.len() - 1]["start"], "2026-09-30T09:20:00+00:00");
+    let hidden = json!({"conversation": HIDDEN_CHAT});
+    let (status, _) = command(&harness, "recording/list", hidden.clone()).await;
+    assert_eq!(status, 404);
+    let (status, _) = command(&harness, "attendance/get", here.clone()).await;
+    assert_eq!(status, 403);
+
+    let harness = Harness::start_with(true, false, true).await;
+    let (status, report) = command(&harness, "attendance/get", here).await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["items"][0]["name"], "Ada Example");
+    let (status, _) = command(&harness, "attendance/get", hidden).await;
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]

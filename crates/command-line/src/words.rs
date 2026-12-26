@@ -7,6 +7,7 @@ const NOUNS: &[&str] = &[
     "absence",
     "activity",
     "app",
+    "attendance",
     "availability",
     "conversation",
     "draft",
@@ -20,6 +21,7 @@ const NOUNS: &[&str] = &[
     "person",
     "presence",
     "reaction",
+    "recording",
     "team",
     "transcript",
 ];
