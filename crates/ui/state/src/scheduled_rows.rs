@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local, Utc};
 use teams_core::{Draft, FileKind, FileReference, ScheduledDraft, html_to_spans};
 
-use crate::outgoing::{Outgoing, OutgoingFile};
+use crate::outgoing::{Outgoing, OutgoingFile, ReplyPreview};
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, MessageRow, ScheduledState};
 use crate::schedule_time::describe;
@@ -27,6 +27,17 @@ pub fn draft_id_of(key: &str) -> Option<&str> {
 
 pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
     let record = teams_core::scheduled_draft_record(draft);
+    let replies = record
+        .as_ref()
+        .map(teams_core::quotes)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|quote| ReplyPreview {
+            message_id: quote.message_id,
+            author: quote.sender_name.unwrap_or_default(),
+            excerpt: quote.preview,
+        })
+        .collect();
     let files = record
         .as_ref()
         .map(teams_core::attachments)
@@ -62,7 +73,7 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
         draft,
         subject: None,
         mentions,
-        replies: Vec::new(),
+        replies,
         edit: None,
         images: Vec::new(),
         files,
@@ -307,5 +318,20 @@ mod tests {
             outgoing.files[0].reference.content_url,
             "https://contoso.sharepoint.com/plan.docx"
         );
+    }
+
+    #[test]
+    fn a_draft_with_a_quoted_reply_restores_replies_on_edit() {
+        let mut item = draft("q", "chat", 30, false);
+        item.html = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="m0001"><strong itemprop="mri" itemid="8:orgid:ada">Ada</strong><p itemprop="preview">original text</p></blockquote><p>my reply</p>"#.to_owned();
+        item.properties = serde_json::json!({
+            "qtdMsgs": r#"[{"messageId":"m0001","sender":"8:orgid:ada","time":1700000000000}]"#
+        });
+        let outgoing = scheduled_outgoing(&item);
+        assert_eq!(outgoing.text(), "my reply");
+        assert_eq!(outgoing.replies.len(), 1);
+        assert_eq!(outgoing.replies[0].message_id, "m0001");
+        assert_eq!(outgoing.replies[0].author, "Ada");
+        assert_eq!(outgoing.replies[0].excerpt, "original text");
     }
 }

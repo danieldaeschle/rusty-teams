@@ -485,6 +485,26 @@ async fn refresh_message_upserts_an_edit_older_than_the_newest_cached() {
     assert!(engine.refresh_message(CHAT, "m0999").await.is_err());
 }
 #[tokio::test]
+async fn missing_messages_are_loaded_or_named_as_an_error() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "<p>question</p>")]);
+    let wanted = ["m0001".to_owned()];
+    engine.load_missing_messages(CHAT, &wanted).await.unwrap();
+    let store = engine.store();
+    assert!(
+        store
+            .messages_by_id(CHAT, &wanted)
+            .unwrap()
+            .contains_key("m0001")
+    );
+    fake.set_chat_messages(Vec::new());
+    engine.load_missing_messages(CHAT, &wanted).await.unwrap();
+    let unknown = ["m0999".to_owned()];
+    assert!(engine.load_missing_messages(CHAT, &unknown).await.is_err());
+}
+
+#[tokio::test]
 async fn refresh_message_marks_a_message_it_stores_first_as_late() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(3));
@@ -2219,6 +2239,67 @@ async fn schedule_message_rejects_notes_and_chat_threads() {
 }
 
 #[tokio::test]
+async fn schedule_message_writes_quoted_replies_to_draft_properties_and_preserves_on_update() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "<p>original question</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    let send_at = base();
+    let (draft, recovered) = engine
+        .schedule_message_with_extras(
+            CHAT,
+            None,
+            "<p>scheduled answer</p>",
+            &[],
+            teams_core::ScheduledExtras {
+                quoted_ids: &["m0001".to_owned()],
+                files: &[],
+            },
+            send_at,
+        )
+        .await
+        .unwrap();
+    assert!(recovered.is_none());
+    assert!(draft.html.contains("http://schema.skype.com/Reply"));
+    assert!(draft.html.contains("original question"));
+    assert!(draft.html.contains("scheduled answer"));
+    let qtd_msgs: Vec<serde_json::Value> =
+        serde_json::from_str(draft.properties["qtdMsgs"].as_str().unwrap()).unwrap();
+    assert_eq!(qtd_msgs.len(), 1);
+    assert_eq!(qtd_msgs[0]["messageId"], "m0001");
+
+    let updated = engine
+        .update_scheduled_with_quotes(&draft, "<p>edited answer</p>", &[], &["m0001".to_owned()])
+        .await
+        .unwrap();
+    assert!(updated.html.contains("http://schema.skype.com/Reply"));
+    assert!(updated.html.contains("edited answer"));
+    let updated_qtd: Vec<serde_json::Value> =
+        serde_json::from_str(updated.properties["qtdMsgs"].as_str().unwrap()).unwrap();
+    assert_eq!(updated_qtd[0]["messageId"], "m0001");
+
+    // Written on another device, about a message this app never loaded.
+    let mut elsewhere = draft.clone();
+    elsewhere.html = draft.html.replace("m0001", "m0999");
+    let updated = engine
+        .update_scheduled_with_quotes(&elsewhere, "<p>new</p>", &[], &["m0999".to_owned()])
+        .await
+        .unwrap();
+    assert!(
+        updated.html.contains("original question"),
+        "{}",
+        updated.html
+    );
+    assert!(
+        updated.properties["qtdMsgs"]
+            .as_str()
+            .unwrap()
+            .contains("m0999")
+    );
+}
+
+#[tokio::test]
 async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_update() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -2228,15 +2309,17 @@ async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_upda
         name: "plan.docx".to_owned(),
     };
 
-    let send_at = base();
     let (draft, recovered) = engine
-        .schedule_message_with_files(
+        .schedule_message_with_extras(
             CHAT,
             None,
             "<p>see attached</p>",
             &[],
-            std::slice::from_ref(&file),
-            send_at,
+            teams_core::ScheduledExtras {
+                quoted_ids: &[],
+                files: std::slice::from_ref(&file),
+            },
+            base(),
         )
         .await
         .unwrap();
@@ -2248,14 +2331,13 @@ async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_upda
     assert_eq!(files[0]["fileName"], "plan.docx");
 
     let updated = engine
-        .update_scheduled_with_files(&draft, "<p>updated</p>", &[], &[file])
+        .update_scheduled(&draft, "<p>updated</p>", &[])
         .await
         .unwrap();
-    let updated_files: Vec<serde_json::Value> =
-        serde_json::from_str(updated.properties["files"].as_str().unwrap()).unwrap();
-    assert_eq!(updated_files.len(), 1);
-    assert_eq!(updated_files[0]["id"], "f1");
+    assert!(updated.html.contains("updated"));
+    assert_eq!(updated.properties["files"], draft.properties["files"]);
 }
+
 #[tokio::test]
 async fn forward_converts_the_comment_and_fetches_the_target() {
     let fake = Arc::new(Fake::default());

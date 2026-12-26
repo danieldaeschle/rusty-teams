@@ -13,7 +13,7 @@ use crate::mapping::message_record;
 use crate::mentions::{MentionInput, apply_mentions};
 use crate::native::graph_message;
 use crate::remote::Remote;
-use crate::teams_quote::{chatsvc_mention_html, message_properties};
+use crate::teams_quote::{TeamsQuote, chatsvc_mention_html, message_properties};
 
 /// A draft as Teams stores it.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,18 +31,34 @@ pub fn compose_content(
     compose_content_with_files(html, mentions, importance, &[])
 }
 
-/// `compose_content` with attached OneDrive/SharePoint `files` serialized into `properties.files`.
+/// `compose_content` with shared OneDrive or SharePoint files.
 pub fn compose_content_with_files(
     html: &str,
     mentions: &[MentionInput],
     importance: MessageImportance,
     files: &[FileReference],
 ) -> Option<ComposeContent> {
+    compose_content_with_extras(html, mentions, importance, &[], files)
+}
+
+/// `compose_content` with files, and with quotes in front that are also stored in `qtdMsgs`.
+pub(crate) fn compose_content_with_extras(
+    html: &str,
+    mentions: &[MentionInput],
+    importance: MessageImportance,
+    quotes: &[TeamsQuote],
+    files: &[FileReference],
+) -> Option<ComposeContent> {
     let (html, mentions) = apply_mentions(html, mentions);
-    let properties =
-        message_properties(&[], &mentions, importance.stored(), &files_property(files))?;
+    let properties = message_properties(
+        quotes,
+        &mentions,
+        importance.stored(),
+        &files_property(files),
+    )?;
+    let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
     Some(ComposeContent {
-        html: chatsvc_mention_html(&html, &mentions),
+        html: format!("{quote_html}{}", chatsvc_mention_html(&html, &mentions)),
         properties,
     })
 }

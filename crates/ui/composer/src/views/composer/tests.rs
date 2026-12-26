@@ -5220,6 +5220,82 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_quote_removed_while_scheduling_keeps_the_message(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("later", window, cx);
+                let quote = crate::outgoing::ReplyPreview {
+                    message_id: "1".into(),
+                    author: "Ada".into(),
+                    excerpt: "question".into(),
+                };
+                composer.add_reply(quote, cx);
+                let content = super::super::schedule::scheduled_content(&composer.compose(cx));
+                composer.scheduling = Some(content.clone());
+                composer.retain_replies(|_| false, cx);
+                composer.finish_schedule("chat", None, window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "later");
+
+                composer.scheduling = Some((content.0, Vec::new(), Vec::new()));
+                composer.finish_schedule("chat", None, window, cx);
+                assert!(composer.current_draft(cx).is_blank());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_scheduled_message_with_files_needs_no_text(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let file = teams_core::FileReference {
+            attachment_id: "f1".into(),
+            content_url: "https://contoso.sharepoint.com/plan.docx".into(),
+            name: "plan.docx".into(),
+        };
+        for (files, sendable) in [(vec![file], true), (Vec::new(), false)] {
+            let content = teams_core::compose_content_with_files(
+                "<p>see attached</p>",
+                &[],
+                Default::default(),
+                &files,
+            )
+            .unwrap();
+            let send_at = chrono::Utc::now() + chrono::Duration::hours(1);
+            let draft = teams_core::ScheduledDraft {
+                id: "later".into(),
+                client_message_id: "client".into(),
+                inner_thread_id: "chat".into(),
+                send_at,
+                html: content.html,
+                properties: content.properties,
+                delivery_state: None,
+            };
+            cx.update_window(handle, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    let mut outgoing = crate::scheduled_rows::scheduled_outgoing(&draft);
+                    outgoing.edit = Some(super::super::EditPreview {
+                        message_id: draft.id.clone(),
+                        excerpt: String::new(),
+                        scheduled: Some(send_at),
+                        post: false,
+                    });
+                    composer
+                        .app
+                        .update(cx, |state, _| state.scheduled = vec![draft]);
+                    composer.begin_edit(outgoing, window, cx);
+                    composer.set_text("", window, cx);
+                    assert_eq!(composer.can_send(cx), sendable);
+                    composer.cancel_edit(window, cx);
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
     fn scheduling_clears_the_rekeyed_message_but_keeps_the_target_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
@@ -5228,7 +5304,9 @@ two https://c.d"
                 composer.set_text("keep this", window, cx);
                 composer.set_conversation("old", window, cx);
                 composer.set_text("later", window, cx);
-                composer.scheduling = Some(composer.compose(cx).html());
+                composer.scheduling = Some(super::super::schedule::scheduled_content(
+                    &composer.compose(cx),
+                ));
                 composer.scheduling_for = Some("old".into());
                 let store = composer.app.read(cx).store.clone();
                 let recovered = teams_core::RecoveredChat {

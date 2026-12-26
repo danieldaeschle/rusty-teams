@@ -288,7 +288,11 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
-    scheduling: Option<String>,
+    /// What is on its way to Teams.
+    scheduling: Option<schedule::ScheduledContent>,
+    /// The uploaded files of that message, by tray item. Teams may already point at them, so
+    /// nothing here deletes them until the request has failed.
+    scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
     scheduling_for: Option<String>,
     /// With the pictures in it and the places of those still loading.
     draft_before_edit: Option<(Outgoing, Vec<u64>, HashMap<u64, usize>)>,
@@ -451,6 +455,7 @@ impl Composer {
             synced_at: None,
             schedule: None,
             scheduling: None,
+            scheduled_files: Vec::new(),
             scheduling_for: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
@@ -1523,9 +1528,23 @@ impl Composer {
     fn can_send(&self, cx: &App) -> bool {
         let has_text = !self.is_draft_blank(cx);
         if self.editing.is_some() {
-            return has_text;
+            return has_text || self.edits_scheduled_files(cx);
         }
         (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
+    }
+
+    /// A scheduled message that keeps its files needs no text.
+    fn edits_scheduled_files(&self, cx: &App) -> bool {
+        let Some(edit) = (self.editing.as_ref()).filter(|edit| edit.scheduled.is_some()) else {
+            return false;
+        };
+        (self.app.read(cx).scheduled.iter())
+            .find(|draft| draft.id == edit.message_id)
+            .is_some_and(|draft| {
+                !crate::scheduled_rows::scheduled_outgoing(draft)
+                    .files
+                    .is_empty()
+            })
     }
 
     fn has_attachments(&self, cx: &App) -> bool {
