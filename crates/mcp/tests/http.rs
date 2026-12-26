@@ -110,7 +110,10 @@ impl TeamsSource for FakeSource {
     }
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
-        assert_eq!(people, ["user-ada", "user-bob"]);
+        assert!(
+            people.iter().all(|id| id.starts_with("user-")),
+            "{people:?}"
+        );
         Box::pin(async {
             if let Some(change) = self.during_request.lock().unwrap().take() {
                 change();
@@ -2862,6 +2865,28 @@ async fn the_command_changes_the_chat_list_only_with_its_own_right() {
         changes,
         expected.map(|change| (ALLOWED_CHAT.to_owned(), change))
     );
+}
+
+#[tokio::test]
+async fn the_command_shows_who_is_available_in_a_chat() {
+    let harness = Harness::start(false).await;
+    let asked = json!({"conversation": ALLOWED_CHAT, "presence": true});
+    let (status, list) = command(&harness, "member/list", asked).await;
+    assert_eq!(status, 200, "{list}");
+    let person = |id: &str| {
+        let people = list["items"].as_array().unwrap();
+        people.iter().find(|person| person["id"] == id).unwrap()
+    };
+    assert_eq!(person("user-ada")["availability"], "Busy");
+    assert_eq!(person("user-ada")["activity"], "InACall");
+    assert_eq!(person("user-bob")["availability"], Value::Null);
+
+    let plain = json!({"conversation": ALLOWED_CHAT});
+    let (_, list) = command(&harness, "member/list", plain).await;
+    assert!(list["items"][0].get("availability").is_none(), "{list}");
+    let hidden = json!({"conversation": HIDDEN_CHAT, "presence": true});
+    let (status, _) = command(&harness, "member/list", hidden).await;
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]

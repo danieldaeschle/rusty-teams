@@ -25,10 +25,10 @@ use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{FolderEdit, ListChange, SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
-    GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, NOT_ALLOWED,
-    NOT_LOADED, ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools,
-    WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
-    is_one_on_one_chat_id, message_view, people_of, timestamp,
+    GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
+    MAX_PRESENCE_PEOPLE, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams,
+    RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind,
+    conversation_kind, is_one_on_one_chat_id, message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -201,7 +201,10 @@ async fn answer(
             Err(error) => Err(error),
         },
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
-        ("member", "list") => parse(&body).and_then(|asked| commands.members(asked)),
+        ("member", "list") => match parse(&body) {
+            Ok(asked) => commands.members(asked).await,
+            Err(error) => Err(error),
+        },
         ("message", "list") => match parse(&body) {
             Ok(asked) => commands.messages(asked).await,
             Err(error) => Err(error),
@@ -357,6 +360,8 @@ struct FolderAsked {
 #[derive(Debug, Deserialize)]
 struct MembersAsked {
     conversation: String,
+    #[serde(default)]
+    presence: bool,
     #[serde(flatten)]
     page: Page,
 }
@@ -893,9 +898,12 @@ impl Commands {
     }
 
     /// Of a channel only the people who wrote in it are known here.
-    fn members(&self, asked: MembersAsked) -> Answer {
+    async fn members(&self, asked: MembersAsked) -> Answer {
         let store = self.store()?;
-        self.readable(&store, &asked.conversation)?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        if asked.presence && kind == ConversationKind::Channel {
+            return Err(Failure::argument("--presence works for chats only"));
+        }
         let me = self.source.me_id();
         let items = people_of(&store, &asked.conversation)
             .map_err(Failure::internal)?
@@ -906,7 +914,53 @@ impl Commands {
                 json!({"id": id, "name": name, "me": own})
             })
             .collect();
-        asked.page.cut(items)
+        let mut page = asked.page.cut(items)?;
+        if asked.presence
+            && let Some(items) = page["items"].as_array_mut()
+        {
+            for people in items.chunks_mut(MAX_PRESENCE_PEOPLE) {
+                self.add_presence(&asked.conversation, people).await?;
+            }
+        }
+        Ok(page)
+    }
+
+    async fn add_presence(&self, conversation: &str, people: &mut [Value]) -> Result<(), Failure> {
+        // The list can also name people who left, and Teams is only asked about members.
+        let members: std::collections::HashSet<String> = self
+            .store()?
+            .chat(conversation)
+            .map_err(Failure::internal)?
+            .into_iter()
+            .flat_map(|chat| chat.members)
+            .filter_map(|member| member.user_id)
+            .collect();
+        let ids: Vec<String> = people
+            .iter()
+            .filter_map(|person| person["id"].as_str())
+            .filter(|id| members.contains(*id))
+            .map(str::to_owned)
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let found = self
+            .tools
+            .get_presence(Parameters(GetPresenceParams {
+                conversation_id: conversation.to_owned(),
+                people: ids,
+            }))
+            .await
+            .map_err(Failure::from_tool)?;
+        let found: Value = serde_json::from_str(&found).map_err(Failure::internal)?;
+        for person in people {
+            let known = found["people"]
+                .as_array()
+                .and_then(|found| found.iter().find(|known| known["user_id"] == person["id"]));
+            person["availability"] = known.map_or(Value::Null, |it| it["availability"].clone());
+            person["activity"] = known.map_or(Value::Null, |it| it["activity"].clone());
+        }
+        Ok(())
     }
 
     async fn messages(&self, asked: MessagesAsked) -> Answer {

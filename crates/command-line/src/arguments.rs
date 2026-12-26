@@ -210,6 +210,9 @@ pub enum MemberVerb {
     /// Of a channel, the people who wrote in it.
     List {
         conversation: String,
+        /// Also asks Teams whether they are available, busy or away. Only for chats.
+        #[arg(long)]
+        presence: bool,
         #[command(flatten)]
         extents: Extents,
     },
@@ -512,10 +515,14 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
 pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failure> {
     let MemberVerb::List {
         conversation,
+        presence,
         extents,
     } = verb;
     let client = Client::new()?;
-    let asked = asked([("conversation", json!(conversation))]);
+    let asked = asked([
+        ("conversation", json!(conversation)),
+        ("presence", json!(presence)),
+    ]);
     list(
         &client,
         ["member", "list"],
@@ -524,7 +531,12 @@ pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failu
         printer,
         |item| {
             let own = if item["me"] == true { " (me)" } else { "" };
-            format!("{}{own}  {}", text_of(item, "name"), text_of(item, "id"))
+            let state = match item["availability"].as_str() {
+                Some(availability) => format!("  {availability}"),
+                None => String::new(),
+            };
+            let (name, id) = (text_of(item, "name"), text_of(item, "id"));
+            format!("{name}{own}{state}  {id}")
         },
     )
     .await
