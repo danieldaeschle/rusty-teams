@@ -414,6 +414,26 @@ impl ConversationView {
         }
     }
 
+    /// Scrolls to the reply a jump waits for, once the thread's stored rows are there. Offline
+    /// nothing else would.
+    pub(super) fn reveal_pending_reply(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows.clone();
+        let target = self.current.as_mut().and_then(|current| {
+            current
+                .pending_reply_jump
+                .take_if(|id| rows.borrow().iter().any(|row| row.key() == id.as_str()))
+        });
+        if let Some(target) = target {
+            self.reveal_row(target.clone(), target, cx);
+        }
+    }
+
+    /// Whether the closed pane of this thread is kept, with a file in its composer.
+    pub(super) fn keeps_pane(&self, root_id: &str) -> bool {
+        self.conversation_id()
+            .is_some_and(|channel| self.kept_panes.contains_key(&(channel, root_id.to_owned())))
+    }
+
     /// Whether the thread has anything besides its first post, counting a reply that is sending.
     fn pane_has_replies(&self) -> bool {
         self.rows
@@ -805,9 +825,23 @@ mod tests {
                 assert!(attached(view, cx));
                 view.open_thread(s.fresh.clone(), window, cx);
                 assert!(!attached(view, cx), "not in the other thread");
+                assert!(view.keeps_pane(&s.answered));
                 view.open_thread(s.answered.clone(), window, cx);
                 assert!(attached(view, cx));
                 assert!(view.kept_panes.is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_takes_the_pane_away(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                view.enter_draft(window, cx);
+                assert!(view.thread_pane.is_none());
             });
         })
         .unwrap();
@@ -972,6 +1006,12 @@ mod tests {
             assert_eq!(view.mode_thread_root(), None, "no thread fills the view");
             assert_eq!(view.pane_root(), Some(root.as_str()));
             assert_eq!(view.open_thread_root().as_deref(), Some(root.as_str()));
+        });
+        let pane = pane_of(&s.view, cx);
+        pane.read_with(cx, |pane, _| {
+            let current = pane.current.as_ref().unwrap();
+            assert_eq!(current.pending_reply_jump, None, "found offline too");
+            assert!(pane.highlight.is_some());
         });
     }
 
