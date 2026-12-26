@@ -1485,12 +1485,11 @@ impl PlatformWindow for X11Window {
 
     fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
         let state = self.0.state.borrow();
-        let origin = bounds.origin.to_device_pixels(state.scale_factor);
-        let size = bounds.size.to_device_pixels(state.scale_factor);
-        let x = origin.x.0;
-        let y = origin.y.0;
-        let width = size.width.0.max(1) as u32;
-        let height = size.height.0.max(1) as u32;
+        let bounds = bounds.to_device_pixels(state.scale_factor);
+        let x = bounds.origin.x.0;
+        let y = bounds.origin.y.0;
+        let width = bounds.size.width.0.max(1) as u32;
+        let height = bounds.size.height.0.max(1) as u32;
 
         check_reply(
             || {
