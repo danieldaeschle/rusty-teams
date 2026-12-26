@@ -190,6 +190,14 @@ bool AudioDeviceController::adm_playout_enabled() const {
   return adm_proxy_->playout_enabled();
 }
 
+void AudioDeviceController::set_adm_playout_gain(float gain) const {
+  adm_proxy_->set_playout_gain(gain);
+}
+
+float AudioDeviceController::adm_playout_gain() const {
+  return adm_proxy_->playout_gain();
+}
+
 bool AudioDeviceController::acquire_platform_adm() const {
   return adm_proxy_->AcquirePlatformAdm();
 }

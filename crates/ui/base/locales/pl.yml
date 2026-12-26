@@ -846,6 +846,7 @@ calls:
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon
     speaker: Głośnik
+    mute_speaker: "Wycisz głośnik"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone

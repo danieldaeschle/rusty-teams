@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
 use tokio::sync::Mutex;
 
 use super::setup::{DriveState, DriveStep};
@@ -604,6 +605,10 @@ pub(super) async fn on_command(
                 control,
                 timeline,
             );
+        }
+        Some(CallCommand::SetSpeakerVolume(percent)) => {
+            s.factory.set_adm_playout_gain(f32::from(percent) / 100.0);
+            timeline.record("speaker volume", format!("{percent} %"));
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
