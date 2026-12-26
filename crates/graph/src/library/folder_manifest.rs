@@ -6,7 +6,10 @@ use std::sync::{
 use std::time::Duration;
 
 use serde_json::Value;
-use session::{GRAPH, GraphContentError, GraphContentRead, Method, Scope, SessionEpochGuard};
+use session::{
+    GRAPH, GraphContentError, GraphContentRead, Method, Scope, SessionEpochGuard,
+    VerifiedLibraryFile,
+};
 use tokio::time::{Instant, timeout_at};
 
 use super::DriveEntry;
@@ -129,8 +132,8 @@ pub enum FolderDownloadError {
 type DownloadResult<T> = std::result::Result<T, FolderDownloadError>;
 
 /// Count in advance: each ordinary file needs two complete root-to-leaf
-/// observations and one body request, then every manifest entry one final
-/// observation. Bound expensive nested manifests before opening a stream.
+/// observations and up to three requests (Graph body, fresh metadata and
+/// anonymous body after a 302), then every manifest entry one final observation. Bound expensive nested manifests before opening a stream.
 fn operation_request_budget(manifest: &LibraryFolderManifest) -> DownloadResult<usize> {
     let mut budget = manifest.entries.len();
     for entry in &manifest.entries {
@@ -139,7 +142,7 @@ fn operation_request_budget(manifest: &LibraryFolderManifest) -> DownloadResult<
                 .chain(&entry.id)
                 .map_err(FolderDownloadError::Manifest)?;
             budget = budget
-                .checked_add(2 * chain.len() + 1)
+                .checked_add(2 * chain.len() + 3)
                 .filter(|n| *n <= MAX_OPERATION_READS)
                 .ok_or(FolderDownloadError::Limit)?;
         }
@@ -292,7 +295,7 @@ impl FolderDownloadOperation<'_> {
     }
 
     /// One pre-observed manifest file, once; no folder or arbitrary URL can
-    /// be passed. A legacy redirect is an explicit unsupported outcome.
+    /// be passed. An authenticated 302 triggers only the verified fresh metadata path.
     pub async fn open_file(&mut self, id: &str) -> DownloadResult<()> {
         self.check()?;
         self.poisoned = true;
@@ -306,14 +309,28 @@ impl FolderDownloadOperation<'_> {
         let LibraryManifestKind::File { size } = item.kind else {
             return Err(FolderDownloadError::InvalidSequence);
         };
+        let (parent, name, e_tag) = (
+            item.parent_id.clone(),
+            item.components
+                .last()
+                .cloned()
+                .ok_or(FolderDownloadError::InvalidSequence)?,
+            item.e_tag.clone(),
+        );
         self.observe_chain(id).await?;
+        let file = VerifiedLibraryFile {
+            drive: &self.manifest.drive_id,
+            parent: &parent,
+            item: id,
+            name: &name,
+            e_tag: &e_tag,
+            size,
+        };
         let read = timeout_at(
             self.deadline,
-            self.graph.session().open_library_content_once(
+            self.graph.session().open_verified_library_content_once(
                 self.manifest.session_key,
-                &self.manifest.drive_id,
-                id,
-                size,
+                &file,
                 self.cancelled,
             ),
         )
@@ -946,7 +963,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        assert_eq!(operation_request_budget(&builder.manifest), Ok(8));
+        assert_eq!(operation_request_budget(&builder.manifest), Ok(10));
         let mut progress = FolderDownloadProgress::new(&builder.manifest);
         assert!(!progress.complete_all());
         assert_eq!(

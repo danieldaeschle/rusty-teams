@@ -309,6 +309,37 @@ impl Session {
         .await
     }
 
+    /// Open a direct Graph body, with the documented fresh metadata fallback
+    /// only for an authenticated 302. No redirection Location is used. The
+    /// immutable verified file identity is checked again for the fallback.
+    pub async fn open_verified_library_content_once(
+        &self,
+        expected_key: (u64, u64),
+        file: &crate::VerifiedLibraryFile<'_>,
+        stopped: &AtomicBool,
+    ) -> std::result::Result<crate::GraphContentRead, crate::GraphContentError> {
+        use crate::strict_content::{self, GraphContentError};
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        if !file.valid() {
+            return Err(GraphContentError::InvalidRequest);
+        }
+        let native = self.native.as_ref().ok_or(GraphContentError::Unavailable)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(GraphContentError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(GraphContentError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) = native.token(self, &scope, false).await else {
+            return Err(GraphContentError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        strict_content::open_verified(client, self, expected_key, file, &token, stopped).await
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
