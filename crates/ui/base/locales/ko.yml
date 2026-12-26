@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "제목 3"
   mention:
     add_someone: "채팅에 사람 추가"
+    share_contact: "다른 사람의 연락처 정보 공유"
     channel: "채널"
     everyone: "채팅의 모든 사람에게 알림"
     not_in_chat: "이 채팅에 없음"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} 님이 메시지에 회신함"
   replied_to_post: "%{names} 님이 회원님의 게시물에 회신함"
   voicemail_from: "%{actor}의 음성 메일"
+share_contact:
+  info: "@멘션되거나 알림을 받지 않습니다"
+  share: "공유"
+  title: "메시지에서 다른 사람의 연락처 정보 공유"
 add_people:
   all_history: "모든 채팅 기록 포함"
   no_history: "채팅 기록에 포함하지 않음"

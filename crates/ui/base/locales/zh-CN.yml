@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "标题 3"
   mention:
     add_someone: "将某人添加到聊天"
+    share_contact: "共享某人的联系信息"
     channel: "频道"
     everyone: "通知聊天中的所有人"
     not_in_chat: "不在此聊天中"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} 回复了消息"
   replied_to_post: "%{names} 回复了你的帖子"
   voicemail_from: "来自 %{actor} 的语音邮件"
+share_contact:
+  info: "不会 @提及或通知对方"
+  share: "共享"
+  title: "在消息中共享某人的联系信息"
 add_people:
   all_history: "包含全部聊天记录"
   no_history: "不包含聊天记录"

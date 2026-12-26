@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Nagłówek 3"
   mention:
     add_someone: "Dodaj kogoś do czatu"
+    share_contact: "Udostępnij czyjeś informacje kontaktowe"
     channel: "Kanał"
     everyone: "Powiadom wszystkich na czacie"
     not_in_chat: "Nie ma w tym czacie"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} odpowiada na wiadomość"
   replied_to_post: "%{names} odpowiada na Twój wpis"
   voicemail_from: "Poczta głosowa od: %{actor}"
+share_contact:
+  info: "Ta osoba nie zostanie @wzmiankowana ani powiadomiona"
+  share: "Udostępnij"
+  title: "Udostępnij czyjeś informacje kontaktowe w wiadomości"
 add_people:
   all_history: "Dołącz całą historię czatu"
   no_history: "Nie dołączaj historii czatu"

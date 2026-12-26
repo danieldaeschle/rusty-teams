@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Đầu đề 3"
   mention:
     add_someone: "Thêm ai đó vào cuộc trò chuyện"
+    share_contact: "Chia sẻ thông tin liên hệ của ai đó"
     channel: "Kênh"
     everyone: "Thông báo cho mọi người trong cuộc trò chuyện"
     not_in_chat: "Không có trong cuộc trò chuyện này"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} đã trả lời tin nhắn"
   replied_to_post: "%{names} đã trả lời bài đăng của bạn"
   voicemail_from: "Thư thoại từ %{actor}"
+share_contact:
+  info: "Họ sẽ không được @nhắc đến hoặc thông báo"
+  share: "Chia sẻ"
+  title: "Chia sẻ thông tin liên hệ của ai đó trong tin nhắn"
 add_people:
   all_history: "Bao gồm toàn bộ lịch sử trò chuyện"
   no_history: "Không bao gồm lịch sử trò chuyện"

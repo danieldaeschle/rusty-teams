@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Titre 3"
   mention:
     add_someone: "Ajouter quelqu'un à la conversation"
+    share_contact: "Partager les coordonnées de quelqu'un"
     channel: "Canal"
     everyone: "Avertir tous les membres de la conversation"
     not_in_chat: "Pas dans cette conversation"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} a répondu au message"
   replied_to_post: "%{names} a répondu à votre publication"
   voicemail_from: "Messagerie vocale de %{actor}"
+share_contact:
+  info: "Cette personne ne sera ni @mentionnée ni avertie"
+  share: "Partager"
+  title: "Partager les coordonnées de quelqu'un dans le message"
 add_people:
   all_history: "Inclure tout l'historique de la conversation"
   no_history: "Ne pas inclure l'historique de la conversation"

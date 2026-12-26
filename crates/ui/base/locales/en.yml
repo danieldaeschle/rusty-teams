@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Heading 3"
   mention:
     add_someone: "Add someone to the chat"
+    share_contact: "Share someone's contact info"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
     not_in_chat: "Not in this chat"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} replied to message"
   replied_to_post: "%{names} replied to your post"
   voicemail_from: "Voicemail from %{actor}"
+share_contact:
+  info: "They won't be @mentioned or notified"
+  share: "Share"
+  title: "Share someone's contact info in the message"
 add_people:
   all_history: "Include all chat history"
   no_history: "Don't include chat history"

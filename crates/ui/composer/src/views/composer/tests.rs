@@ -3384,6 +3384,61 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn sharing_contact_info_names_people_without_mentioning_them(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-mara".into());
+                composer.app.update(cx, |state, _| {
+                    crate::demo::seed(&state.store);
+                    state.directory.me = crate::data::me(&state.store);
+                })
+            })
+        });
+        typist.type_text("ask @zzz");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let popup = composer.popup.as_mut().expect("an open picker");
+                assert_eq!(popup.actions(), [super::super::MentionAction::ShareContact]);
+                assert_eq!(popup.highlighted, None, "Enter still sends");
+                popup.highlighted = Some(popup.candidates.len());
+                composer.accept_mention(window, cx);
+            });
+            assert!(window.has_active_dialog(cx));
+            window.close_dialog(cx);
+            composer.update(cx, |composer, cx| {
+                let pick = |id: &str, name: &str| crate::views::new_chat::Pick {
+                    user_id: id.into(),
+                    name: name.into(),
+                    mail: None,
+                    aliases: Vec::new(),
+                    organization: None,
+                };
+                let picks = [pick("ada", "Ada Example"), pick("bo", "Bo Sample")];
+                composer.insert_contacts(4..8, &picks, window, cx);
+            });
+        });
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.text(), "ask @Ada Example @Bo Sample");
+        let targets: Vec<_> = outgoing.mentions.iter().map(|it| &it.target).collect();
+        let contact = |id: &str| teams_core::MentionTarget::Contact { user_id: id.into() };
+        assert_eq!(targets, [&contact("ada"), &contact("bo")]);
+        let content =
+            teams_core::compose_content(&outgoing.html(), &outgoing.mentions, Default::default())
+                .unwrap();
+        assert!(!content.html.contains('@'), "{}", content.html);
+        assert!(
+            content.properties["mentions"]
+                .as_str()
+                .unwrap()
+                .contains("share-contact")
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_mention_picker_offers_to_add_someone_to_a_group_chat(cx: &mut TestAppContext) {
         use gpui_kit::component::WindowExt as _;
 

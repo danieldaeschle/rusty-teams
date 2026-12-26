@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Заголовок 3"
   mention:
     add_someone: "Добавить участника в чат"
+    share_contact: "Поделиться контактными данными"
     channel: "Канал"
     everyone: "Уведомить всех в чате"
     not_in_chat: "Нет в этом чате"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} ответили на сообщение"
   replied_to_post: "%{names} ответили на вашу публикацию"
   voicemail_from: "Голосовая почта от %{actor}"
+share_contact:
+  info: "Этот человек не будет @упомянут и не получит уведомление"
+  share: "Поделиться"
+  title: "Поделиться контактными данными в сообщении"
 add_people:
   all_history: "Включить всю историю чата"
   no_history: "Не включать историю чата"

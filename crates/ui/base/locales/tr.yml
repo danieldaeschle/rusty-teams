@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: Başlık 3
   mention:
     add_someone: "Sohbete birini ekle"
+    share_contact: "Birinin kişi bilgilerini paylaş"
     channel: Kanal
     everyone: "Sohbetteki herkese bildir"
     not_in_chat: "Bu sohbette değil"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "%{names} iletiyi yanıtladı"
   replied_to_post: "%{names} gönderinizi yanıtladı"
   voicemail_from: "%{actor} kişisinden sesli posta"
+share_contact:
+  info: "Bu kişiden @bahsedilmez ve bildirim gönderilmez"
+  share: "Paylaş"
+  title: "İletide birinin kişi bilgilerini paylaş"
 add_people:
   all_history: Tüm sohbet geçmişini dahil et
   no_history: Sohbet geçmişini dahil etme

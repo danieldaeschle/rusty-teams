@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Título 3"
   mention:
     add_someone: "Adicionar alguém ao chat"
+    share_contact: "Compartilhar as informações de contato de alguém"
     channel: "Canal"
     everyone: "Notificar todos no chat"
     not_in_chat: "Não está neste chat"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "Resposta de %{names} à mensagem"
   replied_to_post: "Resposta de %{names} à sua postagem"
   voicemail_from: "Correio de voz de %{actor}"
+share_contact:
+  info: "A pessoa não será @mencionada nem notificada"
+  share: "Compartilhar"
+  title: "Compartilhar as informações de contato de alguém na mensagem"
 add_people:
   all_history: "Incluir todo o histórico do chat"
   no_history: "Não incluir o histórico do chat"

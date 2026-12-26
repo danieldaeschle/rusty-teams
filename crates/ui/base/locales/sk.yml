@@ -2192,6 +2192,7 @@ composer:
     style_heading_3: "Nadpis 3"
   mention:
     add_someone: "Pridať niekoho do chatu"
+    share_contact: "Zdieľať kontaktné údaje osoby"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
     not_in_chat: "Nie je v tomto chate"
@@ -2716,6 +2717,10 @@ activity:
   replied_to_message: "Používatelia %{names} odpovedali na správu"
   replied_to_post: "Používatelia %{names} odpovedali na váš príspevok"
   voicemail_from: "Hlasová správa od používateľa %{actor}"
+share_contact:
+  info: "Osoba nebude @spomenutá ani upozornená"
+  share: "Zdieľať"
+  title: "Zdieľať kontaktné údaje osoby v správe"
 add_people:
   all_history: "Zahrnúť celú históriu chatu"
   no_history: "Nezahŕňať históriu chatu"

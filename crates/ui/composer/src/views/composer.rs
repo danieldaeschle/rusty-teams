@@ -151,12 +151,20 @@ pub enum ComposerEvent {
     RestorePost(Option<String>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MentionAction {
+    AddSomeone,
+    ShareContact,
+}
+
 struct MentionPopup {
     range: Range<usize>,
     query: String,
     candidates: Vec<MentionCandidate>,
     /// Offers "Add someone to the chat" as the row below the candidates.
     add_someone: bool,
+    /// Offers "Share someone's contact info" as the last row.
+    share_contact: bool,
     /// `None` while nobody matches: Enter then sends the message, unless a row was `displaced`.
     highlighted: Option<usize>,
     /// The user moved the highlight, so an answer for the same text keeps it.
@@ -168,10 +176,26 @@ struct MentionPopup {
 
 impl MentionPopup {
     fn row_count(&self) -> usize {
-        self.candidates.len() + usize::from(self.add_someone)
+        self.candidates.len() + self.actions().len()
     }
 
-    /// The "Add someone" row is outside the list and always in view.
+    /// The rows below the candidates.
+    fn actions(&self) -> Vec<MentionAction> {
+        [
+            (self.add_someone, MentionAction::AddSomeone),
+            (self.share_contact, MentionAction::ShareContact),
+        ]
+        .into_iter()
+        .filter_map(|(offered, action)| offered.then_some(action))
+        .collect()
+    }
+
+    fn action_at(&self, row: usize) -> Option<MentionAction> {
+        let index = row.checked_sub(self.candidates.len())?;
+        self.actions().get(index).copied()
+    }
+
+    /// The action rows are outside the list and always in view.
     fn scroll_to_highlighted(&self) {
         if let Some(row) = self.highlighted.filter(|row| *row < self.candidates.len()) {
             self.scroll.scroll_to_item(row);
@@ -1709,6 +1733,9 @@ impl Composer {
             let mut token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
             if matches!(mention.target, teams_core::MentionTarget::User { .. }) {
                 token = token.display_as_text();
+            }
+            if matches!(mention.target, teams_core::MentionTarget::Contact { .. }) {
+                token = token.with_label(mention.text.clone());
             }
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;

@@ -13,6 +13,7 @@ pub mod search_page;
 mod search_page_filters;
 mod search_page_images;
 pub mod series_field;
+pub mod share_contact_dialog;
 pub mod switcher;
 mod switcher_meetings;
 mod switcher_parts;

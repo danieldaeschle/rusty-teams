@@ -1901,6 +1901,7 @@ composer:
     style_heading_3: "見出し 3"
   mention:
     add_someone: "チャットにユーザーを追加"
+    share_contact: "他のユーザーの連絡先情報を共有"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
     not_in_chat: "このチャットにいません"
@@ -2402,6 +2403,10 @@ activity:
   replied_to_message: "%{names} がメッセージに返信しました"
   replied_to_post: "%{names} があなたの投稿に返信しました"
   voicemail_from: "%{actor} からのボイスメール"
+share_contact:
+  info: "@メンションも通知もされません"
+  share: "共有"
+  title: "メッセージで他のユーザーの連絡先情報を共有"
 add_people:
   all_history: "すべてのチャット履歴を含める"
   no_history: "チャット履歴を含めない"
