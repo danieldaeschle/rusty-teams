@@ -8,7 +8,7 @@ superseded-by:
 
 ## Context
 
-Issue #1019 asks for `write_message` with `send_at`, using Teams' scheduled send with the same review. The composer already schedules through `SyncEngine::schedule_message_with_quotes`, with Teams' limits: at most a week ahead, no images or files, no post subject, not in the notes chat. A proposal can wait for review across a restart, and the time can pass while it waits.
+Issue #1019 asks for `write_message` with `send_at`, using Teams' scheduled send with the same review. The composer already schedules through `SyncEngine::schedule_message_with_extras`, with Teams' limits: at most a week ahead, no images or files, no post subject, not in the notes chat. A proposal can wait for review across a restart, and the time can pass while it waits.
 
 ## Decision
 

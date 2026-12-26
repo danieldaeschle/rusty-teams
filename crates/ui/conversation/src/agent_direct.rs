@@ -246,12 +246,15 @@ fn schedule(
         let engine = engine.clone();
         async move {
             engine
-                .schedule_message_with_quotes(
+                .schedule_message_with_extras(
                     &conversation_id,
                     thread_root_id.as_deref(),
                     &html,
                     &mentions,
-                    &quoted_ids,
+                    teams_core::ScheduledExtras {
+                        quoted_ids: &quoted_ids,
+                        files: &[],
+                    },
                     send_at,
                 )
                 .await
