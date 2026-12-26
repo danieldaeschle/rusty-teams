@@ -260,6 +260,8 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.

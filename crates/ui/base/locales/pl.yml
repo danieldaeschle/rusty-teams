@@ -260,6 +260,8 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.

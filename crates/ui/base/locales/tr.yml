@@ -260,6 +260,8 @@ settings:
     weekend_detail: Bugün iş günü değilse Bugün düğmesinin İş haftası görünümünde ne göstereceği
     weekend_next: Sonraki haftayı göster
     weekend_this: Bu haftayı göster
+    show_week_numbers: Hafta numaralarını göster
+    show_week_numbers_detail: "Ay görünümünde ve tarih seçicide, bu cihazda saklanır"
     open_expanded: Toplantı ayrıntılarını tam görünümde aç
     open_expanded_detail: Bir toplantıya tıklamak küçük kartı atlar
     work_hours_not_saved: Çalışma saatleri posta kutunuza kaydedilmedi.

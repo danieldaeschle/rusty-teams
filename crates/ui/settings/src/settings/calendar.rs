@@ -28,7 +28,32 @@ pub fn render_view(calendar_state: &Entity<CalendarState>, cx: &App) -> Div {
             &prefs,
             calendar_state.read(cx).calendar_layout().first_day,
         ))
+        .child(show_week_numbers_row(
+            calendar_state,
+            prefs.show_week_numbers,
+        ))
         .child(open_expanded_row(calendar_state, prefs.open_expanded))
+}
+
+/// Not in Teams: shows ISO 8601 (Monday start) or Jan 1-based week numbers in the month view
+/// and date picker.
+fn show_week_numbers_row(calendar_state: &Entity<CalendarState>, on: bool) -> impl IntoElement {
+    let calendar_state = calendar_state.clone();
+    toggle_row(
+        "settings-calendar-show-week-numbers",
+        tr("settings.calendar.show_week_numbers"),
+        tr("settings.calendar.show_week_numbers_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        calendar_state.update(cx, |state, cx| {
+            state.update_calendar_behaviour(
+                |prefs| prefs.show_week_numbers = !prefs.show_week_numbers,
+                cx,
+            )
+        })
+    })
 }
 
 /// Not in Teams, whose card always comes first: for people who always want the full details.

@@ -260,6 +260,8 @@ settings:
     weekend_detail: ما يعرضه اليوم في أسبوع العمل عندما لا يكون اليوم الحالي يوم عمل
     weekend_next: عرض الأسبوع القادم
     weekend_this: عرض هذا الأسبوع
+    show_week_numbers: إظهار أرقام الأسابيع
+    show_week_numbers_detail: "في عرض الشهر ومنتقي التاريخ، محفوظة على هذا الجهاز"
     open_expanded: فتح تفاصيل الاجتماع في العرض الكامل
     open_expanded_detail: النقر على اجتماع يتخطى البطاقة الصغيرة
     work_hours_not_saved: لم يتم حفظ ساعات العمل في صندوق بريدك.

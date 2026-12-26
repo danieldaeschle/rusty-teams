@@ -260,6 +260,8 @@ settings:
     weekend_detail: "Nội dung mà Hôm nay hiển thị trong Tuần làm việc khi hôm nay không phải ngày làm việc"
     weekend_next: "Hiển thị tuần sau"
     weekend_this: "Hiển thị tuần này"
+    show_week_numbers: "Hiển thị số tuần"
+    show_week_numbers_detail: "Trong chế độ xem tháng và bộ chọn ngày, được lưu trên thiết bị này"
     open_expanded: "Mở chi tiết cuộc họp ở chế độ xem đầy đủ"
     open_expanded_detail: "Bấm vào cuộc họp sẽ bỏ qua thẻ nhỏ"
     work_hours_not_saved: "Chưa lưu được giờ làm việc vào hộp thư của bạn."
