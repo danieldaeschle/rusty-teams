@@ -9235,6 +9235,7 @@ pub(crate) mod frames {
         calendar_keys(&mut visual, "ctrl-shift-4");
         calendar_keys(&mut visual, "alt-shift-3");
         click_control(&mut visual, "calendar-date-title");
+        calendar_keys(&mut visual, "ctrl-shift-4");
         calendar_keys(&mut visual, "alt-shift-1");
         assert!(
             visual
@@ -9245,6 +9246,22 @@ pub(crate) mod frames {
         calendar_keys(&mut visual, "escape");
         calendar_keys(&mut visual, "alt-shift-1");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_search_field_focused(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-e");
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        let in_field = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Input"))
+        });
+        assert!(in_field);
     }
 }
 
