@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from nightly import main, nightly_tag, next_version, stale_nightlies
+from nightly import delete_nightly, main, nightly_tag, next_version, stale_nightlies
 
 NOW = datetime.datetime(2026, 11, 27, 3, 5, tzinfo=datetime.timezone.utc)
 TAG = "v0.7.0-nightly.202611270305"
@@ -71,6 +71,54 @@ class ExistingTagTests(unittest.TestCase):
     def test_lookup_failure_is_not_treated_as_a_missing_run(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.invoke(subprocess.CalledProcessError(1, "gh api"))
+
+
+class DeleteNightlyTests(unittest.TestCase):
+    def test_a_missing_release_still_deletes_the_tag(self):
+        missing = subprocess.CalledProcessError(1, "gh api", stderr="gh: Not Found (HTTP 404)")
+        with patch("nightly.gh_api", side_effect=missing):
+            with patch("nightly.run") as run:
+                delete_nightly("owner/repo", TAG)
+        run.assert_called_once_with("git", "push", "--delete", "origin", TAG)
+
+    def test_a_failed_lookup_keeps_the_tag_and_raises(self):
+        failure = subprocess.CalledProcessError(1, "gh api", stderr="gh: API rate limit exceeded")
+        with patch("nightly.gh_api", side_effect=failure):
+            with patch("nightly.run") as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    delete_nightly("owner/repo", TAG)
+        run.assert_not_called()
+
+    def test_a_failed_release_delete_keeps_the_tag_and_raises(self):
+        failure = subprocess.CalledProcessError(1, "gh api", stderr="gh: Server Error (HTTP 500)")
+        with patch("nightly.gh_api", side_effect=['{"id": 7}', failure]):
+            with patch("nightly.run") as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    delete_nightly("owner/repo", TAG)
+        run.assert_not_called()
+
+    def test_a_release_already_gone_still_deletes_the_tag(self):
+        missing = subprocess.CalledProcessError(1, "gh api", stderr="gh: Not Found (HTTP 404)")
+        with patch("nightly.gh_api", side_effect=['{"id": 7}', missing]):
+            with patch("nightly.run") as run:
+                delete_nightly("owner/repo", TAG)
+        run.assert_called_once_with("git", "push", "--delete", "origin", TAG)
+
+    def test_an_error_without_stderr_keeps_the_tag_and_raises(self):
+        failure = subprocess.CalledProcessError(1, "gh api")
+        with patch("nightly.gh_api", side_effect=failure):
+            with patch("nightly.run") as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    delete_nightly("owner/repo", TAG)
+        run.assert_not_called()
+
+    def test_a_non_404_message_mentioning_not_found_still_raises(self):
+        failure = subprocess.CalledProcessError(1, "gh api", stderr="gh: repository Not Found")
+        with patch("nightly.gh_api", side_effect=failure):
+            with patch("nightly.run") as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    delete_nightly("owner/repo", TAG)
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
