@@ -47,10 +47,12 @@ fn tab_bounds(visual: &mut VisualTestContext, index: usize) -> gpui_kit::Bounds<
         .expect("the tab is rendered")
 }
 
-/// The debug selector of the unread badge of the menu row of the org of `id`.
-fn menu_badge(id: &str) -> &'static str {
-    Box::leak(format!("account-tabs/menu-unread/{id}").into_boxed_str())
-}
+/// The debug selector of the unread badge on the menu row of the Fabrikam demo org, as the
+/// widget builds it: `account-tabs/menu-unread/{org id}`. The tests pin the demo ids, so a
+/// change there fails here instead of passing silently.
+const FABRIKAM_MENU_BADGE: &str = "account-tabs/menu-unread/00000000-0000-4000-8000-00000000fab1";
+/// The same for the Northwind demo org, the one without unread chats.
+const NORTHWIND_MENU_BADGE: &str = "account-tabs/menu-unread/00000000-0000-4000-8000-0000000000aa";
 
 /// The demo orgs of `state`, in the account menu's order.
 fn orgs_of(state: &Entity<AppState>, cx: &mut TestAppContext) -> Vec<app_base::orgs::Org> {
@@ -194,6 +196,8 @@ fn the_active_tabs_dropdown_lists_the_orgs_with_the_shown_one_first(cx: &mut Tes
         !home.guest && fabrikam.guest && northwind.guest,
         "demo order"
     );
+    assert_eq!(fabrikam.id, state::demo::DEMO_FABRIKAM_ORG, "demo order");
+    assert_eq!(northwind.id, state::demo::DEMO_NORTHWIND_ORG, "demo order");
 
     open_menu(&mut visual, 0);
     visual.update(|window, _| {
@@ -217,11 +221,11 @@ fn the_active_tabs_dropdown_lists_the_orgs_with_the_shown_one_first(cx: &mut Tes
         );
     });
     assert!(
-        visual.debug_bounds(menu_badge(&fabrikam.id)).is_some(),
+        visual.debug_bounds(FABRIKAM_MENU_BADGE).is_some(),
         "the guest org's unread chats badge its row"
     );
     assert!(
-        visual.debug_bounds(menu_badge(&northwind.id)).is_none(),
+        visual.debug_bounds(NORTHWIND_MENU_BADGE).is_none(),
         "no badge without unread chats"
     );
 }
@@ -340,9 +344,18 @@ fn closing_the_shown_account_hands_the_tabs_to_the_survivor(cx: &mut TestAppCont
     }
     assert_eq!(tab_count(&mut visual), 3, "the survivor keeps its tab");
 
+    let survivor_home = orgs_of(&homes[1], cx)
+        .into_iter()
+        .find(|org| !org.guest)
+        .expect("the survivor's home org");
     open_menu(&mut visual, 0);
     visual.update(|window, _| {
         let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(0usize).label(),
+            Some(survivor_home.name.as_str()),
+            "the menu re-rendered for the survivor"
+        );
         assert_eq!(
             menu.find(0usize).checked(),
             Some(true),
@@ -350,9 +363,40 @@ fn closing_the_shown_account_hands_the_tabs_to_the_survivor(cx: &mut TestAppCont
         );
         assert!(
             menu.try_find(4usize).is_none(),
-            "the menu re-rendered for the survivor"
+            "the menu holds no row of the closed account"
         );
     });
+}
+
+#[gpui_kit::test]
+fn closing_the_shown_account_while_its_dropdown_is_open(cx: &mut TestAppContext) {
+    let (accounts, homes) = tests::demo_accounts("account-tabs-close-open", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    assert_eq!(tab_count(&mut visual), 4, "every account takes a tab");
+
+    // The account closes while its own dropdown stands open: the deferred close runs under
+    // the popover, and neither may panic.
+    open_menu(&mut visual, 0);
+    cx.update(|cx| {
+        loaded_accounts::close_account(tests::slot("account-tabs-close-open-default"), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(homes[1].clone())));
+
+    // The survivor's shell rises into place (`splash::CONTENT_RISE`, wall-clock timed).
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    for _ in 0..5 {
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+    assert_eq!(
+        tab_count(&mut visual),
+        3,
+        "the bar re-renders for the survivor"
+    );
 }
 
 #[gpui_kit::test]
@@ -403,8 +447,9 @@ fn an_org_turned_off_while_shown_stays_listed_and_silent(cx: &mut TestAppContext
             "it is greyed and unchecked"
         );
     });
+    assert_eq!(org.id, state::demo::DEMO_FABRIKAM_ORG, "demo order");
     assert!(
-        visual.debug_bounds(menu_badge(&org.id)).is_none(),
+        visual.debug_bounds(FABRIKAM_MENU_BADGE).is_none(),
         "an org that is off badges nothing"
     );
 }
