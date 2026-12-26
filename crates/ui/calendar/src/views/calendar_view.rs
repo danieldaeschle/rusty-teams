@@ -2490,6 +2490,7 @@ impl Render for CalendarView {
                 .week(&person.id)
                 .map(|week| week.events.clone())
                 .unwrap_or_default();
+            person_events.retain(|event| calendar_filter::shows(self.filter.as_ref(), event));
             if one_grid {
                 // Only the name tells whose meeting it is.
                 for event in &mut person_events {
@@ -2832,6 +2833,29 @@ mod tests {
         let cleared = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
         assert_eq!(cleared.size.width, button.size.width);
         assert!(visual.debug_bounds(EVENT).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_filter_hides_a_colleagues_events_too(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        show_a_colleague_beside(&view, cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        let tags = calendar.read_with(cx, |state, _| {
+            let person = &state.people_calendars.list.people[0].id;
+            let week = state.people_calendars.week(person).unwrap();
+            let timed = week.events.iter().filter(|event| !event.all_day);
+            timed
+                .map(|event| &*format!("calendar-event/{}", event.subject).leak())
+                .collect::<Vec<&'static str>>()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        assert!(!tags.is_empty());
+        assert!(tags.iter().any(|tag| visual.debug_bounds(tag).is_some()));
+        view.update(&mut visual, |view, cx| {
+            view.pick_filter(Some(CalendarFilter::Category("None has it".into())), cx)
+        });
+        visual.run_until_parked();
+        assert!(tags.iter().all(|tag| visual.debug_bounds(tag).is_none()));
     }
 
     #[gpui_kit::test]
