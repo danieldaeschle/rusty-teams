@@ -279,6 +279,8 @@ pub struct X11WindowState {
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
+    /// Set by `map_window`; from then on `set_wm_hints` sends state messages.
+    map_requested: bool,
     active: bool,
     /// Owned by the client's `WindowRef`, which combines the mapped state with
     /// `VisibilityNotify`; this is the last value it reported.
@@ -848,6 +850,7 @@ impl X11WindowState {
                 maximized_vertical: false,
                 maximized_horizontal: false,
                 hidden: false,
+                map_requested: false,
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
@@ -974,6 +977,26 @@ impl X11Window {
         prop2: u32,
     ) -> anyhow::Result<()> {
         let state = self.0.state.borrow();
+        // Before the map the property starts without these atoms, so the toggle adds them. A
+        // window manager reads _NET_WM_STATE when it maps the window and may ignore state
+        // messages before that (xfwm4 does): a window opened maximized came up windowed.
+        if !state.map_requested {
+            let none = u32::from(xproto::AtomEnum::NONE);
+            let atoms: Vec<u32> = [prop1, prop2]
+                .into_iter()
+                .filter(|&atom| atom != none)
+                .collect();
+            return check_reply(
+                failure_context,
+                self.0.xcb.change_property32(
+                    xproto::PropMode::APPEND,
+                    self.0.x_window,
+                    state.atoms._NET_WM_STATE,
+                    xproto::AtomEnum::ATOM,
+                    &atoms,
+                ),
+            );
+        }
         let message = ClientMessageEvent::new(
             32,
             self.0.x_window,
@@ -1460,6 +1483,21 @@ impl PlatformWindow for X11Window {
         xcb_flush(&self.0.xcb);
     }
 
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let scale = self.0.state.borrow().scale_factor;
+        let physical = |side: Pixels| (side.as_f32() * scale).round() as i32;
+        let (x, y) = (physical(origin.x), physical(origin.y));
+        check_reply(
+            || format!("X11 ConfigureWindow failed. x: {x}, y: {y}"),
+            self.0.xcb.configure_window(
+                self.0.x_window,
+                &xproto::ConfigureWindowAux::new().x(x).y(y),
+            ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
     fn scale_factor(&self) -> f32 {
         self.0.state.borrow().scale_factor
     }
@@ -1615,6 +1653,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn map_window(&mut self) -> anyhow::Result<()> {
+        self.0.state.borrow_mut().map_requested = true;
         check_reply(
             || "X11 MapWindow failed.",
             self.0.xcb.map_window(self.0.x_window),
@@ -1674,7 +1713,7 @@ impl PlatformWindow for X11Window {
     fn zoom(&self) {
         let state = self.0.state.borrow();
         self.set_wm_hints(
-            || "X11 SendEvent to maximize a window failed.",
+            || "X11 request to maximize a window failed.",
             WmHintPropertyState::Toggle,
             state.atoms._NET_WM_STATE_MAXIMIZED_VERT,
             state.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
@@ -1685,7 +1724,7 @@ impl PlatformWindow for X11Window {
     fn toggle_fullscreen(&self) {
         let state = self.0.state.borrow();
         self.set_wm_hints(
-            || "X11 SendEvent to fullscreen a window failed.",
+            || "X11 request to fullscreen a window failed.",
             WmHintPropertyState::Toggle,
             state.atoms._NET_WM_STATE_FULLSCREEN,
             xproto::AtomEnum::NONE.into(),

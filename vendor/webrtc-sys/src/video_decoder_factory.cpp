@@ -20,6 +20,7 @@
 #include "api/environment/environment.h"
 #include "api/video_codecs/av1_profile.h"
 #include "api/video_codecs/sdp_video_format.h"
+#include "api/video_codecs/video_decoder_software_fallback_wrapper.h"
 #include "livekit/objc_video_factory.h"
 #include "media/base/media_constants.h"
 #include "modules/video_coding/codecs/h264/include/h264.h"
@@ -37,6 +38,10 @@
 
 #if defined(USE_NVIDIA_VIDEO_CODEC)
 #include "nvidia/nvidia_decoder_factory.h"
+#endif
+
+#if defined(USE_VAAPI_VIDEO_CODEC) && defined(__linux__) && defined(__x86_64__)
+#include "vaapi/vaapi_decoder_factory.h"
 #endif
 
 namespace livekit_ffi {
@@ -85,6 +90,13 @@ VideoDecoderFactory::VideoDecoderFactory()
   }
 #endif
 
+#if defined(USE_VAAPI_VIDEO_CODEC) && defined(__linux__) && defined(__x86_64__)
+  // Probe VA-API lazily on first format query or decoder creation so app
+  // startup does not open DRM render nodes or load VA/FFmpeg drivers.
+  vaapi_factory_ = std::make_unique<webrtc::VAAPIVideoDecoderFactory>(
+      internal_h264_decoder_works_);
+#endif
+
   if (!internal_h264_decoder_works_) {
     RTC_LOG(LS_WARNING) << "Internal H264 decoder is unavailable, "
                            "not advertising its formats";
@@ -94,6 +106,11 @@ VideoDecoderFactory::VideoDecoderFactory()
 std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
     const {
   std::vector<webrtc::SdpVideoFormat> formats;
+  auto push_unique = [&formats](const webrtc::SdpVideoFormat& candidate) {
+    if (!candidate.IsCodecInList(formats)) {
+      formats.push_back(candidate);
+    }
+  };
 
   for (const auto& factory : factories_) {
     auto supported_formats = factory->GetSupportedFormats();
@@ -115,6 +132,14 @@ std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
   formats.push_back(webrtc::SdpVideoFormat(
       webrtc::SdpVideoFormat::AV1Profile0(),
       webrtc::LibaomAv1EncoderSupportedScalabilityModes()));
+
+  // Append VA-API formats only if not already advertised, preserving SDP
+  // payload-type allocation and codec preference ordering.
+  if (vaapi_factory_) {
+    for (const auto& supported_format : vaapi_factory_->GetSupportedFormats()) {
+      push_unique(supported_format);
+    }
+  }
   return formats;
 }
 
@@ -131,11 +156,35 @@ VideoDecoderFactory::CodecSupport VideoDecoderFactory::QueryCodecSupport(
 
   CodecSupport codec_support;
   codec_support.is_supported = format.IsCodecInList(GetSupportedFormats());
+  if (codec_support.is_supported && vaapi_factory_) {
+    auto vaapi_support =
+        vaapi_factory_->QueryCodecSupport(format, reference_scaling);
+    if (vaapi_support.is_power_efficient) {
+      codec_support.is_power_efficient = true;
+    }
+  }
   return codec_support;
 }
 
 std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
     const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) {
+  auto create_software = [&](const webrtc::SdpVideoFormat& fmt)
+      -> std::unique_ptr<webrtc::VideoDecoder> {
+    if (absl::EqualsIgnoreCase(fmt.name, webrtc::kVp8CodecName))
+      return webrtc::CreateVp8Decoder(env);
+    if (absl::EqualsIgnoreCase(fmt.name, webrtc::kVp9CodecName))
+      return webrtc::VP9Decoder::Create();
+    if (absl::EqualsIgnoreCase(fmt.name, webrtc::kH264CodecName) &&
+        internal_h264_decoder_works_)
+      return webrtc::H264Decoder::Create();
+#if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)
+    if (absl::EqualsIgnoreCase(fmt.name, webrtc::kAv1CodecName)) {
+      return webrtc::CreateDav1dDecoder();
+    }
+#endif
+    return nullptr;
+  };
+
   for (const auto& factory : factories_) {
     for (const auto& supported_format : factory->GetSupportedFormats()) {
       if (supported_format.IsSameCodec(format))
@@ -164,21 +213,32 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
     }
   }
 
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp8CodecName))
-    return webrtc::CreateVp8Decoder(env);
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kVp9CodecName))
-    return webrtc::VP9Decoder::Create();
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName) &&
-      internal_h264_decoder_works_)
-    return webrtc::H264Decoder::Create();
+  if (vaapi_factory_) {
+    auto wrap_vaapi = [&](std::unique_ptr<webrtc::VideoDecoder> hw)
+        -> std::unique_ptr<webrtc::VideoDecoder> {
+      if (!hw) {
+        return nullptr;
+      }
+      if (auto sw = create_software(format)) {
+        return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
+            env, std::move(sw), std::move(hw));
+      }
+      return hw;
+    };
 
-
-#if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)
-  if (absl::EqualsIgnoreCase(format.name, webrtc::kAv1CodecName)) {
-    return webrtc::CreateDav1dDecoder();
+    for (const auto& supported_format : vaapi_factory_->GetSupportedFormats()) {
+      if (supported_format.IsSameCodec(format)) {
+        if (auto hw = vaapi_factory_->Create(env, format)) {
+          return wrap_vaapi(std::move(hw));
+        }
+        break;
+      }
+    }
   }
-#endif
 
+  if (auto sw = create_software(format)) {
+    return sw;
+  }
 
   RTC_LOG(LS_ERROR) << "No VideoDecoder found for " << format.name;
   return nullptr;

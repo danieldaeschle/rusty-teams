@@ -11,6 +11,9 @@ fn main() {
         let _ = std::fs::remove_file(&link);
         #[cfg(unix)]
         std::os::unix::fs::symlink(sdk.join(existing), &link).expect("shim link");
+        // Windows file names ignore case, so no shim is needed there.
+        #[cfg(not(unix))]
+        let _ = (&sdk, existing);
     }
     println!("cargo::rustc-link-search=native={}", shims.display());
 }

@@ -1,0 +1,620 @@
+use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState};
+use gpui_kit::*;
+
+use super::background::BackgroundPick;
+use super::demo::DemoCall;
+use super::health::HealthBanner;
+use super::model::{ActiveCall, BreakoutState, CallKind, CallModel, PendingMove};
+use super::recording_menu::RecordAction;
+use super::target::plan_for_chat;
+use crate::app_state::{AppEvent, AppState};
+use crate::data::is_one_on_one;
+
+const DEMO_ROOM_GUESTS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferCandidate {
+    pub mri: String,
+    pub name: String,
+    pub user_id: Option<String>,
+    pub chat_id: String,
+}
+
+pub fn room_closed_move(call: &ActiveCall, reason: &EndReason) -> Option<PendingMove> {
+    let room = call.model.breakout.as_ref()?;
+    if *reason != EndReason::Remote(EndKind::RoomClosed) {
+        return None;
+    }
+    Some(return_move(room, call.explicit_join_url.clone()))
+}
+
+fn return_move(room: &BreakoutState, explicit_join_url: Option<String>) -> PendingMove {
+    PendingMove {
+        target: room.main.clone().expect("a room with a way back"),
+        title: room.main_title.clone(),
+        breakout: None,
+        explicit_join_url,
+    }
+}
+
+impl AppState {
+    pub fn run_call_record_action(&mut self, action: RecordAction, _cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.action_allowed(action))
+        else {
+            return;
+        };
+        let command = match action {
+            RecordAction::Start(kind) => CallCommand::StartRecording {
+                kind,
+                title: call.model.title.clone(),
+            },
+            RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
+        };
+        self.send_call_command(command);
+    }
+
+    pub fn open_call_transcript(&mut self, panel: AnyView, cx: &mut Context<Self>) {
+        self.transcript_panel = Some(panel);
+        self.show_call_transcript(cx);
+    }
+
+    pub(super) fn show_call_transcript(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| call.model.kind == CallKind::Meeting)
+        else {
+            return;
+        };
+        call.chat_open = false;
+        call.people_open = false;
+        call.meeting_info_open = false;
+        call.transcript_open = true;
+        let captions_off = !call.model.captions_on();
+        if captions_off {
+            self.send_call_command(CallCommand::SetCaptions(true));
+        }
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
+    pub fn close_call_transcript(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.transcript_open = false;
+        }
+        self.transcript_panel = None;
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
+    pub fn choose_call_caption_language(&mut self, tag: &str, cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| call.model.is_active() && call.model.kind == CallKind::Meeting)
+        else {
+            return;
+        };
+        call.model.choose_caption_language(tag);
+        let captions_off = !call.model.captions_on();
+        if captions_off {
+            self.send_call_command(CallCommand::SetCaptions(true));
+        }
+        self.send_ready_caption_language();
+        cx.notify();
+    }
+
+    fn send_ready_caption_language(&mut self) {
+        let language = self
+            .call
+            .as_mut()
+            .and_then(|call| call.model.take_ready_caption_language());
+        if let Some(language) = language {
+            self.send_call_command(CallCommand::SetCaptionLanguage(language));
+        }
+    }
+
+    pub fn accept_recording_notice(&mut self, _cx: &mut Context<Self>) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.model.consent_required)
+        {
+            self.send_call_command(CallCommand::ConsentToRecording);
+        }
+    }
+
+    pub fn toggle_call_hold(&mut self, _cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_ref() else {
+            return;
+        };
+        let hold = match call.model.hold {
+            HoldState::Local => false,
+            HoldState::Active if call.model.can_hold() => true,
+            _ => return,
+        };
+        self.send_call_command(CallCommand::Hold(hold));
+    }
+
+    pub fn set_call_incoming_video(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.send_call_command(CallCommand::SetIncomingVideo(enabled));
+        cx.notify();
+    }
+
+    pub fn close_call_health_banner(&mut self, banner: HealthBanner, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.health.close_banner(banner);
+            cx.notify();
+        }
+    }
+
+    pub fn turn_off_call_effects(&mut self, cx: &mut Context<Self>) {
+        self.set_call_background(BackgroundPick::None, cx);
+        let effects = calling::CameraEffects {
+            auto_framing: false,
+            adjust_brightness: false,
+            soft_focus: false,
+            ..self.call_effects
+        };
+        self.set_call_effects(effects, cx);
+    }
+
+    pub fn open_call_content_share(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.is_live() && !call.model.lobby)
+            .and_then(|call| call.model.content_share_url())
+        else {
+            return;
+        };
+        app_base::open_link::open_url(cx, url);
+    }
+
+    pub fn open_call_whiteboard(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.can_open_whiteboard())
+        else {
+            return;
+        };
+        if let Some(url) = call.model.whiteboard_url() {
+            app_base::open_link::open_url(cx, url);
+            return;
+        }
+        let title = call.model.title.clone();
+        self.send_call_command(CallCommand::OpenWhiteboard { title });
+    }
+
+    pub fn set_meeting_timer_draft(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.timer_draft_ms = duration_ms.min(calling::MAX_TIMER_DURATION_MS);
+            cx.notify();
+        }
+    }
+
+    pub fn set_meeting_timer_setup(&mut self, open: bool, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.timer_setup_open = open && call.model.can_edit_meeting_timer();
+            cx.notify();
+        }
+    }
+
+    pub fn start_meeting_timer(&mut self, cx: &mut Context<Self>) {
+        let Some(duration_ms) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.can_edit_meeting_timer())
+            .map(|call| call.timer_draft_ms)
+            .filter(|duration_ms| *duration_ms >= calling::MIN_TIMER_DURATION_MS)
+        else {
+            return;
+        };
+        self.set_meeting_timer_setup(false, cx);
+        self.send_call_command(CallCommand::MeetingTimer(
+            calling::MeetingTimerAction::Start { duration_ms },
+        ));
+        cx.notify();
+    }
+
+    /// The first button of the timer: starts the set time, pauses it or goes on.
+    pub fn run_or_pause_meeting_timer(&mut self, cx: &mut Context<Self>) {
+        let has_timer = |call: &crate::call::ActiveCall| call.model.meeting_timer.is_some();
+        if !self.call.as_ref().is_some_and(has_timer) {
+            self.start_meeting_timer(cx);
+            return;
+        }
+        let Some(action) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.can_edit_meeting_timer())
+            .and_then(|call| call.model.meeting_timer.as_ref())
+            .and_then(|timer| match timer.status {
+                calling::TimerStatus::InProgress => Some(calling::MeetingTimerAction::Pause),
+                calling::TimerStatus::Paused => Some(calling::MeetingTimerAction::Resume),
+                calling::TimerStatus::Cancelled => None,
+            })
+        else {
+            return;
+        };
+        self.send_call_command(CallCommand::MeetingTimer(action));
+        cx.notify();
+    }
+
+    pub fn reset_meeting_timer(&mut self, cx: &mut Context<Self>) {
+        if self.call.as_ref().is_some_and(|call| {
+            call.model.can_edit_meeting_timer() && call.model.meeting_timer.is_some()
+        }) {
+            self.send_call_command(CallCommand::MeetingTimer(
+                calling::MeetingTimerAction::Reset,
+            ));
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_meeting_timer(&mut self, cx: &mut Context<Self>) {
+        if self.call.as_ref().is_some_and(|call| {
+            call.model.can_edit_meeting_timer() && call.model.meeting_timer.is_some()
+        }) {
+            self.send_call_command(CallCommand::MeetingTimer(
+                calling::MeetingTimerAction::Cancel,
+            ));
+            cx.notify();
+        }
+    }
+
+    /// Plays the chime when a timer seen counting down here reaches zero. Somebody who joins, or
+    /// resumes it, after that hears nothing.
+    pub fn check_meeting_timer_chime(&mut self, now_ms: i64, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let running = call
+            .model
+            .meeting_timer
+            .as_ref()
+            .filter(|timer| timer.status == calling::TimerStatus::InProgress);
+        let Some(timer) = running else {
+            call.timer_counting = None;
+            return;
+        };
+        if timer.remaining_ms(now_ms) > 0 {
+            call.timer_counting = Some(timer.sequence_number);
+        } else if call.timer_counting.take() == Some(timer.sequence_number) {
+            cx.emit(AppEvent::CallTone(
+                chatsvc::sounds::CallTone::MeetingReminder,
+            ));
+        }
+    }
+
+    pub fn transfer_candidates(&self) -> Vec<TransferCandidate> {
+        let peer = self
+            .call
+            .as_ref()
+            .and_then(|call| call.model.tiles.first().map(|tile| tile.mri.clone()));
+        self.sidebar
+            .chats
+            .iter()
+            .filter(|chat| is_one_on_one(chat))
+            .filter_map(|chat| {
+                let plan = plan_for_chat(chat, self.directory.me.as_ref())?;
+                let (mri, name) = plan.callees.into_iter().next()?;
+                Some(TransferCandidate {
+                    user_id: mri.strip_prefix("8:orgid:").map(str::to_owned),
+                    mri,
+                    name,
+                    chat_id: chat.id.clone(),
+                })
+            })
+            .filter(|candidate| Some(&candidate.mri) != peer.as_ref())
+            .collect()
+    }
+
+    pub fn can_transfer_call(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.model.can_transfer() && call.consult.is_none())
+            && self.held_call.is_none()
+            && self.meeting_switch.is_none()
+    }
+
+    pub fn open_transfer_picker(&mut self, picker: AnyView, cx: &mut Context<Self>) {
+        if self.can_transfer_call() {
+            self.transfer_picker = Some(picker);
+            cx.notify();
+        }
+    }
+
+    pub fn close_transfer_picker(&mut self, cx: &mut Context<Self>) {
+        if self.transfer_picker.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn transfer_call_blind(&mut self, target: TransferCandidate, cx: &mut Context<Self>) {
+        self.close_transfer_picker(cx);
+        if !self.can_transfer_call() {
+            return;
+        }
+        let callee = Callee {
+            mri: target.mri,
+            display_name: target.name,
+        };
+        self.send_call_command(CallCommand::Transfer {
+            target: callee,
+            replaces: None,
+        });
+    }
+
+    pub(super) fn begin_breakout_move(
+        &mut self,
+        moved: calling::BreakoutMove,
+        cx: &mut Context<Self>,
+    ) {
+        // First transition wins: a confirmed Join or Resume already owns this
+        // call until its hold acknowledgement. Treat it as parked for moves.
+        if self.meeting_switch.is_some() {
+            return;
+        }
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| call.pending_move.is_none())
+        else {
+            return;
+        };
+        let (main, main_title) = match &call.model.breakout {
+            Some(room) => (
+                room.main
+                    .clone()
+                    .or_else(|| call.model.main_meeting.clone()),
+                room.main_title.clone(),
+            ),
+            None => (call.meeting_target.clone(), call.model.title.clone()),
+        };
+        let explicit_join_url = call.explicit_join_url.clone();
+        let pending = if moved.returning {
+            PendingMove {
+                target: moved.target,
+                title: main_title,
+                breakout: None,
+                explicit_join_url,
+            }
+        } else {
+            let breakout = BreakoutState {
+                room_name: moved.room_name.clone(),
+                main,
+                main_title,
+            };
+            PendingMove {
+                target: moved.target,
+                title: moved.room_name.clone(),
+                breakout: Some(breakout),
+                explicit_join_url,
+            }
+        };
+        let notice = if moved.returning {
+            app_base::ui_locale::tr("calls.notice.moving_main")
+        } else {
+            app_base::ui_locale::tr_with(
+                "calls.notice.moving_room",
+                &[("room", moved.room_name.as_str())],
+            )
+        };
+        call.pending_move = Some(pending);
+        self.raise_notice(notice, None, cx);
+        self.send_call_command(CallCommand::Hangup);
+    }
+
+    pub fn return_to_main_meeting(&mut self, _cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| call.pending_move.is_none())
+        else {
+            return;
+        };
+        let Some(room) = call
+            .model
+            .breakout
+            .as_ref()
+            .filter(|room| room.main.is_some())
+        else {
+            return;
+        };
+        let explicit_join_url = call.explicit_join_url.clone();
+        call.pending_move = Some(return_move(room, explicit_join_url));
+        self.send_call_command(CallCommand::Hangup);
+    }
+
+    pub(super) fn join_moved_call(&mut self, moved: PendingMove, cx: &mut Context<Self>) {
+        let demo = DemoCall::Meeting {
+            guests: super::demo::demo_guests(DEMO_ROOM_GUESTS),
+            lobby: false,
+            organizer: false,
+        };
+        let Some(handle) = self.place_call(
+            CallSpec::Meeting(moved.target.clone()),
+            demo,
+            calling::camera::CameraStart::Off,
+            cx,
+        ) else {
+            return;
+        };
+        let info_target = moved
+            .breakout
+            .as_ref()
+            .and_then(|room| room.main.as_ref())
+            .unwrap_or(&moved.target)
+            .clone();
+        let explicit_join_url = moved.explicit_join_url;
+        let mut model = CallModel::meeting(&moved.title, false);
+        model.breakout = moved.breakout;
+        self.begin_call(handle, model, Some(moved.target.thread_id.clone()), cx);
+        let info = self.build_meeting_info(
+            explicit_join_url.as_deref(),
+            Some(&info_target),
+            Some(&info_target.thread_id),
+        );
+        if let Some(call) = self.call.as_mut() {
+            call.meeting_target = Some(moved.target);
+            call.explicit_join_url = explicit_join_url;
+            call.meeting_info = info;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use calling::{CallState, CallUpdate, MeetingRole, MeetingTimerAction};
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use crate::app_state::{AppEvent, AppState, Mode};
+    use crate::call::CallModel;
+
+    fn connected_meeting_app(cx: &mut TestAppContext) -> gpui_kit::Entity<AppState> {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Mode::default()
+                    },
+                )
+            })
+        });
+        let (handle, _control) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            let mut model = CallModel::meeting("Standup", true);
+            model.own_role = Some(MeetingRole::Presenter);
+            model.apply(CallUpdate::State(CallState::Connected {
+                since: std::time::Instant::now(),
+            }));
+            state.begin_call(handle, model, None, cx);
+        });
+        app
+    }
+
+    #[gpui_kit::test]
+    fn the_timer_starts_with_the_set_time_and_closes_its_setup(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, cx| {
+            state.set_meeting_timer_setup(true, cx);
+            state.set_meeting_timer_draft(9_000_000, cx);
+            let call = state.call.as_ref().unwrap();
+            assert_eq!(call.timer_draft_ms, calling::MAX_TIMER_DURATION_MS);
+            state.set_meeting_timer_draft(0, cx);
+            state.start_meeting_timer(cx);
+            assert!(
+                state.call.as_ref().unwrap().timer_setup_open,
+                "0:00 cannot start"
+            );
+            state.set_meeting_timer_draft(90_000, cx);
+            state.start_meeting_timer(cx);
+            assert!(!state.call.as_ref().unwrap().timer_setup_open);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn joining_after_the_end_plays_no_chime(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        let chimes = Rc::new(RefCell::new(0usize));
+        let heard = chimes.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                *heard.borrow_mut() += usize::from(matches!(event, AppEvent::CallTone(_)));
+            })
+            .detach();
+        });
+        let start_ms = 1_000_000i64;
+        let duration_ms = 60_000;
+        let ended = MeetingTimerAction::Start { duration_ms };
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().model.meeting_timer =
+                calling::meeting_timer::apply_action(None, ended, 1, start_ms);
+            state.check_meeting_timer_chime(start_ms + 300_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn meeting_timer_chimes_once_at_zero_and_not_when_already_overtime(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        let chimes = Rc::new(RefCell::new(0usize));
+        let chimes_count = chimes.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if matches!(
+                    event,
+                    AppEvent::CallTone(chatsvc::sounds::CallTone::MeetingReminder)
+                ) {
+                    *chimes_count.borrow_mut() += 1;
+                }
+            })
+            .detach();
+        });
+
+        let start_ms = 1_000_000i64;
+        let running = calling::meeting_timer::apply_action(
+            None,
+            MeetingTimerAction::Start {
+                duration_ms: 60_000,
+            },
+            1,
+            start_ms,
+        )
+        .unwrap();
+        let paused_overtime = calling::meeting_timer::apply_action(
+            Some(&running),
+            MeetingTimerAction::Pause,
+            2,
+            start_ms + 65_000,
+        )
+        .unwrap();
+        let resumed_overtime = calling::meeting_timer::apply_action(
+            Some(&paused_overtime),
+            MeetingTimerAction::Resume,
+            3,
+            start_ms + 70_000,
+        )
+        .unwrap();
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().model.meeting_timer = Some(running);
+            state.check_meeting_timer_chime(start_ms + 30_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 0);
+
+        app.update(cx, |state, cx| {
+            state.check_meeting_timer_chime(start_ms + 60_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 1);
+
+        app.update(cx, |state, cx| {
+            state.check_meeting_timer_chime(start_ms + 65_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 1);
+
+        // Pausing and resuming while already in overtime (`remaining_duration_ms <= 0`) does not chime again.
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().model.meeting_timer = Some(resumed_overtime);
+            state.check_meeting_timer_chime(start_ms + 75_000, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*chimes.borrow(), 1);
+    }
+}

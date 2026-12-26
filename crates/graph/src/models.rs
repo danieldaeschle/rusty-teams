@@ -30,9 +30,17 @@ pub struct Member {
 
 impl Member {
     pub fn is_owner(&self) -> bool {
+        self.has_role("owner")
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.has_role("guest")
+    }
+
+    fn has_role(&self, wanted: &str) -> bool {
         self.roles
             .iter()
-            .any(|role| role.eq_ignore_ascii_case("owner"))
+            .any(|role| role.eq_ignore_ascii_case(wanted))
     }
 
     pub fn name(&self) -> &str {
@@ -134,6 +142,9 @@ pub struct Mention {
     pub id: Option<i64>,
     pub mention_text: Option<String>,
     pub mentioned: Option<Sender>,
+    /// Ours, not Graph's: contact info of a person, who is not notified.
+    #[serde(default)]
+    pub shared_contact: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -201,6 +212,10 @@ pub struct Chat {
 #[serde(rename_all = "camelCase")]
 pub struct OnlineMeetingInfo {
     pub join_web_url: Option<String>,
+    #[serde(default)]
+    pub tenant_id: Option<String>,
+    #[serde(default)]
+    pub organizer_id: Option<String>,
 }
 
 impl Chat {

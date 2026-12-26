@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use chatsvc::graph_events::unescape;
+use regex::{Captures, Regex};
 
 use crate::italic::italicize;
 use crate::spans::Span;
@@ -9,13 +12,61 @@ static CODE_FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)```[^\n`]*\n(.*?)```").unwrap());
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]+)`").unwrap());
 static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*([^*\n]+)\*\*").unwrap());
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)").unwrap());
+static LINK_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\((https?://)").unwrap());
 
 static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<at>([^<>\n]{1,100})</at>").unwrap());
+/// A mention as the service rewrites it inside a card: a `<span>` with the Mention item type, or the
+/// numbered `<at id="0">` of message bodies.
+static HTML_MENTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)<span\s[^<>]*\bitemtype\s*=\s*["']https?://schema\.skype\.com/Mention["'][^<>]*>([^<>\n]+)</span>|<at\s[^<>]*>([^<>\n]+)</at>"#,
+    )
+    .unwrap()
+});
 
+/// The name length `MENTION` accepts.
+const MAX_MENTION_NAME: usize = 100;
 const LIST_MARKER: &str = "- ";
+
+/// Find the closing delimiter of a nonempty Markdown link destination.
+pub(crate) fn link_destination_end(
+    characters: impl Iterator<Item = (usize, char)>,
+) -> Option<usize> {
+    let mut depth = 0;
+    for (index, character) in characters {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return (index > 0).then_some(index),
+            ')' => depth -= 1,
+            character if character.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Match parentheses within each non-whitespace run once, even when destinations are incomplete.
+pub(crate) fn link_closes(
+    characters: impl DoubleEndedIterator<Item = (usize, char)>,
+) -> HashMap<usize, usize> {
+    let mut closes = HashMap::new();
+    let mut stack = Vec::new();
+    for (index, character) in characters.rev() {
+        match character {
+            ')' => stack.push(index),
+            '(' => {
+                if let Some(close) = stack.pop() {
+                    closes.insert(index, close);
+                }
+            }
+            character if character.is_whitespace() => stack.clear(),
+            _ => {}
+        }
+    }
+    closes
+}
 
 pub fn escape_html(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -112,7 +163,21 @@ fn flush_list(html: &mut String, run: &mut Vec<&str>, dialect: Dialect) {
     html.push_str("</ul>");
 }
 
+/// `text` with the service's mentions as bare `<at>` tags, the form card authors write. The service's
+/// forms hold HTML and a bare `<at>` plain text, so the name is unescaped; `<at>` names cannot hold angle brackets. A name too long for `MENTION` stays as text.
+fn html_mentions_to_at(text: &str) -> Cow<'_, str> {
+    HTML_MENTION.replace_all(text, |mention: &Captures| {
+        let name = mention.get(1).or_else(|| mention.get(2));
+        let name = unescape(name.map_or("", |name| name.as_str())).replace(['<', '>'], "");
+        if !(1..=MAX_MENTION_NAME).contains(&name.chars().count()) {
+            return name;
+        }
+        format!("<at>{name}</at>")
+    })
+}
+
 pub(crate) fn split_mentions(text: &str) -> Vec<Span> {
+    let text = &*html_mentions_to_at(text);
     let mut spans = Vec::new();
     let mut position = 0;
     for mention in MENTION.captures_iter(text) {
@@ -136,6 +201,7 @@ fn inline_html(text: &str, dialect: Dialect) -> String {
     if dialect == Dialect::Message {
         return inline_markdown(text, dialect);
     }
+    let text = &*html_mentions_to_at(text);
     let mut html = String::new();
     let mut position = 0;
     for mention in MENTION.captures_iter(text) {
@@ -158,6 +224,29 @@ fn inline_markdown(text: &str, dialect: Dialect) -> String {
         Dialect::Message => bolded.into_owned(),
         Dialect::Card => italicize(&bolded),
     };
-    LINK.replace_all(&styled, r#"<a href="${2}">${1}</a>"#)
-        .into_owned()
+    let mut html = String::new();
+    let mut position = 0;
+    let mut search_from = 0;
+    let closes = link_closes(styled.char_indices());
+    while let Some(captures) = LINK_START.captures_at(&styled, search_from) {
+        let start = captures.get(0).expect("group 0 always exists");
+        let destination_start = start.end() - captures[2].len();
+        search_from = start.end();
+        let Some(&destination_end) = closes.get(&(destination_start - 1)) else {
+            continue;
+        };
+        if destination_end <= start.end() {
+            continue;
+        }
+        html.push_str(&styled[position..start.start()]);
+        html.push_str(r#"<a href=""#);
+        html.push_str(&styled[destination_start..destination_end]);
+        html.push_str(r#"">"#);
+        html.push_str(&captures[1]);
+        html.push_str("</a>");
+        position = destination_end + 1;
+        search_from = position;
+    }
+    html.push_str(&styled[position..]);
+    html
 }

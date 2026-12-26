@@ -1,119 +1,52 @@
-pub mod actions;
-pub mod activity_panel;
-pub mod adaptive_card;
-pub mod add_people_dialog;
-pub mod announcement_banner;
-pub mod attachment_tray;
-pub mod attachments;
-pub mod avatar;
-pub mod calendar_date_picker;
-pub mod calendar_event_dialog;
-pub mod calendar_mini_month;
-pub mod calendar_month;
-pub mod calendar_picker;
-pub mod calendar_view;
-pub mod call_card;
-pub mod call_control_fold;
-pub mod call_controls;
-pub mod call_end_view;
-pub mod call_extras;
-pub mod call_health;
-pub mod call_layouts;
-pub mod call_mic_meter;
-pub mod call_mini_window;
-pub mod call_notice;
-pub mod call_organizer;
-pub mod call_people;
-pub mod call_pop_out;
-pub mod call_record;
-pub mod call_share_gallery;
-pub mod call_stage;
-pub mod call_toolbar;
-pub mod call_transcript;
-pub mod call_view;
-pub mod call_view_menu;
-pub mod call_window;
-pub mod calls_page;
-pub mod card_carousel;
-pub mod card_code_block;
-pub mod card_icon;
-pub mod card_input;
+pub mod add_team_members_dialog;
 #[cfg(test)]
-mod card_input_tests;
-pub mod card_media;
-pub mod card_table;
-pub mod card_widgets;
-pub mod channel_admin_dialogs;
-pub mod chat_members;
-mod chat_menu;
-pub mod chat_pop_out;
+mod chat_list_menu_tests;
 pub mod cold_start_email;
-pub mod composer;
 pub mod connection_banner;
-pub mod conversation;
-pub mod create_channel_dialog;
-pub mod customize_reactions;
-pub mod dialog_overlay;
-pub mod emoji_popup;
-pub mod find_panel;
-pub mod format_toolbar;
-pub mod forward_dialog;
-pub mod fun_picker;
-pub mod group_name;
-pub mod group_picture;
-pub mod image_memory;
-pub mod image_menu;
-pub mod image_viewer;
-pub mod image_viewer_host;
-pub mod join_dialog;
-pub mod jumbo_emoji;
-mod last_views;
-pub mod lightbox;
-pub mod link_preview;
+pub mod join_team_page;
 pub mod manage_team_page;
-pub mod meeting_proposal_card;
-pub mod message_actions;
-pub mod message_appear;
-pub mod message_context_menu;
-pub mod message_row;
-pub mod new_chat;
-pub mod new_meeting_dialog;
+#[cfg(test)]
+mod message_context_menu_tests;
 pub mod notice_toast;
-pub mod pin_banner;
 #[cfg(test)]
 mod popup_tooltip_tests;
-pub mod post_card;
-pub mod prejoin_view;
-pub mod profile_card;
-pub mod proposal_card;
-pub mod quick_view_pane;
-pub mod rail;
-pub mod reaction_picker;
-pub mod reaction_pills;
-pub mod recap_tab;
-mod rsvp_menu;
-pub mod scheduled_toolbar;
-pub mod section_dialog;
-pub mod share_bar;
-pub mod shared_tab;
 pub mod shell;
-pub mod shortcuts;
 pub mod shortcuts_dialog;
-pub mod sidebar;
-pub mod skin_tone_choices;
+#[cfg(test)]
+mod shortcuts_tests;
 pub mod splash;
-pub mod status_menu;
-pub mod status_message_dialog;
-pub mod switcher;
-mod switcher_server;
-pub(crate) mod text_viewer;
-pub mod title_bar;
-pub mod toolbar_placement;
-pub mod transfer_picker;
-pub mod translation_line;
-pub mod video_viewer;
-pub mod window_zoom;
 
-pub use app_ui_kit::{
-    card_chart, channel_tabs, draft_style, reaction_proposal_pill, scroll_edge, widgets,
+#[cfg(test)]
+pub(crate) use app_calendar::views::calendar_picker;
+pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
+#[cfg(test)]
+pub(crate) use app_call::views::{
+    call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript, call_view,
+    call_window, share_panel,
+};
+pub(crate) use app_call::views::{call_pop_out, calls_page};
+pub(crate) use app_cards::views::dialog_overlay;
+pub(crate) use app_composer::views::composer;
+#[cfg(test)]
+pub(crate) use app_conversation::views::{
+    call_controls, call_notice, find_panel, group_name, group_picture, message_actions,
+    message_context_menu, message_row, pin_banner, post_card, proposal_card, recap_tab,
+    thread_post,
+};
+pub(crate) use app_conversation::views::{
+    chat_pop_out, conversation, forward_dialog, quick_view_pane,
+};
+#[cfg(test)]
+pub(crate) use app_people::views::new_chat;
+pub(crate) use app_people::views::{profile_card, search_page, switcher};
+pub(crate) use app_sidebar::views::{
+    activity_panel, downloads_dialog, rail, sidebar, status_menu, status_message_dialog,
+    window_zoom,
+};
+pub(crate) use app_ui_kit::widgets;
+#[cfg(test)]
+pub(crate) use app_ui_kit::{reaction_proposal_pill, settings_rows};
+pub(crate) use app_viewers::views::{image_viewer, lightbox, text_viewer};
+pub(crate) use app_widgets::views::{
+    actions, app_hooks, avatar, custom_keys, shortcuts, title_bar,
 };

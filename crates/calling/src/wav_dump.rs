@@ -69,13 +69,7 @@ pub struct StageDumps {
 }
 
 impl StageDumps {
-    pub const STAGES: [&str; 5] = [
-        "0-far-end",
-        "1-raw",
-        "2-echo-highpass",
-        "3-gain",
-        "4-noise-gain",
-    ];
+    pub const STAGES: [&str; 5] = ["0-far-end", "1-raw", "2-echo-highpass", "3-gain", "4-noise"];
 
     pub fn from_env() -> Option<StageDumps> {
         let directory = PathBuf::from(std::env::var_os(AUDIO_DUMP_ENV)?);
@@ -132,6 +126,6 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(names.len(), StageDumps::STAGES.len());
-        assert!(names.iter().any(|name| name.ends_with("4-noise-gain.wav")));
+        assert!(names.iter().any(|name| name.ends_with("4-noise.wav")));
     }
 }

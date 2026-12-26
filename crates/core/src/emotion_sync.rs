@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chatsvc::{ConversationRef, EmotionReaction, MessageEmotions};
 use chrono::{DateTime, Utc};
+use futures_util::stream::{self, StreamExt};
 use store::MessageRecord;
 
 use crate::engine::{Conversation, SyncEngine};
@@ -11,6 +12,7 @@ use crate::stored::{ReactionInfo, reactions};
 const PAGE_MARGIN: usize = 20;
 const MAX_PAGE_SIZE: usize = 200;
 const MAX_GROUPS: usize = 10;
+const MAX_IN_FLIGHT: usize = 3;
 
 impl<R: Remote> SyncEngine<R> {
     /// Graph reports reactions without their skin tone; Teams reads the chat service
@@ -24,23 +26,30 @@ impl<R: Remote> SyncEngine<R> {
             return;
         };
         let groups = emotion_groups(conversation_id, &conversation, records);
-        for (target, members) in groups.into_iter().take(MAX_GROUPS) {
-            let Some(newest) = members
-                .iter()
-                .map(|index| &records[*index])
-                .max_by_key(|record| record.created_at)
-                .map(|record| record.message_id.clone())
-            else {
-                continue;
-            };
-            let page_size = (members.len() + PAGE_MARGIN).min(MAX_PAGE_SIZE);
-            let Ok(found) = self
-                .remote
-                .message_emotions(&target, &newest, page_size)
-                .await
-            else {
-                continue;
-            };
+        let requests = groups
+            .into_iter()
+            .take(MAX_GROUPS)
+            .filter_map(|(target, members)| {
+                let newest = members
+                    .iter()
+                    .map(|index| &records[*index])
+                    .max_by_key(|record| record.created_at)
+                    .map(|record| record.message_id.clone())?;
+                let page_size = (members.len() + PAGE_MARGIN).min(MAX_PAGE_SIZE);
+                Some((target, members, newest, page_size))
+            });
+        let responses: Vec<_> = stream::iter(requests)
+            .map(|(target, members, newest, page_size)| async move {
+                let result = self
+                    .remote
+                    .message_emotions(&target, &newest, page_size)
+                    .await;
+                (members, result.unwrap_or_default())
+            })
+            .buffer_unordered(MAX_IN_FLIGHT)
+            .collect()
+            .await;
+        for (members, found) in responses {
             for MessageEmotions {
                 message_id,
                 reactions: found_reactions,

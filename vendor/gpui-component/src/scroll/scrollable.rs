@@ -4,7 +4,7 @@ use crate::{InteractiveElementExt as _, StyledExt};
 
 use super::{Scrollbar, ScrollbarAxis, ScrollbarHandle};
 use gpui::{
-    App, Div, Element, ElementId, InteractiveElement, IntoElement, Overflow, ParentElement,
+    App, Div, Element, ElementId, InteractiveElement, IntoElement, Length, Overflow, ParentElement,
     PointRefinement, RenderOnce, ScrollHandle, Stateful, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div, prelude::FluentBuilder,
 };
@@ -157,10 +157,14 @@ where
             .element
             .id(content_id)
             .flex_none()
+            // The caller's max height moved to the root with its size; left on
+            // the content it capped the content at the viewport, so nothing
+            // overflowed and there was nothing to scroll. Max width stays on
+            // the content: wide chat tables rely on it to shrink their columns.
             .map(|this| match self.axis {
-                ScrollbarAxis::Vertical => this.h_auto().min_h_full(),
+                ScrollbarAxis::Vertical => this.h_auto().min_h_full().max_h(Length::Auto),
                 ScrollbarAxis::Horizontal => this.w_auto().min_w_full(),
-                ScrollbarAxis::Both => this.size_auto().min_size_full(),
+                ScrollbarAxis::Both => this.size_auto().min_size_full().max_h(Length::Auto),
             });
 
         // Keep the scroll area in the normal flow: its content size must

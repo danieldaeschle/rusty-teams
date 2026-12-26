@@ -7,11 +7,12 @@ use store::{Sidebar, Store};
 use teams_core::{SyncConfig, SyncEngine};
 
 use crate::BoxedResult;
+use crate::target::{self, Ambiguity};
 
-fn open_store(database: Option<PathBuf>) -> BoxedResult<Arc<Store>> {
+pub fn open_store(database: Option<PathBuf>) -> BoxedResult<Arc<Store>> {
     let store = match database {
         Some(path) => Store::open(&path)?,
-        None => Store::open_default()?,
+        None => Store::open_default(store::account::process())?,
     };
     Ok(Arc::new(store))
 }
@@ -55,46 +56,9 @@ pub async fn sync(graph: Graph, database: Option<PathBuf>, chat_limit: usize) ->
     Ok(())
 }
 
-struct Target {
-    id: String,
-    title: String,
-}
-
-fn find_target(sidebar: &Sidebar, needle: &str) -> Vec<Target> {
-    let needle = needle.to_lowercase();
-    let chats = sidebar.chats.iter().map(|chat| Target {
-        id: chat.id.clone(),
-        title: chat.title.clone(),
-    });
-    let channels = sidebar.teams.iter().flat_map(|entry| {
-        entry.channels.iter().map(|channel| Target {
-            id: channel.id.clone(),
-            title: format!("{} / {}", entry.team.name, channel.name),
-        })
-    });
-    chats
-        .chain(channels)
-        .filter(|target| target.title.to_lowercase().contains(&needle))
-        .collect()
-}
-
 pub async fn open(graph: Graph, database: Option<PathBuf>, title: &str) -> BoxedResult<()> {
     let engine = SyncEngine::new(graph, open_store(database)?);
-    if engine.sidebar()?.chats.is_empty() {
-        engine.refresh_sidebar().await?;
-    }
-    let sidebar = engine.sidebar()?;
-    let matches = find_target(&sidebar, title);
-    let Some(target) = matches.first() else {
-        return Err(format!("no chat or channel title contains {title:?}").into());
-    };
-    if matches.len() > 1 {
-        eprintln!(
-            "{} matches, using the first: {}",
-            matches.len(),
-            target.title
-        );
-    }
+    let target = target::resolve(&engine, title, Ambiguity::First).await?;
 
     let started = Instant::now();
     let cached = engine.open_conversation(&target.id)?;

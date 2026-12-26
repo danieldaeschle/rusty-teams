@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
+use crate::CLIENT_VERSION;
 use crate::error::{Error, Result};
 use crate::messages::ensure_success;
 use crate::messaging_policy::{
@@ -11,7 +12,6 @@ use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording
 use crate::translate::language_code;
 
 const SKYPE_SCOPE: &str = "user_impersonation";
-const CLIENT_VERSION: &str = "1415/26091712213";
 const CLIENT_TYPE: &str = "TeamsV2Web";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,10 +97,19 @@ impl LanguageSettings {
 }
 
 pub fn parse_language_settings(body: &Value) -> Result<LanguageSettings> {
-    let value = body
-        .pointer("/userLanguageAccountSettings/value")
+    let section = body
+        .get("userLanguageAccountSettings")
         .and_then(Value::as_object)
         .ok_or_else(|| Error::UnexpectedAnswer("no language settings".into()))?;
+    // An account that never saved language settings answers `{"userLanguageAccountSettings": {}}`.
+    // Any other section without a value is not an answer, so cached settings are kept.
+    let unset = Map::new();
+    let value = match section.get("value") {
+        None if section.is_empty() => &unset,
+        Some(Value::Null) => &unset,
+        Some(Value::Object(value)) => value,
+        _ => return Err(Error::UnexpectedAnswer("no language settings".into())),
+    };
     let locale = |pointer: &str| {
         value
             .get(pointer)
@@ -325,6 +334,26 @@ mod tests {
                 .unwrap();
         assert_eq!(settings, LanguageSettings::default());
         assert!(parse_language_settings(&json!({})).is_err());
+    }
+
+    #[test]
+    fn an_account_that_never_saved_settings_gets_the_defaults() {
+        for body in [
+            json!({"userLanguageAccountSettings": {}}),
+            json!({"userLanguageAccountSettings": {"value": null}}),
+        ] {
+            assert_eq!(
+                parse_language_settings(&body).unwrap(),
+                LanguageSettings::default()
+            );
+        }
+        for body in [
+            json!({"userLanguageAccountSettings": null}),
+            json!({"userLanguageAccountSettings": {"value": 1}}),
+            json!({"userLanguageAccountSettings": {"error": "busy"}}),
+        ] {
+            assert!(parse_language_settings(&body).is_err(), "{body}");
+        }
     }
 
     #[test]

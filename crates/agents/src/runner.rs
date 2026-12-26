@@ -41,27 +41,56 @@ pub struct RunOutcome {
 }
 
 fn command_for(invocation: &Invocation) -> Command {
-    let program = crate::catalog::resolve_program(&invocation.program)
-        .unwrap_or_else(|| PathBuf::from(&invocation.program));
-    let mut command = Command::new(program);
-    command.args(&invocation.args);
+    let mut command = Command::from(user_command(invocation));
     if let Some(cwd) = &invocation.cwd {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
             .any(|own| cwd.ends_with(own.trim_start_matches("~/")))
+            || cwd.parent().is_some_and(|parent| {
+                parent.ends_with(crate::BUILD_WORKING_DIR.trim_start_matches("~/"))
+            })
         {
             let _ = std::fs::create_dir_all(cwd);
         }
         command.current_dir(cwd);
     }
-    prepend_user_bin(&mut command);
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     command
 }
 
-fn prepend_user_bin(command: &mut Command) {
+/// The program of `invocation` as the user's shell would find and start it, without the
+/// environment changes the app makes for itself.
+pub fn user_command(invocation: &Invocation) -> std::process::Command {
+    let program = crate::catalog::resolve_program(&invocation.program)
+        .unwrap_or_else(|| PathBuf::from(&invocation.program));
+    let mut command = std::process::Command::new(program);
+    command
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
+    prepend_user_bin(&mut command);
+    // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
+    #[cfg(target_os = "linux")]
+    if std::env::var("VK_LOADER_DRIVERS_DISABLE")
+        .is_ok_and(|value| value.ends_with("rusty-teams-sleeping-gpu"))
+    {
+        command.env_remove("VK_LOADER_DRIVERS_DISABLE");
+    }
+    // Match the exact font list set by app_base::linux_fonts.
+    #[cfg(target_os = "linux")]
+    const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+    #[cfg(target_os = "linux")]
+    if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+        if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+            command.env_remove("FONTCONFIG_FILE");
+        }
+        command.env_remove(OWN_FONT_FILE);
+    }
+    command
+}
+
+fn prepend_user_bin(command: &mut std::process::Command) {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return;
     };
@@ -78,15 +107,30 @@ fn prepend_user_bin(command: &mut Command) {
     }
 }
 
-#[cfg(windows)]
-fn taskkill_tree(process_id: u32) -> Invocation {
+/// Ends the agent and what it started. Off Windows the agent leads its own process group.
+fn kill_tree(process_id: u32) -> Invocation {
+    let (program, args) = if cfg!(windows) {
+        (
+            "taskkill",
+            vec![
+                "/PID".into(),
+                process_id.to_string(),
+                "/T".into(),
+                "/F".into(),
+            ],
+        )
+    } else {
+        (
+            "sh",
+            vec!["-c".into(), format!("kill -s KILL -- -{process_id}")],
+        )
+    };
     Invocation {
-        program: "taskkill".to_string(),
-        args: ["/PID", &process_id.to_string(), "/T", "/F"]
-            .map(String::from)
-            .to_vec(),
+        program: program.to_string(),
+        args,
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     }
 }
 
@@ -148,6 +192,8 @@ async fn run_plan(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -219,9 +265,8 @@ async fn run_plan(
         tokio::select! {
             stop_result = &mut stop, if stop_armed => {
                 if stop_result.is_ok() {
-                    #[cfg(windows)]
                     if let Some(process_id) = child.id() {
-                        run_stop_invocation(&taskkill_tree(process_id)).await;
+                        run_stop_invocation(&kill_tree(process_id)).await;
                     }
                     let _ = child.kill().await;
                     if let Some(stop_invocation) = &plan.stop {

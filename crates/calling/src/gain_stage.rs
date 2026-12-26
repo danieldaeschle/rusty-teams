@@ -2,20 +2,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use webrtc_sys::apm::GainProcessor;
 
-use crate::audio::{FRAME_SAMPLES, SAMPLE_RATE};
-
-/// Start flat; quiet mics climb through adaptive AGC2 instead of blasting a hot input.
-const LIFT_DEFAULT_GAIN_DB: f32 = 0.0;
-const LIFT_GAIN_CHANGE_DB_PER_SECOND: f32 = 6.0;
-const OUTPUT_MAX_GAIN_DB: f32 = 6.0;
-/// Smooth knee for post-filter level recovery: full boost below -32 dBFS, 0 dB above -18 dBFS.
-const OUTPUT_FULL_BOOST_DBFS: f32 = -32.0;
-const OUTPUT_UNITY_DBFS: f32 = -18.0;
-const OUTPUT_SMOOTH_ALPHA: f32 = 0.15;
+/// The first call starts flat; quiet mics climb through adaptive AGC2.
+const DEFAULT_GAIN_DB: f32 = 0.0;
+const GAIN_CHANGE_DB_PER_SECOND: f32 = 6.0;
+/// AGC2 alone settles speech about 4 dB below the level calls had with WebRTC's older AGC1.
+const FIXED_GAIN_DB: f32 = 4.0;
+/// AGC2 stops lifting speech once the noise behind it reaches this level. -50 is WebRTC's own
+/// limit. A noise suppressor behind this stage takes at least 10 dB off the noise, so there the
+/// limit is higher; at -50 a quiet microphone beside a fan stayed 8 dB too low.
+const MAX_NOISE_DBFS: f32 = -50.0;
+const MAX_NOISE_BEFORE_SUPPRESSION_DBFS: f32 = -40.0;
+/// The next call may use a louder microphone, so a high gain is learned again.
+const MAX_LEARNED_GAIN_DB: f32 = 12.0;
 const SPEECH_FLOOR_DBFS: f32 = -55.0;
 const MIN_SPEECH_FRAMES: u32 = 100;
 
-static LEARNED_LIFT_GAIN_DB: AtomicU32 = AtomicU32::new(LIFT_DEFAULT_GAIN_DB.to_bits());
+static LEARNED_GAIN_DB: AtomicU32 = AtomicU32::new(DEFAULT_GAIN_DB.to_bits());
 
 fn frame_dbfs(frame: &[i16]) -> f32 {
     let mean_square = frame
@@ -26,158 +28,259 @@ fn frame_dbfs(frame: &[i16]) -> f32 {
     10.0 * (mean_square / 32768.0_f32.powi(2) + 1e-12).log10()
 }
 
-fn target_output_gain_db(input_dbfs: f32) -> f32 {
-    if input_dbfs >= OUTPUT_UNITY_DBFS {
-        0.0
-    } else if input_dbfs <= OUTPUT_FULL_BOOST_DBFS {
-        OUTPUT_MAX_GAIN_DB
-    } else {
-        let ratio = (OUTPUT_UNITY_DBFS - input_dbfs) / (OUTPUT_UNITY_DBFS - OUTPUT_FULL_BOOST_DBFS);
-        OUTPUT_MAX_GAIN_DB * ratio
+/// The sample rate of a 10 ms mono frame, for the rates WebRTC's audio processing takes.
+pub(crate) fn frame_sample_rate(frame_len: usize) -> Option<i32> {
+    match frame_len {
+        80 => Some(8_000),
+        160 => Some(16_000),
+        320 => Some(32_000),
+        480 => Some(48_000),
+        _ => None,
     }
 }
 
-/// One AGC2 (optional adaptive digital gain, or smooth output makeup with limiter) on 10 ms mono frames.
+/// WebRTC's AGC2, the gain control Chrome runs: adaptive digital gain, a small fixed gain and a
+/// limiter on 10 ms mono frames. It runs before noise suppression, because DeepFilterNet drops
+/// the speech of a quiet microphone as noise.
 pub struct GainStage {
     module: GainProcessor,
+    before_noise_suppression: bool,
+    current_gain_db: f32,
     measured_gain_db_sum: f32,
     measured_frames: u32,
-    learns: bool,
-    smoothed_gain_db: f32,
 }
 
 impl GainStage {
-    /// Before DeepFilterNet: brings a quiet laptop mic up; starts at the gain the last call settled on, so the first words already have the right level.
-    pub fn lift() -> GainStage {
-        let initial_gain_db = f32::from_bits(LEARNED_LIFT_GAIN_DB.load(Ordering::Relaxed));
-        GainStage::new(
-            true,
-            initial_gain_db,
-            0.0,
-            LIFT_GAIN_CHANGE_DB_PER_SECOND,
-            true,
+    /// Starts near the average gain of the last call, so the first words are not too quiet.
+    pub fn new(before_noise_suppression: bool) -> GainStage {
+        GainStage::starting_at(
+            f32::from_bits(LEARNED_GAIN_DB.load(Ordering::Relaxed)),
+            before_noise_suppression,
         )
     }
 
-    /// Last stage: smoothly recovers level lost to DeepFilterNet and limits peaks without hard-threshold step jumps.
-    pub fn output() -> GainStage {
-        GainStage::new(false, 0.0, 0.0, 1.0, false)
-    }
-
-    fn new(
-        adaptive: bool,
-        initial_gain_db: f32,
-        fixed_gain_db: f32,
-        max_gain_change_db_per_second: f32,
-        learns: bool,
-    ) -> GainStage {
+    pub(crate) fn starting_at(initial_gain_db: f32, before_noise_suppression: bool) -> GainStage {
+        let max_noise_dbfs = if before_noise_suppression {
+            MAX_NOISE_BEFORE_SUPPRESSION_DBFS
+        } else {
+            MAX_NOISE_DBFS
+        };
         GainStage {
             module: GainProcessor::new(
-                adaptive,
+                true,
                 initial_gain_db,
-                fixed_gain_db,
-                max_gain_change_db_per_second,
+                FIXED_GAIN_DB,
+                GAIN_CHANGE_DB_PER_SECOND,
+                max_noise_dbfs,
             ),
+            before_noise_suppression,
+            current_gain_db: initial_gain_db,
             measured_gain_db_sum: 0.0,
             measured_frames: 0,
-            learns,
-            smoothed_gain_db: 0.0,
+        }
+    }
+
+    /// Follows the noise suppression switch during a call without losing the gain it has reached.
+    pub(crate) fn set_before_noise_suppression(&mut self, before_noise_suppression: bool) {
+        if self.before_noise_suppression != before_noise_suppression {
+            *self = GainStage::starting_at(self.current_gain_db.max(0.0), before_noise_suppression);
         }
     }
 
     pub fn process(&mut self, frame: &mut [i16]) {
-        if frame.len() != FRAME_SAMPLES {
+        let Some(sample_rate) = frame_sample_rate(frame.len()) else {
             return;
-        }
+        };
         let input_dbfs = frame_dbfs(frame);
-        if !self.learns {
-            let target_db = target_output_gain_db(input_dbfs);
-            let prev_gain = 10.0_f32.powf(self.smoothed_gain_db / 20.0);
-            self.smoothed_gain_db += (target_db - self.smoothed_gain_db) * OUTPUT_SMOOTH_ALPHA;
-            let next_gain = 10.0_f32.powf(self.smoothed_gain_db / 20.0);
-            if self.smoothed_gain_db > 0.05 || (next_gain - prev_gain).abs() > 1e-4 {
-                let len = frame.len() as f32;
-                for (index, sample) in frame.iter_mut().enumerate() {
-                    let t = (index as f32 + 1.0) / len;
-                    let gain = prev_gain + (next_gain - prev_gain) * t;
-                    *sample = (f32::from(*sample) * gain)
-                        .round()
-                        .clamp(f32::from(i16::MIN), f32::from(i16::MAX))
-                        as i16;
-                }
-                let _ = self.module.process(frame, SAMPLE_RATE as i32);
-            }
-            return;
-        }
-        let processed = self.module.process(frame, SAMPLE_RATE as i32);
+        let processed = self.module.process(frame, sample_rate);
         if processed && input_dbfs > SPEECH_FLOOR_DBFS {
-            self.measured_gain_db_sum += frame_dbfs(frame) - input_dbfs;
+            let gain_db = frame_dbfs(frame) - input_dbfs;
+            self.current_gain_db += (gain_db - FIXED_GAIN_DB - self.current_gain_db) * 0.05;
+            self.measured_gain_db_sum += gain_db;
             self.measured_frames += 1;
         }
     }
 
+    /// The adaptive part only: AGC2 adds the fixed gain again in the next call.
     fn learned_gain_db(&self) -> Option<f32> {
         (self.measured_frames >= MIN_SPEECH_FRAMES)
-            .then(|| self.measured_gain_db_sum / self.measured_frames as f32)
+            .then(|| self.measured_gain_db_sum / self.measured_frames as f32 - FIXED_GAIN_DB)
     }
 }
 
 impl Drop for GainStage {
     fn drop(&mut self) {
         if let Some(gain_db) = self.learned_gain_db() {
-            LEARNED_LIFT_GAIN_DB.store(gain_db.clamp(0.0, 30.0).to_bits(), Ordering::Relaxed);
+            LEARNED_GAIN_DB.store(
+                gain_db.clamp(0.0, MAX_LEARNED_GAIN_DB).to_bits(),
+                Ordering::Relaxed,
+            );
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn other_frame_lengths_pass_through() {
-        let mut stage = GainStage::output();
-        let mut frame = vec![1000i16; 160];
-        stage.process(&mut frame);
-        assert_eq!(frame, vec![1000i16; 160]);
+    pub(crate) fn expects_noise_suppression(stage: &GainStage) -> bool {
+        stage.before_noise_suppression
     }
 
-    #[test]
-    fn the_fixed_output_stage_adds_its_gain_only_to_quiet_frames() {
-        let mut stage = GainStage::output();
-        let quiet_template: Vec<i16> = (0..FRAME_SAMPLES)
-            .map(|sample| ((sample as f32 * 0.04).sin() * 200.0) as i16)
-            .collect();
-        let before = frame_dbfs(&quiet_template);
-        let mut quiet = quiet_template.clone();
-        for _ in 0..30 {
-            quiet = quiet_template.clone();
-            stage.process(&mut quiet);
+    /// Vowel-like sound with a syllable rhythm, so the speech detector of AGC2 follows it.
+    pub(crate) fn speech(frame_index: usize, frame_len: usize, level_dbfs: f32) -> Vec<i16> {
+        let sample_rate = (frame_len * 100) as f32;
+        let amplitude = 32768.0 * 10.0_f32.powf(level_dbfs / 20.0);
+        (0..frame_len)
+            .map(|index| {
+                let time = (frame_index * frame_len + index) as f32 / sample_rate;
+                let voiced: f32 = (1..=20)
+                    .map(|harmonic| {
+                        let frequency = 130.0 * harmonic as f32;
+                        let formant = (-((frequency - 700.0) / 400.0).powi(2)).exp() + 0.1;
+                        formant * (std::f32::consts::TAU * frequency * time).sin()
+                    })
+                    .sum();
+                let syllable = (std::f32::consts::TAU * 2.0 * time).sin().max(0.0);
+                (voiced * syllable * amplitude) as i16
+            })
+            .collect()
+    }
+
+    /// Steady noise like a fan.
+    fn add_noise(frame: &mut [i16], level_dbfs: f32, state: &mut u32) {
+        let amplitude = 32768.0 * 10.0_f32.powf(level_dbfs / 20.0) * 3.0_f32.sqrt();
+        for sample in frame {
+            *state ^= *state << 13;
+            *state ^= *state >> 17;
+            *state ^= *state << 5;
+            let noise = (*state as f32 / u32::MAX as f32 - 0.5) * 2.0 * amplitude;
+            *sample = sample.saturating_add(noise as i16);
         }
-        assert!(
-            frame_dbfs(&quiet) - before > 4.5,
-            "quiet speech should be lifted smoothly"
-        );
+    }
 
-        let mut fresh_stage = GainStage::output();
-        let mut loud: Vec<i16> = (0..FRAME_SAMPLES)
-            .map(|sample| ((sample as f32 * 0.04).sin() * 8000.0) as i16)
-            .collect();
-        let loud_before = loud.clone();
-        fresh_stage.process(&mut loud);
-        assert_eq!(loud, loud_before, "already-loud frames stay untouched");
+    /// Level before and after the stage over the last second of `seconds`.
+    fn levels(frame_len: usize, level_dbfs: f32, seconds: usize) -> (f32, f32) {
+        let mut stage = GainStage::starting_at(0.0, false);
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for frame_index in 0..seconds * 100 {
+            let mut frame = speech(frame_index, frame_len, level_dbfs);
+            if frame_index >= (seconds - 1) * 100 {
+                before.extend_from_slice(&frame);
+            }
+            stage.process(&mut frame);
+            if frame_index >= (seconds - 1) * 100 {
+                after.extend_from_slice(&frame);
+            }
+        }
+        stage.measured_frames = 0;
+        (frame_dbfs(&before), frame_dbfs(&after))
     }
 
     #[test]
-    fn learned_gain_needs_a_second_of_speech() {
-        let mut stage = GainStage::lift();
-        stage.learns = true;
+    fn a_quiet_microphone_ends_up_near_the_level_of_a_normal_one() {
+        for frame_len in [160, 320, 480] {
+            let (quiet_before, quiet_after) = levels(frame_len, -42.0, 10);
+            let (normal_before, normal_after) = levels(frame_len, -22.0, 10);
+            assert!(
+                normal_before - quiet_before > 18.0,
+                "the inputs are 20 dB apart"
+            );
+            let normal_lift = normal_after - normal_before;
+            assert!(
+                (2.0..8.0).contains(&normal_lift),
+                "{frame_len} samples: a normal microphone changes by {normal_lift:.1} dB"
+            );
+            assert!(
+                (normal_after - quiet_after).abs() < 5.0,
+                "{frame_len} samples: normal {normal_after:.1} dBFS, quiet {quiet_after:.1} dBFS"
+            );
+        }
+    }
+
+    #[test]
+    fn odd_frame_lengths_pass_through() {
+        let mut stage = GainStage::starting_at(0.0, false);
+        let mut frame = vec![1000i16; 441];
+        stage.process(&mut frame);
+        assert_eq!(frame, vec![1000i16; 441]);
+    }
+
+    #[test]
+    fn the_learned_gain_needs_a_second_of_speech_and_leaves_out_the_fixed_gain() {
+        let mut stage = GainStage::starting_at(0.0, false);
         stage.measured_frames = 99;
         stage.measured_gain_db_sum = 99.0 * 15.0;
         assert_eq!(stage.learned_gain_db(), None);
         stage.measured_frames = 100;
         stage.measured_gain_db_sum = 100.0 * 15.0;
-        assert_eq!(stage.learned_gain_db(), Some(15.0));
+        assert_eq!(stage.learned_gain_db(), Some(15.0 - FIXED_GAIN_DB));
         stage.measured_frames = 0;
+    }
+
+    #[test]
+    fn the_next_stage_starts_at_the_learned_gain_up_to_the_limit() {
+        for (settled_db, expected_db) in [(7.0, 7.0), (25.0, MAX_LEARNED_GAIN_DB), (-6.0, 0.0)] {
+            // Stages of tests that run in parallel store their gain too.
+            let stored = (0..50).any(|_| {
+                let mut stage = GainStage::starting_at(0.0, false);
+                stage.measured_frames = 200;
+                stage.measured_gain_db_sum = 200.0 * (settled_db + FIXED_GAIN_DB);
+                drop(stage);
+                (f32::from_bits(LEARNED_GAIN_DB.load(Ordering::Relaxed)) - expected_db).abs() < 0.01
+            });
+            assert!(stored, "{settled_db} dB");
+        }
+        LEARNED_GAIN_DB.store(DEFAULT_GAIN_DB.to_bits(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_noise_switch_keeps_the_gain_reached_so_far() {
+        let mut stage = GainStage::starting_at(0.0, true);
+        let second = |stage: &mut GainStage, start: usize| {
+            let mut after = Vec::new();
+            for frame_index in start..start + 100 {
+                let mut frame = speech(frame_index, 480, -42.0);
+                stage.process(&mut frame);
+                after.extend_from_slice(&frame);
+            }
+            frame_dbfs(&after)
+        };
+        for start in 0..9 {
+            second(&mut stage, start * 100);
+        }
+        let before = second(&mut stage, 900);
+        stage.set_before_noise_suppression(false);
+        assert!(!stage.before_noise_suppression);
+        let after = second(&mut stage, 1000);
+        stage.measured_frames = 0;
+        assert!(
+            (after - before).abs() < 4.0,
+            "before {before:.1} dBFS, after {after:.1} dBFS"
+        );
+    }
+
+    #[test]
+    fn steady_noise_holds_the_gain_back_less_when_it_is_suppressed_afterwards() {
+        let settled = |before_noise_suppression| {
+            let mut stage = GainStage::starting_at(0.0, before_noise_suppression);
+            let mut state = 0x2545_f491_u32;
+            let mut after = Vec::new();
+            for frame_index in 0..1200 {
+                let mut frame = speech(frame_index, 480, -42.0);
+                add_noise(&mut frame, -57.0, &mut state);
+                stage.process(&mut frame);
+                if frame_index >= 1100 {
+                    after.extend_from_slice(&frame);
+                }
+            }
+            stage.measured_frames = 0;
+            frame_dbfs(&after)
+        };
+        let (alone, before_suppression) = (settled(false), settled(true));
+        assert!(
+            before_suppression - alone > 4.0,
+            "alone {alone:.1} dBFS, before noise suppression {before_suppression:.1} dBFS"
+        );
     }
 }

@@ -1,5 +1,7 @@
 // Live meeting matrix driver: runs the `live_matrix` example as organizer and drives Teams web guests over CDP.
 // Usage: node scripts/live-matrix.mjs <live_matrix binary> <work dir>; then talk to http://127.0.0.1:9472 (see ROUTES).
+// On Linux and macOS the app's sign-in Chrome talks over a private pipe and has no port: start the
+// app with TEAMS_DEBUG_PORT=1 for OWN_CDP (anything on the computer can then drive that session).
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';

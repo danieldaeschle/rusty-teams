@@ -1,11 +1,43 @@
-// Personal Teams Free page-fetch on teams.live.com (ADR 0027).
+// Personal Teams Free page-fetch on teams.live.com (ADR 0031).
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
-// then calls chatsvc/CSA with X-Skypetoken. Cookies alone are not enough.
+// then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
+  // Both attempts share the download deadline. The authz request has its own timeout.
+  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
-  const now = Date.now();
-  if (!cache.token || !cache.expires || cache.expires <= now + 60000) {
+  const activeHomeAccountId = () => {
+    let activeHome = null;
+    const homes = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i) || "";
+      let entry;
+      try {
+        entry = JSON.parse(localStorage.getItem(key));
+      } catch (error) {
+        continue;
+      }
+      if (!entry || typeof entry !== "object") continue;
+      if (key.endsWith("active-account-filters") && entry.homeAccountId) {
+        activeHome = entry.homeAccountId;
+      }
+      if (
+        entry.credentialType === "AccessToken" &&
+        entry.homeAccountId &&
+        !homes.includes(entry.homeAccountId)
+      ) {
+        homes.push(entry.homeAccountId);
+      }
+    }
+    if (activeHome) return { home: activeHome, ambiguous: false };
+    if (homes.length > 1) return { home: null, ambiguous: true };
+    return { home: homes.length === 1 ? homes[0] : null, ambiguous: false };
+  };
+
+  const findBearer = (pattern, now, identity) => {
+    if (identity && identity.ambiguous) return null;
+    const requiredHome = identity ? identity.home : null;
     let bearer = null;
+    let bestExpires = 0;
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       let entry;
@@ -19,19 +51,67 @@ try {
         entry.credentialType !== "AccessToken" ||
         (entry.tokenType && entry.tokenType !== "Bearer") ||
         typeof entry.secret !== "string" ||
-        !entry.secret ||
-        Number(entry.expiresOn) * 1000 <= now
+        !entry.secret
       ) {
         continue;
       }
-      if (!/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || "")) {
+      if (requiredHome && entry.homeAccountId !== requiredHome) {
+        continue;
+      }
+      const expires = Number(entry.expiresOn) * 1000;
+      if (!Number.isFinite(expires) || expires <= now || expires <= bestExpires) {
+        continue;
+      }
+      if (!pattern.test(entry.target || "")) {
         continue;
       }
       bearer = entry.secret;
-      break;
+      bestExpires = expires;
     }
+    return bearer;
+  };
+
+  // Requests run side by side; those without a token wait for the one that is fetching it.
+  // Bind cached tokens to the active MSAL homeAccountId so an account switch never reuses
+  // another account's SkypeToken or bearer.
+  const currentIdentity = activeHomeAccountId();
+  const acquireSkype = (forceRefresh) => {
+    if (currentIdentity.ambiguous) {
+      return { error: { status: 0, body: "ambiguous active account on the personal page" } };
+    }
+    if (
+      !forceRefresh &&
+      cache.token &&
+      cache.homeAccountId === currentIdentity.home &&
+      cache.expires &&
+      cache.expires > Date.now() + 60000
+    ) {
+      return { token: cache.token, ams: cache.ams, fresh: false };
+    }
+    if (cache.homeAccountId !== currentIdentity.home) {
+      cache.imageAuthExpires = 0;
+    }
+    if (!cache.acquiring || cache.acquiringHome !== currentIdentity.home) {
+      const acquiringHome = currentIdentity.home;
+      const acquiring = fetchSkype(currentIdentity);
+      cache.acquiring = acquiring;
+      cache.acquiringHome = acquiringHome;
+      const done = () => {
+        if (cache.acquiring === acquiring) {
+          cache.acquiring = null;
+          cache.acquiringHome = undefined;
+        }
+      };
+      acquiring.then(done, done);
+    }
+    return cache.acquiring;
+  };
+
+  const fetchSkype = async (identity) => {
+    const now = Date.now();
+    const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now, identity);
     if (!bearer) {
-      return { status: 0, body: "no auth.fl.teams access token on the personal page" };
+      return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
     }
     let authz;
     try {
@@ -45,80 +125,256 @@ try {
           "x-ms-client-version": "27/24010100000",
         },
         body: "{}",
+        signal: AbortSignal.timeout(20000),
       });
     } catch (error) {
-      return { status: 0, body: "authz_unreachable: " + String(error) };
+      return { error: { status: 0, body: "authz_unreachable: " + String(error) } };
     }
     if (!authz.ok) {
-      return { status: authz.status, body: "authz_http_" + authz.status };
+      return { error: { status: authz.status, body: "authz_http_" + authz.status } };
     }
     let answer;
     try {
       answer = await authz.json();
     } catch (error) {
-      return { status: 0, body: "authz_shape" };
+      return { error: { status: 0, body: "authz_shape" } };
     }
     const skype = answer && answer.skypeToken && answer.skypeToken.skypetoken;
     if (typeof skype !== "string" || !skype) {
-      return { status: 0, body: "authz_no_skypetoken" };
+      return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
-    cache.token = skype;
-    cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
-  }
+    const amsUrl = answer.regionGtms && answer.regionGtms.ams;
+    // Only publish into the shared cache if this identity is still active, so a late
+    // overlapping acquisition from a previous account cannot clobber the active token.
+    const latest = activeHomeAccountId();
+    if (!latest.ambiguous && latest.home === identity.home) {
+      cache.token = skype;
+      cache.homeAccountId = identity.home;
+      cache.ams = amsUrl;
+      cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
+    }
+    return { token: skype, ams: amsUrl, fresh: true };
+  };
 
-  const headers = {
-    ...(args.headers || {}),
-    "X-Skypetoken": cache.token,
-  };
-  // JSON posts need Content-Type; skype_fetch_args does not always set it, and
-  // middle-tier searchUsers answers 415 without it.
-  if (
-    args.body !== null &&
-    args.body !== undefined &&
-    !Object.keys(headers).some((name) => /^content-type$/i.test(name))
-  ) {
-    headers["Content-Type"] = "application/json";
-  }
-  // Middle-tier (/api/mt/…) needs the mtsvc MSAL access token from page storage.
-  if (/\/api\/mt\//i.test(args.url || "")) {
-    let mtBearer = null;
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      let entry;
-      try {
-        entry = JSON.parse(localStorage.getItem(key));
-      } catch (error) {
-        continue;
-      }
-      if (
-        !entry ||
-        entry.credentialType !== "AccessToken" ||
-        typeof entry.secret !== "string" ||
-        !entry.secret ||
-        Number(entry.expiresOn) * 1000 <= now
-      ) {
-        continue;
-      }
-      if (!/mtsvc\.fl\.teams\.microsoft\.com/i.test(entry.target || "")) {
-        continue;
-      }
-      mtBearer = entry.secret;
-      break;
+  const ensureImageAuthCookie = async (skypeToken, forceRefresh) => {
+    const now = Date.now();
+    if (!forceRefresh && cache.imageAuthExpires && cache.imageAuthExpires > now + 60000) {
+      return { ok: true };
     }
+    const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
     if (!mtBearer) {
-      return { status: 0, body: "no mtsvc.fl.teams access token on the personal page" };
+      return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
     }
-    headers.Authorization = "Bearer " + mtBearer;
-  }
-  const init = {
-    method: args.method,
-    credentials: "include",
-    headers,
+    try {
+      const res = await fetch("https://teams.live.com/api/mt/beta/imageauth/cookie", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          Authorization: "Bearer " + mtBearer,
+          "X-Skypetoken": skypeToken,
+          "x-ms-client-type": "web",
+        },
+      });
+      if (!res.ok) {
+        return { error: { status: res.status, body: "imageauth_http_" + res.status } };
+      }
+      cache.imageAuthExpires = now + 30 * 60 * 1000;
+      return { ok: true };
+    } catch (error) {
+      return { error: { status: 0, body: "imageauth_unreachable: " + String(error) } };
+    }
   };
-  if (args.body !== null && args.body !== undefined) {
-    init.body = typeof args.body === "string" ? args.body : JSON.stringify(args.body);
+
+  const buildInit = (skypeToken) => {
+    const now = Date.now();
+    const headers = { ...(args.headers || {}) };
+    if (args.authMode === "cookie") {
+      return {
+        init: {
+          method: args.method || "GET",
+          credentials: "include",
+          headers,
+        },
+      };
+    }
+    if (args.authMode === "skype_token") {
+      headers.Authorization = "skype_token " + skypeToken;
+      if (!Object.keys(headers).some((name) => /^x-ms-client-version$/i.test(name))) {
+        headers["x-ms-client-version"] = "1415/1.0.0.2018090100";
+      }
+      return { init: { method: args.method || "GET", headers } };
+    }
+    headers["X-Skypetoken"] = skypeToken;
+    // Consumer chatsvc and CSA hide Skype-migrated chats unless both product context headers
+    // are sent (proven live on teams.live.com/v2/).
+    if (/\/api\/(?:csa|chatsvc)\//i.test(args.url || "")) {
+      if (!Object.keys(headers).some((name) => /^ms-ic3-product$/i.test(name))) {
+        headers["ms-ic3-product"] = "tfl";
+      }
+      if (!Object.keys(headers).some((name) => /^ms-ic3-additional-product$/i.test(name))) {
+        headers["ms-ic3-additional-product"] = "Sfl";
+      }
+    }
+    // JSON posts need Content-Type; skype_fetch_args does not always set it, and
+    // middle-tier searchUsers answers 415 without it.
+    if (
+      args.body !== null &&
+      args.body !== undefined &&
+      !Object.keys(headers).some((name) => /^content-type$/i.test(name))
+    ) {
+      headers["Content-Type"] = "application/json";
+    }
+    // Middle-tier (/api/mt/…) needs the mtsvc MSAL access token from page storage.
+    // Restrict to the teams.live.com origin so a service-provided calling URL on
+    // another host can never receive the middle-tier bearer.
+    const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
+    if (sameOrigin && /^https:\/\/teams\.live\.com\/api\/mt\//i.test(args.url || "")) {
+      const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
+      if (!mtBearer) {
+        return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
+      }
+      headers.Authorization = "Bearer " + mtBearer;
+    }
+    const init = {
+      method: args.method || "GET",
+      credentials: sameOrigin ? "include" : "omit",
+      headers,
+    };
+    if (args.body !== null && args.body !== undefined) {
+      init.body = typeof args.body === "string" ? args.body : JSON.stringify(args.body);
+    }
+    return { init };
+  };
+
+  // Creates an AMS image readable by the conversation's members, then stores its bytes, as Teams
+  // web does. The host comes from the account's own authz answer (regionGtms.ams).
+  const uploadImage = async (skypeToken, amsHost) => {
+    let ams;
+    try {
+      ams = new URL(amsHost);
+    } catch (error) {
+      return { status: 0, body: "authz_no_ams_host" };
+    }
+    if (ams.protocol !== "https:" || ams.port || !ams.hostname.endsWith(".asm.skype.com")) {
+      return { status: 0, body: "authz_untrusted_ams_host" };
+    }
+    const objects = ams.origin + "/v1/objects/";
+    const auth = {
+      Authorization: "skype_token " + skypeToken,
+      "x-ms-client-version": "1415/1.0.0.2018090100",
+    };
+    const refused = async (step, response) => ({
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body: step + "_" + (await response.text()).slice(0, 300),
+    });
+    const created = await fetch(objects, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        type: "pish/image",
+        permissions: { [args.upload.conversationId]: ["read"] },
+        sharingMode: "Inline",
+        filename: args.upload.filename,
+      }),
+    });
+    if (!created.ok) return refused("create", created);
+    const id = (await created.json()).id;
+    const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+      method: "PUT",
+      headers: {
+        ...auth,
+        "Content-Type": "application/octet-stream",
+        "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
+      },
+      body: bytes,
+    });
+    if (!stored.ok) return refused("put", stored);
+    return { status: stored.status, body: { id, base: ams.origin } };
+  };
+
+  // A token cached by an older script has no AMS host next to it.
+  let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
+  if (acquired.error) return acquired.error;
+  if (args.upload) {
+    const uploaded = await uploadImage(acquired.token, acquired.ams);
+    if (uploaded.status !== 401 || acquired.fresh) return uploaded;
+    acquired = await acquireSkype(true);
+    if (acquired.error) return acquired.error;
+    return await uploadImage(acquired.token, acquired.ams);
   }
-  const response = await fetch(args.url, init);
+  if (args.authMode === "cookie") {
+    const primed = await ensureImageAuthCookie(acquired.token, false);
+    if (primed.error) return primed.error;
+  }
+  const fetchInit = (init) => (signal ? { ...init, signal } : init);
+  let built = buildInit(acquired.token);
+  if (built.error) return built.error;
+  let response = await fetch(args.url, fetchInit(built.init));
+  if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
+    signal?.throwIfAborted();
+    // Another request may have renewed it already.
+    const renewed = cache.token && cache.token !== acquired.token;
+    if (!renewed) {
+      cache.token = null;
+      cache.expires = 0;
+    }
+    cache.imageAuthExpires = 0;
+    acquired = await acquireSkype(!renewed);
+    if (acquired.error) return acquired.error;
+    if (args.authMode === "cookie") {
+      const primed = await ensureImageAuthCookie(acquired.token, true);
+      if (primed.error) return primed.error;
+    }
+    built = buildInit(acquired.token);
+    if (built.error) return built.error;
+    response = await fetch(args.url, fetchInit(built.init));
+  }
+  if (args.binary && response.ok) {
+    let blob;
+    if (args.maxBytes) {
+      const length = Number(response.headers.get("Content-Length"));
+      if (Number.isFinite(length) && length > args.maxBytes) {
+        if (response.body) await response.body.cancel();
+        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+      }
+      if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > args.maxBytes) {
+            await reader.cancel();
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+          chunks.push(value);
+        }
+        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+      } else {
+        blob = await response.blob();
+        if (blob.size > args.maxBytes) {
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+      }
+    } else {
+      blob = await response.blob();
+    }
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    return {
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body: { base64, contentType: blob.type || response.headers.get("Content-Type") || "" },
+    };
+  }
   const text = await response.text();
   let body = text;
   try {
@@ -130,5 +386,7 @@ try {
     body,
   };
 } catch (error) {
+  // Let Session::run_page_script retry when the tab document is still settling after navigation.
+  if (error && error.name === "SecurityError") throw error;
   return { status: 0, body: String(error) };
 }

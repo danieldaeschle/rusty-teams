@@ -11,6 +11,9 @@ use tokio::task::JoinSet;
 use crate::error::{Error, Result};
 
 pub const TOKENS_URL: &str = "https://teams.microsoft.com/trap/tokens";
+/// Consumer TRAP relay token endpoint used by personal Teams Free (`teams.live.com`)
+/// with `X-Skypetoken` and `api-version: 2`.
+pub const PERSONAL_TOKENS_URL: &str = "https://edge.skype.com/trap/tokens";
 /// Global Traffic Manager endpoint so DNS routes to the nearest Teams media relay pool by default.
 pub const DEFAULT_RELAY_HOST: &str = "gateway-world.az.relay.teams.cloud.microsoft";
 pub const RELAY_HOST_ENV: &str = "TEAMS_RELAY_HOST";
@@ -25,19 +28,6 @@ const RELAY_PROBE_PORT: u16 = 443;
 const RELAY_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const RELAY_PROBE_GRACE: Duration = Duration::from_millis(80);
 const RELAY_HOST_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-
-/// Returns `TEAMS_RELAY_HOST` when non-empty, otherwise [`DEFAULT_RELAY_HOST`].
-pub fn default_relay_host() -> String {
-    default_relay_host_from(std::env::var(RELAY_HOST_ENV).ok().as_deref())
-}
-
-fn default_relay_host_from(env_value: Option<&str>) -> String {
-    env_value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_RELAY_HOST)
-        .to_owned()
-}
 
 pub fn ic3_scope() -> Scope {
     Scope::new(IC3, "Teams.AccessAsUser.All")
@@ -95,7 +85,33 @@ pub async fn fetch_relay_grant(session: &Session) -> Result<RelayGrant> {
         ("Accept".into(), "application/json, text/javascript".into()),
     ];
     let response = session.send(request, &ic3_scope()).await?;
-    let answer: TokensAnswer = serde_json::from_value(response.body)
+    parse_relay_grant(response.body)
+}
+
+/// Fetches consumer TRAP relay credentials from `edge.skype.com/trap/tokens` using
+/// `X-Skypetoken` inside the personal tab (`PersonalCookieTransport`, ADR 0031).
+pub async fn fetch_personal_relay_grant(session: &Session) -> Result<RelayGrant> {
+    use chatsvc::messages::MessageTransport;
+    let mut request = Request::get(PERSONAL_TOKENS_URL);
+    request.headers = vec![
+        ("api-version".into(), "2".into()),
+        ("Accept".into(), "application/json, text/javascript".into()),
+    ];
+    let response = chatsvc::personal::PersonalCookieTransport::new(session)
+        .send(request)
+        .await
+        .map_err(|error| Error::Signaling(format!("personal trap/tokens: {error}")))?;
+    if !response.is_success() {
+        return Err(Error::Signaling(format!(
+            "personal trap/tokens answered HTTP {}",
+            response.status
+        )));
+    }
+    parse_relay_grant(response.body)
+}
+
+fn parse_relay_grant(body: serde_json::Value) -> Result<RelayGrant> {
+    let answer: TokensAnswer = serde_json::from_value(body)
         .map_err(|error| Error::Signaling(format!("trap/tokens answer: {error}")))?;
     let credentials = answer
         .tokens
@@ -157,13 +173,21 @@ pub struct RelayCache {
 
 impl RelayCache {
     pub async fn grant(&self, session: &Session) -> Result<RelayGrant> {
+        self.grant_for(session, false).await
+    }
+
+    pub async fn grant_for(&self, session: &Session, personal: bool) -> Result<RelayGrant> {
         let mut cached = self.cached.lock().await;
         if let Some((grant, fetched)) = cached.as_ref()
             && still_fresh(grant.expires_in_seconds, fetched.elapsed())
         {
             return Ok(grant.clone());
         }
-        let grant = fetch_relay_grant(session).await?;
+        let grant = if personal {
+            fetch_personal_relay_grant(session).await?
+        } else {
+            fetch_relay_grant(session).await?
+        };
         *cached = Some((grant.clone(), Instant::now()));
         Ok(grant)
     }
@@ -362,16 +386,6 @@ mod tests {
         let server = grant.ice_server(DEFAULT_RELAY_HOST);
         assert_eq!(server.urls.len(), 3);
         assert!(server.urls[2].starts_with("turns:"));
-    }
-
-    #[test]
-    fn default_relay_host_prefers_non_empty_env_override() {
-        assert_eq!(default_relay_host_from(None), DEFAULT_RELAY_HOST);
-        assert_eq!(default_relay_host_from(Some("   ")), DEFAULT_RELAY_HOST);
-        assert_eq!(
-            default_relay_host_from(Some("  worldaz.tr.teams.microsoft.com  ")),
-            "worldaz.tr.teams.microsoft.com"
-        );
     }
 
     #[test]

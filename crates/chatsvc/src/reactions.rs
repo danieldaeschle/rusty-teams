@@ -54,7 +54,16 @@ fn split_tone(glyph: &str) -> (String, Option<u32>) {
 }
 
 /// Teams sends a toned reaction as `{diverse id}-tone{n}`, so 👍🏼 is `yes-tone2`, not `like`.
+/// Whether Teams offers skin tones for the emoji `key`: a person, drawn as that glyph, never a
+/// picture that only borrows it.
+pub fn is_diverse_emoji(key: &str) -> bool {
+    diverse_ids().contains(key)
+}
+
 pub fn reaction_key(glyph: &str) -> Option<String> {
+    if custom_emoji(glyph).is_some() {
+        return Some(glyph.to_owned());
+    }
     let (base, tone) = split_tone(glyph);
     let keys = emotion_keys(&base);
     match tone {
@@ -67,8 +76,20 @@ pub fn reaction_key(glyph: &str) -> Option<String> {
     }
 }
 
+/// The keys to try in turn: Teams has two emoji for some glyphs (⌛ is `holdon` and
+/// `231b_hourglassdone`) and may take only one of them as a reaction.
+pub fn reaction_keys_to_send(glyph: &str) -> Vec<String> {
+    match split_tone(glyph).1 {
+        Some(_) => reaction_key(glyph).into_iter().collect(),
+        None => reaction_keys(glyph),
+    }
+}
+
 /// Graph reads a toned reaction back without its tone, so removing one also clears the plain keys.
 pub fn reaction_keys(glyph: &str) -> Vec<String> {
+    if custom_emoji(glyph).is_some() {
+        return vec![glyph.to_owned()];
+    }
     let (base, tone) = split_tone(glyph);
     let plain = emotion_keys(&base).iter().map(|key| key.to_string());
     match tone {
@@ -183,6 +204,13 @@ mod tests {
         assert_eq!(custom_emoji("like"), None);
         assert_eq!(custom_emoji("x;../evil"), None);
         assert_eq!(custom_emoji(";0-wcde-d3-1"), None);
+    }
+
+    #[test]
+    fn custom_emoji_reacts_with_its_own_key() {
+        let key = "turtle_baloon;0-nde-d2-eb18d74d0e7acd4b26c5c3ce164eb92a";
+        assert_eq!(reaction_key(key).as_deref(), Some(key));
+        assert_eq!(reaction_keys(key), [key]);
     }
 
     #[test]

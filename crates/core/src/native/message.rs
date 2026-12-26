@@ -4,8 +4,9 @@ use chrono::{DateTime, Utc};
 use graph::Message;
 use serde_json::{Value, json};
 
-use super::markup::graph_body;
+use super::markup::{QuotedMessage, graph_body};
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
 const BOT_PREFIX: &str = "28:";
@@ -76,11 +77,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         json!({
             "id": quote.message_id,
             "contentType": "messageReference",
-            "content": json!({
-                "messageId": quote.message_id,
-                "messagePreview": quote.preview,
-                "messageSender": quote.sender_mri.as_deref().map(|mri| json!({"user": {"id": user_id(mri), "displayName": quote.sender_name}})),
-            }).to_string(),
+            "content": quote.reference_content(),
         })
     }));
     attachments.extend(
@@ -110,6 +107,22 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
     message["mentions"] = mentions(properties, &body.mention_texts);
     message["attachments"] = Value::Array(attachments);
     Some(message)
+}
+
+impl QuotedMessage {
+    pub(crate) fn reference_content(&self) -> String {
+        let mri = self.sender_mri.as_deref();
+        let identity = json!({"id": mri, "displayName": self.sender_name});
+        let sender = if mri.is_some_and(|id| id.starts_with(BOT_PREFIX)) {
+            json!({"application":identity})
+        } else if mri.is_some() || self.sender_name.is_some() {
+            json!({"user":identity})
+        } else {
+            Value::Null
+        };
+        json!({"messageId":self.message_id, "messagePreview":self.preview, "messageSender":sender})
+            .to_string()
+    }
 }
 
 fn is_user_message(message_type: &str) -> bool {
@@ -169,6 +182,7 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
                 Some(json!({
                     "id": item_id.parse::<i64>().ok()?,
                     "mentionText": texts.get(&item_id).cloned().or(name),
+                    "sharedContact": mention["mentionType"] == SHARED_CONTACT,
                     "mentioned": mentioned,
                 }))
             })
@@ -381,6 +395,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_contact_names_somebody_without_mentioning_them() {
+        let message = native(
+            "RichText/Html",
+            r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="0">Bo</span></p>"#,
+            json!({
+                "mentions": r#"[{"itemid":0,"mri":"8:orgid:bob","mentionType":"share-contact","displayName":"Bo"}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        let record = message_record(CHAT, &graph).unwrap();
+        let mentions = crate::stored::mentions(&record);
+        assert_eq!(mentions[0].user_id.as_deref(), Some("bob"));
+        assert_eq!(mentions[0].mentioned_user(), None);
+        // An edit must not turn it into a mention, which would notify them.
+        assert_eq!(
+            mentions[0].edit_input("Bo"),
+            Some(crate::MentionInput::contact("bob", "Bo"))
+        );
+    }
+
+    #[test]
     fn team_and_channel_mentions_keep_their_kind() {
         let message = native(
             "RichText/Html",
@@ -425,6 +460,14 @@ mod tests {
             vec!["reference", "application/vnd.microsoft.card.adaptive"]
         );
         assert_eq!(graph.attachments[0].name.as_deref(), Some("plan.docx"));
+        assert_eq!(graph.attachments[1].teams_app_id.as_deref(), Some("app"));
+        let stored = crate::mapping::message_record(CHAT, &graph).unwrap();
+        assert_eq!(
+            crate::stored::attachments(&stored)[1]
+                .teams_app_id
+                .as_deref(),
+            Some("app")
+        );
         let html = graph.body.unwrap().content.unwrap();
         assert_eq!(
             html,

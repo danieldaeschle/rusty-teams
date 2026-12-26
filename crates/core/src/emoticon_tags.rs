@@ -7,6 +7,19 @@ const VERBATIM_ELEMENTS: [&str; 2] = ["code", "pre"];
 const INLINE_SIZE: u32 = 20;
 const JUMBO_SIZE: u32 = 50;
 const SIZE_PLACEHOLDER: &str = "{size}";
+pub(crate) const CUSTOM_ITEMTYPE: &str = "http://schema.skype.com/CustomEmoji";
+
+pub(crate) fn custom_span(key: &str) -> String {
+    let Some(emoji) = chatsvc::custom_emoji(key) else {
+        return String::new();
+    };
+    let name = escape_html(emoji.name);
+    let id = escape_html(key);
+    let source = escape_html(&emoji.image_url());
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{name}\" itemid=\"{id}\" itemtype=\"{CUSTOM_ITEMTYPE}\" src=\"{source}\" style=\"width:{INLINE_SIZE}px;height:{INLINE_SIZE}px;\"></span>"
+    )
+}
 
 pub struct EmoticonTag {
     pub id: String,
@@ -18,7 +31,7 @@ pub struct EmoticonTag {
 /// the unicode alone, which loses skin tones and picks the wrong emoticon for some characters.
 pub fn emoticon_tags(html: &str, lookup: impl Fn(&str) -> Option<EmoticonTag>) -> String {
     let inline = tagged(html, &lookup, INLINE_SIZE);
-    if inline != html && jumbo_emoji(&inline).is_some() {
+    if (inline != html || html.contains(CUSTOM_ITEMTYPE)) && jumbo_emoji(&inline).is_some() {
         tagged(html, &lookup, JUMBO_SIZE)
     } else {
         inline
@@ -46,7 +59,11 @@ fn tagged(html: &str, lookup: &impl Fn(&str) -> Option<EmoticonTag>, size: u32) 
             Some((name, false)) if VERBATIM_ELEMENTS.contains(&name.as_str()) => verbatim_depth + 1,
             _ => verbatim_depth,
         };
-        output.push_str(tag);
+        if size == JUMBO_SIZE && tag.starts_with("<img ") && tag.contains(CUSTOM_ITEMTYPE) {
+            output.push_str(&tag.replace("width:20px;height:20px;", "width:50px;height:50px;"));
+        } else {
+            output.push_str(tag);
+        }
         rest = after_tag;
     }
     output

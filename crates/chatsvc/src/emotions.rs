@@ -22,7 +22,10 @@ pub struct MessageEmotions {
 }
 
 pub fn user_id_from_mri(mri: &str) -> &str {
-    mri.strip_prefix(ORGID_PREFIX).unwrap_or(mri)
+    mri.strip_prefix(ORGID_PREFIX)
+        .or_else(|| mri.strip_prefix("8:live:"))
+        .or_else(|| mri.strip_prefix("8:"))
+        .unwrap_or(mri)
 }
 
 fn reactions(emotions: Option<&Value>) -> Vec<EmotionReaction> {
@@ -134,5 +137,12 @@ mod tests {
             .map(|reaction| reaction.key.as_str())
             .collect();
         assert_eq!(keys, ["like"]);
+    }
+
+    #[test]
+    fn personal_live_and_legacy_skype_mris_strip_to_user_ids() {
+        assert_eq!(user_id_from_mri("8:orgid:aaa"), "aaa");
+        assert_eq!(user_id_from_mri("8:live:.cid.123"), ".cid.123");
+        assert_eq!(user_id_from_mri("8:legacy_handle"), "legacy_handle");
     }
 }

@@ -14,6 +14,8 @@ pub enum BrowserError {
     PortTaken(u16),
     #[error("chrome did not open debugging port {port} within {seconds}s")]
     StartTimeout { port: u16, seconds: u64 },
+    #[error("the browser did not answer on its debugging pipe within {seconds}s")]
+    PipeTimeout { seconds: u64 },
     #[error("chrome on port {port} did not close within {seconds}s")]
     StopTimeout { port: u16, seconds: u64 },
     #[error("the browser on port {0} holds a WebDriver session of another process")]

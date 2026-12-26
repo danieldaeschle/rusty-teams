@@ -1,0 +1,4200 @@
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
+use chrono::Offset;
+use chrono::{DateTime, Local, Utc};
+use gpui_kit::*;
+use store::Sidebar;
+use teams_core::{ForcedAvailability, ForcedKind};
+
+use super::badge::{Badge, badge_for};
+#[cfg(target_os = "linux")]
+use super::desktop_payload::{
+    self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
+};
+use super::incoming::{IncomingTracker, after_waiting};
+use super::layout::{self, MEETING_HEIGHT, Slot, ring_height};
+use super::meeting_view::MeetingToastView;
+use super::platform::{
+    self, NativeHandle, Tray, TrayCommand, TrayPresence, TrayPresenceKind, WorkArea,
+};
+#[cfg(target_os = "linux")]
+use super::platform::{
+    BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
+};
+use super::ring_view::RingView;
+use super::rules::{
+    ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
+    decide_proposal, in_call, meeting_start_sound, ringtone_for, should_flash, should_ringback,
+    shows_preview, waits_for_tag, with_my_tag,
+};
+use super::settings;
+use super::sound_cache::{self, SoundHandle};
+use super::sounds::{CallTone, Ringtone};
+use super::stack::{
+    AgentToast, AgentToastKind, FADE_IN, FAST_FADE, ReplyState, SENT_DURATION, SLOW_FADE,
+    ToastModel, ToastStack,
+};
+use super::taskbar::taskbar_badge_count;
+use super::text::{DrawnPreview, ToastText, describe};
+use super::tick_report::TickReport;
+use super::toast::{PillView, ToastView};
+use super::urgent_repeat::UrgentRepeats;
+use crate::active_appearance::{self, ActiveAppearance};
+use crate::active_locale::ActiveLocale;
+use crate::activity_center::ActivityCenter;
+use crate::agent_api::{self, pending::PendingProposal};
+use crate::agents::{AgentRun, AgentRunsEvent, RunState};
+use crate::app_state::{AppEvent, AppState, selection_for_or_store};
+use crate::appearance::AppIcon;
+use crate::autostart::{self, StartupSettings};
+use crate::call::DemoScene;
+use crate::call::second_ringer::load_second_ringer;
+use crate::data::{self, Directory, PresenceKind};
+use crate::i18n::{tr, tr_with};
+use crate::org_watch::OrgMessage;
+use crate::own_status;
+use crate::runtime;
+use crate::settings_section::SettingsSection;
+use crate::single_instance;
+use crate::views::app_hooks;
+use app_desktop::{notify::wake, notify::wake::Waker};
+use chatsvc::sounds::RingtoneCallType;
+
+const TICK: Duration = Duration::from_millis(33);
+/// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
+/// A sleep across a suspend can run on after resume, so this bounds how late a meeting
+/// reminder can come then.
+const IDLE_TICK: Duration = Duration::from_secs(15);
+const SLIDE_DURATION: Duration = Duration::from_millis(180);
+const SLIDE_DISTANCE: f32 = 48.;
+const DEMO_SPEC_DELAY: Duration = Duration::from_secs(3);
+const DEMO_RING_ENV: &str = "TEAMS_DEMO_RING";
+const DEMO_RING_KIND_ENV: &str = "TEAMS_DEMO_RING_KIND";
+const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
+const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
+const AGENT_BODY_LINES: usize = 2;
+
+/// The cards the main window shows itself, in the order they stack.
+pub(super) struct InAppCards {
+    pub corner: super::rules::Corner,
+    pub toasts: Vec<(u64, f32)>,
+    pub calls: Vec<(CallToast, f32)>,
+    pub hide_all: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum CallToast {
+    Ring(u64),
+    Meeting(u64),
+}
+
+struct OpenWindow {
+    handle: AnyWindowHandle,
+    native: Option<NativeHandle>,
+    opened: Instant,
+    placed: Cell<Option<(i32, i32, i32, i32)>>,
+    /// The fallback options opened it, the first ones were refused.
+    fallback: bool,
+    /// The slot of a card the compositor holds in place (Wayland layer shell).
+    anchored: Option<Slot>,
+}
+
+/// Set once the compositor refused a layer-shell card (GNOME has no layer shell): every
+/// refused try leaves a surface behind, so later cards open as windows right away.
+#[cfg(target_os = "linux")]
+static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
+
+impl OpenWindow {
+    fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
+        let rect = (x, slot.y, slot.width, slot.height);
+        let previous = self.placed.get();
+        if previous == Some(rect) {
+            return;
+        }
+        if let Some(native) = self.native {
+            match previous {
+                Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
+                None => platform::place(native, x, slot.y, slot.width, slot.height),
+            }
+            self.placed.set(Some(rect));
+            // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
+            self.handle
+                .update(cx, |_, window, cx| window.bounds_changed(cx))
+                .ok();
+            return;
+        }
+        let moved = self
+            .handle
+            .update(cx, |_, window, cx| {
+                window.move_to(point(px(x as f32 / scale), px(slot.y as f32 / scale)));
+                // Only what the slot gained or lost: with client decorations the window is
+                // larger than its slot.
+                let grown = previous.map_or(0, |(_, _, _, height)| slot.height - height);
+                if grown != 0 {
+                    let content = window.viewport_size();
+                    let zoom = window.bounds().size.height / content.height;
+                    let height = content.height + px(grown as f32 / scale / zoom);
+                    window.resize(size(content.width, height));
+                }
+                window.bounds_changed(cx);
+            })
+            .is_ok();
+        if moved {
+            self.placed.set(Some(rect));
+        }
+    }
+}
+
+/// A loaded org whose new chat messages become toasts. The window shows the one in `app`.
+struct Source {
+    state: Entity<AppState>,
+    tracker: IncomingTracker,
+    _subscription: Subscription,
+}
+
+impl Source {
+    fn watch(state: &Entity<AppState>, cx: &mut Context<NotificationCenter>) -> Source {
+        Source {
+            state: state.clone(),
+            tracker: IncomingTracker::new(Utc::now()),
+            _subscription: cx.subscribe(state, |this, state, event: &AppEvent, cx| {
+                this.on_app_event(&state, event, cx);
+            }),
+        }
+    }
+}
+
+const PREVIEW_CHECK: Duration = Duration::from_millis(200);
+
+pub struct NotificationCenter {
+    app: Entity<AppState>,
+    /// The home org: rings and meeting reminders come from its registration and calendar.
+    home: Entity<AppState>,
+    /// The org that holds the call, else the home org.
+    calls: Entity<AppState>,
+    activity: Entity<ActivityCenter>,
+    main_window: AnyWindowHandle,
+    main_native: Option<NativeHandle>,
+    settings: Settings,
+    startup: StartupSettings,
+    stack: ToastStack,
+    sources: Vec<Source>,
+    throttle: SoundThrottle,
+    urgent_repeats: UrgentRepeats,
+    /// Org, conversation and message of each tag mention waiting for whether I am in the tag.
+    tag_lookups: HashSet<(EntityId, String, String)>,
+    windows: HashMap<u64, OpenWindow>,
+    opening: HashSet<u64>,
+    call_windows: HashMap<CallToast, OpenWindow>,
+    call_opening: HashSet<CallToast>,
+    ring_tone: Option<(RingtoneCallType, SoundHandle)>,
+    ringback: Option<SoundHandle>,
+    reconnecting: Option<SoundHandle>,
+    /// The sound that plays from Settings, and the button that shows it.
+    preview: Option<(&'static str, SoundHandle)>,
+    preview_ended: Task<()>,
+    demo_mode: bool,
+    pill: Option<OpenWindow>,
+    pill_opening: bool,
+    hover_hold: bool,
+    tray: Option<Tray>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    launcher_badge: Option<platform::LauncherBadge>,
+    #[cfg(target_os = "linux")]
+    desktop: Option<DesktopNotifications>,
+    #[cfg(target_os = "linux")]
+    desktop_actions: bool,
+    #[cfg(target_os = "linux")]
+    desktop_close: Vec<String>,
+    #[cfg(target_os = "linux")]
+    desktop_published: HashSet<String>,
+    #[cfg(target_os = "linux")]
+    desktop_history: super::desktop_history::DesktopHistory,
+    desktop_targets: super::desktop_targets::DesktopTargets,
+    #[cfg(target_os = "linux")]
+    desktop_withdraw: Vec<String>,
+    /// Withdraw every retained desktop notification on the next sync (the switch was turned on).
+    #[cfg(target_os = "linux")]
+    desktop_clear_history: bool,
+    #[cfg(target_os = "linux")]
+    desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
+    last_tray_presence: Option<TrayPresence>,
+    meeting_menu: Option<(String, Vec<platform::MeetingShortcut>)>,
+    meeting_check: Instant,
+    active_meeting: Option<u64>,
+    #[cfg(windows)]
+    jump_list: Option<platform::JumpList>,
+    app_icon: AppIcon,
+    badge_test: Option<Instant>,
+    native_status: Option<&'static str>,
+    shown_badge: Option<Badge>,
+    animations: bool,
+    _activity_observation: Subscription,
+    _appearance_observation: Subscription,
+    _locale_observation: Subscription,
+    _agent_subscription: Option<Subscription>,
+    started_at: DateTime<Utc>,
+    known_proposals: HashSet<String>,
+    _proposal_observation: Option<Subscription>,
+    tick_report: TickReport,
+    /// Wakes this center's tick loop and no other: every app has its own.
+    waker: Arc<Waker>,
+}
+
+// A response can outlive the app that posted it. Never apply an old
+// notification action to a recycled toast ID in a new process.
+fn native_prefix() -> &'static str {
+    static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        format!(
+            "rusty-message-{}-{}-",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        )
+    })
+}
+impl NotificationCenter {
+    pub fn new(
+        app: Entity<AppState>,
+        activity: Entity<ActivityCenter>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut settings = settings::load(&app.read(cx).store);
+        settings.account = app.read(cx).account_chat_settings().notifications;
+        let app_icon = active_appearance::current(cx).app_icon;
+        let initial_presence = tray_presence_from(app.read(cx));
+        let (waker, mut wakes) = wake::channel();
+        let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
+            None
+        } else {
+            Tray::new(initial_presence.clone(), app_icon.png(), waker.clone())
+        };
+        let last_tray_presence = tray.as_ref().map(|_| initial_presence);
+        platform::set_window_icon(window, app_icon.png());
+        let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
+            this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
+        });
+        let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
+            // Locale changes the presence title; force a tray sync.
+            this.last_tray_presence = None;
+            this.meeting_check = Instant::now();
+            this.relocalize_tray();
+            this.sync_tray(cx);
+        });
+        let loaded = app_hooks::loaded_orgs(cx);
+        let home = loaded.first().cloned().unwrap_or_else(|| app.clone());
+        let mut sources = vec![Source::watch(&app, cx)];
+        for state in loaded.iter().filter(|state| **state != app) {
+            sources.push(Source::watch(state, cx));
+        }
+        let activity_observation = cx.observe(&activity, |this, _, cx| this.refresh_badge(cx));
+        let agent_subscription = crate::agents::runs_handle(cx).map(|runs| {
+            cx.subscribe(&runs, |this, runs, event: &AgentRunsEvent, cx| {
+                if let AgentRunsEvent::Finished(run_id) = event
+                    && let Some(run) = runs.read(cx).get(*run_id).cloned()
+                {
+                    this.present_agent_run(&run, cx);
+                }
+            })
+        });
+        let proposal_observation =
+            agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
+
+        let this = cx.weak_entity();
+        cx.on_system_notification_response(move |response, cx| {
+            let Some(id) = response
+                .tag
+                .strip_prefix(native_prefix())
+                .and_then(|s| s.parse::<u64>().ok())
+            else {
+                return;
+            };
+            let _ = this.update(cx, |center, cx| {
+                if let Some(status) = match response.action_id.as_deref() {
+                    Some("rusty:denied") => Some("notify.delivery_denied"),
+                    Some("rusty:error") => Some("notify.delivery_error"),
+                    Some("rusty:accepted") => Some("notify.delivery_accepted"),
+                    _ => None,
+                } {
+                    let Some(incoming) = center.desktop_targets.take_pending(id) else {
+                        return;
+                    };
+                    center.native_status = Some(status);
+                    if status != "notify.delivery_accepted" {
+                        let Some(source) = center
+                            .desktop_targets
+                            .get(id)
+                            .and_then(|t| t.source.clone())
+                        else {
+                            return;
+                        };
+                        center.withdraw_native(Some((&incoming.conversation_id, &source)), cx);
+                        // Preserve the message without playing its sound twice.
+                        let outcome = center.stack.push(&incoming, Instant::now());
+                        if let Some(model) = center.stack.get_mut(outcome.id) {
+                            model.time = crate::format::clock_label(&chrono::Local::now());
+                            if source != center.app {
+                                model.org = source.read(cx).orgs.current().cloned();
+                            }
+                            model.source = Some(source);
+                        }
+                        center.sync_windows(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                if let Some(target) = center.desktop_targets.get(id).cloned()
+                    && target.conversation_id != "test-notification"
+                {
+                    if response.action_id.as_deref() == Some("mark-read") {
+                        let source = target.source.as_ref().unwrap_or(&center.app).clone();
+                        if target.is_channel {
+                            source.update(cx, |state, cx| {
+                                state.mark_channel_read(&target.conversation_id, cx)
+                            });
+                        } else {
+                            center.mark_conversation_read(&target.conversation_id, &source, cx);
+                        }
+                        center.withdraw_native(Some((&target.conversation_id, &source)), cx);
+                    } else {
+                        center.open_target(target, cx);
+                    }
+                } else {
+                    center.raise_main_window(cx);
+                }
+            });
+        });
+        let mut center = NotificationCenter {
+            started_at: Utc::now(),
+            tick_report: TickReport::new(Instant::now()),
+            known_proposals: HashSet::new(),
+            _proposal_observation: proposal_observation,
+            main_window: window.window_handle(),
+            main_native: platform::native_handle(window),
+            settings,
+            startup: StartupSettings::load(&app.read(cx).store, !app.read(cx).mode.demo),
+            stack: ToastStack::waking(waker.clone()),
+            sources,
+            throttle: SoundThrottle::default(),
+            urgent_repeats: UrgentRepeats::default(),
+            tag_lookups: HashSet::new(),
+            windows: HashMap::new(),
+            opening: HashSet::new(),
+            call_windows: HashMap::new(),
+            call_opening: HashSet::new(),
+            ring_tone: None,
+            ringback: None,
+            reconnecting: None,
+            preview: None,
+            preview_ended: Task::ready(()),
+            demo_mode: app.read(cx).mode.demo,
+            pill: None,
+            pill_opening: false,
+            hover_hold: false,
+            tray,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            launcher_badge: (!app.read(cx).mode.demo).then(|| platform::LauncherBadge::start(0)),
+            #[cfg(target_os = "linux")]
+            desktop: if app.read(cx).mode.demo {
+                None
+            } else {
+                DesktopNotifications::start(waker.clone())
+            },
+            #[cfg(target_os = "linux")]
+            desktop_actions: false,
+            #[cfg(target_os = "linux")]
+            desktop_close: Vec::new(),
+            #[cfg(target_os = "linux")]
+            desktop_published: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            desktop_history: Default::default(),
+            desktop_targets: Default::default(),
+            #[cfg(target_os = "linux")]
+            desktop_withdraw: Vec::new(),
+            #[cfg(target_os = "linux")]
+            desktop_clear_history: false,
+            #[cfg(target_os = "linux")]
+            desktop_avatar_cache: HashMap::new(),
+            last_tray_presence,
+            meeting_menu: None,
+            meeting_check: Instant::now(),
+            active_meeting: None,
+            #[cfg(windows)]
+            jump_list: None,
+            app_icon,
+            badge_test: None,
+            native_status: None,
+            shown_badge: None,
+            animations: platform::animations_enabled(),
+            calls: home.clone(),
+            home,
+            app,
+            activity,
+            _activity_observation: activity_observation,
+            _appearance_observation: appearance_observation,
+            _locale_observation: locale_observation,
+            _agent_subscription: agent_subscription,
+            waker: Arc::new(waker),
+        };
+        center.refresh_badge(cx);
+        single_instance::wake_on_command(&center.waker);
+        #[cfg(windows)]
+        cx.on_app_quit(|this, _| {
+            this.jump_list.take();
+            async {}
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let mut delay = TICK;
+            loop {
+                let timer = cx.background_executor().timer(delay);
+                wakes.sleep_or_wake(timer).await;
+                let next = this.update(cx, |center, cx| {
+                    center.tick(cx);
+                    center.next_tick_delay(cx)
+                });
+                match next {
+                    Ok(next) => delay = next,
+                    Err(_) => break,
+                }
+            }
+        })
+        .detach();
+        if !center.demo_mode {
+            center.prefetch_sounds(cx);
+        }
+        if center.app.read(cx).mode.demo {
+            if demo_scene().is_none() {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(DEMO_SPEC_DELAY).await;
+                    this.update(cx, |center, cx| center.show_demo_toasts(cx))
+                        .ok();
+                })
+                .detach();
+            }
+            if let Some(delay) = demo_ring_delay() {
+                let app = center.app.clone();
+                let video =
+                    std::env::var(DEMO_RING_KIND_ENV).is_ok_and(|kind| kind.trim() == "video");
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(delay).await;
+                    app.update(cx, |state, cx| {
+                        if video {
+                            state.demo_incoming_video_ring(cx)
+                        } else {
+                            state.demo_incoming_ring(cx)
+                        }
+                    });
+                })
+                .detach();
+            }
+            if let Some(scene) = demo_scene() {
+                let app = center.app.clone();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(DEMO_SCENE_DELAY).await;
+                    app.update(cx, |state, cx| state.start_demo_scene(scene, cx));
+                })
+                .detach();
+            }
+        }
+        center
+    }
+
+    pub fn app(&self) -> &Entity<AppState> {
+        &self.app
+    }
+
+    /// The org that calls and meeting reminders reach, whichever org the window shows.
+    pub(super) fn home(&self) -> &Entity<AppState> {
+        &self.home
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn model(&self, id: u64) -> Option<&ToastModel> {
+        self.stack.get(id)
+    }
+
+    pub fn queued_count(&self) -> usize {
+        self.stack.queued_count()
+    }
+
+    pub fn stack_opacity(&self) -> f32 {
+        let now = Instant::now();
+        self.stack
+            .visible()
+            .iter()
+            .map(|toast| toast.opacity(now))
+            .fold(0., f32::max)
+    }
+
+    fn animated(&self, duration: Duration) -> Duration {
+        if self.animations {
+            duration
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    pub fn directory<'a>(&self, cx: &'a App) -> &'a Directory {
+        &self.app.read(cx).directory
+    }
+
+    /// The preview with the org emoji pictures of the toast's own org. Only a decoded picture
+    /// replaces its name; while a toast is up each tick draws it again, so it appears once ready.
+    pub fn drawn_preview(
+        &self,
+        toast: &ToastModel,
+        text: &ToastText,
+        cx: &mut App,
+    ) -> DrawnPreview {
+        text.drawn_preview(|url| {
+            let org = toast.source.as_ref().unwrap_or(&self.app);
+            let directory = &org.read(cx).directory;
+            let image = directory.image(url).or_else(|| {
+                let arrival_url = chatsvc::org_emoji_arrival_url(url)?;
+                directory.image(&arrival_url)
+            })?;
+            let path = image.path.clone();
+            cx.fetch_asset::<ImgResourceLoader>(&Resource::Path(path.clone().into()))?
+                .ok()?;
+            Some(path)
+        })
+    }
+
+    pub fn reply_text(&self, id: u64) -> Option<String> {
+        self.stack.get(id).map(|toast| toast.reply_text.clone())
+    }
+
+    pub fn startup(&self) -> StartupSettings {
+        self.startup
+    }
+
+    pub fn set_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !self.demo_mode
+            && let Err(error) = autostart::set_enabled(&crate::app_name(), enabled)
+        {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr_with("notify.auto_start_failed", &[("error", &error.to_string())]),
+                    None,
+                    cx,
+                )
+            });
+            return;
+        }
+        self.startup.auto_start = enabled;
+        cx.notify();
+    }
+
+    pub fn set_open_in_background(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.startup.open_in_background = enabled;
+        self.startup.save_background(&self.app.read(cx).store);
+        cx.notify();
+    }
+
+    /// Points at a main window reopened from the tray.
+    pub fn attach_main_window(&mut self, window: &mut Window) {
+        self.main_window = window.window_handle();
+        self.main_native = platform::native_handle(window);
+        platform::set_window_icon(window, self.app_icon.png());
+    }
+
+    pub fn start_in_background(&self, window: &mut Window, cx: &mut App) {
+        match (&self.tray, self.main_native) {
+            (Some(_), Some(native)) => platform::hide_window(native),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            (Some(_), None) => crate::main_window::hide(cx),
+            _ => window.minimize_window(),
+        }
+        let _ = cx;
+    }
+
+    /// True when the close is handled here (window hidden natively). On Linux the
+    /// window closes for real and the app stays in the tray.
+    pub fn intercept_close(&self, cx: &mut App) -> bool {
+        match (self.settings.close_to_tray, &self.tray, self.main_native) {
+            (true, Some(_), Some(native)) => {
+                platform::hide_window(native);
+                true
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            (true, Some(_), None) => {
+                crate::main_window::mark_hiding(cx);
+                false
+            }
+            _ => {
+                let _ = cx;
+                false
+            }
+        }
+    }
+
+    pub fn update_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        let previous = self.settings.sounds.clone();
+        let was_off = self.settings.all_off;
+        let was_in_app = self.settings.in_app_only;
+        let used_system = self.settings.use_system_notifications();
+        change(&mut self.settings);
+        settings::save(&self.app.read(cx).store, &self.settings);
+        if used_system != self.settings.use_system_notifications() {
+            self.native_status = None;
+        }
+        if (used_system && !self.settings.use_system_notifications())
+            || (!was_off && self.settings.all_off)
+        {
+            self.withdraw_native(None, cx);
+        }
+        if self.settings.in_app_only != was_in_app {
+            self.sync_windows(cx);
+        }
+        if self.settings.all_off != was_off {
+            if self.settings.all_off
+                && let Some(native) = self.main_native
+            {
+                platform::stop_flash(native);
+            }
+            self.hide_all(cx);
+            #[cfg(target_os = "linux")]
+            if self.settings.all_off && self.desktop.is_some() {
+                // Messages that already left the stack are still in the desktop's history.
+                // `desktop_history` stays: an entry the desktop refuses to close is still
+                // withdrawn once its conversation is read.
+                self.desktop_clear_history = true;
+            }
+            self.sync_windows(cx);
+            let ringing = self.home.read(cx).rings.is_ringing();
+            self.ring_tone = None;
+            self.sync_ring_tone(ringing, cx);
+        }
+        self.show_in_tray(self.settings.show_in_tray, cx);
+        self.refresh_badge(cx);
+        self.sync_tray(cx);
+        if self.settings.sounds != previous {
+            let updated = self.settings.sounds.clone();
+            self.app.update(cx, |state, cx| {
+                state.save_sound_settings(previous, updated, cx)
+            });
+            self.prefetch_sounds(cx);
+        }
+        cx.notify();
+    }
+
+    fn on_account_notifications(&mut self, cx: &mut Context<Self>) {
+        self.settings.account = self.app.read(cx).account_chat_settings().notifications;
+        cx.notify();
+    }
+
+    fn on_account_sounds(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.app.read(cx).account_sounds.clone() else {
+            return;
+        };
+        if account == self.settings.sounds {
+            return;
+        }
+        self.settings.sounds = account;
+        settings::save(&self.app.read(cx).store, &self.settings);
+        self.sync_tray(cx);
+        if !self.demo_mode {
+            self.prefetch_sounds(cx);
+        }
+        cx.notify();
+    }
+
+    fn prefetch_sounds(&self, cx: &App) {
+        let sounds = &self.settings.sounds;
+        let chosen = [
+            sounds.notification_sound_type.file_name(),
+            sounds.urgent_sound_type.file_name(),
+            Ringtone::Beep.file_name(),
+        ];
+        let ringtones: BTreeSet<&'static str> = RingtoneCallType::ALL
+            .into_iter()
+            .map(|call_type| sounds.ringtones.get(call_type).file_name())
+            .collect();
+        let ringtones: Vec<&'static str> = ringtones.into_iter().collect();
+        let call_tones = CallTone::ALL.map(CallTone::file_name);
+        sound_cache::prefetch(&chosen, cx);
+        sound_cache::prefetch(&ringtones, cx);
+        sound_cache::prefetch(&call_tones, cx);
+    }
+
+    /// Plays a sound for Settings. `button` shows «Stop preview» until it ends.
+    pub fn preview_sound(
+        &mut self,
+        button: &'static str,
+        file_name: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview = Some((button, sound_cache::start(file_name, false, cx)));
+        cx.notify();
+        self.preview_ended = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PREVIEW_CHECK).await;
+                let ended = this.update(cx, |center, cx| {
+                    let ended = center
+                        .preview
+                        .as_ref()
+                        .is_none_or(|(_, sound)| !sound.is_playing());
+                    if ended {
+                        center.stop_preview(cx);
+                    }
+                    ended
+                });
+                if ended.unwrap_or(true) {
+                    return;
+                }
+            }
+        });
+    }
+
+    pub fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        if self.preview.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn is_previewing(&self, button: &str) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|(playing, _)| *playing == button)
+    }
+
+    fn play_notification_sound(&self, cx: &App) {
+        let file_name = self.settings.sounds.notification_sound_type.file_name();
+        sound_cache::play(file_name, cx);
+    }
+
+    fn play_urgent_sound(&self, cx: &App) {
+        let file_name = self.settings.sounds.urgent_sound_type.file_name();
+        sound_cache::play(file_name, cx);
+    }
+
+    /// The window shows `state` now: selection, badge and tray follow it.
+    pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        self.watch_org(state, cx);
+        self.app = state.clone();
+        if let Some(activity) = app_hooks::activity_for(state, cx) {
+            self.use_activity(activity, cx);
+        }
+        self.on_selection(cx);
+        self.sync_tray(cx);
+    }
+
+    /// Call sounds and the call's tray state follow the org that holds the call.
+    pub fn follow_call(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        if self.calls != *state {
+            self.calls = state.clone();
+            self.meeting_check = Instant::now();
+            self.sync_call_sounds(cx);
+            // The quiet call banner warns while a call is in progress.
+            cx.notify();
+        }
+    }
+
+    /// The badge counts the activity feed of the org the window shows.
+    pub fn use_activity(&mut self, activity: Entity<ActivityCenter>, cx: &mut Context<Self>) {
+        self._activity_observation = cx.observe(&activity, |this, _, cx| this.refresh_badge(cx));
+        self.activity = activity;
+        self.refresh_badge(cx);
+    }
+
+    pub fn forget_org(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        for id in self.desktop_targets.forget(state) {
+            if !cfg!(target_os = "linux") {
+                cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+            }
+        }
+        self.sources.retain(|source| source.state != *state);
+        self.refresh_badge(cx);
+    }
+
+    /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
+    pub fn watch_org(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        if !self.sources.iter().any(|source| source.state == *state) {
+            self.sources.push(Source::watch(state, cx));
+        }
+    }
+
+    fn on_app_event(
+        &mut self,
+        source: &Entity<AppState>,
+        event: &AppEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AppEvent::CallHistory | AppEvent::Calendar(_) if *source == self.home => {
+                self.meeting_check = Instant::now();
+            }
+            AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
+            AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
+            AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
+            AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
+            AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
+            AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
+            // Every loaded org keeps its own reminders; a due one is shown once, from any org.
+            AppEvent::ReminderDue(reminder) => self.present_reminder(source, reminder, cx),
+            AppEvent::Call if *source == self.calls => {
+                // Media updates are frequent. Rebuild immediately only when
+                // the active meeting changes, including entry from the lobby.
+                let key = super::up_next::current_key(self.calls.read(cx), self.calls.entity_id());
+                if key != self.active_meeting {
+                    self.active_meeting = key;
+                    self.meeting_check = Instant::now();
+                }
+                self.sync_call_sounds(cx);
+                // The quiet call banner warns while a call is in progress.
+                cx.notify();
+            }
+            AppEvent::Sidebar => {
+                self.on_listed_chats(source, cx);
+                self.refresh_badge(cx);
+            }
+            // Also from a chat window of another org, which the main window then shows.
+            AppEvent::ShowConversation if !self.main_window_active(cx) => {
+                self.raise_main_window(cx)
+            }
+            _ if *source != self.app => {}
+            AppEvent::Selection => self.on_selection(cx),
+            AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
+            AppEvent::SoundSettings => self.on_account_sounds(cx),
+            AppEvent::ChatSettings => self.on_account_notifications(cx),
+            AppEvent::FollowedStatus { user_id, text } => {
+                self.present_status_change(user_id, &text, cx)
+            }
+            _ => {}
+        }
+        // Rings, reminders, calls and calendar edits need the tick; presence, typing,
+        // draft and image events are frequent and never do.
+        if !matches!(
+            event,
+            AppEvent::Directory
+                | AppEvent::Typing
+                | AppEvent::LocalPreviews
+                | AppEvent::StoredDrafts
+                | AppEvent::Images(_)
+                | AppEvent::Caption(_)
+        ) {
+            self.waker.wake();
+        }
+    }
+
+    /// `false` while the Linux desktop shows the notifications, which takes text only.
+    fn draws_own_cards(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.desktop.is_none() || self.settings.in_app_only;
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
+    fn withdraw_native(&mut self, conversation: Option<(&str, &Entity<AppState>)>, cx: &App) {
+        // The Linux daemon tracks its own history and action targets.
+        if cfg!(target_os = "linux") && !self.demo_mode {
+            return;
+        }
+        for id in self.desktop_targets.withdraw(conversation) {
+            cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+        }
+    }
+
+    fn on_selection(&mut self, cx: &mut Context<Self>) {
+        let selected = self
+            .app
+            .read(cx)
+            .selection
+            .as_ref()
+            .map(|selection| selection.conversation_id().to_owned());
+        if let Some(conversation_id) = selected {
+            self.withdraw_native(Some((&conversation_id, &self.app.clone())), cx);
+            self.stack.remove_conversation(&conversation_id);
+            self.urgent_repeats.stop_conversation(&conversation_id);
+            self.tag_lookups
+                .retain(|(_, waiting, _)| *waiting != conversation_id);
+        }
+        self.refresh_badge(cx);
+    }
+
+    /// My user ids in the other loaded orgs, read again on every look: an org can load meanwhile.
+    fn own_elsewhere(&self, source: &Entity<AppState>, cx: &App) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect()
+    }
+
+    fn on_messages(
+        &mut self,
+        source: &Entity<AppState>,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let own_elsewhere = self.own_elsewhere(source, cx);
+        let Some(tracker) = self
+            .sources
+            .iter_mut()
+            .find(|known| known.state == *source)
+            .map(|known| &mut known.tracker)
+        else {
+            return;
+        };
+        tracker.set_own_elsewhere(own_elsewhere);
+        let state = source.read(cx);
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
+        let found = tracker.collect(
+            &state.store,
+            &state.sidebar,
+            my_user_id.as_deref(),
+            &state.late_arrivals,
+            conversation_id,
+        );
+        for incoming in found {
+            self.handle_incoming_from(source, incoming, cx);
+        }
+        self.refresh_badge(cx);
+    }
+
+    /// Messages that came before their chat was in the chat list, the first messages of a new
+    /// chat, count once the reloaded list has it.
+    fn on_listed_chats(&mut self, source: &Entity<AppState>, cx: &mut Context<Self>) {
+        let own_elsewhere = self.own_elsewhere(source, cx);
+        let Some(tracker) = self
+            .sources
+            .iter_mut()
+            .find(|known| known.state == *source)
+            .map(|known| &mut known.tracker)
+            .filter(|tracker| tracker.has_unlisted())
+        else {
+            return;
+        };
+        tracker.set_own_elsewhere(own_elsewhere);
+        let state = source.read(cx);
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
+        let found = tracker.collect_unlisted(
+            &state.store,
+            &state.sidebar,
+            my_user_id.as_deref(),
+            &state.late_arrivals,
+        );
+        for incoming in found {
+            self.handle_incoming_from(source, incoming, cx);
+        }
+    }
+
+    fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
+        let state = self.app.read(cx);
+        let selected = !state.conversation_covered
+            && state
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.conversation_id() == conversation_id);
+        let own_do_not_disturb = own_do_not_disturb(state);
+        let own_busy = own_presence(state) == PresenceKind::Busy;
+        let server_in_call = match (state.engine.as_ref(), state.directory.me.as_ref()) {
+            (Some(engine), Some(me)) => data::in_call(engine, &me.user_id),
+            _ => false,
+        };
+        let call = self.calls.read(cx).call.as_ref();
+        let in_call = in_call(server_in_call, call.map(|call| &call.model));
+        let paused = state.notifications_paused(chrono::Utc::now());
+        Environment {
+            chat_in_foreground: selected && self.main_window_active(cx),
+            system_quiet: platform::system_quiet(),
+            own_do_not_disturb,
+            paused,
+            own_busy,
+            in_call,
+        }
+    }
+
+    fn main_window_active(&self, cx: &mut Context<Self>) -> bool {
+        self.main_window
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false)
+    }
+
+    fn handle_incoming_from(
+        &mut self,
+        source: &Entity<AppState>,
+        mut incoming: Incoming,
+        cx: &mut Context<Self>,
+    ) {
+        incoming.chat.desktop = source
+            .read(cx)
+            .chat_desktop_notifications(&incoming.conversation_id);
+        let bubble_text = match incoming.preview.text() {
+            Some(text) => text.replace('\n', " "),
+            None => tr("notify.sent_picture"),
+        };
+        source.update(cx, |state, cx| {
+            state.note_call_chat_message(
+                &incoming.conversation_id,
+                &incoming.message_id,
+                incoming.sender_id.clone(),
+                &incoming.sender_name,
+                &bubble_text,
+                cx,
+            )
+        });
+        let environment = self.environment(&incoming.conversation_id, cx);
+        self.show_incoming(source, &incoming, environment, cx);
+        if !environment.chat_in_foreground {
+            self.urgent_repeats.track(&incoming, Utc::now());
+            self.waker.wake();
+        }
+        if waits_for_tag(&self.settings, &incoming, environment) {
+            self.show_if_in_tag(source, with_my_tag(incoming), cx);
+        }
+    }
+
+    fn show_incoming(
+        &mut self,
+        source: &Entity<AppState>,
+        incoming: &Incoming,
+        environment: Environment,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = decide(&self.settings, incoming, environment);
+        self.present(source, incoming, decision, cx);
+        if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+            && let Some(native) = self.main_native
+        {
+            platform::flash(native);
+        }
+    }
+
+    /// Shows a message with a tag mention once Teams counts me in the tag. When that cannot be
+    /// found out it shows too: a toast too many is better than a missed call for help.
+    fn show_if_in_tag(
+        &mut self,
+        source: &Entity<AppState>,
+        incoming: Incoming,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (
+            source.entity_id(),
+            incoming.conversation_id.clone(),
+            incoming.message_id.clone(),
+        );
+        self.tag_lookups.insert(key.clone());
+        let engine = source.read(cx).engine.clone();
+        let lookup = engine.map(|engine| {
+            let (conversation_id, message_id) = (
+                incoming.conversation_id.clone(),
+                incoming.message_id.clone(),
+            );
+            runtime::spawn(async move {
+                engine
+                    .tag_mention_reaches_me(&conversation_id, &message_id)
+                    .await
+            })
+        });
+        let source = source.clone();
+        cx.spawn(async move |this, cx| {
+            let in_tag = match lookup {
+                Some(lookup) => !matches!(lookup.await, Ok(Some(false))),
+                None => true,
+            };
+            this.update(cx, |center, cx| {
+                // Gone once the channel was opened meanwhile.
+                let waiting = center.tag_lookups.remove(&key);
+                if !in_tag || !waiting || !center.sources.iter().any(|known| known.state == source)
+                {
+                    return;
+                }
+                let state = source.read(cx);
+                if state.engine.as_ref().is_some_and(|engine| {
+                    engine.channel_message_was_read(&incoming.conversation_id, incoming.created_at)
+                }) {
+                    return;
+                }
+                let Some(incoming) = after_waiting(incoming, &state.store, &state.sidebar) else {
+                    return;
+                };
+                let environment = center.environment(&incoming.conversation_id, cx);
+                center.show_incoming(&source, &incoming, environment, cx);
+                center.waker.wake();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn present(
+        &mut self,
+        source: &Entity<AppState>,
+        incoming: &Incoming,
+        decision: Decision,
+        cx: &mut Context<Self>,
+    ) {
+        if !decision.toast {
+            self.stack.note_newer_post(&incoming.conversation_id);
+            return;
+        }
+        let now = Instant::now();
+        let outcome = self.stack.push(incoming, now);
+        let org = (*source != self.app)
+            .then(|| source.read(cx).orgs.current().cloned())
+            .flatten();
+        let source = source.clone();
+        if let Some(model) = self.stack.get_mut(outcome.id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+            model.org = org;
+            model.source = Some(source.clone());
+        }
+        let throttle_allows = self.throttle.allow(&incoming.conversation_id, now);
+        // A system alert leaves the stack at once, so the next message there is always a new toast.
+        let first_mention = !cfg!(target_os = "linux")
+            && incoming.mentions_me
+            && self
+                .desktop_targets
+                .has_plain_message(&incoming.conversation_id, &source);
+        let audible = outcome.plays_sound(throttle_allows)
+            || first_mention
+            || (decision.urgent_sound && throttle_allows);
+        if decision.sound && audible && !self.app.read(cx).mode.demo {
+            if decision.urgent_sound {
+                self.play_urgent_sound(cx);
+            } else {
+                self.play_notification_sound(cx);
+            }
+        }
+        // Linux has its own D-Bus backend with inline replies. Demo messages
+        // stay local except when the user explicitly sends a test.
+        let test = incoming.conversation_id == "test-notification";
+        let native = if self.demo_mode {
+            test
+        } else {
+            cfg!(any(windows, target_os = "macos"))
+        };
+        #[cfg(target_os = "macos")]
+        let native = native && platform::is_bundled();
+        if self.settings.use_system_notifications()
+            && native
+            && let Some(model) = self.stack.remove(outcome.id)
+        {
+            self.withdraw_native(Some((&model.conversation_id, &source)), cx);
+            let text = describe(&model, shows_preview(&self.settings));
+            let model_kind = model.kind.clone();
+            if let Some(evicted) = self.desktop_targets.remember(
+                model.id,
+                super::desktop_targets::DesktopTarget {
+                    pending: cfg!(any(target_os = "macos", windows))
+                        .then(|| Box::new(incoming.clone())),
+                    mention: model.mentions_me,
+                    seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
+                        == Some(true),
+                    conversation_id: model.conversation_id,
+                    message_id: model.message_id,
+                    org: model.org,
+                    source: model.source,
+                    is_channel: matches!(model.kind, ChatKind::Channel { .. }),
+                    proposal_id: None,
+                },
+            ) {
+                cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
+            }
+            cx.show_system_notification(SystemNotification {
+                tag: format!("{}{}", native_prefix(), model.id).into(),
+                title: match &model_kind {
+                    ChatKind::Channel { .. } => format!("{} - {}", text.title, text.subtitle),
+                    _ => text.title,
+                }
+                .into(),
+                body: text.preview.into(),
+                actions: if test {
+                    Vec::new()
+                } else {
+                    vec![SystemNotificationAction {
+                        id: "mark-read".into(),
+                        label: tr("notify.mark_read").into(),
+                    }]
+                },
+            });
+            return;
+        }
+        if let Some(user_id) = incoming.sender_id.clone() {
+            source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        }
+        if shows_preview(&self.settings) && self.draws_own_cards() {
+            let pictures = incoming.preview.arrival_pictures();
+            if !pictures.is_empty() {
+                source.update(cx, |state, cx| state.prefetch_images_quietly(pictures, cx));
+            }
+        }
+        self.sync_windows(cx);
+    }
+
+    fn own_feature_decision(&self, cx: &mut Context<Self>) -> Decision {
+        let environment = self.environment("", cx);
+        decide_proposal(
+            &self.settings,
+            teams_core::DesktopNotifications::MatchAllChats,
+            environment,
+        )
+    }
+
+    fn present_org_message(&mut self, message: &OrgMessage, cx: &mut Context<Self>) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let now = Instant::now();
+        let id = self.stack.push_org_message(message, now);
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+        }
+        if decision.sound && self.throttle.allow(&message.conversation_id, now) {
+            self.play_notification_sound(cx);
+        }
+        self.sync_windows(cx);
+    }
+
+    fn present_status_change(&mut self, user_id: &str, text: &str, cx: &mut Context<Self>) {
+        if !self.own_feature_decision(cx).toast {
+            return;
+        }
+        let (name, conversation_id) = {
+            let state = self.app.read(cx);
+            let name = state
+                .followed_presence
+                .iter()
+                .find(|person| person.user_id == user_id)
+                .map(|person| person.name.clone())
+                .unwrap_or_default();
+            (
+                name,
+                state.one_on_one_chat_with(user_id).unwrap_or_default(),
+            )
+        };
+        let id =
+            self.stack
+                .push_status_change(user_id, &name, text, &conversation_id, Instant::now());
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+        }
+        let user_id = user_id.to_owned();
+        self.app
+            .update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        self.sync_windows(cx);
+    }
+
+    /// A message reminder came due: a toast like the message's own, with Teams' sound
+    /// and quiet rules for own features. Clicking it opens the message.
+    fn present_reminder(
+        &mut self,
+        source: &Entity<AppState>,
+        reminder: &store::ReminderRecord,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let incoming = {
+            let state = source.read(cx);
+            let me = state.directory.me.as_ref().map(|me| me.user_id.as_str());
+            state
+                .message_record(&reminder.conversation_id, &reminder.message_id)
+                .and_then(|record| {
+                    super::incoming::build_incoming(&record, &state.store, &state.sidebar, me)
+                })
+                .unwrap_or_else(|| reminder_incoming(reminder))
+        };
+        let org = (*source != self.app)
+            .then(|| source.read(cx).orgs.current().cloned())
+            .flatten();
+        let id = self.stack.push_reminder(&incoming, Instant::now());
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+            model.org = org;
+            model.source = Some(source.clone());
+        }
+        if decision.sound {
+            self.play_notification_sound(cx);
+        }
+        self.sync_windows(cx);
+    }
+
+    pub fn present_agent_run(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let failed = matches!(run.state, RunState::Failed { .. });
+        let title_key = if failed {
+            "notify.agent_failed"
+        } else {
+            "notify.agent_finished"
+        };
+        let body = if failed {
+            run.shown_step()
+        } else {
+            first_lines(&run.final_text, AGENT_BODY_LINES)
+        };
+        let toast = AgentToast {
+            kind: AgentToastKind::Run {
+                run_id: run.id,
+                // Empty when the agent cannot open a session, so the toast offers no "Open session".
+                session_id: if crate::agents::can_open_session(&run.session_id, cx) {
+                    run.session_id.clone()
+                } else {
+                    String::new()
+                },
+                failed,
+            },
+            header: format!(
+                "{} - {} - {}",
+                run.action_label,
+                run.agent_name,
+                run.elapsed_text()
+            ),
+            title: tr_with(
+                title_key,
+                &[
+                    ("agent", run.agent_name.as_str()),
+                    ("action", run.action_label.as_str()),
+                    ("sender", run.sender_name.as_str()),
+                ],
+            ),
+            body: if body.is_empty() {
+                tr("notify.agent_done")
+            } else {
+                body
+            },
+        };
+        let now = Instant::now();
+        let id = self
+            .stack
+            .push_agent(toast, &run.conversation_id, &run.message_id, now);
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+        }
+        if decision.sound && !self.app.read(cx).mode.demo {
+            self.play_notification_sound(cx);
+        }
+        self.sync_windows(cx);
+    }
+
+    pub fn agent_toast_follow_up(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(agent) = self.stack.get(id).and_then(|toast| toast.agent.clone()) else {
+            return;
+        };
+        self.drop_toast(id, cx);
+        match agent.kind {
+            AgentToastKind::Run {
+                run_id,
+                failed: true,
+                ..
+            } => crate::agents::retry_run(run_id, cx),
+            AgentToastKind::Run { session_id, .. } => crate::agents::open_session(&session_id, cx),
+            AgentToastKind::Proposal { .. } => {}
+        }
+    }
+
+    fn on_proposals(&mut self, cx: &mut Context<Self>) {
+        let pending = agent_api::pending_proposals(cx);
+        let unseen: HashSet<&str> = pending
+            .iter()
+            .filter(|proposal| !proposal.seen)
+            .map(|proposal| proposal.id.as_str())
+            .collect();
+        let resolved: Vec<u64> = self
+            .stack
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                self.stack
+                    .get(*id)
+                    .and_then(|toast| toast.agent.as_ref()?.proposal_id())
+                    .is_some_and(|proposal_id| !unseen.contains(proposal_id))
+            })
+            .collect();
+        for id in resolved {
+            self.drop_toast(id, cx);
+        }
+        let arrived: Vec<PendingProposal> = pending
+            .iter()
+            .filter(|proposal| {
+                !self.known_proposals.contains(&proposal.id)
+                    && !proposal.seen
+                    && proposal.created_at >= self.started_at
+            })
+            .cloned()
+            .collect();
+        self.known_proposals = pending.into_iter().map(|proposal| proposal.id).collect();
+        for proposal in arrived {
+            self.present_proposal(&proposal, cx);
+        }
+        self.refresh_badge(cx);
+    }
+
+    fn present_proposal(&mut self, proposal: &PendingProposal, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let desktop = state.chat_desktop_notifications(&proposal.conversation_id);
+        let conversation =
+            agent_api::pending::conversation_label(&state.sidebar, &proposal.conversation_id);
+        let environment = self.environment(&proposal.conversation_id, cx);
+        let decision = decide_proposal(&self.settings, desktop, environment);
+        if !decision.toast {
+            return;
+        }
+        let toast = AgentToast {
+            kind: AgentToastKind::Proposal {
+                proposal_id: proposal.id.clone(),
+            },
+            header: conversation.unwrap_or_else(|| proposal.agent.to_owned()),
+            title: proposal.title(),
+            body: proposal.detail(),
+        };
+        let id = self.stack.push_agent(
+            toast,
+            &proposal.conversation_id,
+            proposal.jump_message_id(),
+            Instant::now(),
+        );
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+        }
+        if decision.sound && !self.demo_mode {
+            self.play_notification_sound(cx);
+        }
+        if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+            && let Some(native) = self.main_native
+        {
+            platform::flash(native);
+        }
+        self.sync_windows(cx);
+    }
+
+    fn visible_ids(&self) -> Vec<u64> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
+        self.stack.visible().iter().map(|toast| toast.id).collect()
+    }
+
+    /// The visible toasts and their heights, top to bottom.
+    fn toast_heights(&self, cx: &mut App) -> Vec<(u64, f32)> {
+        self.stack
+            .visible()
+            .iter()
+            .map(|toast| {
+                let lines = match &toast.agent {
+                    Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
+                    None => {
+                        let text = describe(toast, shows_preview(&self.settings));
+                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
+                    }
+                };
+                (toast.id, layout::toast_height(toast, lines))
+            })
+            .collect()
+    }
+
+    /// What the main window draws when notifications stay inside the app.
+    pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
+        if !self.settings.in_app_only || self.settings.all_off {
+            return None;
+        }
+        Some(InAppCards {
+            corner: self.settings.corner,
+            toasts: self.toast_heights(cx),
+            calls: self.call_cards(cx),
+            hide_all: self.stack.visible().len() > 1 || self.stack.queued_count() > 0,
+        })
+    }
+
+    fn work_area(&self, cx: &App) -> WorkArea {
+        if let Some(area) = self.main_native.and_then(platform::work_area) {
+            return area;
+        }
+        let bounds = cx
+            .primary_display()
+            .map(|display| display.bounds())
+            .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(720.))));
+        WorkArea {
+            left: f32::from(bounds.origin.x) as i32,
+            top: f32::from(bounds.origin.y) as i32,
+            right: f32::from(bounds.origin.x + bounds.size.width) as i32,
+            bottom: f32::from(bounds.origin.y + bounds.size.height) as i32,
+            scale: 1.,
+        }
+    }
+
+    /// The calls ringing while all notifications are off, for the window to show quietly. Rings
+    /// reach the home org, whichever org the window shows.
+    pub fn quiet_rings(&self, cx: &App) -> Vec<crate::call::RingEntry> {
+        if !self.settings.all_off {
+            return Vec::new();
+        }
+        self.home.read(cx).rings.ringing().cloned().collect()
+    }
+
+    /// Whether answering a ring ends the call in progress, whichever org holds it.
+    pub fn answering_ends_call(&self, cx: &App) -> bool {
+        self.calls.read(cx).call.is_some()
+    }
+
+    /// Ring and meeting cards that get a window of their own.
+    fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
+        if self.settings.in_app_only {
+            return Vec::new();
+        }
+        self.call_cards(cx)
+    }
+
+    fn call_cards(&self, cx: &App) -> Vec<(CallToast, f32)> {
+        if self.settings.all_off {
+            return Vec::new();
+        }
+        let in_call = self.calls.read(cx).call.is_some();
+        let state = self.home.read(cx);
+        let rings = state
+            .rings
+            .ringing()
+            .map(|entry| (CallToast::Ring(entry.ring.ring_id), ring_height(in_call)));
+        let meetings = state
+            .meeting_toasts
+            .entries()
+            .iter()
+            .map(|toast| (CallToast::Meeting(toast.id), MEETING_HEIGHT));
+        rings.chain(meetings).collect()
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallCardMode {
+    /// Try only a Wayland layer-shell card (no plain toplevel fallback). When the compositor
+    /// supports layer-shell (KDE, Hyprland, sway), the anchored card is the sole alert; when it
+    /// refuses layer-shell (GNOME, Niri), the desktop notification with actions is the sole alert.
+    LayerShellOnly,
+    /// Do not open unanchored plain-window cards: the desktop notification daemon advertises
+    /// `actions` and the compositor cannot anchor cards on top (X11 or layer-shell refused).
+    DesktopOnly,
+    /// Open in-app call and meeting cards (with plain-window fallback) because no desktop
+    /// notification daemon with `actions` is available.
+    CardWithFallback,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn call_card_mode(
+    wayland: bool,
+    layer_shell_refused: bool,
+    desktop_supports_actions: bool,
+) -> CallCardMode {
+    if !desktop_supports_actions {
+        return CallCardMode::CardWithFallback;
+    }
+    if wayland && !layer_shell_refused {
+        CallCardMode::LayerShellOnly
+    } else {
+        CallCardMode::DesktopOnly
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallToast, f32)> {
+    toasts
+        .iter()
+        .copied()
+        .filter(|(key, _)| matches!(key, CallToast::Ring(_) | CallToast::Meeting(_)))
+        .collect()
+}
+
+impl NotificationCenter {
+    #[cfg(target_os = "linux")]
+    fn desktop_supports_actions(&self) -> bool {
+        self.desktop
+            .as_ref()
+            .is_some_and(DesktopNotifications::supports_actions)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn call_card_mode(&self, cx: &App) -> CallCardMode {
+        call_card_mode(
+            cx.compositor_name() == "Wayland",
+            LAYER_SHELL_REFUSED.load(Ordering::Relaxed),
+            self.desktop_supports_actions(),
+        )
+    }
+
+    /// On Linux with a notification service connected, each call or meeting alerts once:
+    /// - On layer-shell compositors (KDE, Hyprland, sway), the anchored corner card is the alert
+    ///   and its desktop banner is suppressed.
+    /// - On GNOME, Niri, and X11 where a card would be an unanchored plain window, the desktop
+    ///   notification is the sole alert when the daemon advertises `actions`; the card remains
+    ///   the fallback when no daemon with `actions` is connected.
+    #[cfg(target_os = "linux")]
+    fn card_is_the_alert(&self, key: CallToast) -> bool {
+        self.call_opening.contains(&key)
+            || self
+                .call_windows
+                .get(&key)
+                .is_some_and(|window| window.anchored.is_some())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
+        if self.call_card_mode(cx) == CallCardMode::DesktopOnly {
+            let stale: Vec<CallToast> = self.call_windows.keys().copied().collect();
+            for key in stale {
+                self.close_call_window(key, cx);
+            }
+            return;
+        }
+        let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
+        let stale: Vec<CallToast> = self
+            .call_windows
+            .keys()
+            .copied()
+            .filter(|key| !rings.iter().any(|(toast, _)| toast == key))
+            .collect();
+        for key in stale {
+            self.close_call_window(key, cx);
+        }
+        let area = self.work_area(cx);
+        let heights: Vec<f32> = rings.iter().map(|(_, height)| *height).collect();
+        let slots = layout::stack_slots(area, self.settings.corner, &heights, false);
+        for ((key, _), slot) in rings.iter().zip(slots.toasts.iter()) {
+            self.place_call_toast(*key, *slot, area, cx);
+        }
+    }
+
+    fn finish_ring_card(&mut self, ring_id: u64, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        {
+            let still_ringing = self
+                .home
+                .read(cx)
+                .rings
+                .ringing()
+                .any(|entry| entry.ring.ring_id == ring_id);
+            if !still_ringing {
+                self.queue_desktop_close(DesktopKey::Ring(ring_id));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ring_id;
+        self.sync_windows(cx);
+    }
+
+    fn sync_windows(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if self.desktop.is_some() {
+            // Cards first: a card still opening holds back its banner.
+            self.sync_ring_cards(cx);
+            self.sync_desktop(cx);
+            return;
+        }
+        let visible = self.visible_ids();
+        let stale: Vec<u64> = self
+            .windows
+            .keys()
+            .filter(|id| !visible.contains(id))
+            .copied()
+            .collect();
+        for id in stale {
+            self.close_window(id, cx);
+        }
+        let call_toasts = self.call_toasts(cx);
+        let stale_call_toasts: Vec<CallToast> = self
+            .call_windows
+            .keys()
+            .filter(|key| !call_toasts.iter().any(|(toast, _)| toast == *key))
+            .copied()
+            .collect();
+        for key in stale_call_toasts {
+            self.close_call_window(key, cx);
+        }
+        let area = self.work_area(cx);
+        let mut heights: Vec<f32> = self
+            .toast_heights(cx)
+            .into_iter()
+            .map(|(_, height)| height)
+            .collect();
+        heights.extend(call_toasts.iter().map(|(_, height)| *height));
+        let with_hide_all =
+            !self.settings.in_app_only && (visible.len() > 1 || self.stack.queued_count() > 0);
+        let slots = layout::stack_slots(area, self.settings.corner, &heights, with_hide_all);
+        for (id, slot) in visible.iter().zip(slots.toasts.iter()) {
+            self.place_toast(*id, *slot, area, cx);
+        }
+        for ((key, _), slot) in call_toasts
+            .iter()
+            .zip(slots.toasts.iter().skip(visible.len()))
+        {
+            self.place_call_toast(*key, *slot, area, cx);
+        }
+        self.sync_pill(slots.pill, area, cx);
+    }
+
+    fn place_call_toast(
+        &mut self,
+        key: CallToast,
+        slot: Slot,
+        area: WorkArea,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(window) = self.call_windows.get(&key) else {
+            self.open_call_window(key, slot, area, cx);
+            return;
+        };
+        // The stack moved under a card that cannot move: it opens again in its new slot.
+        if window.anchored.is_some_and(|anchored| anchored != slot) {
+            self.close_call_window(key, cx);
+            if !self.call_windows.contains_key(&key) {
+                self.open_call_window(key, slot, area, cx);
+            }
+            return;
+        }
+        if window.anchored.is_none() {
+            let offset = self.slide_offset(window.opened, area);
+            window.place(slot, slot.x + offset, area.scale, cx);
+        }
+    }
+
+    fn open_call_window(
+        &mut self,
+        key: CallToast,
+        slot: Slot,
+        area: WorkArea,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.call_opening.insert(key) {
+            return;
+        }
+        let options = ring_card_options(slot, area);
+        // A Wayland client cannot place its own window, so the card goes on the layer shell
+        // where the compositor has one (KDE, wlroots). When the desktop notification daemon
+        // supports `actions`, do not fall back to an unanchored plain window that duplicates the
+        // banner on GNOME/Niri/X11.
+        #[cfg(target_os = "linux")]
+        let (options, fallback, layered) = match self.call_card_mode(cx) {
+            CallCardMode::DesktopOnly => {
+                self.call_opening.remove(&key);
+                return;
+            }
+            CallCardMode::LayerShellOnly => {
+                let corner = self.settings.corner;
+                (corner_card_options(slot, area, corner), None, true)
+            }
+            CallCardMode::CardWithFallback => {
+                if cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed)
+                {
+                    let corner = self.settings.corner;
+                    (corner_card_options(slot, area, corner), Some(options), true)
+                } else {
+                    (options, None, false)
+                }
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (fallback, layered) = (None, false);
+        #[cfg(target_os = "linux")]
+        let has_fallback = fallback.is_some();
+        open_popup_or(
+            options,
+            fallback,
+            cx,
+            move |center, _, cx| match key {
+                CallToast::Ring(ring_id) => {
+                    AnyView::from(cx.new(|cx| RingView::new(center, ring_id, cx)))
+                }
+                CallToast::Meeting(toast_id) => {
+                    AnyView::from(cx.new(|cx| MeetingToastView::new(center, toast_id, cx)))
+                }
+            },
+            move |this, window, cx| {
+                this.call_opening.remove(&key);
+                #[cfg(target_os = "linux")]
+                if layered
+                    && window
+                        .as_ref()
+                        .map_or(!has_fallback, |opened| opened.fallback)
+                {
+                    LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
+                }
+                if let Some(mut window) = window {
+                    // A layer surface keeps the margins it opened with.
+                    if layered && !window.fallback {
+                        window.anchored = Some(slot);
+                    }
+                    #[cfg(target_os = "linux")]
+                    if window.anchored.is_none()
+                        && this.call_card_mode(cx) == CallCardMode::DesktopOnly
+                    {
+                        let _ = window
+                            .handle
+                            .update(cx, |_, window, _| window.remove_window());
+                    } else {
+                        this.call_windows.insert(key, window);
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    this.call_windows.insert(key, window);
+                    // The switch can have been turned on while the card was opening.
+                    if !this.call_toasts(cx).iter().any(|(toast, _)| *toast == key) {
+                        this.close_call_window(key, cx);
+                    }
+                }
+                // Only an anchored card replaces the banner: publish it for a window or no card.
+                #[cfg(target_os = "linux")]
+                if this.desktop.is_some() {
+                    this.sync_desktop(cx);
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = cx;
+            },
+        );
+    }
+
+    fn close_call_window(&mut self, key: CallToast, cx: &mut Context<Self>) {
+        let closed = self.call_windows.get(&key).is_some_and(|window| {
+            window
+                .handle
+                .update(cx, |_, window, _| window.remove_window())
+                .is_ok()
+                || !window_is_open(window.handle.window_id(), cx)
+        });
+        if closed {
+            self.call_windows.remove(&key);
+        }
+    }
+
+    fn on_meeting_reminder(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.all_off
+            && !self.home.read(cx).meeting_toasts.is_empty()
+            && !self.main_window_active(cx)
+            && let Some(native) = self.main_native
+        {
+            platform::flash(native);
+        }
+        self.sync_windows(cx);
+        cx.notify();
+    }
+
+    fn on_meeting_chime(&mut self, cx: &mut Context<Self>) {
+        let busy = self.environment("", cx).busy();
+        if meeting_start_sound(&self.settings, busy) && !self.reminders_quiet(cx) && !self.demo_mode
+        {
+            sound_cache::play(CallTone::MeetingReminder.file_name(), cx);
+        }
+    }
+
+    fn on_call_tone(&mut self, tone: CallTone, cx: &mut Context<Self>) {
+        let silenced = self.settings.all_off && tone == CallTone::MeetingReminder;
+        if !self.demo_mode && !silenced {
+            sound_cache::play(tone.file_name(), cx);
+        }
+    }
+
+    pub fn join_meeting_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        self.home
+            .update(cx, |state, cx| state.join_meeting_toast(id, cx));
+    }
+
+    fn reminders_quiet(&self, cx: &App) -> bool {
+        self.settings.all_off || platform::system_quiet() || own_do_not_disturb(self.app.read(cx))
+    }
+
+    fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
+        let ringing = self.home.read(cx).rings.is_ringing();
+        if ringing
+            && !self.settings.all_off
+            && !self.main_window_active(cx)
+            && let Some(native) = self.main_native
+        {
+            platform::flash(native);
+        }
+        self.sync_windows(cx);
+        self.sync_ring_tone(ringing, cx);
+        cx.notify();
+    }
+
+    fn sync_ring_tone(&mut self, ringing: bool, cx: &mut Context<Self>) {
+        if !ringing || self.demo_mode {
+            self.ring_tone = None;
+            return;
+        }
+        let call_type = (self.home.read(cx).rings.ringing().next())
+            .map(|entry| entry.ring.call_type)
+            .unwrap_or_default();
+        if (self.ring_tone.as_ref()).is_some_and(|(playing, _)| *playing == call_type) {
+            return;
+        }
+        self.ring_tone = None;
+        let environment = self.environment("", cx);
+        let native_call = self.calls.read(cx).call.is_some();
+        let ringtone = ringtone_for(&self.settings, call_type, native_call, environment.busy());
+        if let Some(ringtone) = ringtone {
+            let second_ringer = load_second_ringer(&self.home.read(cx).store);
+            let sound = sound_cache::start_ring(ringtone.file_name(), second_ringer, cx);
+            self.ring_tone = Some((call_type, sound));
+        }
+    }
+
+    fn sync_call_sounds(&mut self, cx: &Context<Self>) {
+        let model = self.calls.read(cx).call.as_ref().map(|call| &call.model);
+        let ringback = should_ringback(model) && !self.demo_mode;
+        let reconnecting =
+            model.is_some_and(|model| model.is_reconnecting() && !model.lobby) && !self.demo_mode;
+        sync_loop(&mut self.ringback, ringback, CallTone::OutgoingRinging, cx);
+        sync_loop(
+            &mut self.reconnecting,
+            reconnecting,
+            CallTone::Reconnecting,
+            cx,
+        );
+    }
+
+    fn slide_offset(&self, opened: Instant, area: WorkArea) -> i32 {
+        if !self.animations {
+            return 0;
+        }
+        let progress = (opened.elapsed().as_secs_f32() / SLIDE_DURATION.as_secs_f32()).min(1.);
+        let eased = 1. - (1. - progress).powi(3);
+        let distance = ((1. - eased) * SLIDE_DISTANCE * area.scale) as i32;
+        if self.settings.corner.is_right() {
+            distance
+        } else {
+            -distance
+        }
+    }
+
+    fn place_toast(&mut self, id: u64, slot: Slot, area: WorkArea, cx: &mut Context<Self>) {
+        if !self.windows.contains_key(&id) {
+            // A dismissed toast is only fading out: with no window to fade, there is nothing to open.
+            if self.stack.get(id).is_some_and(|toast| !toast.dismissed) {
+                self.open_toast_window(id, slot, area, cx);
+            }
+            return;
+        }
+        let offset = self
+            .windows
+            .get(&id)
+            .map(|window| self.slide_offset(window.opened, area))
+            .unwrap_or(0);
+        if let Some(window) = self.windows.get(&id)
+            && window.anchored.is_none()
+        {
+            window.place(slot, slot.x + offset, area.scale, cx);
+        }
+    }
+
+    fn open_toast_window(&mut self, id: u64, slot: Slot, area: WorkArea, cx: &mut Context<Self>) {
+        if !self.opening.insert(id) {
+            return;
+        }
+        open_popup(
+            popup_options(slot, area),
+            cx,
+            move |center, window, cx| cx.new(|cx| ToastView::new(center, id, window, cx)),
+            move |this, window, cx| {
+                this.opening.remove(&id);
+                if let Some(window) = window {
+                    this.windows.insert(id, window);
+                    // The toast can have been dismissed (the switch turned on) while it was opening.
+                    if this.stack.get(id).is_none_or(|toast| toast.dismissed) {
+                        this.close_window(id, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn sync_pill(&mut self, slot: Option<Slot>, area: WorkArea, cx: &mut Context<Self>) {
+        // While everything is off only exempt test toasts are left, and "hide all" has nothing to hide.
+        let Some(slot) = slot.filter(|_| !self.settings.all_off) else {
+            if let Some(pill) = self.pill.take() {
+                pill.handle
+                    .update(cx, |_, window, _| window.remove_window())
+                    .ok();
+            }
+            return;
+        };
+        if self.pill.is_none() && !self.pill_opening {
+            self.pill_opening = true;
+            open_popup(
+                popup_options(slot, area),
+                cx,
+                |center, _, cx| cx.new(|cx| PillView::new(center, cx)),
+                |this, window, cx| {
+                    this.pill_opening = false;
+                    // The switch can have been turned on while the pill was opening.
+                    if this.settings.all_off {
+                        if let Some(pill) = window {
+                            pill.handle
+                                .update(cx, |_, window, _| window.remove_window())
+                                .ok();
+                        }
+                    } else {
+                        this.pill = window;
+                    }
+                },
+            );
+        }
+        if let Some(pill) = self.pill.as_ref()
+            && pill.anchored.is_none()
+        {
+            pill.place(slot, slot.x, area.scale, cx);
+        }
+    }
+
+    fn close_window(&mut self, id: u64, cx: &mut Context<Self>) {
+        let closed = self.windows.get(&id).is_some_and(|window| {
+            window
+                .handle
+                .update(cx, |_, window, _| window.remove_window())
+                .is_ok()
+                || !window_is_open(window.handle.window_id(), cx)
+        });
+        if closed {
+            self.windows.remove(&id);
+        }
+    }
+
+    fn drop_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        self.queue_desktop_close(DesktopKey::Message(id));
+        let fast = self.animated(FAST_FADE);
+        self.stack.dismiss(id, Instant::now(), fast);
+        cx.notify();
+    }
+
+    pub fn hide_all(&mut self, cx: &mut Context<Self>) {
+        for id in self.stack.ids() {
+            self.drop_toast(id, cx);
+        }
+    }
+
+    fn sync_hover_hold(&mut self, now: Instant) {
+        let any_hovered = self.stack.any_hovered();
+        if !any_hovered && !self.hover_hold {
+            return;
+        }
+        if any_hovered {
+            let fast = self.animated(FAST_FADE);
+            self.stack.restore(now, fast);
+        }
+        for id in self.stack.ids() {
+            if let Some(toast) = self.stack.get_mut(id)
+                && !toast.queued
+            {
+                if any_hovered {
+                    toast.timer.pause(now);
+                } else if !toast.holds_open() {
+                    toast.timer.resume(now);
+                }
+            }
+        }
+        self.hover_hold = any_hovered;
+    }
+
+    fn is_dismissed(&self, id: u64) -> bool {
+        self.stack.get(id).is_none_or(|toast| toast.dismissed)
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if cfg!(any(windows, target_os = "linux"))
+            && now >= self.meeting_check
+            && !self.demo_mode
+            && self.home.read(cx).database.is_none()
+        {
+            self.meeting_check = now + Duration::from_secs(10);
+            self.sync_meetings(cx);
+        }
+        let (fade_in, slow) = (self.animated(FADE_IN), self.animated(SLOW_FADE));
+        for id in self.stack.expired(now) {
+            self.stack.fade_out(id, now, slow);
+        }
+        let gone = self.stack.gone(now);
+        for id in &gone {
+            self.stack.remove(*id);
+        }
+        // The in-app overlay draws from the stack, and nothing else may wake it once it empties.
+        if !gone.is_empty() {
+            cx.notify();
+        }
+        self.stack.promote(now, fade_in);
+        self.sync_hover_hold(now);
+        if !self.urgent_repeats.is_empty() {
+            self.repeat_urgent(cx);
+        }
+        if !self.home.read(cx).rings.is_empty() {
+            self.home.update(cx, |state, cx| state.tick_rings(cx));
+        }
+        // Reminders belong to home, but the visible Teams list can be a guest org.
+        let utc = Utc::now();
+        for org in std::iter::once(&self.home).chain((self.app != self.home).then_some(&self.app)) {
+            if org
+                .read(cx)
+                .next_live_check()
+                .is_none_or(|next| utc >= next)
+            {
+                org.update(cx, |state, cx| state.tick_live_meetings(utc, cx));
+            }
+        }
+        if self
+            .home
+            .read(cx)
+            .meeting_toasts
+            .is_due_for_check(Utc::now())
+        {
+            let show = !self.reminders_quiet(cx);
+            self.home
+                .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
+        }
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut needs_sync = self.needs_sync(cx);
+        #[cfg(target_os = "linux")]
+        if self
+            .desktop
+            .as_ref()
+            .is_some_and(DesktopNotifications::failed)
+        {
+            self.desktop = None;
+            self.desktop_actions = false;
+            self.desktop_published.clear();
+            self.desktop_close.clear();
+            self.desktop_withdraw.clear();
+            self.desktop_clear_history = false;
+            self.desktop_history = Default::default();
+            self.desktop_targets = Default::default();
+            needs_sync = true;
+        } else {
+            let actions = self.desktop_supports_actions();
+            if actions != self.desktop_actions {
+                self.desktop_actions = actions;
+                needs_sync = true;
+            }
+        }
+        // Poll desktop actions before sync so dismiss/reply land in the same tick.
+        #[cfg(target_os = "linux")]
+        if self.desktop.is_some() {
+            self.poll_desktop(cx);
+        }
+        if needs_sync {
+            self.sync_windows(cx);
+            cx.notify();
+        }
+        self.poll_tray(cx);
+        // Before the activation, so a command never runs without the window it came with.
+        let commands = single_instance::take_commands();
+        if single_instance::take_activation() {
+            let token = single_instance::take_activation_token();
+            self.raise_main_window_for_launch(token, cx);
+        }
+        self.run_commands(commands, cx);
+    }
+
+    /// One after the other: what a command asks other views for happens before the next one runs.
+    pub fn run_commands(&mut self, commands: Vec<String>, cx: &mut Context<Self>) {
+        if commands.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for command in commands {
+                this.update(cx, |this, cx| {
+                    if let Some(key) = command
+                        .strip_prefix("meeting-shortcut ")
+                        .and_then(|s| s.parse().ok())
+                    {
+                        this.open_meeting(key, cx);
+                        return;
+                    }
+                    this.calls
+                        .update(cx, |state, cx| state.run_remote_command(&command, cx))
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Anything on screen, opening, ringing or repeating needs the fast tick.
+    fn busy(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.needs_sync(cx)
+            || !self.opening.is_empty()
+            || self.pill_opening
+            || !self.call_opening.is_empty()
+            || !self.urgent_repeats.is_empty()
+            || !state.rings.is_empty()
+    }
+
+    /// Windows, sounds or desktop notifications to place or update this tick.
+    fn needs_sync(&self, cx: &App) -> bool {
+        let state = self.home.read(cx);
+        !self.stack.is_empty()
+            || !self.windows.is_empty()
+            || self.pill.is_some()
+            || !self.call_windows.is_empty()
+            || state.rings.is_ringing()
+            || !state.meeting_toasts.is_empty()
+            || self.desktop_pending()
+    }
+
+    /// `desktop_published` mirrors the toasts, rings and reminders above: the sync after
+    /// the last one goes closes their desktop notifications and empties it.
+    #[cfg(target_os = "linux")]
+    fn desktop_pending(&self) -> bool {
+        self.desktop.is_some()
+            && (!self.desktop_close.is_empty()
+                || !self.desktop_withdraw.is_empty()
+                || self.desktop_clear_history
+                || !self.desktop_published.is_empty())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn desktop_pending(&self) -> bool {
+        false
+    }
+
+    /// Idle, the loop sleeps until the next meeting reminder check, at most [`IDLE_TICK`].
+    fn next_tick_delay(&mut self, cx: &mut Context<Self>) -> Duration {
+        let busy = self.busy(cx);
+        if let Some(line) = self.tick_report.note(busy, Instant::now()) {
+            app_base::diagnostics::record(line);
+        }
+        if busy {
+            return TICK;
+        }
+        let until_reminder = self
+            .home
+            .read(cx)
+            .meeting_toasts
+            .next_check()
+            .and_then(|next| (next - Utc::now()).to_std().ok())
+            .unwrap_or_default();
+        let until_live = [&self.home, &self.app]
+            .into_iter()
+            .filter_map(|org| org.read(cx).next_live_check())
+            .min()
+            .map(|next| (next - Utc::now()).to_std().unwrap_or_default())
+            .unwrap_or(IDLE_TICK);
+        until_reminder.min(until_live).clamp(TICK, IDLE_TICK)
+    }
+
+    fn repeat_urgent(&mut self, cx: &mut Context<Self>) {
+        let sidebars: Vec<&Sidebar> = self
+            .sources
+            .iter()
+            .map(|source| &source.state.read(cx).sidebar)
+            .collect();
+        self.urgent_repeats.stop_read(|conversation_id| {
+            sidebars
+                .iter()
+                .flat_map(|sidebar| sidebar.chats.iter())
+                .find(|chat| chat.id == conversation_id)
+                .and_then(|chat| chat.last_read_at.filter(|_| !chat.unread))
+        });
+        for incoming in self.urgent_repeats.due(Utc::now()) {
+            let environment = self.environment(&incoming.conversation_id, cx);
+            if environment.chat_in_foreground {
+                self.urgent_repeats
+                    .stop_conversation(&incoming.conversation_id);
+                continue;
+            }
+            let decision = decide(&self.settings, &incoming, environment);
+            // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
+            if decision.toast {
+                self.stack.remove_conversation(&incoming.conversation_id);
+            }
+            let source = self.org_of_conversation(&incoming.conversation_id, cx);
+            self.present(&source, &incoming, decision, cx);
+            if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+                && let Some(native) = self.main_native
+            {
+                platform::flash(native);
+            }
+        }
+    }
+
+    /// Only a withdrawal wakes the loop: a wake during a tick would start the next one at
+    /// once.
+    #[cfg(target_os = "linux")]
+    fn withdraw_desktop(&mut self, withdraw: Vec<String>) {
+        if self.desktop.is_some() && !withdraw.is_empty() {
+            self.desktop_withdraw.extend(withdraw);
+            self.waker.wake();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn queue_desktop_close(&mut self, key: DesktopKey) {
+        if self.desktop.is_none() {
+            return;
+        }
+        self.desktop_close.push(key.replace_token());
+        self.waker.wake();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn message_labels() -> MessageLabels {
+        MessageLabels {
+            mark_read: crate::i18n::tr("notify.mark_read"),
+            reply: crate::i18n::tr("notify.reply"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ring_labels() -> RingLabels {
+        RingLabels {
+            decline: crate::i18n::tr("notify.decline"),
+            accept: crate::i18n::tr("notify.accept"),
+            audio: crate::i18n::tr("notify.audio"),
+            video: crate::i18n::tr("notify.video"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn meeting_labels() -> MeetingLabels {
+        MeetingLabels {
+            join: crate::i18n::tr("notify.join"),
+            snooze: crate::i18n::tr("notify.snooze"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn to_bus(
+        payload: DesktopPayload,
+        image: Option<NotificationImage>,
+        message_count: Option<u32>,
+    ) -> BusNotification {
+        BusNotification {
+            logical_key: payload.key.replace_token(),
+            message_count,
+            replace_key: payload.replace_key,
+            summary: payload.summary,
+            body: payload.body,
+            actions: payload
+                .actions
+                .into_iter()
+                .map(|action| (action.id.to_owned(), action.label))
+                .collect(),
+            timeout_ms: payload.timeout_ms,
+            urgency: payload.urgency as u8,
+            category: payload.category.to_owned(),
+            image,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn avatar_notification_image(
+        &mut self,
+        state: &AppState,
+        user_id: Option<&str>,
+    ) -> Option<NotificationImage> {
+        use crate::data::AvatarState;
+        use image::imageops::FilterType;
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let user_id = user_id?;
+        let AvatarState::Ready(photo) = state.directory.avatar(user_id)? else {
+            return None;
+        };
+        let bytes = photo.source_bytes();
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let fingerprint = hasher.finish();
+        if let Some((cached_fp, image)) = self.desktop_avatar_cache.get(user_id)
+            && *cached_fp == fingerprint
+        {
+            return Some(image.clone());
+        }
+        let decoded = image::load_from_memory(bytes).ok()?;
+        let rgba = decoded
+            .resize_exact(64, 64, FilterType::Lanczos3)
+            .into_rgba8();
+        let image = NotificationImage {
+            width: rgba.width(),
+            height: rgba.height(),
+            rgba: rgba.into_raw(),
+        };
+        self.desktop_avatar_cache
+            .insert(user_id.to_owned(), (fingerprint, image.clone()));
+        Some(image)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_desktop(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.is_none() {
+            return;
+        }
+        let preview_on = shows_preview(&self.settings);
+        let message_labels = Self::message_labels();
+        let ring_labels = Self::ring_labels();
+        let meeting_labels = Self::meeting_labels();
+        let mut visible = Vec::new();
+        let mut visible_logical = HashSet::new();
+        let mut used_avatars = HashSet::new();
+        // A dismissed toast is only fading out: it must not be published again.
+        let message_toasts: Vec<_> = self
+            .stack
+            .visible()
+            .iter()
+            .filter(|toast| !toast.dismissed && !self.settings.in_app_only)
+            .cloned()
+            .collect();
+        let (ring_payloads, meeting_payloads) = {
+            let state = self.home.read(cx);
+            let rings: Vec<_> = state
+                .rings
+                .ringing()
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
+                .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
+                .map(|entry| {
+                    (
+                        desktop_payload::ring_payload(
+                            entry.ring.ring_id,
+                            entry.caller_name(),
+                            entry.subtitle(),
+                            entry.ring.video,
+                            &ring_labels,
+                        ),
+                        entry.caller_user_id(),
+                    )
+                })
+                .collect();
+            let now = Utc::now();
+            let offset = Local::now().offset().fix();
+            let meetings: Vec<_> = state
+                .meeting_toasts
+                .entries()
+                .iter()
+                .filter(|_| !self.settings.all_off && !self.settings.in_app_only)
+                .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
+                .map(|toast| {
+                    let body = crate::call::meeting_subtitle(toast, now, offset);
+                    desktop_payload::meeting_payload(toast, &body, &meeting_labels)
+                })
+                .collect();
+            (rings, meetings)
+        };
+        if !message_toasts.is_empty() || !self.desktop_history.is_empty() {
+            let unread: HashSet<&str> = self
+                .sources
+                .iter()
+                .flat_map(|source| unread_conversation_ids(&source.state.read(cx).sidebar))
+                .collect();
+            let chat_messages = message_toasts.iter().filter(|toast| {
+                toast.agent.is_none()
+                    && !toast.status_change
+                    && !toast.reminder
+                    && !toast.conversation_id.is_empty()
+            });
+            for toast in chat_messages {
+                self.desktop_history.published(
+                    &toast.conversation_id,
+                    unread.contains(toast.conversation_id.as_str()),
+                );
+            }
+            // A conversation read while its toast was on screen is withdrawn once the toast goes.
+            let showing: HashSet<&str> = message_toasts
+                .iter()
+                .map(|toast| toast.conversation_id.as_str())
+                .collect();
+            let withdraw = self.desktop_history.read_since(&unread, &showing);
+            self.withdraw_desktop(withdraw);
+        }
+        for toast in desktop_payload::one_per_replace_key(&message_toasts) {
+            if !toast.conversation_id.is_empty() {
+                self.desktop_targets.remember(
+                    toast.id,
+                    super::desktop_targets::DesktopTarget {
+                        pending: None,
+                        mention: false,
+                        seen_unread: false,
+                        conversation_id: toast.conversation_id.clone(),
+                        message_id: toast.message_id.clone(),
+                        org: toast.org.clone(),
+                        source: toast.source.clone(),
+                        is_channel: matches!(toast.kind, ChatKind::Channel { .. }),
+                        proposal_id: toast
+                            .agent
+                            .as_ref()
+                            .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                    },
+                );
+            }
+            if let Some(user_id) = toast.sender_id.as_deref() {
+                used_avatars.insert(user_id.to_owned());
+            }
+            let source = toast.source.clone().unwrap_or_else(|| self.app.clone());
+            let image = self.avatar_notification_image(source.read(cx), toast.sender_id.as_deref());
+            let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
+            visible_logical.insert(payload.key.replace_token());
+            visible.push(Self::to_bus(payload, image, Some(toast.count)));
+        }
+        for (payload, caller_id) in ring_payloads {
+            if let Some(user_id) = caller_id.as_deref() {
+                used_avatars.insert(user_id.to_owned());
+            }
+            let image = self.avatar_notification_image(self.home.read(cx), caller_id.as_deref());
+            visible_logical.insert(payload.key.replace_token());
+            visible.push(Self::to_bus(payload, image, None));
+        }
+        for payload in meeting_payloads {
+            visible_logical.insert(payload.key.replace_token());
+            visible.push(Self::to_bus(payload, None, None));
+        }
+        self.desktop_avatar_cache
+            .retain(|user_id, _| used_avatars.contains(user_id));
+        let mut close = std::mem::take(&mut self.desktop_close);
+        for previous in &self.desktop_published {
+            if visible_logical.contains(previous) {
+                continue;
+            }
+            if previous.starts_with("ring:") || previous.starts_with("meeting:") {
+                close.push(previous.clone());
+            }
+        }
+        close.sort();
+        close.dedup();
+        let withdraw = std::mem::take(&mut self.desktop_withdraw);
+        let clear_history = std::mem::take(&mut self.desktop_clear_history);
+        if let Some(desktop) = &self.desktop {
+            desktop.sync(visible, close, withdraw, clear_history);
+        }
+        self.desktop_published = visible_logical;
+    }
+
+    #[cfg(target_os = "linux")]
+    fn poll_desktop(&mut self, cx: &mut Context<Self>) {
+        let Some(desktop) = &self.desktop else {
+            return;
+        };
+        let events = desktop.poll();
+        for event in events {
+            match event {
+                NotificationEvent::Action {
+                    logical_key,
+                    action_id,
+                } => self.handle_desktop_action(&logical_key, &action_id, cx),
+                NotificationEvent::Reply { logical_key, text } => {
+                    if let Some(DesktopKey::Message(id)) = parse_logical_key(&logical_key) {
+                        if self.is_dismissed(id) {
+                            self.reply_to_target(id, text, cx);
+                        } else {
+                            self.submit_reply(id, text, cx);
+                        }
+                    }
+                }
+                NotificationEvent::Closed {
+                    logical_key,
+                    reason,
+                } => {
+                    if reason == CLOSED_BY_USER
+                        && let Some(DesktopKey::Meeting(toast_id)) = parse_logical_key(&logical_key)
+                    {
+                        self.home
+                            .update(cx, |state, cx| state.dismiss_meeting_toast(toast_id, cx));
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn handle_desktop_action(
+        &mut self,
+        logical_key: &str,
+        action_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = parse_logical_key(logical_key) else {
+            return;
+        };
+        match key {
+            DesktopKey::Message(id) if self.is_dismissed(id) => {
+                self.handle_expired_action(id, action_id, cx);
+            }
+            DesktopKey::Message(id)
+                if action_id == action::DEFAULT
+                    || action_id == action::REPLY
+                    || action_id == "reply-open" =>
+            {
+                self.activate(id, cx);
+            }
+            DesktopKey::Message(id) if action_id == action::MARK_READ => self.mark_read(id, cx),
+            DesktopKey::Ring(ring_id) if action_id == action::DECLINE => {
+                self.queue_desktop_close(DesktopKey::Ring(ring_id));
+                self.home
+                    .update(cx, |state, cx| state.decline_ring(ring_id, cx));
+            }
+            DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_AUDIO => {
+                self.accept_ring(ring_id, calling::AcceptMode::Audio, cx);
+            }
+            DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_VIDEO => {
+                self.accept_ring(ring_id, calling::AcceptMode::Video, cx);
+            }
+            DesktopKey::Meeting(toast_id)
+                if action_id == action::JOIN || action_id == action::DEFAULT =>
+            {
+                self.queue_desktop_close(DesktopKey::Meeting(toast_id));
+                self.join_meeting_toast(toast_id, cx);
+            }
+            DesktopKey::Meeting(toast_id) if action_id == action::SNOOZE => {
+                self.queue_desktop_close(DesktopKey::Meeting(toast_id));
+                self.home
+                    .update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
+            }
+            _ => {}
+        }
+    }
+
+    fn meeting_choices(&self, cx: &App) -> Vec<super::up_next::Choice> {
+        super::up_next::choices(
+            self.home.read(cx),
+            self.calls.read(cx),
+            self.calls.entity_id(),
+        )
+    }
+
+    fn sync_meetings(&mut self, cx: &App) {
+        self.active_meeting =
+            super::up_next::current_key(self.calls.read(cx), self.calls.entity_id());
+        let choices = self.meeting_choices(cx);
+        let menu = (
+            tr("tray.up_next"),
+            choices.into_iter().map(|c| c.shortcut).collect::<Vec<_>>(),
+        );
+        if self.meeting_menu.as_ref() == Some(&menu) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(launcher) = &self.launcher_badge {
+            launcher.set_meetings(menu.clone());
+        }
+        #[cfg(windows)]
+        self.jump_list
+            .get_or_insert_with(platform::JumpList::new)
+            .update(menu.clone());
+        self.meeting_menu = Some(menu);
+    }
+
+    fn open_meeting(&mut self, key: u64, cx: &mut Context<Self>) {
+        // A menu can stay open while the call ends or an event changes.
+        let Some(choice) = self
+            .meeting_choices(cx)
+            .into_iter()
+            .find(|c| c.shortcut.key == key)
+        else {
+            return;
+        };
+        match choice.action {
+            super::up_next::Action::Return => app_hooks::raise_meeting(&self.calls, cx),
+            super::up_next::Action::Join(url, subject) => {
+                self.raise_main_window(cx);
+                self.home.update(cx, |state, cx| {
+                    state.join_calendar_meeting(Some(&url), &subject, cx)
+                });
+            }
+        }
+    }
+
+    fn poll_tray(&mut self, cx: &mut Context<Self>) {
+        let commands = self.tray.as_ref().map(Tray::poll).unwrap_or_default();
+        for command in commands {
+            match command {
+                TrayCommand::Toggle => self.toggle_main_window(cx),
+                TrayCommand::Open => self.raise_main_window(cx),
+                TrayCommand::SetStatus(kind) => {
+                    let forced = ForcedAvailability {
+                        kind,
+                        expires_at: None,
+                    };
+                    self.app
+                        .update(cx, |state, cx| state.set_own_availability(Some(forced), cx));
+                    self.sync_tray(cx);
+                }
+                TrayCommand::SetStatusDuration(duration) => {
+                    let Some(kind) = self
+                        .app
+                        .read(cx)
+                        .own_status
+                        .forced
+                        .map(|forced| forced.kind)
+                        .filter(|kind| *kind != ForcedKind::Available)
+                    else {
+                        continue;
+                    };
+                    let forced = ForcedAvailability {
+                        kind,
+                        expires_at: Some(duration.expires_at(Local::now())),
+                    };
+                    self.app
+                        .update(cx, |state, cx| state.set_own_availability(Some(forced), cx));
+                    self.sync_tray(cx);
+                }
+                TrayCommand::ResetStatus => {
+                    self.app
+                        .update(cx, |state, cx| state.set_own_availability(None, cx));
+                    self.sync_tray(cx);
+                }
+                TrayCommand::Notifications => {
+                    self.raise_main_window(cx);
+                    self.app.update(cx, |state, cx| {
+                        state.open_settings(SettingsSection::Notifications, cx)
+                    });
+                }
+                TrayCommand::Quit => {
+                    // The app is not in front for a tray click, so the question always
+                    // shows in the main window. Raise it here: on Windows it may be
+                    // hidden natively, which only this raise undoes.
+                    if app_hooks::quit_would_ask(cx) {
+                        self.raise_main_window(cx);
+                    }
+                    app_hooks::request_quit(cx);
+                }
+            }
+        }
+    }
+
+    fn toggle_main_window(&mut self, cx: &mut Context<Self>) {
+        if self.main_window_active(cx) {
+            if let Some(native) = self.main_native {
+                platform::hide_window(native);
+            } else {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                crate::main_window::hide(cx);
+            }
+        } else {
+            self.raise_main_window(cx);
+        }
+    }
+
+    pub fn accept_ring(&mut self, ring_id: u64, mode: calling::AcceptMode, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        self.home
+            .update(cx, |state, cx| state.accept_ring(ring_id, mode, cx));
+        self.finish_ring_card(ring_id, cx);
+    }
+
+    pub fn decline_ring(&mut self, ring_id: u64, cx: &mut Context<Self>) {
+        self.home
+            .update(cx, |state, cx| state.decline_ring(ring_id, cx));
+        self.finish_ring_card(ring_id, cx);
+    }
+
+    fn raise_main_window(&mut self, cx: &mut Context<Self>) {
+        self.raise_main_window_for_launch(None, cx);
+    }
+
+    /// `activation_token` is the one the desktop gave a second instance whose launch asked
+    /// for the window. Showing the window with it ends that launch (on GNOME, its busy cursor).
+    fn raise_main_window_for_launch(
+        &mut self,
+        activation_token: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if crate::main_window::is_hidden(cx) {
+            crate::main_window::show_for_launch(activation_token, cx);
+            return;
+        }
+        if let Some(native) = self.main_native {
+            platform::restore_and_raise(native);
+        }
+        self.main_window
+            .update(cx, |_, window, _| {
+                crate::main_window::hand_activation_token(activation_token);
+                window.activate_window();
+            })
+            .ok();
+        cx.activate(true);
+    }
+
+    fn apply_app_icon(&mut self, icon: AppIcon, cx: &mut Context<Self>) {
+        if icon == self.app_icon {
+            return;
+        }
+        self.app_icon = icon;
+        if let Some(tray) = &mut self.tray {
+            tray.set_app_icon(icon.png());
+        }
+        let _ = self.main_window.update(cx, |_, window, _| {
+            platform::set_window_icon(window, icon.png())
+        });
+    }
+
+    fn show_in_tray(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if !shown {
+            self.tray = None;
+            self.last_tray_presence = None;
+        } else if self.tray.is_none() && !self.demo_mode {
+            let presence = tray_presence_from(self.app.read(cx));
+            self.tray = Tray::new(presence, self.app_icon.png(), (*self.waker).clone());
+            self.last_tray_presence = None;
+        }
+    }
+
+    fn relocalize_tray(&self) {
+        if let Some(tray) = &self.tray {
+            tray.relocalize();
+        }
+    }
+
+    fn sync_tray(&mut self, cx: &App) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let presence = tray_presence_from(self.app.read(cx));
+        if self.last_tray_presence.as_ref() == Some(&presence) {
+            return;
+        }
+        tray.sync(presence.clone());
+        self.last_tray_presence = Some(presence);
+    }
+
+    fn badge_count(state: &AppState, activity: &ActivityCenter, cx: &App) -> usize {
+        taskbar_badge_count(
+            &state.sidebar,
+            activity.feed(),
+            state.directory.section_settings.adaptive_rail(),
+        ) + crate::agent_api::unseen_proposal_count(cx)
+    }
+
+    fn reconcile_native(&mut self, cx: &App) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
+        for id in self.desktop_targets.read_since(|target| {
+            let state = target.source.as_ref()?.read(cx);
+            sidebar_unread(&state.sidebar, &target.conversation_id)
+        }) {
+            cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+        }
+    }
+
+    pub fn delivery_status(&self) -> String {
+        if self.settings.all_off {
+            return tr("notify.delivery_off");
+        }
+        if !self.settings.use_system_notifications() {
+            return tr("notify.delivery_app");
+        }
+        #[cfg(target_os = "macos")]
+        if !platform::is_bundled() {
+            return tr("notify.delivery_bundle");
+        }
+        if let Some(key) = self.native_status {
+            return tr(key);
+        }
+        #[cfg(target_os = "linux")]
+        if !self.demo_mode && self.desktop.is_none() {
+            return tr("notify.delivery_app");
+        }
+        tr("notify.delivery_system")
+    }
+
+    pub fn test_badge(&mut self, cx: &mut Context<Self>) {
+        let started = Instant::now();
+        self.badge_test = Some(started);
+        self.refresh_badge(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            this.update(cx, |center, cx| {
+                if center.badge_test == Some(started) {
+                    center.badge_test = None;
+                    center.refresh_badge(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn testing_badge(&self) -> bool {
+        self.badge_test.is_some()
+    }
+
+    fn refresh_badge(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        self.reconcile_native(cx);
+        let count = if self.testing_badge() {
+            1
+        } else if self.settings.unread_badge {
+            Self::badge_count(state, self.activity.read(cx), cx)
+        } else {
+            0
+        };
+        #[cfg(target_os = "macos")]
+        if let Some(tray) = &self.tray {
+            tray.set_unread_count(count);
+        }
+        // The dock needs the full count even when the rendered badge stays at "9+".
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(launcher) = &self.launcher_badge {
+            launcher.set_count(count);
+        }
+        #[cfg(target_os = "linux")]
+        if self.desktop.is_some() {
+            let still_unread: HashSet<&str> = self
+                .sources
+                .iter()
+                .flat_map(|source| unread_conversation_ids(&source.state.read(cx).sidebar))
+                .collect();
+            let showing: HashSet<&str> = self
+                .stack
+                .visible()
+                .iter()
+                .map(|toast| toast.conversation_id.as_str())
+                .collect();
+            let withdraw = self.desktop_history.read_since(&still_unread, &showing);
+            self.withdraw_desktop(withdraw);
+        }
+        let badge = badge_for(count);
+        if badge == self.shown_badge {
+            return;
+        }
+        if let Some(native) = self.main_native {
+            platform::set_badge(native, badge.as_ref());
+            if badge.is_none() && self.shown_badge.is_some() {
+                platform::stop_flash(native);
+            }
+        }
+        self.shown_badge = badge;
+    }
+
+    pub fn set_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let Some(toast) = self.stack.get_mut(id) else {
+            return;
+        };
+        if toast.hovered == hovered {
+            return;
+        }
+        toast.hovered = hovered;
+        self.sync_hover_hold(now);
+        cx.notify();
+    }
+
+    pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.drop_toast(id, cx);
+    }
+
+    pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
+        let now = Instant::now();
+        let toast = self.stack.get_mut(id)?;
+        toast.open_reply(now);
+        let draft = toast.reply_text.clone();
+        cx.notify();
+        Some(draft)
+    }
+
+    pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(toast) = self.stack.get_mut(id) {
+            toast.close_reply();
+        }
+        cx.notify();
+    }
+
+    pub fn submit_reply(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        let Some(toast) = self.stack.get_mut(id) else {
+            return;
+        };
+        toast.reply_text = text.clone();
+        let conversation_id = toast.conversation_id.clone();
+        let message_id = toast.message_id.clone();
+        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        let source = self.toast_state(id);
+        let state = source.read(cx);
+        let (mode, engine) = (state.mode, state.engine.clone());
+        let outcome: Result<(), ()> = if mode.demo {
+            Ok(())
+        } else if mode.read_only {
+            Err(())
+        } else if let Some(engine) = engine {
+            let receiver = runtime::spawn(async move {
+                if is_channel {
+                    engine.reply_to(&conversation_id, &message_id, &text).await
+                } else {
+                    engine.send_message(&conversation_id, &text, None).await
+                }
+                .map(|_| ())
+            });
+            cx.spawn(async move |this, cx| {
+                let sent = matches!(receiver.await, Ok(Ok(())));
+                this.update(cx, |center, cx| center.finish_reply(id, sent, cx))
+                    .ok();
+            })
+            .detach();
+            return;
+        } else {
+            Err(())
+        };
+        self.finish_reply(id, outcome.is_ok(), cx);
+    }
+
+    fn finish_reply(&mut self, id: u64, sent: bool, cx: &mut Context<Self>) {
+        let Some(toast) = self.stack.get_mut(id) else {
+            return;
+        };
+        toast.reply = if sent {
+            ReplyState::Sent
+        } else {
+            ReplyState::Failed
+        };
+        let conversation_id = toast.conversation_id.clone();
+        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        cx.notify();
+        if sent {
+            let source = self.toast_state(id);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SENT_DURATION).await;
+                this.update(cx, |center, cx| {
+                    // Without its card nothing tells whether newer posts came to the channel.
+                    let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
+                    if !newer_posts {
+                        center.mark_conversation_read(&conversation_id, &source, cx);
+                    }
+                    center.drop_toast(id, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Newer posts than the answered one came: the channel stays unread. `None` when the card is gone.
+    fn newer_posts_came(&self, id: u64) -> Option<bool> {
+        let answering = self.stack.get(id)?.answering.as_ref();
+        Some(answering.is_some_and(|answering| answering.newer_posts))
+    }
+
+    /// The loaded org whose chat list holds `conversation_id`, else the shown org.
+    fn org_of_conversation(&self, conversation_id: &str, cx: &App) -> Entity<AppState> {
+        self.sources
+            .iter()
+            .map(|source| &source.state)
+            .find(|state| {
+                let sidebar = &state.read(cx).sidebar;
+                sidebar.chats.iter().any(|chat| chat.id == conversation_id)
+                    || sidebar
+                        .teams
+                        .iter()
+                        .flat_map(|team| team.channels.iter())
+                        .any(|channel| channel.id == conversation_id)
+            })
+            .cloned()
+            .unwrap_or_else(|| self.app.clone())
+    }
+
+    fn toast_state(&self, id: u64) -> Entity<AppState> {
+        self.stack
+            .get(id)
+            .and_then(|toast| toast.source.clone())
+            .unwrap_or_else(|| self.app.clone())
+    }
+
+    fn mark_conversation_read(
+        &mut self,
+        conversation_id: &str,
+        source: &Entity<AppState>,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_id = conversation_id.to_owned();
+        source.update(cx, |state, cx| state.mark_chat_read(&conversation_id, cx));
+        self.refresh_badge(cx);
+    }
+
+    pub fn mark_read(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.is_dismissed(id) {
+            return;
+        }
+        let Some(conversation_id) = self
+            .stack
+            .get(id)
+            .map(|toast| toast.conversation_id.clone())
+        else {
+            return;
+        };
+        let source = self.toast_state(id);
+        self.mark_conversation_read(&conversation_id, &source, cx);
+        self.drop_toast(id, cx);
+    }
+
+    pub fn activate(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.is_dismissed(id) {
+            return;
+        }
+        if let Some((org, conversation_id)) = self
+            .stack
+            .get(id)
+            .and_then(|toast| Some((toast.org.clone()?, toast.conversation_id.clone())))
+        {
+            self.drop_toast(id, cx);
+            self.app.update(cx, |state, cx| {
+                state.switch_org(&org, Some(&conversation_id), cx)
+            });
+            return;
+        }
+        let Some((conversation_id, message_id, proposal_id)) = self.stack.get(id).map(|toast| {
+            (
+                toast.conversation_id.clone(),
+                toast.message_id.clone(),
+                toast
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+            )
+        }) else {
+            return;
+        };
+        self.drop_toast(id, cx);
+        if let Some(proposal_id) = proposal_id {
+            agent_api::mark_proposal_seen(&proposal_id, cx);
+        }
+        self.open_conversation(&conversation_id, message_id, cx);
+    }
+
+    fn open_conversation(
+        &mut self,
+        conversation_id: &str,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.raise_main_window(cx);
+        let state = self.app.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        if let Some(selection) = selection {
+            self.app.update(cx, |state, cx| {
+                state.open_message(selection, message_id, cx)
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn handle_expired_action(&mut self, id: u64, action_id: &str, cx: &mut Context<Self>) {
+        let Some(target) = self.desktop_targets.get(id).cloned() else {
+            return;
+        };
+        if action_id == action::MARK_READ {
+            let source = self.target_state(&target);
+            self.mark_conversation_read(&target.conversation_id, &source, cx);
+            return;
+        }
+        if action_id != action::DEFAULT && action_id != action::REPLY && action_id != "reply-open" {
+            return;
+        }
+        self.open_target(target, cx);
+    }
+
+    fn open_target(
+        &mut self,
+        target: super::desktop_targets::DesktopTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(proposal_id) = &target.proposal_id {
+            agent_api::mark_proposal_seen(proposal_id, cx);
+        }
+        let org = match &target.source {
+            Some(source) if *source != self.app => {
+                let Some(org) = source.read(cx).orgs.current().cloned() else {
+                    return;
+                };
+                Some(org)
+            }
+            Some(_) => None,
+            None => target.org,
+        };
+        if let Some(org) = org {
+            self.raise_main_window(cx);
+            self.app.update(cx, |state, cx| {
+                state.switch_org(&org, Some(&target.conversation_id), cx)
+            });
+            return;
+        }
+        self.open_conversation(&target.conversation_id, target.message_id, cx);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn target_state(&self, target: &super::desktop_targets::DesktopTarget) -> Entity<AppState> {
+        target.source.clone().unwrap_or_else(|| self.app.clone())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn reply_to_target(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        let Some(target) = self.desktop_targets.get(id).cloned() else {
+            return;
+        };
+        let source = self.target_state(&target);
+        let state = source.read(cx);
+        let (mode, engine) = (state.mode, state.engine.clone());
+        if mode.demo {
+            self.mark_conversation_read(&target.conversation_id, &source, cx);
+            return;
+        }
+        let watched = target.org.is_some() && target.source.is_none();
+        let Some(engine) = engine.filter(|_| !mode.read_only && !watched) else {
+            self.open_target(target, cx);
+            return;
+        };
+        let (conversation_id, message_id) =
+            (target.conversation_id.clone(), target.message_id.clone());
+        let is_channel = target.is_channel;
+        let receiver = runtime::spawn(async move {
+            if is_channel {
+                engine.reply_to(&conversation_id, &message_id, &text).await
+            } else {
+                engine.send_message(&conversation_id, &text, None).await
+            }
+            .map(|_| ())
+        });
+        cx.spawn(async move |this, cx| {
+            let sent = matches!(receiver.await, Ok(Ok(())));
+            this.update(cx, |center, cx| {
+                if sent {
+                    center.mark_conversation_read(&target.conversation_id, &source, cx);
+                } else {
+                    center.open_target(target, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn send_test_notification(&mut self, cx: &mut Context<Self>) {
+        let incoming = Incoming {
+            conversation_id: "test-notification".to_owned(),
+            message_id: "test".to_owned(),
+            kind: ChatKind::Direct,
+            chat_title: "Mara Lindqvist".to_owned(),
+            sender_id: None,
+            sender_name: "Mara Lindqvist".to_owned(),
+            preview: Preview::Text(tr("notify.test_message")),
+            mentions_me: false,
+            everyone_only: false,
+            mentions_everyone: false,
+            muted: false,
+            signals: Default::default(),
+            chat: Default::default(),
+            created_at: Utc::now(),
+            importance: Default::default(),
+        };
+        let decision = Decision {
+            toast: true,
+            sound: self.settings.sounds.notification_sound,
+            urgent_sound: false,
+        };
+        self.throttle = SoundThrottle::default();
+        let app = self.app.clone();
+        self.present(&app, &incoming, decision, cx);
+    }
+
+    fn show_demo_toasts(&mut self, cx: &mut Context<Self>) {
+        let channels = self.app.read(cx).mode.capabilities().teams_and_channels;
+        for incoming in demo_incoming() {
+            if !channels && matches!(incoming.kind, ChatKind::Channel { .. }) {
+                continue;
+            }
+            let decision = Decision {
+                toast: true,
+                sound: false,
+                urgent_sound: false,
+            };
+            let app = self.app.clone();
+            self.present(&app, &incoming, decision, cx);
+        }
+    }
+}
+
+/// Opens a window outside the current update: `open_window` draws right away, and every
+/// notification view reads the center while rendering.
+fn open_popup<V: Into<AnyView>>(
+    options: WindowOptions,
+    cx: &mut Context<NotificationCenter>,
+    build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
+) {
+    open_popup_or(options, None, cx, build, opened);
+}
+
+/// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
+fn open_popup_or<V: Into<AnyView>>(
+    options: WindowOptions,
+    fallback: Option<WindowOptions>,
+    cx: &mut Context<NotificationCenter>,
+    build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
+) {
+    let center = cx.entity();
+    cx.defer(move |cx| {
+        // A refused window never runs its builder, so the second try still finds it here.
+        let build = Rc::new(RefCell::new(Some(build)));
+        let mut handle = None;
+        for (attempt, options) in std::iter::once(options).chain(fallback).enumerate() {
+            let (build, view_center) = (build.clone(), center.clone());
+            let opened_window = cx.open_window(options, move |window, cx| {
+                let view: AnyView = match build.borrow_mut().take() {
+                    Some(build) => build(view_center, window, cx).into(),
+                    None => cx.new(|_| gpui_kit::Empty).into(),
+                };
+                cx.new(|cx| {
+                    base::Root::new(view, window, cx)
+                        .content_sized()
+                        .bg(transparent_black())
+                })
+            });
+            if let Ok(opened) = opened_window {
+                handle = Some((opened, attempt > 0));
+                break;
+            }
+        }
+        let Some((handle, fallback)) = handle else {
+            center.update(cx, |this, cx| opened(this, None, cx));
+            return;
+        };
+        let handle = AnyWindowHandle::from(handle);
+        let native = handle
+            .update(cx, |_, window, _| platform::native_handle(window))
+            .ok()
+            .flatten();
+        if let Some(native) = native {
+            platform::prepare_toast_window(native);
+        }
+        let window = OpenWindow {
+            handle,
+            native,
+            opened: Instant::now(),
+            placed: Cell::new(None),
+            fallback,
+            anchored: None,
+        };
+        center.update(cx, |this, cx| opened(this, Some(window), cx));
+    });
+}
+
+fn window_is_open(window_id: WindowId, cx: &App) -> bool {
+    cx.windows()
+        .iter()
+        .any(|window| window.window_id() == window_id)
+}
+
+fn own_presence(state: &AppState) -> PresenceKind {
+    state
+        .directory
+        .me
+        .as_ref()
+        .map_or(PresenceKind::Unknown, |me| {
+            state.directory.presence_of(&me.user_id).kind()
+        })
+}
+
+fn own_do_not_disturb(state: &AppState) -> bool {
+    own_presence(state) == PresenceKind::DoNotDisturb
+}
+
+fn tray_presence_kind(kind: PresenceKind) -> TrayPresenceKind {
+    match kind {
+        PresenceKind::Available => TrayPresenceKind::Available,
+        PresenceKind::Busy => TrayPresenceKind::Busy,
+        PresenceKind::DoNotDisturb => TrayPresenceKind::DoNotDisturb,
+        PresenceKind::Away => TrayPresenceKind::Away,
+        PresenceKind::OutOfOffice => TrayPresenceKind::OutOfOffice,
+        PresenceKind::Offline => TrayPresenceKind::Offline,
+        PresenceKind::Unknown => TrayPresenceKind::Unknown,
+    }
+}
+
+fn tray_presence_from(state: &AppState) -> TrayPresence {
+    let live = own_presence(state);
+    let summary = own_status::state_summary(&state.own_status, live, &Local::now());
+    let title = match &summary.until {
+        Some(until) => format!("{} {until}", summary.label),
+        None => summary.label.to_owned(),
+    };
+    // `summary.presence` is the forced status where there is one, so the dot and the title agree.
+    let kind = tray_presence_kind(summary.presence);
+    TrayPresence::new(
+        title,
+        kind,
+        state.own_status.forced.map(|forced| forced.kind),
+    )
+}
+
+fn sync_loop(handle: &mut Option<SoundHandle>, audible: bool, tone: CallTone, cx: &App) {
+    match (audible, handle.is_some()) {
+        (true, false) => *handle = Some(sound_cache::start(tone.file_name(), true, cx)),
+        (false, true) => *handle = None,
+        _ => {}
+    }
+}
+
+fn demo_scene() -> Option<DemoScene> {
+    DemoScene::from_name(&std::env::var(DEMO_CALL_ENV).ok()?)
+}
+
+/// `TEAMS_DEMO_RING=<seconds>` rings a fake incoming call that long after the demo starts.
+fn demo_ring_delay() -> Option<Duration> {
+    let seconds: f32 = std::env::var(DEMO_RING_ENV).ok()?.trim().parse().ok()?;
+    (seconds >= 0.).then(|| Duration::from_secs_f32(seconds))
+}
+
+fn first_lines(text: &str, count: usize) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(count)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn preview_lines(text: &str, cx: &App) -> usize {
+    wrapped_lines(text, layout::PREVIEW_WIDTH, cx)
+}
+
+fn wrapped_lines(text: &str, width: f32, cx: &App) -> usize {
+    let mut wrapper = cx
+        .text_system()
+        .line_wrapper(font(crate::theme::font_family()), px(layout::PREVIEW_SIZE));
+    text.split('\n')
+        .map(|line| {
+            let fragments = [LineFragment::text(line)];
+            wrapper
+                .wrap_line(&fragments, px(width), IndentAdjustment::NoIndent)
+                .count()
+                + 1
+        })
+        .sum()
+}
+
+#[cfg(target_os = "linux")]
+const CLOSED_BY_USER: u32 = 2;
+
+#[cfg(target_os = "linux")]
+fn parse_logical_key(key: &str) -> Option<DesktopKey> {
+    let (kind, id) = key.split_once(':')?;
+    let id = id.parse().ok()?;
+    match kind {
+        "message" => Some(DesktopKey::Message(id)),
+        "ring" => Some(DesktopKey::Ring(id)),
+        "meeting" => Some(DesktopKey::Meeting(id)),
+        _ => None,
+    }
+}
+
+fn ring_card_options(slot: Slot, area: WorkArea) -> WindowOptions {
+    // Wayland treats PopUp as a normal toplevel, so Hyprland tiles ring and meeting cards.
+    #[cfg(target_os = "linux")]
+    {
+        let mut options = popup_options(slot, area);
+        options.kind = WindowKind::Floating;
+        return options;
+    }
+    #[cfg(not(target_os = "linux"))]
+    popup_options(slot, area)
+}
+
+/// The card as a layer-shell surface held in the notification corner, at the slot's distance
+/// from that corner's edges. The compositor keeps it clear of panels and above windows.
+/// `area` need not be the real screen (Wayland does not tell): only the distances are used.
+#[cfg(target_os = "linux")]
+fn corner_card_options(slot: Slot, area: WorkArea, corner: super::rules::Corner) -> WindowOptions {
+    use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+
+    let logical = |physical: i32| px(physical.max(0) as f32 / area.scale);
+    let (horizontal, side) = if corner.is_right() {
+        (Anchor::RIGHT, area.right - (slot.x + slot.width))
+    } else {
+        (Anchor::LEFT, slot.x - area.left)
+    };
+    let (vertical, edge) = if corner.is_bottom() {
+        (Anchor::BOTTOM, area.bottom - (slot.y + slot.height))
+    } else {
+        (Anchor::TOP, slot.y - area.top)
+    };
+    let (side, edge, none) = (logical(side), logical(edge), px(0.));
+    // CSS order: top, right, bottom, left.
+    let margin = (
+        if vertical == Anchor::TOP { edge } else { none },
+        if horizontal == Anchor::RIGHT {
+            side
+        } else {
+            none
+        },
+        if vertical == Anchor::BOTTOM {
+            edge
+        } else {
+            none
+        },
+        if horizontal == Anchor::LEFT {
+            side
+        } else {
+            none
+        },
+    );
+    let mut options = popup_options(slot, area);
+    options.kind = WindowKind::LayerShell(LayerShellOptions {
+        namespace: "rusty-teams-call-card".to_owned(),
+        layer: Layer::Overlay,
+        anchor: horizontal | vertical,
+        margin: Some(margin),
+        // The card never takes the keyboard from the window the user is typing in.
+        keyboard_interactivity: KeyboardInteractivity::None,
+        ..Default::default()
+    });
+    options
+}
+
+fn popup_options(slot: Slot, area: WorkArea) -> WindowOptions {
+    let scale = area.scale;
+    let bounds = Bounds::new(
+        point(px(slot.x as f32 / scale), px(slot.y as f32 / scale)),
+        size(
+            px(slot.width as f32 / scale),
+            px(slot.height as f32 / scale),
+        ),
+    );
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
+        // popup. The window grows by the client frame instead (`Root::content_sized`).
+        window_decorations: Some(WindowDecorations::Client),
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+fn sidebar_unread(sidebar: &Sidebar, id: &str) -> Option<bool> {
+    sidebar
+        .chats
+        .iter()
+        .find(|chat| chat.id == id)
+        .map(|chat| chat.unread)
+        .or_else(|| {
+            sidebar
+                .teams
+                .iter()
+                .flat_map(|team| &team.channels)
+                .find(|channel| channel.id == id)
+                .map(|channel| channel.unread)
+        })
+}
+
+pub fn unread_conversation_ids(sidebar: &Sidebar) -> HashSet<&str> {
+    let chats = sidebar.chats.iter().filter(|chat| chat.unread);
+    let channels = sidebar
+        .teams
+        .iter()
+        .flat_map(|team| team.channels.iter())
+        .filter(|channel| channel.unread);
+    chats
+        .map(|chat| chat.id.as_str())
+        .chain(channels.map(|channel| channel.id.as_str()))
+        .collect()
+}
+
+fn demo_incoming() -> Vec<Incoming> {
+    const PARTY: &str = r#"<img itemtype="http://schema.skype.com/CustomEmoji" itemid="team-party;demo-party" alt="team-party">"#;
+    let item = |conversation: &str,
+                kind: ChatKind,
+                title: &str,
+                sender: &str,
+                text: &str,
+                mention: bool| Incoming {
+        conversation_id: conversation.to_owned(),
+        message_id: format!("{conversation}-message"),
+        kind,
+        chat_title: title.to_owned(),
+        sender_id: None,
+        sender_name: sender.to_owned(),
+        preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
+        mentions_me: mention,
+        everyone_only: false,
+        mentions_everyone: false,
+        muted: false,
+        signals: Default::default(),
+        chat: Default::default(),
+        created_at: Utc::now(),
+        importance: Default::default(),
+    };
+    vec![
+        item(
+            "demo-toast-direct",
+            ChatKind::Direct,
+            "Tobias Klein",
+            "Tobias Klein",
+            &format!("Sounds good {PARTY} I will look at it tomorrow."),
+            false,
+        ),
+        item(
+            "demo-toast-group",
+            ChatKind::Group { member_count: 5 },
+            "Retro-Team",
+            "Priya Nair",
+            "Please add topics by 5 pm.",
+            false,
+        ),
+        item(
+            "demo-toast-mention",
+            ChatKind::Channel {
+                team: "Platform".to_owned(),
+                channel: "Releases".to_owned(),
+            },
+            "Releases",
+            "Mara Lindqvist",
+            &format!("@Jonas can you approve the merge? The pipeline is waiting {PARTY}"),
+            true,
+        ),
+        item(
+            "demo-toast-lea",
+            ChatKind::Direct,
+            "Lea Schneider",
+            "Lea Schneider",
+            "Lunch at 12?",
+            false,
+        ),
+        item(
+            "demo-toast-jonas",
+            ChatKind::Direct,
+            "Jonas Ortega",
+            "Jonas Ortega",
+            "Deploy window moved to Thursday 6 pm.",
+            false,
+        ),
+    ]
+}
+
+/// The toast of a reminder whose message has left the cache: what the reminder kept of it.
+fn reminder_incoming(reminder: &store::ReminderRecord) -> Incoming {
+    Incoming {
+        conversation_id: reminder.conversation_id.clone(),
+        message_id: reminder.message_id.clone(),
+        kind: ChatKind::Direct,
+        chat_title: String::new(),
+        sender_id: reminder.author_id.clone(),
+        sender_name: reminder.author_name.clone().unwrap_or_default(),
+        preview: Preview::Text(reminder.preview.clone()),
+        mentions_me: false,
+        mentions_everyone: false,
+        everyone_only: false,
+        muted: false,
+        signals: Default::default(),
+        chat: Default::default(),
+        created_at: reminder.created_at,
+        importance: Default::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord};
+
+    use std::collections::HashSet;
+
+    use std::sync::Arc;
+
+    use gpui_kit::{
+        App, AppContext as _, Entity, TestAppContext, Window, WindowBackgroundAppearance,
+        WindowKind,
+    };
+
+    use super::{
+        ActivityCenter, AppState, ChatKind, Decision, Incoming, Instant, NotificationCenter,
+        ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
+        unread_conversation_ids,
+    };
+    use crate::app_state::{Mode, Selection};
+    use store::{Sidebar, Store};
+
+    #[test]
+    fn toast_windows_ask_for_a_transparent_background() {
+        let slot = Slot {
+            x: 0,
+            y: 0,
+            width: 360,
+            height: 120,
+        };
+        let area = WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            scale: 1.,
+        };
+        let options = popup_options(slot, area);
+        assert_eq!(
+            options.window_background,
+            WindowBackgroundAppearance::Transparent
+        );
+        assert_eq!(options.kind, WindowKind::PopUp);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_ring_card_is_a_floating_window() {
+        use super::ring_card_options;
+
+        let slot = Slot {
+            x: 10,
+            y: 20,
+            width: 360,
+            height: 140,
+        };
+        let area = WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            scale: 1.,
+        };
+        let options = ring_card_options(slot, area);
+        assert_eq!(options.kind, WindowKind::Floating);
+        assert!(!options.focus);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_corner_card_keeps_the_slot_distance_from_its_corner() {
+        use gpui_kit::layer_shell::Anchor;
+        use gpui_kit::px;
+
+        use super::corner_card_options;
+        use crate::notify::rules::Corner;
+
+        let area = WorkArea {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2160,
+            scale: 2.,
+        };
+        let slot = Slot {
+            x: 3840 - 32 - 720,
+            y: 2160 - 24 - 280,
+            width: 720,
+            height: 280,
+        };
+        let options = corner_card_options(slot, area, Corner::BottomRight);
+        let WindowKind::LayerShell(layer) = options.kind else {
+            panic!("layer shell window");
+        };
+        assert_eq!(layer.anchor, Anchor::BOTTOM | Anchor::RIGHT);
+        assert_eq!(layer.margin, Some((px(0.), px(16.), px(12.), px(0.))));
+
+        let slot = Slot {
+            x: 32,
+            y: 24,
+            ..slot
+        };
+        let WindowKind::LayerShell(layer) = corner_card_options(slot, area, Corner::TopLeft).kind
+        else {
+            panic!("layer shell window");
+        };
+        assert_eq!(layer.anchor, Anchor::TOP | Anchor::LEFT);
+        assert_eq!(layer.margin, Some((px(12.), px(0.), px(0.), px(16.))));
+    }
+
+    #[test]
+    fn call_card_mode_uses_desktop_only_when_unanchored_and_daemon_supports_actions() {
+        use super::{CallCardMode, call_card_mode};
+
+        // Wayland with layer-shell still possible and actions-capable daemon: try layer-shell only.
+        assert_eq!(
+            call_card_mode(true, false, true),
+            CallCardMode::LayerShellOnly
+        );
+        // GNOME / Niri after layer-shell refused, with actions-capable daemon: desktop banner only.
+        assert_eq!(call_card_mode(true, true, true), CallCardMode::DesktopOnly);
+        // X11 with actions-capable daemon: desktop banner only.
+        assert_eq!(
+            call_card_mode(false, false, true),
+            CallCardMode::DesktopOnly
+        );
+        assert_eq!(call_card_mode(false, true, true), CallCardMode::DesktopOnly);
+        // Daemon missing or lacking `actions`: keep in-app card with plain-window fallback.
+        assert_eq!(
+            call_card_mode(true, false, false),
+            CallCardMode::CardWithFallback
+        );
+        assert_eq!(
+            call_card_mode(true, true, false),
+            CallCardMode::CardWithFallback
+        );
+        assert_eq!(
+            call_card_mode(false, false, false),
+            CallCardMode::CardWithFallback
+        );
+    }
+
+    #[test]
+    fn call_cards_while_desktop_connected_keep_rings_and_meetings() {
+        use super::{CallToast, call_cards_while_desktop_connected};
+
+        let toasts = vec![
+            (CallToast::Ring(7), 140.),
+            (CallToast::Meeting(3), 96.),
+            (CallToast::Ring(9), 140.),
+        ];
+        let cards = call_cards_while_desktop_connected(&toasts);
+        assert_eq!(
+            cards,
+            vec![
+                (CallToast::Ring(7), 140.),
+                (CallToast::Meeting(3), 96.),
+                (CallToast::Ring(9), 140.)
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ring_card_close_token_matches_the_published_ring() {
+        use super::DesktopKey;
+
+        assert_eq!(DesktopKey::Ring(7).replace_token(), "ring:7");
+    }
+
+    fn sidebar() -> Sidebar {
+        Sidebar {
+            chats: vec![
+                ChatRecord {
+                    id: "a".into(),
+                    unread: true,
+                    ..Default::default()
+                },
+                ChatRecord {
+                    id: "b".into(),
+                    unread: false,
+                    ..Default::default()
+                },
+            ],
+            teams: vec![SidebarTeam {
+                rights: Default::default(),
+                team: TeamRecord {
+                    id: "t".into(),
+                    name: "Team".into(),
+                },
+                channels: vec![ChannelRecord {
+                    id: "ch".into(),
+                    team_id: "t".into(),
+                    name: "General".into(),
+                    membership_type: None,
+                    last_message_at: None,
+                    unread: true,
+                }],
+                hidden: false,
+                hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
+                notifications: Default::default(),
+                mentions: Default::default(),
+            }],
+        }
+    }
+
+    #[test]
+    fn unread_conversation_ids_hold_chats_and_channels() {
+        let sidebar = sidebar();
+        assert_eq!(
+            unread_conversation_ids(&sidebar),
+            HashSet::from(["a", "ch"])
+        );
+    }
+
+    /// Without an engine nobody can say who is in the tag, so the post shows, unless it was opened.
+    /// A quiet system, such as the session of a Windows CI runner, shows no toast at all.
+    #[gpui_kit::test]
+    fn a_tag_mention_shows_unless_its_channel_was_opened_meanwhile(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(|window, cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(app.clone(), activity, window, cx));
+            (app, center)
+        });
+        let post = || {
+            let kind = ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            };
+            let mut post = Incoming {
+                conversation_id: "ch".into(),
+                kind,
+                mentions_me: false,
+                ..demo_incoming().remove(0)
+            };
+            post.signals.mentions_tag = true;
+            post
+        };
+        let shown = |center: &mut NotificationCenter| {
+            let found = center
+                .stack
+                .visible()
+                .iter()
+                .any(|toast| toast.conversation_id == "ch");
+            center.stack.remove_conversation("ch");
+            found
+        };
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.handle_incoming_from(&app, post(), cx);
+                assert!(!shown(center), "not known yet");
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            center.update(cx, |center, _| {
+                assert_eq!(shown(center), !platform::system_quiet())
+            })
+        });
+
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.handle_incoming_from(&app, post(), cx);
+            });
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Channel("ch".into()));
+            });
+            center.update(cx, |center, cx| center.on_selection(cx));
+        });
+        window.run_until_parked();
+        window.update(|_, cx| center.update(cx, |center, _| assert!(!shown(center))));
+    }
+
+    /// Read only, so every submitted reply fails at once.
+    fn read_only_center(
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Entity<AppState>, Entity<NotificationCenter>) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+        let center = cx.new(|cx| NotificationCenter::new(app.clone(), activity, window, cx));
+        app.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.mode.read_only = true;
+        });
+        (app, center)
+    }
+
+    fn push_post(center: &mut NotificationCenter, message_id: &str) -> u64 {
+        push_post_in(center, "ch", message_id)
+    }
+
+    fn push_post_in(
+        center: &mut NotificationCenter,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> u64 {
+        let post = Incoming {
+            conversation_id: conversation_id.into(),
+            message_id: message_id.into(),
+            kind: ChatKind::Channel {
+                team: "Team".into(),
+                channel: "General".into(),
+            },
+            ..demo_incoming().remove(0)
+        };
+        center.stack.push(&post, Instant::now()).id
+    }
+
+    #[gpui_kit::test]
+    fn a_sound_preview_belongs_to_one_button_until_it_ends(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let center = window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                center.preview_sound("first", "no-such-sound.mp3", cx);
+                assert!(center.is_previewing("first"));
+                center.preview_sound("second", "no-such-sound.mp3", cx);
+                assert!(!center.is_previewing("first") && center.is_previewing("second"));
+                center.stop_preview(cx);
+                assert!(!center.is_previewing("second"));
+                center.preview_sound("first", "no-such-sound.mp3", cx);
+            });
+            center
+        });
+        window.run_until_parked();
+        window.executor().advance_clock(super::PREVIEW_CHECK * 2);
+        window.run_until_parked();
+        window.update(|_, cx| assert!(!center.read(cx).is_previewing("first")));
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_reply_answers_the_post_its_field_was_opened_on(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            let target = |center: &NotificationCenter, id: u64| {
+                center.stack.get(id).unwrap().message_id.clone()
+            };
+            center.update(cx, |center, cx| {
+                let id = push_post(center, "first");
+                center.open_reply(id, cx);
+                assert_ne!(push_post(center, "second"), id);
+                assert_eq!(target(center, id), "first");
+
+                center.submit_reply(id, "Yes".into(), cx);
+                assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Failed);
+                push_post(center, "third");
+                assert_eq!(target(center, id), "first", "for a retry");
+                assert_eq!(center.reply_text(id).as_deref(), Some("Yes"));
+
+                center.stack.remove_conversation("ch");
+                let id = push_post(center, "fourth");
+                center.open_reply(id, cx);
+                center.close_reply(id, cx);
+                assert_eq!(push_post(center, "fifth"), id);
+                center.open_reply(id, cx);
+                assert_eq!(target(center, id), "fifth", "opened again on the newest");
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_sent_reply_leaves_the_channel_unread_when_newer_posts_came(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        for (newer_post, stays_unread) in [
+            ("none", false),
+            ("with a card", true),
+            ("without a card", true),
+            ("cards hidden", true),
+        ] {
+            center.update(window, |center, cx| {
+                app.update(cx, |state, _| {
+                    state.mode.demo = true;
+                    state.sidebar = sidebar();
+                });
+                let id = push_post_in(center, "a", "first");
+                center.open_reply(id, cx);
+                match newer_post {
+                    "without a card" => {
+                        let mut post = demo_incoming().remove(0);
+                        post.conversation_id = "a".into();
+                        let silent = Decision {
+                            toast: false,
+                            sound: false,
+                            urgent_sound: false,
+                        };
+                        center.present(&app, &post, silent, cx);
+                    }
+                    "none" => {}
+                    _ => {
+                        let newer = push_post_in(center, "a", "second");
+                        center.dismiss(newer, cx);
+                    }
+                }
+                center.finish_reply(id, true, cx);
+                if newer_post == "cards hidden" {
+                    center.drop_toast(id, cx);
+                }
+            });
+            window.executor().advance_clock(super::SENT_DURATION);
+            window.run_until_parked();
+            app.read_with(window, |state, _| {
+                let unread = unread_conversation_ids(&state.sidebar).contains("a");
+                assert_eq!(unread, stays_unread, "{newer_post}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn preview_lines_follow_the_wrapped_text(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(preview_lines("ok", cx), 1);
+            assert_eq!(preview_lines("a\nb", cx), 2);
+            let long = "Cristina: ok, thanks for the info! I think not now ".repeat(3);
+            assert!(preview_lines(&long, cx) >= 2);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn unanchored_window_without_native_handle_moves_when_placed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let any_handle = cx
+            .add_empty_window()
+            .update(|window, _| window.window_handle());
+        let open_window = super::OpenWindow {
+            handle: any_handle,
+            native: None,
+            opened: super::Instant::now(),
+            placed: super::Cell::new(None),
+            fallback: false,
+            anchored: None,
+        };
+        let first = super::Slot {
+            x: 900,
+            y: 500,
+            width: 340,
+            height: 110,
+        };
+        let second = super::Slot {
+            x: 900,
+            y: 620,
+            width: 340,
+            height: 110,
+        };
+        cx.update(|cx| {
+            open_window.place(first, first.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(500.))
+            );
+            let height = |cx: &mut gpui_kit::App| {
+                let bounds = any_handle.update(cx, |_, window, _| window.bounds());
+                bounds.unwrap().size.height
+            };
+            let before = height(cx);
+            let shorter = super::Slot {
+                height: first.height - 18,
+                ..first
+            };
+            open_window.place(shorter, shorter.x, 1.0, cx);
+            assert_eq!(height(cx), before - super::px(18.), "as much as its slot");
+            open_window.place(second, second.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(620.))
+            );
+        });
+    }
+}

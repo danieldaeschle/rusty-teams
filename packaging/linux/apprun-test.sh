@@ -194,6 +194,89 @@ done
 rm -rf "$XDG_DATA_HOME"
 "$APPDIR/AppRun" >/dev/null
 
+# Seeing the AppImage in an argument, a longer name, or a desktop action
+# does not mean that this entry starts it from the menu.
+ext="$XDG_DATA_HOME/applications/custom.desktop"
+for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
+  "Exec=env NOTE=\"$APPIMAGE\" /bin/echo" \
+  "Exec=env 'NOTE=hello world' /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\\\\ '$APPIMAGE' /bin/echo" \
+  "Exec=env 'not an assignment' '$APPIMAGE'" \
+  "Exec=env NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\" world\"'$APPIMAGE'" \
+  "Exec=env NOTE=hello' $APPIMAGE" \
+  "Exec=env NOTE=hello%%\" %U\" '$APPIMAGE'" \
+  "Exec=env -- NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env -- -- '$APPIMAGE'" \
+  "Exec=env NOTE=demo -- '$APPIMAGE'" \
+  "Exec=env -u NOTE '$APPIMAGE'" \
+  "Exec=env --unset=NOTE '$APPIMAGE'" \
+  "Exec=env --not-a-delimiter '$APPIMAGE'" \
+  "Exec=\"/usr/bin/env.other\" NOTE=hello \"$APPIMAGE\"" \
+  "Exec=\"/usr/bin/env\" NOTE=hello /bin/echo \"$APPIMAGE\"" \
+  "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")" \
+  "$(printf 'Exec=/bin/echo\n \t[Desktop Action Inspect] \t\nExec="%s"' "$APPIMAGE")"; do
+  printf '[Desktop Entry]\nType=Application\nName=Other\n%s\n' "$other" >"$ext"
+  "$APPDIR/AppRun" >/dev/null
+  [[ -f "$DESKTOP" ]] || fail "unrelated launcher suppressed Rusty Teams: $other"
+done
+
+# Gear Lever prepends env and shell-quotes paths with spaces. Extra flags
+# belong to the external entry; AppRun must leave that entry intact.
+for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U" \
+  "env 'NOTE=hello world' '$APPIMAGE' --demo" \
+  "/usr/bin/env \"NOTE=hello world\" MODE='another value' '$APPIMAGE'" \
+  "env NOTE=hello\" world\" '$APPIMAGE' --demo" \
+  "env NOTE=hello' big 'world '$APPIMAGE'" \
+  "env 'NO'TE='hello'\" big \"world MODE=''\"\" '$APPIMAGE'" \
+  "env NOTE=\"'x'\"'y'Z '$APPIMAGE'" \
+  "env NOTE=75%% '$APPIMAGE'" \
+  "env NOTE='75%%' '$APPIMAGE'" \
+  "env NOTE=75\"%%\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" NOTE=hello\" world\" \"$APPIMAGE\"" \
+  "'env' NOTE='hello 'world '$APPIMAGE'" \
+  "env -- '$APPIMAGE' --demo" \
+  "env -- NOTE=hello\" world\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" \"--\" NOTE=demo \"$APPIMAGE\"" \
+  "/usr/bin/env '--' NOTE=demo '$APPIMAGE'"; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
+  cp "$ext" "$TMP/custom-before"
+  "$APPDIR/AppRun" >/dev/null
+  [[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for $command"
+  cmp -s "$ext" "$TMP/custom-before" || fail "altered external launcher"
+  rm "$ext"
+  "$APPDIR/AppRun" >/dev/null
+done
+
+# With env, a path containing "=" is an assignment, not the command.
+equals_image="$TMP/team=demo.AppImage"
+: >"$equals_image"
+for prefix in 'env ' 'env -- ' ''; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s"%s"\n' "$prefix" "$equals_image" >"$ext"
+  APPIMAGE="$equals_image" "$APPDIR/AppRun" >/dev/null
+  if [[ -n "$prefix" ]]; then
+    [[ -f "$DESKTOP" ]] || fail "env assignment mistaken for executable"
+  else
+    [[ ! -e "$DESKTOP" ]] || fail "direct launcher with = not recognized"
+  fi
+done
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
+# GIO accepts horizontal padding around the main group header.
+printf '\t [Desktop Entry] \t\nType=Application\nName=Custom\nExec="%s"\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a padded main group"
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
+# A desktop entry copied with DOS line endings is still loadable by GIO.
+printf '[Desktop Entry]\r\nType=Application\r\nName=Custom\r\nExec="%s"\r\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a CRLF desktop entry"
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
 # 6. External AppImage integrator: if another .desktop file in $XDG_DATA_HOME/applications
 #    already launches this AppImage (e.g. AppImageLauncher's appimagekit-*.desktop), AppRun removes
 #    its own duplicate .desktop entry while keeping the hicolor icons installed.
@@ -285,5 +368,55 @@ printf '[Desktop Entry]\nType=Application\nName=Rusty Teams\nExec="%s"\nTryExec=
 grep -Fxq "Exec=\"$self_installed\"" "$DESKTOP" || fail "self-installed copy's Exec replaced: $(grep '^Exec=' "$DESKTOP")"
 grep -Fxq "TryExec=$self_installed" "$DESKTOP" || fail "self-installed copy's TryExec dropped"
 [[ -f "$XDG_DATA_HOME/icons/hicolor/256x256/apps/$APP_ID.png" ]] || fail "icons missing beside a self-installed copy"
+
+# 15. An interrupted icon copy must never truncate a published icon. Icons are
+#     staged in their own destination directory and published with mv, like the
+#     desktop entry. The cp stub emulates the interruption for copies into the icon
+#     tree (partial write, marker file, failure) and delegates all else to the real cp.
+rm -rf "$XDG_DATA_HOME"
+mkdir -p "$TMP/cp-stub"
+cat >"$TMP/cp-stub/cp" <<'CP'
+#!/bin/sh
+# Real cp, except that a copy into the icon tree emulates an interrupted copy:
+# only the first bytes are written, a marker is dropped, then cp fails.
+src=""
+dst=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) if [ -z "$src" ]; then src=$arg; else dst=$arg; fi ;;
+  esac
+done
+case "$dst" in
+  "$ICON_ROOT"/*)
+    head -c 16 "$src" >"$dst"
+    : >"$ICON_MARK"
+    echo "cp: emulated interrupted icon copy" >&2
+    exit 1
+    ;;
+  *) exec "$REAL_CP" "$@" ;;
+esac
+CP
+chmod +x "$TMP/cp-stub/cp"
+
+ICON_ROOT="$XDG_DATA_HOME/icons"
+icon="$ICON_ROOT/hicolor/256x256/apps/$APP_ID.png"
+"$APPDIR/AppRun" >/dev/null || fail "launch before icon fault injection exited non-zero"
+[[ -f "$icon" ]] || fail "no icon installed before fault injection"
+cp -R "$ICON_ROOT" "$TMP/icons-before"
+# Change the source icon so the next launch wants to re-copy it.
+printf 'changed' >>"$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
+REAL_CP="$(command -v cp)" ICON_ROOT="$ICON_ROOT" ICON_MARK="$TMP/icon-mark" \
+  PATH="$TMP/cp-stub:$PATH" "$APPDIR/AppRun" >/dev/null 2>"$TMP/icon-err" \
+  || fail "launch blocked by the interrupted icon copy"
+[[ -f "$TMP/icon-mark" ]] || fail "icon copy was not interrupted (stub never ran)"
+if ! diff -r "$ICON_ROOT" "$TMP/icons-before" >"$TMP/icon-diff"; then
+  fail "interrupted icon copy changed the published icon tree: $(cat "$TMP/icon-diff")"
+fi
+# The next normal launch still refreshes the icon (best-effort self-healing kept).
+"$APPDIR/AppRun" >/dev/null || fail "launch after icon fault injection exited non-zero"
+cmp -s "$icon" "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APP_ID.png" \
+  || fail "icon not refreshed after the interrupted copy"
+echo "interrupted icon copy keeps the published icons ok"
 
 echo "AppRun desktop integration ok"

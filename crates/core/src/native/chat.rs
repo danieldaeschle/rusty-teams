@@ -45,14 +45,23 @@ pub fn one_on_one_ids(chat_id: &str) -> Option<[String; 2]> {
         .strip_prefix("19:")?
         .strip_suffix(ONE_ON_ONE_SUFFIX)?;
     let (first, second) = pair.split_once('_')?;
+    if first.is_empty()
+        || second.is_empty()
+        || second.contains('_')
+        || first.contains(':')
+        || second.contains(':')
+    {
+        return None;
+    }
     Some([first.to_owned(), second.to_owned()])
 }
 
 pub fn thread_members(thread: &Value) -> Vec<NativeMember> {
-    thread["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    roster_members(thread["members"].as_array().map_or(&[], Vec::as_slice))
+}
+
+pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
+    rows.iter()
         .filter_map(|member| {
             let user_id = member["id"].as_str()?.strip_prefix(ORGID_PREFIX)?;
             Some(NativeMember {
@@ -151,9 +160,19 @@ pub fn graph_chat_from_aggregator(chat: &Value, members: Vec<Value>) -> Option<C
         "members": members,
         "lastMessagePreview": preview,
         "viewpoint": {"lastMessageReadDateTime": read_time(read_ms), "isHidden": null},
-        "onlineMeetingInfo": {"joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl")},
+        "onlineMeetingInfo": {
+            "joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl"),
+            "tenantId": meeting_info_text(chat, "tenantId"),
+            "organizerId": meeting_info_text(chat, "organizerId"),
+        },
     }))
     .ok()
+}
+
+fn meeting_info_text<'a>(chat: &'a Value, key: &str) -> Option<&'a str> {
+    chat.pointer(&format!("/meetingInformation/{key}"))?
+        .as_str()
+        .filter(|value| !value.is_empty())
 }
 
 pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
@@ -230,6 +249,23 @@ fn rfc3339(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn roster_members_keep_people_from_both_pages_and_skip_bots() {
+        let rows = [
+            json!({"id":"8:orgid:self"}),
+            json!({"id":"28:bot"}),
+            json!({"id":"8:orgid:other"}),
+        ];
+        let people = super::roster_members(&rows);
+        assert_eq!(
+            people
+                .iter()
+                .map(|p| p.user_id.as_str())
+                .collect::<Vec<_>>(),
+            ["self", "other"]
+        );
+    }
+
+    #[test]
     fn a_channel_thread_from_the_aggregator_is_no_chat() {
         let channel = json!({"id": "19:c@thread.skype", "threadType": "topic", "chatType": "chat", "isOneOnOne": false});
         assert!(is_team_thread(&channel));
@@ -243,6 +279,7 @@ mod tests {
 
     use super::*;
     use crate::mapping::chat_record;
+    use store::ChatRecord;
 
     fn conversation(id: &str, product: &str) -> Value {
         json!({
@@ -345,6 +382,101 @@ mod tests {
         assert!(chat.last_message_time().is_some());
     }
 
+    fn meeting_with_last(last_message: Value) -> ChatRecord {
+        let mut meeting = conversation("19:meeting_m@thread.v2", "Meeting");
+        meeting["lastMessage"] = last_message;
+        chat_record(&graph_chat(&meeting, Vec::new()).unwrap(), "me")
+    }
+
+    #[test]
+    fn a_listed_file_or_card_reads_like_the_opened_chat() {
+        let file = meeting_with_last(json!({
+            "id": "1794474789021",
+            "messagetype": "RichText/Html",
+            "content": "",
+            "from": "https://x/contacts/8:orgid:ann",
+            "imdisplayname": "Ann",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"files": "[{\"itemid\":\"f1\",\"fileName\":\"Plan.docx\",\"fileInfo\":{\"fileUrl\":\"https://x/Plan.docx\"}}]"},
+        }));
+        assert_eq!(file.last_message_preview.as_deref(), Some("Sent a file"));
+        assert_eq!(file.last_message_sender_name.as_deref(), Some("Ann"));
+        assert!(!file.keeps_stored_preview);
+
+        let card = meeting_with_last(json!({
+            "id": "1794474789022",
+            "messagetype": "RichText/Media_Card",
+            "content": "",
+            "from": "https://x/contacts/28:bot",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"cards": [{"cardClientId": "c1", "content": {"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "Meeting notes are ready"}]}}]},
+        }));
+        assert_eq!(
+            card.last_message_preview.as_deref(),
+            Some("Meeting notes are ready")
+        );
+    }
+
+    #[test]
+    fn events_without_a_line_keep_the_stored_one() {
+        let event = |message_type: &str, content: &str| {
+            meeting_with_last(json!({
+                "id": "1794474789023",
+                "messagetype": message_type,
+                "content": content,
+                "from": "https://x/contacts/8:orgid:ann",
+                "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            }))
+        };
+        let left = event(
+            "ThreadActivity/MemberLeft",
+            r#"{"members":[{"id":"8:orgid:ann","friendlyname":"Ann"}],"initiator":"8:orgid:ann"}"#,
+        );
+        let removed = event(
+            "ThreadActivity/DeleteMember",
+            "<deletemember><initiator>8:orgid:me</initiator><target>8:orgid:ann</target></deletemember>",
+        );
+        let renamed = event(
+            "ThreadActivity/TopicUpdate",
+            "<topicupdate><initiator>8:orgid:ann</initiator><value>Daily</value></topicupdate>",
+        );
+        let unknown = event("ThreadActivity/PinnedItemsUpdate", "");
+        for record in [left, removed, renamed, unknown] {
+            assert_eq!(record.last_message_preview, None);
+            assert!(record.keeps_stored_preview, "{}", record.id);
+            assert_eq!(record.preview_at, None);
+        }
+
+        let deleted = meeting_with_last(json!({
+            "id": "1794474789024",
+            "messagetype": "RichText/Html",
+            "content": "",
+            "from": "https://x/contacts/8:orgid:ann",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"deletetime": "1794474790000"},
+        }));
+        assert!(deleted.last_message_deleted);
+        assert!(!deleted.keeps_stored_preview);
+    }
+
+    #[test]
+    fn meeting_metadata_without_a_url_keeps_tenant_and_organizer() {
+        let chat = json!({
+            "id": "19:meeting_x@thread.v2",
+            "chatType": "meeting",
+            "meetingInformation": {
+                "tenantId": "tenant-1",
+                "organizerId": "organizer-1"
+            },
+            "members": []
+        });
+        let graph = graph_chat_from_aggregator(&chat, Vec::new()).unwrap();
+        let info = graph.online_meeting_info.unwrap();
+        assert_eq!(info.join_web_url, None);
+        assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
+        assert_eq!(info.organizer_id.as_deref(), Some("organizer-1"));
+    }
+
     #[test]
     fn the_aggregator_chat_has_the_meeting_link() {
         let chat = json!({
@@ -375,5 +507,10 @@ mod tests {
             Some(["ann".to_owned(), "bob".to_owned()])
         );
         assert_eq!(one_on_one_ids("19:a@thread.v2"), None);
+        assert_eq!(one_on_one_ids("19:_bob@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:a_b_c@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:28:bot_ann@unq.gbl.spaces"), None);
+        assert_eq!(one_on_one_ids("19:ann_8:orgid:bob@unq.gbl.spaces"), None);
     }
 }

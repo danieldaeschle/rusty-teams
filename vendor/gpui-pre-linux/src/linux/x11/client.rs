@@ -67,6 +67,8 @@ use gpui::{
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 
+const XIM_RETRY_AFTER: Duration = Duration::from_secs(1);
+
 /// Value for DeviceId parameters which selects all devices.
 pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
 
@@ -214,6 +216,8 @@ pub struct X11ClientState {
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
     pub(crate) xim_handler: Option<XimHandler>,
+    /// When the connection to the input method was last opened, to not retry in a tight loop.
+    xim_opened_at: Instant,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     // TODO: Can the other updates to `modifiers` be removed so that this is unnecessary?
@@ -317,6 +321,37 @@ impl X11ClientStatePtr {
         state.ximc = Some(ximc);
         state.xim_handler = Some(xim_handler);
     }
+}
+
+/// Tells the input method where the text cursor is, for its candidate window.
+fn send_ime_area(
+    ximc: &mut X11rbClient<Rc<XCBConnection>>,
+    xim_handler: &XimHandler,
+    window: &X11WindowStatePtr,
+) {
+    let Some(scaled_area) = window.get_ime_area() else {
+        return;
+    };
+    let ic_attributes = ximc
+        .build_ic_attributes()
+        .push(
+            xim::AttributeName::InputStyle,
+            xim::InputStyle::PREEDIT_CALLBACKS,
+        )
+        .push(xim::AttributeName::ClientWindow, xim_handler.window)
+        .push(xim::AttributeName::FocusWindow, xim_handler.window)
+        .nested_list(xim::AttributeName::PreeditAttributes, |b| {
+            b.push(
+                xim::AttributeName::SpotLocation,
+                xim::Point {
+                    x: u32::from(scaled_area.origin.x + scaled_area.size.width) as i16,
+                    y: u32::from(scaled_area.origin.y + scaled_area.size.height) as i16,
+                },
+            );
+        })
+        .build();
+    ximc.set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
+        .ok();
 }
 
 /// A connection to an X server.
@@ -535,6 +570,7 @@ impl X11Connection {
                 keyboard_layout,
                 ximc,
                 xim_handler,
+                xim_opened_at: Instant::now(),
 
                 compose_state,
                 pre_edit_text: None,
@@ -788,6 +824,10 @@ impl X11Client {
                         log::error!("XIMClientError: {}", err);
                         let mut state = self.0.borrow_mut();
                         state.take_xim();
+                        state.composing = false;
+                        if state.xim_opened_at.elapsed() >= XIM_RETRY_AFTER {
+                            state.open_xim();
+                        }
                         drop(state);
                         self.handle_event(event);
                     }
@@ -1062,6 +1102,10 @@ impl X11Client {
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
                 state.keyboard_focused_window = Some(event.event);
+                // The input method was not there yet, or it went away and came back.
+                if !state.has_xim() && state.xim_opened_at.elapsed() >= XIM_RETRY_AFTER {
+                    state.open_xim();
+                }
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
                 }
@@ -1533,6 +1577,13 @@ impl X11Client {
                 let (mut ximc, mut xim_handler) = state.take_xim()?;
                 drop(state);
                 xim_handler.window = event.event;
+                // An input method that opens its candidate window for this key needs the cursor now:
+                // a text field focused since the window got focus has not been announced yet.
+                if event.response_type & 0x7f == xproto::KEY_PRESS_EVENT
+                    && let Some(window) = self.get_window(event.event)
+                {
+                    send_ime_area(&mut ximc, &xim_handler, &window);
+                }
                 ximc.forward_event(
                     xim_handler.im_id,
                     xim_handler.ic_id,
@@ -1576,28 +1627,7 @@ impl X11Client {
         drop(state);
         window.handle_ime_preedit(text);
 
-        if let Some(scaled_area) = window.get_ime_area() {
-            let ic_attributes = ximc
-                .build_ic_attributes()
-                .push(
-                    xim::AttributeName::InputStyle,
-                    xim::InputStyle::PREEDIT_CALLBACKS,
-                )
-                .push(xim::AttributeName::ClientWindow, xim_handler.window)
-                .push(xim::AttributeName::FocusWindow, xim_handler.window)
-                .nested_list(xim::AttributeName::PreeditAttributes, |b| {
-                    b.push(
-                        xim::AttributeName::SpotLocation,
-                        xim::Point {
-                            x: u32::from(scaled_area.origin.x + scaled_area.size.width) as i16,
-                            y: u32::from(scaled_area.origin.y + scaled_area.size.height) as i16,
-                        },
-                    );
-                })
-                .build();
-            ximc.set_ic_values(xim_handler.im_id, xim_handler.ic_id, ic_attributes)
-                .ok();
-        }
+        send_ime_area(&mut ximc, &xim_handler, &window);
         let mut state = self.0.borrow_mut();
         state.restore_xim(ximc, xim_handler);
         drop(state);
@@ -1940,6 +1970,18 @@ impl X11Client {
 }
 
 impl X11ClientState {
+    /// Connects to the input method. A restart or a reload of it ends the old connection.
+    fn open_xim(&mut self) {
+        self.xim_opened_at = Instant::now();
+        self.ximc =
+            X11rbClient::init(Rc::clone(&self.xcb_connection), self.x_root_index, None).ok();
+        self.xim_handler = self.ximc.is_some().then(|| {
+            let mut handler = XimHandler::new();
+            handler.window = self.keyboard_focused_window.unwrap_or_default();
+            handler
+        });
+    }
+
     fn has_xim(&self) -> bool {
         self.ximc.is_some() && self.xim_handler.is_some()
     }
@@ -2666,8 +2708,6 @@ fn get_scale_factor(
         DpiMode::NotSet => {}
     }
 
-    // TODO: Use scale factor from XSettings here
-
     if let Some(dpi) = resource_database
         .get_value::<f32>("Xft.dpi", "Xft.dpi")
         .ok()
@@ -2675,6 +2715,13 @@ fn get_scale_factor(
     {
         let scale = dpi / 96.0; // base dpi
         log::info!("Using scale factor from Xft.dpi: {}", scale);
+        return scale;
+    }
+
+    // GNOME and KDE publish the DPI through XSETTINGS, not the resource database. It is
+    // what the desktop's own apps use, so it wins over the monitor's physical size.
+    if let Some(scale) = super::xsettings::scale_factor(connection, screen_index) {
+        log::info!("Using scale factor from XSETTINGS Xft/DPI: {}", scale);
         return scale;
     }
 

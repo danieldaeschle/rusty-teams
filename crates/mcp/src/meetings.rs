@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::source::MeetingDraft;
 
 pub const MEETINGS_DISABLED: &str =
-    "organizing meetings is turned off (enable it in rusty-teams Settings > MCP)";
+    "organizing meetings is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MAX_AVAILABILITY_PEOPLE: usize = 20;
 const MAX_AVAILABILITY_DAYS: i64 = 14;
 const MAX_ATTENDEES: usize = 50;
@@ -38,8 +38,6 @@ pub struct CreateMeetingParams {
     pub description: Option<String>,
     /// Your session id, so the user can tell meetings of different sessions apart.
     pub session_id: Option<String>,
-    /// Your name, shown to the user next to the meeting.
-    pub agent: Option<String>,
 }
 
 pub(crate) fn valid_email(address: &str) -> bool {
@@ -148,7 +146,6 @@ mod tests {
                 .collect(),
             description: Some("Agenda".to_owned()),
             session_id: None,
-            agent: None,
         }
     }
 

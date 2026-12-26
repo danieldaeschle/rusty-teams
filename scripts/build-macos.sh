@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build an Apple Silicon (arm64) macOS binary from a crate. Needs Xcode CLT only.
+# Build a macOS binary from a crate, Apple Silicon (arm64) by default. Needs Xcode CLT and rustup.
+# MACOS_TARGET=x86_64-apple-darwin builds for Intel Macs instead.
 # Wraps it in a .app bundle (icon, Info.plist) and zips that for distribution.
 # The published artifact is the `.app` zip. There is no in-app Mach-O swap.
 #
@@ -30,11 +31,20 @@ fi
 export MACOSX_DEPLOYMENT_TARGET="$deploymentTarget"
 export PATH="$HOME/.cargo/bin:$PATH"
 entitlements="$repoRoot/scripts/macos/RustyTeams.entitlements"
-target="aarch64-apple-darwin"
+target="${MACOS_TARGET:-aarch64-apple-darwin}"
+case "$target" in
+  aarch64-apple-darwin) machoArch="arm64" ;;
+  x86_64-apple-darwin) machoArch="x86_64" ;;
+  *) echo "error: MACOS_TARGET=$target, expected aarch64-apple-darwin or x86_64-apple-darwin" >&2; exit 1 ;;
+esac
 
+if ! command -v rustup >/dev/null 2>&1; then
+  echo "error: rustup is required to add the Rust target for $target. Install it from https://rustup.rs/ and retry." >&2
+  exit 1
+fi
 rustup target add "$target" >/dev/null
 
-buildArguments=(build --release)
+buildArguments=(build --release --locked)
 slicePathInTarget="release"
 if [ -n "$binaryName" ] && [ -f "$crateDir/examples/$binaryName.rs" ]; then
   buildArguments+=(--example "$binaryName")
@@ -55,9 +65,9 @@ else
   output="${candidates[0]}"
 fi
 
-minos="$(vtool -arch arm64 -show-build "$output" | awk '$1 == "minos" { print $2 }')"
+minos="$(vtool -arch "$machoArch" -show-build "$output" | awk '$1 == "minos" { print $2 }')"
 if [ "$minos" != "$MACOSX_DEPLOYMENT_TARGET" ]; then
-  echo "error: arm64 binary targets macOS ${minos:-unknown}, expected $MACOSX_DEPLOYMENT_TARGET" >&2
+  echo "error: $machoArch binary targets macOS ${minos:-unknown}, expected $MACOSX_DEPLOYMENT_TARGET" >&2
   exit 1
 fi
 
@@ -67,59 +77,54 @@ mkdir -p "$outputDirectory"
 # Wrap the binary in a .app so Finder and the Dock treat it as an application:
 # double-clickable, with the icon, and with the camera / microphone / screen
 # permission prompts (macOS keys those off the bundle, not a bare binary).
+# The Bluetooth key is for the sign-in browser: it runs as our child process
+# (detach() only sets a process group, which does not change that), so macOS
+# charges its privacy requests to this bundle. Without the key, a passkey
+# sign-in (phone over Bluetooth) makes TCC abort the browser.
 app="$outputDirectory/Rusty Teams.app"
 binary="$(basename "$output")"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$output" "$app/Contents/MacOS/$binary"
-cat > "$app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key>
-    <string>Rusty Teams</string>
-    <key>CFBundleDisplayName</key>
-    <string>Rusty Teams</string>
-    <key>CFBundleIdentifier</key>
-    <string>org.rusty-teams.teams</string>
-    <key>CFBundleExecutable</key>
-    <string>$binary</string>
-    <key>CFBundleIconFile</key>
-    <string>icon</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>$version</string>
-    <key>CFBundleVersion</key>
-    <string>$version</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>$MACOSX_DEPLOYMENT_TARGET</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>Rusty Teams uses your microphone for calls.</string>
-    <key>NSCameraUsageDescription</key>
-    <string>Rusty Teams uses your camera for video calls.</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>Rusty Teams shares your screen in meetings.</string>
-</dict>
-</plist>
-PLIST
+# Before signing: the signature seals Contents/Resources.
+cp "$repoRoot/LICENSE" "$app/Contents/Resources/"
+python3 "$repoRoot/.github/scripts/third_party_licenses.py" "$app/Contents/Resources/THIRD_PARTY_LICENSES"
 
-# The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 256px original.
-iconset="$(mktemp -d)/teams.iconset"
+onnxruntimeDylib="${CALLING_ONNXRUNTIME_DYLIB:-}"
+if [ -z "$onnxruntimeDylib" ] && [ "$target" = "aarch64-apple-darwin" ]; then
+  onnxruntimeDylib="$("$repoRoot/scripts/fetch-onnxruntime.sh" osx-arm64)"
+fi
+if [ -n "$onnxruntimeDylib" ]; then
+  if [ ! -f "$onnxruntimeDylib" ]; then
+    echo "error: ONNX Runtime library not found at $onnxruntimeDylib" >&2
+    exit 1
+  fi
+  mkdir -p "$app/Contents/Frameworks"
+  cp "$onnxruntimeDylib" "$app/Contents/Frameworks/libonnxruntime.dylib"
+  install_name_tool -id @rpath/libonnxruntime.dylib "$app/Contents/Frameworks/libonnxruntime.dylib"
+elif [ "$target" = "x86_64-apple-darwin" ]; then
+  echo "note: skipping bundled ONNX Runtime for x86_64-apple-darwin (set CALLING_ONNXRUNTIME_DYLIB to include one)" >&2
+fi
+
+# Generate icon using sips and iconutil (native macOS tools)
+temporaryDirectory="$(mktemp -d)"
+trap 'rm -rf "$temporaryDirectory"' EXIT
+iconset="$temporaryDirectory/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-fast-256.png"
-for size in 16 32 64 128 256; do
-  sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
+for size in 16 32 64 128 256 512 1024; do
+  /usr/bin/sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
 cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
 cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
 cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
+cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
+mv "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
+/usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
+
+bash "$repoRoot/scripts/macos/generate-app-plist.sh" \
+  "$app" "$binary" "$version" "$MACOSX_DEPLOYMENT_TARGET"
 
 # Developer ID signing when a certificate is configured in the build environment;
 # otherwise ad-hoc sign the bundle so the CodeDirectory is bound to Info.plist
@@ -127,6 +132,11 @@ iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
 # breaks TCC matching on Apple Silicon).
 if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   echo "codesign with $MACOS_CODESIGN_IDENTITY"
+  if [ -f "$app/Contents/Frameworks/libonnxruntime.dylib" ]; then
+    codesign --force --options runtime --timestamp \
+      --sign "$MACOS_CODESIGN_IDENTITY" \
+      "$app/Contents/Frameworks/libonnxruntime.dylib"
+  fi
   codesign --force --options runtime --timestamp \
     --entitlements "$entitlements" \
     --sign "$MACOS_CODESIGN_IDENTITY" \
@@ -138,6 +148,9 @@ if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   codesign --verify --deep --strict --verbose=2 "$app"
 else
   echo "codesign ad-hoc (-)"
+  if [ -f "$app/Contents/Frameworks/libonnxruntime.dylib" ]; then
+    codesign --force --sign - "$app/Contents/Frameworks/libonnxruntime.dylib"
+  fi
   codesign --force --sign - "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
 fi

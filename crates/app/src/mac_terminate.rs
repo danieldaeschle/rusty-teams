@@ -87,7 +87,7 @@ pub(crate) fn decide(app_quit: bool, in_call: bool, reason: QuitReason) -> Termi
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use glue::{attach, install, reply};
+pub(crate) use glue::{attach, install, note_calls, reply};
 
 #[cfg(target_os = "macos")]
 mod glue {
@@ -149,15 +149,32 @@ mod glue {
     /// (which may take the question with it), `quit::settle` answers it instead.
     pub(crate) fn attach(state: &Entity<AppState>, cx: &mut App) {
         APP.with(|app| *app.borrow_mut() = Some(cx.to_async()));
-        IN_CALL.set(state.read(cx).in_call());
+        IN_CALL.set(any_in_call(state, cx));
         cx.observe(state, |state, cx| {
-            IN_CALL.set(state.read(cx).in_call());
+            IN_CALL.set(any_in_call(&state, cx));
             crate::quit::settle(cx);
         })
         .detach();
         // Deferred: a call window closes as its call ends; settle sees the call gone.
         cx.on_window_closed(|cx, _| cx.defer(crate::quit::settle))
             .detach();
+    }
+
+    /// A call in any loaded org counts, not only in the org `attach` was given.
+    pub(crate) fn note_calls(state: &Entity<AppState>, cx: &mut App) {
+        IN_CALL.set(any_in_call(state, cx));
+        crate::quit::settle(cx);
+    }
+
+    fn any_in_call(state: &Entity<AppState>, cx: &App) -> bool {
+        match crate::loaded_orgs::handle(cx) {
+            Some(orgs) => orgs
+                .read(cx)
+                .states()
+                .iter()
+                .any(|state| state.read(cx).in_call()),
+            None => state.read(cx).in_call(),
+        }
     }
 
     /// Answers a waiting `applicationShouldTerminate:`. Returns false when none waits.

@@ -40,6 +40,7 @@ impl ParkGate {
         self.in_flight.clear();
     }
 
+    #[cfg(windows)]
     pub(crate) fn in_flight(&self, app: App) -> usize {
         self.in_flight.get(&app).copied().unwrap_or(0)
     }

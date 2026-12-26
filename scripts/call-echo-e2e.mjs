@@ -3,7 +3,7 @@
 // Checks the app hears the bot and our own speech back, that the call ends when the bot hangs up, and hold/resume in a second call.
 // Usage: node scripts/call-echo-e2e.mjs <work dir>
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const [workDir] = process.argv.slice(2);
 const PROBE_DIR = process.env.PROBE_DIR ?? '/mnt/c/Users/dd/AppData/Local/Temp/call-e2e';
@@ -83,6 +83,11 @@ async function mediaDelta(ms) {
 }
 
 const report = { started: new Date().toISOString(), checks: {} };
+const missingProbeFiles = ['audio_probe.exe', 'app.wav'].filter((name) => !existsSync(PROBE_DIR + '/' + name));
+if (missingProbeFiles.length) {
+  console.error(`missing in ${PROBE_DIR}: ${missingProbeFiles.join(', ')}`);
+  process.exit(2);
+}
 const savedCapture = defaultAudio('get', 'capture');
 const restoreCapture = () => defaultAudio('set', 'capture', savedCapture);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restoreCapture(); process.exit(130); });
@@ -90,6 +95,7 @@ try {
   if (!teamsProcessId()) throw new Error('teams.exe is not running');
   defaultAudio('set', 'capture', 'CABLE Output');
   const playing = runProbe('play', 'CABLE Input', windowsPath(PROBE_DIR + '/app.wav'), String(PLAY_SECONDS));
+  playing.catch(() => {});
   const placeEcho = async () => {
     runTeams('--call', 'echo');
     log(`echo call placed, waiting ${CONNECT_WAIT_MS / 1000}s`);

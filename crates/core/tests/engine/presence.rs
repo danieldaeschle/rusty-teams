@@ -10,7 +10,7 @@ pub(crate) fn ids(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 #[tokio::test]
-async fn avatars_are_fetched_cached_and_not_refetched_inside_seven_days() {
+async fn avatars_are_fetched_cached_and_not_refetched_while_fresh() {
     let fake = Arc::new(Fake::default());
     fake.photos
         .lock()
@@ -83,6 +83,26 @@ async fn a_group_chat_picture_is_fetched_from_its_url_into_the_avatar_cache() {
 }
 
 #[tokio::test]
+async fn an_org_bot_icon_on_the_chat_service_is_fetched_with_the_account() {
+    let fake = Arc::new(Fake::default());
+    let icon =
+        "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-icon/views/imgpsh_fullsize";
+    fake.bot_profiles.lock().unwrap().push(chatsvc::BotProfile {
+        bot_id: "bot-notify".into(),
+        display_name: "Notify".into(),
+        image_url: Some(icon.to_owned()),
+    });
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert!(fake.external_requests.lock().unwrap().is_empty());
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [icon]);
+    assert!(engine.avatar("28:bot-notify").is_some());
+}
+
+#[tokio::test]
 async fn stale_avatars_are_fetched_again() {
     let fake = Arc::new(Fake::default());
     fake.photos.lock().unwrap().insert("ada".into(), vec![9]);
@@ -93,11 +113,228 @@ async fn stale_avatars_are_fetched_again() {
             user_id: "ada".into(),
             bytes: None,
             content_type: String::new(),
-            fetched_at: chrono::Utc::now() - Duration::days(8),
+            fetched_at: chrono::Utc::now() - Duration::hours(25),
         })
         .unwrap();
     engine.fetch_avatars(&ids(&["ada"])).await.unwrap();
     assert_eq!(engine.avatar("ada").unwrap().bytes, [9]);
+}
+
+#[tokio::test]
+async fn revalidated_avatar_emits_event_only_when_bytes_change() {
+    let fake = Arc::new(Fake::default());
+    fake.photos.lock().unwrap().insert("ada".into(), vec![1, 2]);
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+    let stale_at = chrono::Utc::now() - Duration::hours(25);
+    engine
+        .store()
+        .upsert_avatar(&store::AvatarRecord {
+            user_id: "ada".into(),
+            bytes: Some(vec![1, 2]),
+            content_type: "image/jpeg".into(),
+            fetched_at: stale_at,
+        })
+        .unwrap();
+
+    // Same bytes: refetched (updating fetched_at), but no AvatarsChanged event.
+    engine.fetch_avatars(&ids(&["ada"])).await.unwrap();
+    assert_eq!(fake.photo_requests.lock().unwrap().len(), 1);
+    assert!(events.try_recv().is_err());
+    assert!(engine.store().avatar("ada").unwrap().unwrap().fetched_at > stale_at);
+
+    // Changed bytes: emits AvatarsChanged and stores new bytes.
+    engine
+        .store()
+        .upsert_avatar(&store::AvatarRecord {
+            user_id: "ada".into(),
+            bytes: Some(vec![1, 2]),
+            content_type: "image/jpeg".into(),
+            fetched_at: stale_at,
+        })
+        .unwrap();
+    fake.photos.lock().unwrap().insert("ada".into(), vec![3, 4]);
+    engine.fetch_avatars(&ids(&["ada"])).await.unwrap();
+    assert_eq!(engine.avatar("ada").unwrap().bytes, [3, 4]);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: ids(&["ada"])
+        }
+    );
+
+    // Removed photo (Some -> None): emits AvatarsChanged and clears bytes.
+    engine
+        .store()
+        .upsert_avatar(&store::AvatarRecord {
+            user_id: "ada".into(),
+            bytes: Some(vec![3, 4]),
+            content_type: "image/jpeg".into(),
+            fetched_at: stale_at,
+        })
+        .unwrap();
+    fake.photos.lock().unwrap().remove("ada");
+    engine.fetch_avatars(&ids(&["ada"])).await.unwrap();
+    assert!(engine.avatar("ada").is_none());
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: ids(&["ada"])
+        }
+    );
+}
+
+#[tokio::test]
+async fn failed_chat_picture_refresh_keeps_cached_bytes_and_mixed_batch_succeeds() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+    let ok_url = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/avatar_fullsize";
+    let ok_key = teams_core::chat_picture_key(ok_url);
+    let broken_key = teams_core::chat_picture_key(
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/broken/views/avatar_fullsize",
+    );
+
+    // Seed ok_key from the fake so revalidation yields identical bytes.
+    engine.fetch_avatars(&[ok_key.clone()]).await.unwrap();
+    let ok_bytes = engine.avatar(&ok_key).unwrap().bytes;
+    let _ = events.try_recv();
+
+    let stale_at = chrono::Utc::now() - Duration::hours(25);
+    engine
+        .store()
+        .upsert_avatar(&store::AvatarRecord {
+            user_id: ok_key.clone(),
+            bytes: Some(ok_bytes),
+            content_type: "image/png".into(),
+            fetched_at: stale_at,
+        })
+        .unwrap();
+    engine
+        .store()
+        .upsert_avatar(&store::AvatarRecord {
+            user_id: broken_key.clone(),
+            bytes: Some(b"\x89PNG-cached".to_vec()),
+            content_type: "image/png".into(),
+            fetched_at: stale_at,
+        })
+        .unwrap();
+
+    // Mixed batch: ok_key is unchanged (no AvatarsChanged) and broken_key errors (reported as Error),
+    // so overall result is Ok.
+    engine
+        .fetch_avatars(&[ok_key, broken_key.clone()])
+        .await
+        .unwrap();
+    let mut saw_error = false;
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, CoreEvent::AvatarsChanged { .. }),
+            "unexpected AvatarsChanged: {event:?}"
+        );
+        if matches!(event, CoreEvent::Error { .. }) {
+            saw_error = true;
+        }
+    }
+    assert!(saw_error, "expected partial failure to be reported");
+
+    let broken = engine.store().avatar(&broken_key).unwrap().unwrap();
+    assert_eq!(broken.bytes.as_deref(), Some(b"\x89PNG-cached".as_slice()));
+    assert!(broken.fetched_at > stale_at);
+    assert!(broken.fetched_at < chrono::Utc::now() - Duration::hours(22));
+}
+
+#[tokio::test]
+async fn bot_icon_revalidation_emits_event_only_when_bytes_change() {
+    let icon_url =
+        "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-icon/views/imgpsh_fullsize";
+    let store = Arc::new(store::Store::open_in_memory().unwrap());
+
+    let fake1 = Arc::new(Fake::default());
+    fake1
+        .bot_profiles
+        .lock()
+        .unwrap()
+        .push(chatsvc::BotProfile {
+            bot_id: "bot-notify".into(),
+            display_name: "Notify".into(),
+            image_url: Some(icon_url.to_owned()),
+        });
+    let engine1 =
+        teams_core::SyncEngine::with_config(Handle(fake1), store.clone(), SyncConfig::default());
+    let mut events1 = engine1.subscribe();
+    engine1
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        events1.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: ids(&["28:bot-notify"])
+        }
+    );
+
+    // Same bytes after TTL expires: no AvatarsChanged.
+    let mut record = store.avatar("28:bot-notify").unwrap().unwrap();
+    record.fetched_at = chrono::Utc::now() - Duration::hours(25);
+    store.upsert_avatar(&record).unwrap();
+    engine1
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert!(events1.try_recv().is_err());
+
+    // Transient bot profile lookup failure: keeps cached icon and emits no AvatarsChanged.
+    let failing = Arc::new(Fake::default());
+    *failing.bot_profiles_fail.lock().unwrap() = true;
+    let failing_engine =
+        teams_core::SyncEngine::with_config(Handle(failing), store.clone(), SyncConfig::default());
+    let mut failing_events = failing_engine.subscribe();
+    let expected_bytes = record.bytes.clone().unwrap();
+    record.fetched_at = chrono::Utc::now() - Duration::hours(25);
+    store.upsert_avatar(&record).unwrap();
+    failing_engine
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        failing_engine.avatar("28:bot-notify").unwrap().bytes,
+        expected_bytes
+    );
+    while let Ok(event) = failing_events.try_recv() {
+        assert!(
+            !matches!(event, CoreEvent::AvatarsChanged { .. }),
+            "unexpected AvatarsChanged: {event:?}"
+        );
+    }
+
+    // Icon removed on server: fresh engine reloads profile (image_url: None), clears bytes, emits event.
+    let fake2 = Arc::new(Fake::default());
+    fake2
+        .bot_profiles
+        .lock()
+        .unwrap()
+        .push(chatsvc::BotProfile {
+            bot_id: "bot-notify".into(),
+            display_name: "Notify".into(),
+            image_url: None,
+        });
+    let engine2 =
+        teams_core::SyncEngine::with_config(Handle(fake2), store.clone(), SyncConfig::default());
+    let mut events2 = engine2.subscribe();
+    record.fetched_at = chrono::Utc::now() - Duration::hours(25);
+    store.upsert_avatar(&record).unwrap();
+    engine2
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert!(engine2.avatar("28:bot-notify").is_none());
+    assert_eq!(
+        events2.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: ids(&["28:bot-notify"])
+        }
+    );
 }
 #[tokio::test]
 async fn presence_maps_availability_and_announces_changes_once() {
@@ -212,6 +449,30 @@ async fn presence_subscribes_watched_users_once_the_endpoint_is_known() {
             ("e1".to_owned(), ids(&["ada", "bob", "cy"]), true),
             ("e2".to_owned(), ids(&["ada", "bob", "cy"]), true),
         ]
+    );
+}
+#[tokio::test]
+async fn a_reconnect_subscribes_again_and_reads_everyone_once() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.watch_presence(&ids(&["bob", "ada"])).await.unwrap();
+    engine
+        .presence_endpoint(trouter_endpoint("e1"))
+        .await
+        .unwrap();
+    *fake.presence_answers.lock().unwrap() = vec![Presence {
+        user_id: "ada".to_owned(),
+        availability: "Offline".to_owned(),
+        activity: Some("OutOfOffice".to_owned()),
+    }];
+    engine.presence_reconnected().await.unwrap();
+    assert_eq!(
+        fake.presence_subscriptions.lock().unwrap().last().cloned(),
+        Some(("e1".to_owned(), ids(&["ada", "bob"]), true))
+    );
+    assert_eq!(
+        engine.presence("ada").unwrap().availability,
+        Availability::Offline
     );
 }
 #[tokio::test]

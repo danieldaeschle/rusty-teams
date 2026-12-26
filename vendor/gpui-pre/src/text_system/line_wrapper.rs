@@ -62,6 +62,9 @@ impl LineWrapper {
         let mut last_candidate_width = px(0.);
         let mut last_wrap_ix = 0;
         let mut prev_c = '\0';
+        // Whether the character before this one is a no-break glue character. `prev_c`
+        // cannot tell: it is one behind on the first character after a boundary.
+        let mut after_glue = false;
         let mut index = 0;
         let mut candidates = fragments
             .iter()
@@ -78,14 +81,23 @@ impl LineWrapper {
                             continue;
                         }
 
+                        // No break right after a no-break glue character: it holds the
+                        // next character to its word, as in French `vendredi ?`.
+                        let held = after_glue;
+                        after_glue = Self::is_glue_char(c);
+
                         if Self::is_word_char(c) {
-                            if prev_c == ' ' && c != ' ' && first_non_whitespace_ix.is_some() {
+                            if prev_c == ' '
+                                && c != ' '
+                                && first_non_whitespace_ix.is_some()
+                                && !held
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
                         } else {
                             // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            if c != ' ' && first_non_whitespace_ix.is_some() && !held {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -103,7 +115,10 @@ impl LineWrapper {
                         width: element_width,
                         ..
                     } => {
-                        if prev_c == ' ' && first_non_whitespace_ix.is_some() {
+                        let held = after_glue;
+                        after_glue = false;
+
+                        if prev_c == ' ' && first_non_whitespace_ix.is_some() && !held {
                             last_candidate_ix = ix;
                             last_candidate_width = width;
                         }
@@ -433,7 +448,7 @@ impl LineWrapper {
                     last_candidate_ix = ix;
                     last_candidate_width = width;
                 }
-            } else if c != ' ' && first_non_whitespace_ix.is_some() {
+            } else if c != ' ' && first_non_whitespace_ix.is_some() && !Self::is_glue_char(prev_c) {
                 last_candidate_ix = ix;
                 last_candidate_width = width;
             }
@@ -522,21 +537,31 @@ impl LineWrapper {
         // Bengali (https://en.wikipedia.org/wiki/Bengali_(Unicode_block))
         matches!(c, '\u{0980}'..='\u{09FF}') ||
 
+        matches!(c, '\u{0590}'..='\u{08FF}') ||
+        matches!(c, '\u{FB1D}'..='\u{FDFF}') ||
+        matches!(c, '\u{FE70}'..='\u{FEFC}') ||
+
         // Some other known special characters that should be treated as word characters,
         // e.g. `a-b`, `var_name`, `I'm`/`won’t`, '@mention`, `#hashtag`, `100%`, `3.1415`,
         // `2^3`, `a~b`, `a=1`, `Self::new`, etc. Trailing punctuation like `,`, `.`, `:`, `;`
         // is included so it stays attached to the preceding word when wrapping.
         matches!(c, '-' | '_' | '.' | '\'' | '’' | '‘' | '$' | '%' | '@' | '#' | '^' | '~' | ',' | '=' | ':' | ';') ||
         // Closing punctuation never starts a line (UAX #14 LB13: no break
-        // before `!`, `)`, `]`, `}`, closing quotes or an ellipsis) — `plz!`,
-        // `see)`, `quoted”` wrap as one word instead of orphaning the mark on
-        // the next line. `/` and `?` stay break opportunities so long paths
-        // and URLs (`a/b`, `foo?b=2`) can wrap.
-        matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…') ||
+        // before `!`, `?`, `)`, `]`, `}`, closing quotes or an ellipsis): `plz!`,
+        // `why?`, `see)`, `quoted”` wrap as one word instead of orphaning the mark
+        // on the next line. `/` stays a break opportunity so long paths and URLs
+        // (`a/b`) can wrap.
+        matches!(c, '!' | '?' | ')' | ']' | '}' | '"' | '”' | '»' | '…') ||
         // `⋯` character is special used in Zed, to keep this at the end of the line.
         matches!(c, '⋯') ||
 
         // Non-breaking glue characters
+        Self::is_glue_char(c)
+    }
+
+    /// No-break space, narrow no-break space and non-breaking hyphen: no line break may
+    /// follow them (UAX #14 GL).
+    pub(crate) fn is_glue_char(c: char) -> bool {
         matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
     }
 
@@ -1232,9 +1257,14 @@ mod tests {
         assert_word("won’t");
         assert_word("‘twas");
         assert_word("plz!");
+        assert_word("why?");
         assert_word("see)");
         assert_word("quoted”");
         assert_word("well…");
+        assert_word("مرحبا،");
+        assert_word("مُحَمَّد");
+        assert_word("كيف؟");
+        assert_word("שלום");
 
         // Space
         assert_not_word("foo bar");
@@ -1244,7 +1274,7 @@ mod tests {
         assert_not_word("zed-industries/zed");
         assert_not_word("zed-industries\\zed");
         assert_not_word("a=1&b=2");
-        assert_not_word("foo?b=2");
+        assert_word("foo?b=2");
 
         // Latin-1 Supplement
         assert_word("ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏ");

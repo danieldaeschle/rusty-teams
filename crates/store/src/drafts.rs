@@ -74,6 +74,18 @@ impl Store {
             .transpose()
     }
 
+    /// When the draft was saved, in milliseconds: tells two drafts apart without their pictures.
+    pub fn draft_saved_at(&self, conversation_id: &str) -> Result<Option<i64>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT updated_at FROM drafts WHERE conversation_id = ?1",
+                [conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn delete_draft(&self, conversation_id: &str) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
@@ -83,6 +95,43 @@ impl Store {
         )?;
         delete_images(&transaction, DRAFT_OWNER, conversation_id)?;
         Ok(transaction.commit()?)
+    }
+
+    /// Retire the provisional chat and move its pending work together. Returns whether
+    /// the canonical chat already had a draft that the composer must not overwrite.
+    pub fn rekey_chat(&self, old_id: &str, new_id: &str) -> Result<bool> {
+        if old_id == new_id {
+            return Ok(false);
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE outbox SET conversation_id = ?2 WHERE conversation_id = ?1",
+            [old_id, new_id],
+        )?;
+        let target_exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE conversation_id = ?1)",
+            [new_id],
+            |row| row.get(0),
+        )?;
+        if target_exists {
+            transaction.execute("DELETE FROM drafts WHERE conversation_id = ?1", [old_id])?;
+            delete_images(&transaction, DRAFT_OWNER, old_id)?;
+        } else {
+            transaction.execute(
+                "UPDATE drafts SET conversation_id = ?2 WHERE conversation_id = ?1",
+                [old_id, new_id],
+            )?;
+            delete_images(&transaction, DRAFT_OWNER, new_id)?;
+            transaction.execute(
+                "UPDATE attachment_images SET owner_id = ?3
+                 WHERE owner_kind = ?1 AND owner_id = ?2",
+                params![DRAFT_OWNER, old_id, new_id],
+            )?;
+        }
+        transaction.execute("DELETE FROM chats WHERE id = ?1", [old_id])?;
+        transaction.commit()?;
+        Ok(target_exists)
     }
 
     pub fn draft_previews(&self) -> Result<HashMap<String, String>> {

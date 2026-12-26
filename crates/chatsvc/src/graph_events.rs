@@ -7,6 +7,7 @@ const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_DELETED_TYPE: &str = "#microsoft.graph.membersDeletedEventMessageDetail";
+const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 const MEMBERS_LEFT_TYPE: &str = "#microsoft.graph.membersLeftEventMessageDetail";
 const CHAT_RENAMED_TYPE: &str = "#microsoft.graph.chatRenamedEventMessageDetail";
 const MEETING_CHAT_PREFIX: &str = "19:meeting_";
@@ -115,6 +116,7 @@ fn call_detail(content: &str, conversation_id: &str, sender_id: Option<&str>) ->
         "callId": tag_text(content, "callId")?.trim(),
         "callDuration": longest.map(|seconds| format!("PT{}S", seconds.round() as u64)),
         "callEventType": if meeting { "meeting" } else { "call" },
+        "huddle": content.contains(r#"conversationType="huddleGroupCall""#),
         "callParticipants": participants,
         "initiator": user(sender_id),
     }))
@@ -128,9 +130,7 @@ fn recording_detail(content: &str) -> Option<Value> {
         "success" => "success",
         _ => return None,
     };
-    let name = element_attribute(content, "OriginalName", "v")
-        .map(unescape)
-        .or_else(|| tag_text(content, "Title").map(unescape));
+    let name = recording_name(content);
     Some(json!({
         "@odata.type": RECORDING_TYPE,
         "callId": identifier(content, "callId")?,
@@ -141,6 +141,16 @@ fn recording_detail(content: &str) -> Option<Value> {
         "meetingOrganizer": user(element_attribute(content, "MeetingOrganizerId", "value")),
         "initiator": user(element_attribute(content, "RecordingInitiatorId", "value")),
     }))
+}
+
+/// A recording message's file name: its `OriginalName`, else its `Title`, unescaped.
+fn recording_name(content: &str) -> Option<String> {
+    original_name(content).or_else(|| tag_text(content, "Title").map(unescape))
+}
+
+/// A recording message's `OriginalName`, unescaped.
+pub(crate) fn original_name(content: &str) -> Option<String> {
+    element_attribute(content, "OriginalName", "v").map(unescape)
 }
 
 fn transcript_detail(content: &str) -> Option<Value> {
@@ -156,7 +166,15 @@ fn transcript_detail(content: &str) -> Option<Value> {
 fn added_detail(content: &str) -> Option<Value> {
     let members = targets(content);
     if members.as_array().is_none_or(Vec::is_empty) {
-        return None;
+        let bot = tag_texts(content, "target")
+            .into_iter()
+            .map(str::trim)
+            .find(|target| target.starts_with("28:"))?;
+        return Some(json!({
+            "@odata.type": APP_INSTALLED_TYPE,
+            "teamsAppId": user_id(bot),
+            "initiator": user(tag_text(content, "initiator")),
+        }));
     }
     let visible_from = tag_text(content, "sharehistorytime")
         .and_then(|time| time.trim().parse::<i64>().ok())
@@ -295,6 +313,7 @@ pub fn unescape(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&#39;", "'")
+        .replace("&#x27;", "'")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
 }

@@ -25,6 +25,25 @@ impl<R: Remote> SyncEngine<R> {
         self.stream_file(shared, &mut write, &progress).await
     }
 
+    /// Like `download_file`, but a file over `max_bytes` fails with `FileTooLarge` before any
+    /// of it is fetched.
+    pub async fn download_file_up_to(
+        &self,
+        open_url: &str,
+        max_bytes: u64,
+        mut write: impl FnMut(&[u8]) -> std::io::Result<()> + Send,
+    ) -> Result<SharedFile> {
+        let shared = self.remote.resolve_share(open_url).await?;
+        if shared.size > max_bytes {
+            return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge).into());
+        }
+        self.stream_file(shared, &mut write, &|_| {}).await
+    }
+
+    pub async fn file_as_html(&self, open_url: &str) -> Result<String> {
+        self.remote.shared_file_as_html(open_url).await
+    }
+
     /// Like `download_file` for a library entry. A `cached_url` from the listing skips the lookup.
     pub async fn download_library_file(
         &self,

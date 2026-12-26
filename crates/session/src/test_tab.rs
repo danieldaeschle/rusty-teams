@@ -9,11 +9,12 @@ use crate::events::{TabChannel, TabCommand};
 use crate::transport::{BoxFuture, Diagnosis, OpenedTab, Transport};
 
 /// A Teams tab that answers each `Runtime.evaluate` with the next scripted value.
-/// Without a value left the evaluation stays pending, like a stuck page.
+/// Without a value left the evaluation stays pending, like a stuck page, until one is pushed.
 #[derive(Default)]
 pub(crate) struct ScriptedTab {
     answers: Arc<Mutex<VecDeque<Value>>>,
     expressions: Arc<Mutex<Vec<String>>>,
+    pushed: Arc<tokio::sync::Notify>,
 }
 
 impl ScriptedTab {
@@ -21,11 +22,13 @@ impl ScriptedTab {
         Arc::new(ScriptedTab {
             answers: Arc::new(Mutex::new(answers.into())),
             expressions: Arc::default(),
+            pushed: Arc::default(),
         })
     }
 
     pub(crate) fn push(&self, answer: Value) {
         self.answers.lock().unwrap().push_back(answer);
+        self.pushed.notify_one();
     }
 
     pub(crate) fn expressions(&self) -> Vec<String> {
@@ -55,9 +58,28 @@ impl Transport for ScriptedTab {
             } = TabChannel::new(false);
             let answers = self.answers.clone();
             let expressions = self.expressions.clone();
+            let pushed = self.pushed.clone();
             tokio::spawn(async move {
-                let mut stuck: Vec<TabCommand> = Vec::new();
-                while let Some(command) = commands.recv().await {
+                let mut stuck: VecDeque<TabCommand> = VecDeque::new();
+                loop {
+                    let command = tokio::select! {
+                        command = commands.recv() => command,
+                        _ = pushed.notified() => {
+                            // A pushed answer goes to the oldest evaluation still waiting.
+                            while !stuck.is_empty() {
+                                let Some(value) = answers.lock().unwrap().pop_front() else {
+                                    break;
+                                };
+                                let waiting = stuck.pop_front().expect("checked above");
+                                waiting.respond(Ok(json!({"result": {"value": value}})));
+                            }
+                            continue;
+                        }
+                    };
+                    let Some(mut command) = command else { break };
+                    if !command.begin_dispatch() {
+                        continue;
+                    }
                     if command.method != "Runtime.evaluate" {
                         command.respond(Ok(json!({})));
                         continue;
@@ -71,7 +93,7 @@ impl Transport for ScriptedTab {
                     let next = answers.lock().unwrap().pop_front();
                     match next {
                         Some(value) => command.respond(Ok(json!({"result": {"value": value}}))),
-                        None => stuck.push(command),
+                        None => stuck.push_back(command),
                     }
                 }
             });
@@ -83,7 +105,7 @@ impl Transport for ScriptedTab {
         Box::pin(async { Ok(()) })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async { Ok(Diagnosis::default()) })
     }
 }

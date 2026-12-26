@@ -39,6 +39,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
         self.selected_word_range = Some(*self.active_selection());
+        self.publish_primary_selection(cx);
         cx.notify()
     }
 
@@ -51,6 +52,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
         self.selected_word_range = None;
+        self.publish_primary_selection(cx);
         cx.notify()
     }
 }

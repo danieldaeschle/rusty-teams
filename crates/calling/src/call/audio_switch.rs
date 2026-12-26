@@ -23,7 +23,7 @@ pub(super) fn withhold_media(
         remote,
         control,
     );
-    if local_video.camera_on() {
+    if local_video.camera_on() || local_video.camera_previewing() {
         local_video.stop_camera();
         control.send(CallUpdate::Camera(false));
     }
@@ -106,8 +106,11 @@ pub(super) fn follow_device_change(
                 index,
                 key: device.key(),
             });
+    } else if flow == Flow::Render {
+        // Selection stopped the previous speaker, even if startup failed.
+        *applied = None;
     }
-    if fell_back {
+    if fell_back && selected {
         let fallback = current.iter().find(|device| device.index == index);
         if let Some(notice) = devices::disconnect_notice(previous, choice, fallback) {
             control.send(CallUpdate::Notice(notice));
@@ -141,7 +144,7 @@ pub(super) fn apply_mute(
     control: &CallControl,
 ) -> bool {
     let effect = MuteEffect::for_muted(command.target(currently_muted));
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(effect.muted);
     }
@@ -166,7 +169,7 @@ pub(super) fn silence_for_server_mute(
     control: &CallControl,
 ) {
     let effect = MuteEffect::for_muted(true);
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(true);
     }
@@ -181,10 +184,34 @@ pub(super) fn silence_for_hold(
 ) {
     let silent = on_hold || muted;
     if let Some(audio) = audio {
-        audio.set_device_tracks_enabled(MuteEffect::for_muted(silent).track_enabled);
+        audio.set_track_enabled(MuteEffect::for_muted(silent).track_enabled);
     }
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(silent);
+    }
+}
+
+/// Computer sound goes out in the same track as the microphone, but the mute covers only the
+/// microphone samples. A hold switches the whole track off.
+pub(super) fn hold_computer_sound(held: bool, software: Option<&SoftwareAudio>) {
+    if let Some(software) = software {
+        software.track.set_enabled(!held);
+    }
+}
+
+pub(super) fn meeting_audio<'a>(
+    held: bool,
+    muted: bool,
+    no_audio: bool,
+    audio: Option<&AudioSetup>,
+    software: Option<&SoftwareAudio>,
+    receivers: impl Iterator<Item = &'a RtcAudioTrack>,
+) {
+    let silent = held || no_audio;
+    silence_for_hold(silent, muted, audio, software);
+    hold_computer_sound(silent, software);
+    for track in receivers {
+        track.set_enabled(!silent);
     }
 }
 
@@ -222,6 +249,31 @@ pub(super) fn software_wanted(
         sharing_sound,
         audio.is_some_and(AudioSetup::uses_devices),
     )
+    .or_else(|| {
+        audio
+            .is_some_and(AudioSetup::device_track_failed)
+            .then(|| SoftwareAudioPlan::microphone(mic_settings))
+    })
+}
+
+/// Hold has already disabled both tracks. Replace the stopped bridge without
+/// enabling shared ADM recording; `settle_microphone` opens it after Resume.
+pub(super) fn park_share_audio(
+    software_audio: &mut Option<SoftwareAudio>,
+    peer: &PeerConnection,
+    device_track: &RtcAudioTrack,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    if software_audio
+        .take_if(|audio| audio.plan.computer_sound)
+        .is_some()
+    {
+        control.send(CallUpdate::ShareSound(false));
+        if let Err(error) = swap_audio_track(peer, device_track) {
+            timeline.record("microphone track not swapped", error.to_string());
+        }
+    }
 }
 
 pub(super) fn restore_device_track(
@@ -234,7 +286,11 @@ pub(super) fn restore_device_track(
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
     if !factory.adm_recording_enabled() {
         factory.set_adm_recording_enabled(true);
-        devices::select_input(factory, input);
+        if !devices::select_input(factory, input) {
+            // `settle_microphone` sees the flag, tries again and tells the user.
+            factory.stop_recording();
+            factory.set_adm_recording_enabled(false);
+        }
     }
     if let Err(error) = swap_audio_track(peer, device_track) {
         timeline.record("microphone track not restored", error.to_string());
@@ -247,42 +303,52 @@ pub(super) fn sync_software_audio(
     options: &CallOptions,
     input: &DeviceChoice,
     muted: bool,
+    on_hold: bool,
     remote_audio: Option<RtcAudioTrack>,
     peer: &PeerConnection,
     device_track: &RtcAudioTrack,
     wanted: Option<SoftwareAudioPlan>,
     restart: bool,
     software_audio: &mut Option<SoftwareAudio>,
-    mic_settings: MicSettings,
     control: &CallControl,
     timeline: &Timeline,
 ) {
     let running = software_audio.as_ref().map(|audio| audio.plan);
     if running == wanted && !restart {
-        crate::noise_stage::apply_for_outgoing(mic_settings, software_audio.is_none());
         return;
     }
     if running.is_some() {
         timeline.record("software audio", "stopping");
     }
+    // A start or restart during a hold, for example for another microphone, stays silent.
+    let held = on_hold
+        || software_audio
+            .as_ref()
+            .is_some_and(|audio| !audio.track.enabled());
     *software_audio = None;
     let was_sharing_sound = running.is_some_and(|plan| plan.computer_sound);
     let Some(plan) = wanted else {
         restore_device_track(factory, input, peer, device_track, timeline);
         control.send(CallUpdate::ShareSound(false));
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
         return;
     };
+    // Before the mix can send a frame, so a hang-up meanwhile ends it too.
+    let running = Arc::new(AtomicBool::new(true));
+    control.urgent().sound_started(running.clone());
     let started = SoftwareAudio::start(
         factory,
         options.audio,
         options.tone_hz,
         input,
         plan,
-        muted,
+        muted || on_hold,
         remote_audio,
+        running,
     )
-    .and_then(|audio| swap_audio_track(peer, &audio.track).map(|()| audio));
+    .and_then(|audio| {
+        hold_computer_sound(held, Some(&audio));
+        swap_audio_track(peer, &audio.track).map(|()| audio)
+    });
     match started {
         Ok(audio) => {
             timeline.record(
@@ -312,14 +378,13 @@ pub(super) fn sync_software_audio(
                 control.send(CallUpdate::ShareSound(false));
             }
             let notice = if plan.computer_sound {
-                "Computer sound could not start, sharing without it"
+                crate::notices::COMPUTER_SOUND_FAILED_NOTICE
             } else {
-                "Microphone processing could not start, using the standard microphone"
+                crate::notices::MIC_PROCESSING_FAILED_NOTICE
             };
             control.send(CallUpdate::Notice(notice.into()));
         }
     }
-    crate::noise_stage::apply_for_outgoing(mic_settings, software_audio.is_none());
 }
 
 pub(super) async fn record_track(
@@ -328,8 +393,15 @@ pub(super) async fn record_track(
     tone_hz: f32,
 ) {
     let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+    let mut started: Option<(std::time::Instant, usize)> = None;
     while let Some(frame) = stream.next().await {
+        let arrived = std::time::Instant::now();
         let mut recording = recording.lock().await;
+        let (start, start_length) = *started.get_or_insert((arrived, recording.samples.len()));
+        let written = recording.samples.len() - start_length;
+        let missing = missing_samples(arrived.saturating_duration_since(start), written);
+        let new_length = recording.samples.len() + missing;
+        recording.samples.resize(new_length, 0);
         recording.samples.extend_from_slice(&frame.data);
         recording.current_second.extend_from_slice(&frame.data);
         if recording.current_second.len() >= SAMPLE_RATE as usize {
@@ -337,5 +409,279 @@ pub(super) async fn record_track(
             let summary = (rms(&second), tone_ratio(&second, tone_hz));
             recording.per_second.push(summary);
         }
+    }
+}
+
+/// Above the ten frames `NativeAudioStream` queues, so a late recorder task never counts audio
+/// that is still waiting in the queue as missing.
+const RECORDING_GAP_TOLERANCE: Duration = Duration::from_millis(200);
+
+/// The remote track delivers nothing while no packets arrive (DTX). Against the wall clock since
+/// the first frame, the WAV gets that time as silence and keeps the call's timeline.
+fn missing_samples(since_start: Duration, written: usize) -> usize {
+    let expected = (since_start.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
+    let tolerance = (RECORDING_GAP_TOLERANCE.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
+    if expected > written + tolerance {
+        expected - written
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn parking_shared_sound_drops_the_bridge_and_leaves_the_sender_silent_until_resume() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("parked-mic", source);
+        mic.set_enabled(false);
+        let plan = SoftwareAudioPlan::wanted(MicSettings::default(), true, true).unwrap();
+        let mut bridge = Some(
+            SoftwareAudio::start(
+                &factory,
+                AudioMode::Silence,
+                0.,
+                &DeviceChoice::SystemDefault,
+                plan,
+                true,
+                None,
+                Arc::new(AtomicBool::new(true)),
+            )
+            .unwrap(),
+        );
+        let shared = bridge.as_ref().unwrap().track.clone();
+        shared.set_enabled(false);
+        let sender = peer
+            .add_track(MediaStreamTrack::Audio(shared.clone()), &["microphone"])
+            .unwrap();
+        let (mut handle, control) = crate::control::call_channel();
+        park_share_audio(&mut bridge, &peer, &mic, &control, &Timeline::new(false));
+        assert!(bridge.is_none());
+        assert_eq!(
+            handle.updates.try_recv().unwrap(),
+            CallUpdate::ShareSound(false)
+        );
+        let Some(MediaStreamTrack::Audio(outgoing)) = sender.track() else {
+            panic!("missing audio sender");
+        };
+        assert!(!outgoing.enabled());
+        mic.set_enabled(true);
+        assert!(outgoing.enabled());
+        assert!(!shared.enabled());
+        peer.close();
+    }
+
+    #[test]
+    fn a_failed_speaker_restart_is_not_cached_or_announced_as_a_fallback() {
+        let (mut handle, control) = crate::control::call_channel();
+        let old = AudioDevice {
+            index: 0,
+            guid: "old".into(),
+            name: "Old".into(),
+        };
+        let speaker = AudioDevice {
+            index: 0,
+            guid: "speaker".into(),
+            name: "Speaker".into(),
+        };
+        let mut applied = Some(AppliedDevice {
+            index: old.index,
+            key: old.key(),
+        });
+        let switch = |applied: &mut Option<AppliedDevice>, started| {
+            follow_device_change(
+                Flow::Render,
+                (std::slice::from_ref(&old), std::slice::from_ref(&speaker)),
+                &DeviceChoice::Device(old.key()),
+                applied,
+                &[],
+                |_| started,
+                &Timeline::new(false),
+                &control,
+            )
+        };
+        assert!(!switch(&mut applied, false));
+        assert!(applied.is_none());
+        assert!(handle.updates.try_recv().is_err());
+        assert!(switch(&mut applied, true));
+        assert_eq!(applied.unwrap().key, speaker.key());
+        assert!(matches!(
+            handle.updates.try_recv(),
+            Ok(CallUpdate::Notice(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn meeting_hold_isolates_both_directions_and_restores_only_allowed_audio() {
+        let factory = devices::shared_factory();
+        let device = DeviceChoice::SystemDefault;
+        let track = || {
+            AudioSetup::start(
+                &factory,
+                AudioMode::Silence,
+                0.,
+                &device,
+                &device,
+                Default::default(),
+            )
+        };
+        let (mic, speaker, replacement, other) = (track(), track(), track(), track());
+        let apply = |held, muted, no_audio| {
+            meeting_audio(
+                held,
+                muted,
+                no_audio,
+                Some(&mic),
+                None,
+                [&speaker.track, &replacement.track].into_iter(),
+            );
+        };
+        apply(true, false, false);
+        assert!(!mic.track.enabled());
+        assert!(!speaker.track.enabled() && !replacement.track.enabled());
+        assert!(other.track.enabled());
+        apply(false, true, false);
+        assert!(!mic.track.enabled());
+        assert!(speaker.track.enabled() && replacement.track.enabled());
+        apply(false, false, true);
+        assert!(!mic.track.enabled() && !speaker.track.enabled());
+        apply(false, false, false);
+        assert!(mic.track.enabled() && speaker.track.enabled());
+        for audio in [mic, speaker, replacement, other] {
+            audio.stop().await;
+        }
+    }
+
+    #[test]
+    fn a_late_queue_adds_nothing_and_a_gap_becomes_silence() {
+        assert_eq!(missing_samples(Duration::from_millis(150), 0), 0);
+        assert_eq!(missing_samples(Duration::from_secs(1), 48_000 - 9_000), 0);
+        assert_eq!(missing_samples(Duration::from_secs(3), 48_000), 96_000);
+    }
+
+    #[tokio::test]
+    async fn swap_audio_track_skips_trackless_video_sender_from_video_first_offer() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let offer = include_str!("../../tests/fixtures/teams_p2p_offer.sdp").replace("\r\n", "\n");
+        let (header, rest) = offer.split_once("\nm=audio ").expect("audio m-line");
+        let (audio_body, video_body) = rest.split_once("\nm=video ").expect("video m-line");
+        let header = header.replace(
+            "a=group:BUNDLE audio_0 video_1",
+            "a=group:BUNDLE video_1 audio_0",
+        );
+        let video_first_offer = format!("{header}\nm=video {video_body}\nm=audio {audio_body}");
+
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let mic_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("initial-mic", mic_source);
+        let alt_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let replacement = factory.create_audio_track("replacement-mic", alt_source);
+        let replacement_id = replacement.id();
+
+        super::super::peer_sdp::answer_offer_with(
+            &peer,
+            Some(&mic),
+            &video_first_offer,
+            None,
+            super::super::peer_sdp::AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .expect("answer_offer_with should succeed");
+
+        let video_transceiver = peer
+            .transceivers()
+            .into_iter()
+            .find(|t| t.mid().as_deref() == Some("video_1"))
+            .expect("video transceiver");
+        let audio_transceiver = peer
+            .transceivers()
+            .into_iter()
+            .find(|t| t.mid().as_deref() == Some("audio_0"))
+            .expect("audio transceiver");
+        assert!(video_transceiver.sender().track().is_none());
+
+        swap_audio_track(&peer, &replacement).expect("swap_audio_track should skip video sender");
+
+        assert!(video_transceiver.sender().track().is_none());
+        let Some(MediaStreamTrack::Audio(outgoing)) = audio_transceiver.sender().track() else {
+            panic!("audio sender should hold replacement track");
+        };
+        assert_eq!(outgoing.id(), replacement_id);
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn swap_audio_track_skips_detached_video_sender_after_clear_line() {
+        use crate::VideoHub;
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let video_transceiver = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("video transceiver");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video_transceiver
+            .sender()
+            .set_track(Some(MediaStreamTrack::Video(local_video.camera_track())))
+            .expect("attach camera track");
+
+        let mic_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("initial-mic", mic_source);
+        let audio_sender = peer
+            .add_track(MediaStreamTrack::Audio(mic), &["microphone"])
+            .expect("audio sender");
+        let alt_source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let replacement = factory.create_audio_track("replacement-mic", alt_source);
+        let replacement_id = replacement.id();
+
+        LocalVideo::clear_line(&video_transceiver);
+        assert!(video_transceiver.sender().track().is_none());
+
+        swap_audio_track(&peer, &replacement).expect("swap_audio_track should skip video sender");
+
+        assert!(video_transceiver.sender().track().is_none());
+        let Some(MediaStreamTrack::Audio(outgoing)) = audio_sender.track() else {
+            panic!("audio sender should hold replacement track");
+        };
+        assert_eq!(outgoing.id(), replacement_id);
+        peer.close();
     }
 }

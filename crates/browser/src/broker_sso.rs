@@ -18,6 +18,7 @@ use url::Url;
 
 use crate::broker::{self, Broker, SsoCookie};
 use crate::browser::Browser;
+use crate::pipe::PipeConnection;
 
 const LOGIN_HOST: HostRule = HostRule::Exact("login.microsoftonline.com");
 const LOGIN_DOCUMENTS: &str = "https://login.microsoftonline.com/*";
@@ -76,23 +77,27 @@ pub async fn broker_sso(
         }
     };
     let launches = browser.launches();
-    let devtools_url = move || {
+    let channel = move || {
         let browser = browser.clone();
-        async move { browser.devtools_url().await }
+        async move { browser.sso_channel().await }
     };
     let sso = SingleSignOn::new(broker, Box::new(signed_in));
-    supervise(devtools_url, launches, Arc::new(sso)).await;
+    supervise(channel, launches, Arc::new(sso)).await;
+}
+
+/// Where the paused sign-in requests come from: the browser-level DevTools socket of a browser
+/// on a debugging port, or the debugging pipe itself.
+pub(crate) enum SsoChannel {
+    Socket(String),
+    Pipe(PipeConnection),
 }
 
 /// `launches` wakes the supervisor when the app starts its browser, so the new browser's first
 /// sign-in requests are paused too.
-async fn supervise<F, Fut>(
-    devtools_url: F,
-    mut launches: watch::Receiver<u64>,
-    sso: Arc<SingleSignOn>,
-) where
+async fn supervise<F, Fut>(channel: F, mut launches: watch::Receiver<u64>, sso: Arc<SingleSignOn>)
+where
     F: Fn() -> Fut,
-    Fut: Future<Output = Option<String>>,
+    Fut: Future<Output = Option<SsoChannel>>,
 {
     let mut browser_retry = BROWSER_RETRY;
     let mut broker_retry = BROKER_RETRY;
@@ -100,7 +105,7 @@ async fn supervise<F, Fut>(
     let mut announced = false;
     let mut failing = false;
     loop {
-        let Some(websocket_url) = devtools_url().await else {
+        let Some(channel) = channel().await else {
             if wait_or_launch(browser_retry.next(), &mut launches).await {
                 browser_retry.reset();
             }
@@ -115,7 +120,11 @@ async fn supervise<F, Fut>(
         if !std::mem::replace(&mut announced, true) {
             log::info!("identity broker found: sign-ins of an account it holds get its SSO cookie");
         }
-        let delay = match intercept(&websocket_url, &sso).await {
+        let intercepted = match &channel {
+            SsoChannel::Socket(websocket_url) => intercept(websocket_url, &sso).await,
+            SsoChannel::Pipe(pipe) => intercept_pipe(pipe, &sso).await,
+        };
+        let delay = match intercepted {
             Ok(()) => {
                 failing = false;
                 refused_retry.reset();
@@ -179,9 +188,7 @@ async fn intercept(websocket_url: &str, sso: &Arc<SingleSignOn>) -> Result<(), S
         .await
         .map_err(|error| error.to_string())?;
     let (mut sink, mut stream) = socket.split();
-    let enable = json!({ "id": 1, "method": "Fetch.enable", "params": { "patterns": [
-        { "urlPattern": LOGIN_DOCUMENTS, "resourceType": "Document", "requestStage": "Request" }
-    ]}});
+    let enable = json!({ "id": 1, "method": "Fetch.enable", "params": fetch_enable_params() });
     sink.send(Message::text(enable.to_string()))
         .await
         .map_err(|error| error.to_string())?;
@@ -228,6 +235,63 @@ async fn intercept(websocket_url: &str, sso: &Arc<SingleSignOn>) -> Result<(), S
         sink.send(Message::text(frame.to_string()))
             .await
             .map_err(|error| error.to_string())?;
+    }
+}
+
+/// Pauses the sign-in documents of every tab: only Entra's, only the page load itself.
+fn fetch_enable_params() -> Value {
+    json!({ "patterns": [
+        { "urlPattern": LOGIN_DOCUMENTS, "resourceType": "Document", "requestStage": "Request" }
+    ]})
+}
+
+/// [`intercept`] over the debugging pipe, until it closes. Paused requests arrive on the
+/// pipe's browser-level subscription, which drops none, so no sign-in waits for an answer that
+/// never comes; and a closed pipe ends the browser, which ends its pauses with it.
+async fn intercept_pipe(pipe: &PipeConnection, sso: &Arc<SingleSignOn>) -> Result<(), String> {
+    let mut paused = pipe.subscribe_browser();
+    if let Err(error) = pipe.call("Fetch.enable", fetch_enable_params(), None).await {
+        pipe.forget_browser();
+        return Err(format!("Fetch.enable: {error}"));
+    }
+    let (decisions, mut decided) = mpsc::unbounded_channel::<Value>();
+    let mut redirects = RedirectMemory::default();
+    loop {
+        tokio::select! {
+            Some(params) = decided.recv() => {
+                tokio::spawn(continue_on_pipe(pipe.clone(), params));
+            }
+            frame = paused.recv() => {
+                let Some(frame) = frame else { return Ok(()) };
+                if frame["method"] != "Fetch.requestPaused" {
+                    continue;
+                }
+                let params = frame["params"].clone();
+                let who = redirects.who_for(&params);
+                tokio::spawn(decide(sso.clone(), params, who, decisions.clone()));
+            }
+        }
+    }
+}
+
+/// Lets a paused request go on. A refused cookie header still lets it go, untouched.
+async fn continue_on_pipe(pipe: PipeConnection, params: Value) {
+    let request_id = params["requestId"].clone();
+    let with_cookie = params.get("headers").is_some();
+    if pipe
+        .call("Fetch.continueRequest", params, None)
+        .await
+        .is_err()
+        && with_cookie
+    {
+        log::warn!("the browser refused the SSO cookie header: sign-in continues without it");
+        let _ = pipe
+            .call(
+                "Fetch.continueRequest",
+                json!({ "requestId": request_id }),
+                None,
+            )
+            .await;
     }
 }
 
@@ -1096,6 +1160,92 @@ mod tests {
         assert!(fake.calls().is_empty());
     }
 
+    /// Chromium's side of a debugging pipe: answers every command with an empty result and
+    /// passes each command on, so a test can wait for one and send events.
+    fn pipe_browser() -> (
+        PipeConnection,
+        mpsc::UnboundedReceiver<Value>,
+        mpsc::UnboundedSender<Value>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (app, browser) = tokio::io::duplex(1 << 16);
+        let (app_reader, app_writer) = tokio::io::split(app);
+        let (mut reader, mut writer) = tokio::io::split(browser);
+        let (commands_sender, commands) = mpsc::unbounded_channel();
+        let (events, mut to_send) = mpsc::unbounded_channel::<Value>();
+        tokio::spawn(async move {
+            let mut buffer = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            loop {
+                tokio::select! {
+                    read = reader.read(&mut chunk) => {
+                        let Ok(count) = read else { return };
+                        if count == 0 {
+                            return;
+                        }
+                        buffer.extend_from_slice(&chunk[..count]);
+                        while let Some(end) = buffer.iter().position(|byte| *byte == 0) {
+                            let frame: Value = serde_json::from_slice(&buffer[..end]).unwrap();
+                            buffer.drain(..=end);
+                            let mut answer = json!({"id": frame["id"], "result": {}}).to_string().into_bytes();
+                            answer.push(0);
+                            writer.write_all(&answer).await.unwrap();
+                            let _ = commands_sender.send(frame);
+                        }
+                    }
+                    Some(event) = to_send.recv() => {
+                        let mut bytes = event.to_string().into_bytes();
+                        bytes.push(0);
+                        writer.write_all(&bytes).await.unwrap();
+                    }
+                }
+            }
+        });
+        (
+            PipeConnection::new(app_reader, app_writer),
+            commands,
+            events,
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn over_the_pipe_a_sign_in_without_a_broker_account_continues_untouched() {
+        let (broker, _fake) = start(QUICK, |_| {
+            Answer::Error("org.freedesktop.DBus.Error.ServiceUnknown")
+        })
+        .await;
+        let sso = Arc::new(SingleSignOn::new(broker, Box::new(|| None)));
+        let (pipe, mut commands, events) = pipe_browser();
+        let interception = tokio::spawn({
+            let pipe = pipe.clone();
+            async move { intercept_pipe(&pipe, &sso).await }
+        });
+        let enable = tokio::time::timeout(WAIT, commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(enable["method"], "Fetch.enable");
+        assert_eq!(enable["params"], fetch_enable_params());
+        assert!(enable.get("sessionId").is_none());
+        events
+            .send(json!({"method": "Fetch.requestPaused", "params": paused("r1", AUTHORIZE)}))
+            .unwrap();
+        let continued = tokio::time::timeout(WAIT, commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(continued["method"], "Fetch.continueRequest");
+        assert!(is_untouched(&continued, "r1"), "{continued}");
+        pipe.shutdown();
+        assert_eq!(
+            tokio::time::timeout(WAIT, interception)
+                .await
+                .unwrap()
+                .unwrap(),
+            Ok(())
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn nothing_is_paused_without_a_broker() {
         let (broker, fake) = start(QUICK, |_| {
@@ -1106,7 +1256,7 @@ mod tests {
         let supervisor = tokio::spawn(supervise(
             move || {
                 let url = url.clone();
-                async move { Some(url) }
+                async move { Some(SsoChannel::Socket(url)) }
             },
             watch::channel(0).1,
             Arc::new(SingleSignOn::new(broker, Box::new(|| None))),

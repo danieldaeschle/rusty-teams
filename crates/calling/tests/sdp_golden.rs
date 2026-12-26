@@ -125,13 +125,14 @@ fn differs_per_run(index: usize, line: &str) -> bool {
         || (index > 1 && line.starts_with("a=fmtp:") && !line.contains("apt="))
 }
 
-/// The answer only goes into the local libwebrtc, never to Teams; it sizes our Opus encoder (fullband, 40 kbps).
+/// The answer only goes into the local libwebrtc, never to Teams; it sizes our Opus encoder (fullband, 48 kbps, in-band FEC).
 fn with_local_opus_send_quality(mut expected: Vec<Vec<String>>) -> Vec<Vec<String>> {
     let opus = expected[1]
         .iter_mut()
         .find(|line| *line == "a=fmtp:111 usedtx=1")
         .expect("captured Opus fmtp");
-    *opus = "a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000".into();
+    *opus =
+        "a=fmtp:111 usedtx=1;maxaveragebitrate=48000;maxplaybackrate=48000;useinbandfec=1".into();
     expected
 }
 
@@ -200,8 +201,10 @@ fn a_teams_offer_survives_the_trip_through_libwebrtc_form_and_back() {
     let back = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
     let actual = sections(&sdp::parse(&back.sdp).unwrap());
     let expected = sections(&sdp::parse(TEAMS_OFFER).unwrap());
+    // libwebrtc keeps the send quality of the remote offer to itself, unlike this direct trip.
     let per_run_ssrcs = |_: usize, line: &str| {
         is_teams_codec_policy(line)
+            || line.starts_with("a=fmtp:111 ")
             || line.starts_with("a=ssrc:")
             || line.starts_with("a=x-ssrc-range:")
     };

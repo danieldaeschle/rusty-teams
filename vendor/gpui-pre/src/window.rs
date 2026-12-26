@@ -27,6 +27,7 @@ use crate::{
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
+use crate::wheel_glide::WheelGlides;
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1017,6 +1018,7 @@ pub(crate) struct PrepaintStateIndex {
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
     line_layout_index: LineLayoutIndex,
+    a11y_nodes_index: usize,
 }
 
 #[derive(Clone, Default)]
@@ -1229,6 +1231,7 @@ pub struct Window {
     window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
+    pub(crate) wheel_glides: WheelGlides,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -1517,6 +1520,20 @@ fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
         (false, false) => display_bounds.origin,
     };
     window_bounds_ctor(Bounds::new(final_origin, base_size))
+}
+
+static FRAME_REPORTER: std::sync::OnceLock<fn(std::time::Duration, std::time::Duration)> =
+    std::sync::OnceLock::new();
+
+thread_local! {
+    static FRAME_BUILD_TIME: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Tells `report` for every presented frame how long building it (layout and paint) and handing
+/// it to the graphics took. Building is zero for a frame that is presented again. The first call
+/// counts.
+pub fn report_frames_to(report: fn(std::time::Duration, std::time::Duration)) {
+    let _ = FRAME_REPORTER.set(report);
 }
 
 impl Window {
@@ -2121,6 +2138,7 @@ impl Window {
                     .gestures()
                     .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
             ),
+            wheel_glides: WheelGlides::default(),
             touch_prediction_enabled: true,
             long_press_timer: None,
             long_press_capture: None,
@@ -2775,6 +2793,12 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    /// Moves the top left corner of the window, in display coordinates, and keeps its size.
+    /// Does nothing on Wayland, where only the compositor places windows.
+    pub fn move_to(&mut self, origin: Point<Pixels>) {
+        self.platform_window.move_to(origin);
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()
@@ -3341,7 +3365,9 @@ impl Window {
             }
         }
         if !cx.mode.skip_drawing() {
+            let build_start = std::time::Instant::now();
             self.draw_roots(cx);
+            FRAME_BUILD_TIME.set(build_start.elapsed());
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -3486,7 +3512,11 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        let show_start = std::time::Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        if let Some(report) = FRAME_REPORTER.get() {
+            report(FRAME_BUILD_TIME.take(), show_start.elapsed());
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -3551,8 +3581,11 @@ impl Window {
         self.tooltip_bounds.take();
 
         self.a11y.sync_active_flag();
-        if self.a11y.is_active() {
-            self.a11y.begin_frame();
+        if !self.a11y.is_active() {
+            self.a11y.skip_frame();
+        } else if self.a11y.begin_frame() {
+            // Views cached while no tree was built have no nodes to copy.
+            self.refreshing = true;
         }
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
@@ -3856,10 +3889,15 @@ impl Window {
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             line_layout_index: self.text_system.layout_index(),
+            a11y_nodes_index: self.a11y.node_count(),
         }
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        if self.a11y.is_active() {
+            let nodes = range.start.a11y_nodes_index..range.end.a11y_nodes_index;
+            self.a11y.reuse_nodes(nodes, self.focus);
+        }
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -4117,6 +4155,7 @@ impl Window {
                 .accessed_element_states
                 .truncate(index.accessed_element_states_index);
             self.text_system.truncate_layouts(index.line_layout_index);
+            self.a11y.truncate_nodes(index.a11y_nodes_index);
         }
         result
     }
@@ -5474,6 +5513,7 @@ impl Window {
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
+        self.wheel_glides.note_input(&event);
 
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
@@ -5674,14 +5714,16 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
-        let recognized_gestures = self.touch_gestures.handle_event(&event);
+        // Use the same clock as the executor's timers and simulated frames.
+        let now = cx.background_executor().now();
+        let recognized_gestures = self.touch_gestures.handle_event_at(&event, now);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
         {
             self.dispatch_recognized_touch_gesture(touch_drag, cx);
         }
         if event.phase == crate::TouchPhase::Started
-            && self.touch_gestures.pending_long_press().is_some()
+            && self.touch_gestures.pending_long_press(now).is_some()
         {
             self.long_press_capture = None;
         }
@@ -5692,7 +5734,7 @@ impl Window {
         }
         if event.phase == crate::TouchPhase::Started {
             self.schedule_long_press_timer(cx);
-        } else if self.touch_gestures.pending_long_press().is_none() {
+        } else if self.touch_gestures.pending_long_press(now).is_none() {
             self.long_press_timer.take();
         }
         // The platform's touch-release handler may inspect the input handler
@@ -5763,7 +5805,8 @@ impl Window {
 
     fn schedule_long_press_timer(&mut self, cx: &mut App) {
         self.long_press_timer.take();
-        let Some((touch_id, duration)) = self.touch_gestures.pending_long_press() else {
+        let now = cx.background_executor().now();
+        let Some((touch_id, duration)) = self.touch_gestures.pending_long_press(now) else {
             return;
         };
         self.long_press_timer = Some(self.spawn(cx, async move |cx| {
@@ -5780,7 +5823,8 @@ impl Window {
 
     fn schedule_touch_momentum_tick(&mut self) {
         self.on_next_frame(|window, cx| {
-            if let Some(gesture) = window.touch_gestures.tick_momentum() {
+            let now = cx.background_executor().now();
+            if let Some(gesture) = window.touch_gestures.tick_momentum_at(now) {
                 window.dispatch_recognized_touch_gesture(gesture, cx);
             }
             if window.touch_gestures.has_momentum() {
@@ -6867,6 +6911,12 @@ impl Window {
     /// See the [accessibility guide](crate::_accessibility) for an overview.
     pub fn is_a11y_active(&self) -> bool {
         self.a11y.is_active()
+    }
+
+    /// Acts as if an assistive technology connected, so tests can read the tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn activate_a11y_for_test(&self) {
+        self.a11y.activate_for_test();
     }
 
     /// Debug representation of the last frame's accessibility information.

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
@@ -7,28 +8,30 @@ use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
 };
 use chatsvc::{
-    ActivityFeed, ActivitySnapshot, AppConsumptionHorizon, ChatNotificationMode,
+    ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ConversationRef,
-    ConversationState, Conversations, ForcedAvailability, ForwardResult, Gif, Gifs, HistoryShare,
-    InvokeRequest, InvokeResponse, Language, LanguageSettings, LanguageSettingsClient, LinkInfo,
-    MemberHorizon, MessageEmotions, MessageLanguage, MessageLinks, MessageWindow, Messages,
-    PinnedMessage, Pins, PostFollowState, PresenceLookup, PresenceService, PresenceStatus,
-    Receipts, RecordingPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
-    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
+    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
+    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
+    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
+    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
+    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
+    WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, Graph, Member, Message, MessageExtras,
-    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
+    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
+    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
+use crate::library::FolderDownloadApiError;
 use crate::native::NativeChats;
 use crate::profile::PersonProfile;
 
@@ -66,7 +69,13 @@ pub trait Remote {
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
     async fn chat(&self, chat_id: &str) -> Result<Chat>;
+    async fn chat_copy_blocked(&self, _chat_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>>;
+    async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
+        Err(Error::Unsupported("channel roster"))
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
@@ -156,6 +165,11 @@ pub trait Remote {
         share: HistoryShare,
     ) -> Result<()>;
     async fn chat_states(&self) -> Result<Vec<ConversationState>>;
+
+    /// The states of the conversations with the latest activity only.
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        self.chat_states().await
+    }
     async fn clear_chat_history(&self, _chat_id: &str, _cleared_until_ms: i64) -> Result<()> {
         Err(Error::Unsupported("removing chat history"))
     }
@@ -193,7 +207,10 @@ pub trait Remote {
     ) -> Result<()>;
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
+    /// Open an existing chat or a local draft without creating a server thread.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
+    /// Provision a missing thread only when sending or resending a message.
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat>;
     async fn create_group(
         &self,
         my_user_id: &str,
@@ -204,6 +221,10 @@ pub trait Remote {
 
     async fn team_tags(&self, _team_id: &str) -> Result<Vec<Tag>> {
         Err(Error::Unsupported("team tags"))
+    }
+
+    async fn team_tag_cards(&self, _thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Err(Error::Unsupported("team tag cards"))
     }
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
@@ -241,6 +262,53 @@ pub trait Remote {
 
     async fn list_children(&self, _folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Err(Error::Unsupported("a folder listing"))
+    }
+
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        self.list_children(folder).await
+    }
+
+    async fn drive_entry_by_url(&self, _web_url: &str) -> Result<DriveEntry> {
+        Err(Error::Unsupported("a folder by its address"))
+    }
+
+    async fn change_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _name: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing a library item"))
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("deleting library files"))
+    }
+
+    fn can_attempt_folder_download(&self) -> bool {
+        false
+    }
+
+    async fn prepare_folder_download(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> std::result::Result<Option<LibraryFolderManifest>, FolderDownloadApiError> {
+        Err(FolderDownloadApiError::Unsupported)
+    }
+
+    fn folder_download_operation<'a>(
+        &'a self,
+        _manifest: &'a LibraryFolderManifest,
+        _cancelled: &'a AtomicBool,
+    ) -> std::result::Result<FolderDownloadOperation<'a>, FolderDownloadApiError> {
+        Err(FolderDownloadApiError::Unsupported)
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -292,12 +360,16 @@ pub trait Remote {
         Err(Error::Unsupported("cloud files"))
     }
 
-    async fn delete_file(&self, _file: &UploadedFile) -> Result<()> {
+    async fn delete_file(&self, _file: &store::DiscardedUpload) -> Result<()> {
         Err(Error::Unsupported("deleting a file"))
     }
 
     async fn resolve_share(&self, _open_url: &str) -> Result<SharedFile> {
         Err(Error::Unsupported("resolving a shared file"))
+    }
+
+    async fn shared_file_as_html(&self, _open_url: &str) -> Result<String> {
+        Err(Error::Unsupported("reading a file as HTML"))
     }
 
     async fn resolve_drive_item(&self, _drive_id: &str, _item_id: &str) -> Result<SharedFile> {
@@ -398,6 +470,20 @@ pub trait Remote {
         Err(Error::Unsupported("saved messages"))
     }
 
+    async fn write_message_reminder(
+        &self,
+        _conversation_id: &str,
+        _root_id: &str,
+        _message_id: &str,
+        _change: ReminderChange,
+    ) -> Result<()> {
+        Err(Error::Unsupported("message reminders"))
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Err(Error::Unsupported("message reminders"))
+    }
+
     async fn set_post_followed(
         &self,
         _user_id: &str,
@@ -442,7 +528,7 @@ pub trait Remote {
         Err(Error::Unsupported("batched message reads"))
     }
 
-    async fn chat_pins(&self, _chat_id: &str) -> Result<Vec<PinnedMessage>> {
+    async fn chat_pinbar(&self, _chat_id: &str) -> Result<ChatPinbar> {
         Err(Error::Unsupported("pinned messages"))
     }
 
@@ -501,6 +587,14 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("team apps"))
+    }
+
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("user apps"))
+    }
+
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
     }
@@ -536,6 +630,11 @@ pub trait Remote {
         _page_size: usize,
     ) -> Result<Vec<MessageLanguage>> {
         Err(Error::Unsupported("message languages"))
+    }
+
+    /// Whether the licence includes Copilot; `None` when Teams did not say.
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Err(Error::Unsupported("Copilot"))
     }
 
     async fn ask_copilot(&self, _ask: &CopilotAsk) -> Result<String> {
@@ -604,6 +703,18 @@ pub trait Remote {
         Err(Error::Unsupported("chat settings"))
     }
 
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Err(Error::Unsupported("app bar pinned apps"))
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        self.app_bar_pinned().await
+    }
+
+    async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
+        Err(Error::Unsupported("app bar pinned apps"))
+    }
+
     async fn save_chat_setting(&self, _change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -636,6 +747,11 @@ pub trait Remote {
         Err(Error::Unsupported("tenant lookup"))
     }
 
+    /// The guest tenant this session is scoped to; `None` is the home tenant.
+    fn guest_tenant(&self) -> Option<&str> {
+        None
+    }
+
     async fn server_search_init(
         &self,
         _identity: &SearchIdentity,
@@ -666,6 +782,7 @@ pub trait Remote {
         &self,
         _inner_thread_id: &str,
         _html: &str,
+        _properties: &serde_json::Value,
         _send_at: DateTime<Utc>,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -676,10 +793,27 @@ pub trait Remote {
         Err(Error::Unsupported("schedule send"))
     }
 
+    async fn draft_list(&self) -> Result<DraftList> {
+        Err(Error::Unsupported("drafts"))
+    }
+
+    async fn save_compose_draft(
+        &self,
+        _inner_thread_id: &str,
+        _content: &str,
+        _properties: &serde_json::Value,
+        _display_name: &str,
+        _client_message_id: &str,
+        _draft_id: Option<&str>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("drafts"))
+    }
+
     async fn update_scheduled(
         &self,
         _draft: &ScheduledDraft,
         _html: &str,
+        _properties: &serde_json::Value,
         _display_name: &str,
     ) -> Result<ScheduledDraft> {
         Err(Error::Unsupported("schedule send"))
@@ -707,8 +841,19 @@ impl Remote for Graph {
         NativeChats::new(self.session()).chat(chat_id).await
     }
 
+    async fn chat_copy_blocked(&self, chat_id: &str) -> Result<bool> {
+        let chat = chatsvc::aggregator_chat(self.session(), chat_id).await?;
+        Ok(chatsvc::copy_blocked(&chat))
+    }
+
     async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session()).members(chat_id).await
+    }
+
+    async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
+        NativeChats::new(self.session())
+            .channel_members(channel_id)
+            .await
     }
 
     async fn joined_teams(&self) -> Result<Vec<Team>> {
@@ -891,6 +1036,12 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn recent_chat_states(&self) -> Result<Vec<ConversationState>> {
+        Ok(Conversations::new(self.session())
+            .recent_conversation_states()
+            .await?)
+    }
+
     async fn clear_chat_history(&self, chat_id: &str, cleared_until_ms: i64) -> Result<()> {
         Ok(Conversations::new(self.session())
             .clear_history(chat_id, cleared_until_ms)
@@ -968,9 +1119,10 @@ impl Remote for Graph {
     }
 
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()> {
-        if let Some(key) = chatsvc::reaction_key(reaction_type) {
+        let keys = chatsvc::reaction_keys_to_send(reaction_type);
+        if !keys.is_empty() {
             return Ok(Messages::new(self.session())
-                .set_emotion(&conversation_ref(target), target.message_id(), &key)
+                .set_first_accepted_emotion(&conversation_ref(target), target.message_id(), &keys)
                 .await?);
         }
         if matches!(target, MessageTarget::Chat { .. }) {
@@ -1002,18 +1154,6 @@ impl Remote for Graph {
         subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
-            Some(conversation) if mentions.is_empty() => {
-                let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
-                Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
-                        &conversation,
-                        target.message_id(),
-                        &html,
-                        None,
-                        subject,
-                    )
-                    .await?)
-            }
             Some(conversation) => {
                 let Some(entries) = crate::teams_quote::mention_entries(mentions) else {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
@@ -1023,19 +1163,29 @@ impl Remote for Graph {
                         Graph::edit_message(self, target, html, mentions, extras, subject).await?,
                     );
                 };
-                let html = format!(
-                    "{}{}{}",
-                    extras.kept_html(),
-                    crate::teams_quote::chatsvc_mention_html(html, mentions),
-                    extras.files_html()
+                let converted;
+                let html = if entries.is_empty() {
+                    html
+                } else {
+                    converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
+                    &converted
+                };
+                let mentions_json =
+                    (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string());
+                let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
+                    &extras.kept,
+                    html,
+                    crate::teams_quote::ORGID_PREFIX,
                 );
+                content.push_str(&extras.files_html());
                 Ok(Messages::new(self.session())
                     .edit_message_with_mentions(
                         &conversation,
                         target.message_id(),
-                        &html,
-                        Some(&serde_json::Value::Array(entries).to_string()),
+                        &content,
+                        mentions_json.as_deref(),
                         subject,
+                        qtd_msgs.as_deref(),
                     )
                     .await?)
             }
@@ -1061,23 +1211,18 @@ impl Remote for Graph {
         }
     }
 
-    /// Teams names a 1:1 chat after its two members; the chat service creates it with the first message.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
-        let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
-        pair.sort();
-        let sorted_id = format!("19:{}_{}@unq.gbl.spaces", pair[0], pair[1]);
-        let reversed_id = format!("19:{}_{}@unq.gbl.spaces", pair[1], pair[0]);
-        let listing = chatsvc::ChatListing::new(self.session());
-        let chat_id = if listing.conversation(&sorted_id).await.is_err()
-            && listing.conversation(&reversed_id).await.is_ok()
-        {
-            reversed_id
-        } else {
-            sorted_id
-        };
-        NativeChats::new(self.session())
-            .created_chat(&chat_id, "oneOnOne", None, &pair)
-            .await
+        let chat_id = ThreadMembers::new(self.session())
+            .one_to_one_id(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
+    }
+
+    async fn ensure_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
+        let chat_id = ThreadMembers::new(self.session())
+            .ensure_one_to_one(my_user_id, user_id)
+            .await?;
+        one_on_one_chat(self, &chat_id, my_user_id, user_id).await
     }
 
     async fn create_group(
@@ -1123,7 +1268,7 @@ impl Remote for Graph {
                 .await
             {
                 Ok(external) => {
-                    let found = crate::native::remember_external(external);
+                    let found = crate::native::remember_external(self.session().tenant(), external);
                     if let Some(error) = directory_error {
                         let matched: Vec<User> = found
                             .into_iter()
@@ -1143,10 +1288,11 @@ impl Remote for Graph {
                         users.extend(found);
                     }
                 }
-                Err(_) => {
-                    if let Some(error) = directory_error {
-                        return Err(error.into());
+                Err(error) => {
+                    if let Some(directory_error) = directory_error {
+                        return Err(directory_error.into());
                     }
+                    return Err(error.into());
                 }
             }
         }
@@ -1155,6 +1301,10 @@ impl Remote for Graph {
 
     async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         Ok(Graph::team_tags(self, team_id).await?)
+    }
+
+    async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
+        Ok(Pins::new(self.session()).tag_cards(thread).await?)
     }
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
@@ -1188,6 +1338,59 @@ impl Remote for Graph {
 
     async fn list_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         Ok(Graph::list_children(self, folder).await?)
+    }
+
+    async fn list_library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
+        Ok(Graph::list_library_children(self, folder).await?)
+    }
+
+    async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
+        Ok(Graph::drive_entry_by_url(self, web_url).await?)
+    }
+
+    async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<()> {
+        Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn delete_library_file_guarded(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
+    }
+
+    fn can_attempt_folder_download(&self) -> bool {
+        self.session().is_native() && !self.session().is_revoked()
+    }
+
+    async fn prepare_folder_download(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<Option<LibraryFolderManifest>, FolderDownloadApiError> {
+        if !self.can_attempt_folder_download() {
+            return Err(FolderDownloadApiError::Unsupported);
+        }
+        Graph::prepare_folder_download(self, parent, listed, cancelled)
+            .await
+            .map_err(FolderDownloadApiError::Manifest)
+    }
+
+    fn folder_download_operation<'a>(
+        &'a self,
+        manifest: &'a LibraryFolderManifest,
+        cancelled: &'a AtomicBool,
+    ) -> std::result::Result<FolderDownloadOperation<'a>, FolderDownloadApiError> {
+        Graph::folder_download_operation(self, manifest, cancelled)
+            .map_err(FolderDownloadApiError::Operation)
     }
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
@@ -1239,12 +1442,18 @@ impl Remote for Graph {
         Ok(Graph::cloud_file_reference(self, file).await?)
     }
 
-    async fn delete_file(&self, file: &UploadedFile) -> Result<()> {
-        Ok(Graph::delete_uploaded(self, file).await?)
+    async fn delete_file(&self, file: &store::DiscardedUpload) -> Result<()> {
+        Ok(self
+            .delete_uploaded(&file.drive_id, &file.item_id, &file.etag)
+            .await?)
     }
 
     async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {
         Ok(Graph::resolve_share(self, open_url).await?)
+    }
+
+    async fn shared_file_as_html(&self, open_url: &str) -> Result<String> {
+        Ok(Graph::shared_file_as_html(self, open_url).await?)
     }
 
     async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {
@@ -1394,6 +1603,24 @@ impl Remote for Graph {
         Ok(Messages::new(self.session()).list_saved().await?)
     }
 
+    async fn write_message_reminder(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        message_id: &str,
+        change: ReminderChange,
+    ) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .write_message_reminder(conversation_id, root_id, message_id, change)
+            .await?)
+    }
+
+    async fn list_message_reminders(&self) -> Result<Vec<MessageReminder>> {
+        Ok(Messages::new(self.session())
+            .list_message_reminders()
+            .await?)
+    }
+
     async fn set_post_followed(
         &self,
         user_id: &str,
@@ -1452,8 +1679,8 @@ impl Remote for Graph {
         .await)
     }
 
-    async fn chat_pins(&self, chat_id: &str) -> Result<Vec<PinnedMessage>> {
-        Ok(Pins::new(self.session()).chat_pins(chat_id).await?)
+    async fn chat_pinbar(&self, chat_id: &str) -> Result<ChatPinbar> {
+        Ok(Pins::new(self.session()).chat_pinbar(chat_id).await?)
     }
 
     async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
@@ -1526,6 +1753,16 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session())
+            .team_apps(team_thread_id)
+            .await?)
+    }
+
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session()).user_apps().await?)
+    }
+
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
     }
@@ -1573,6 +1810,10 @@ impl Remote for Graph {
         Ok(Messages::new(self.session())
             .list_language_stamps(conversation, page_size)
             .await?)
+    }
+
+    async fn copilot_licence(&self) -> Result<Option<bool>> {
+        Ok(chatsvc::endpoints::copilot_licence(self.session()).await)
     }
 
     async fn ask_copilot(&self, ask: &CopilotAsk) -> Result<String> {
@@ -1649,6 +1890,22 @@ impl Remote for Graph {
         Ok(ChatSettingsClient::new(self.session()).read().await?)
     }
 
+    async fn app_bar_pinned(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session()).pinned_apps().await?)
+    }
+
+    async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
+        Ok(AppBarClient::new(self.session())
+            .pinned_apps_strict()
+            .await?)
+    }
+
+    async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {
+        Ok(AppBarClient::new(self.session())
+            .save_pinned_apps(apps)
+            .await?)
+    }
+
     async fn save_chat_setting(&self, change: ChatSettingChange) -> Result<ChatSettingsDocument> {
         Ok(ChatSettingsClient::new(self.session())
             .write(change)
@@ -1682,14 +1939,25 @@ impl Remote for Graph {
         Ok(Gifs::new(self.session()).search(query).await?)
     }
 
+    fn guest_tenant(&self) -> Option<&str> {
+        self.session().tenant()
+    }
+
     async fn my_tenant_id(&self) -> Result<String> {
         if let Some(tenant) = self.session().tenant() {
             return Ok(tenant.to_owned());
         }
-        chatsvc::list_tenants(self.session())
-            .await?
+        let tenants = chatsvc::list_tenants(self.session()).await?;
+        // A member of several tenants: the home one knows the account under its home id. A
+        // failed read is an error, not a guess: the engine keeps the answer for good.
+        let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
+            Some(Graph::me(self).await?.id)
+        } else {
+            None
+        };
+        chatsvc::settle_home(tenants, home_user_id.as_deref())
             .into_iter()
-            .find(|tenant| !tenant.guest)
+            .find(|tenant| tenant.home)
             .map(|tenant| tenant.id)
             .ok_or(Error::Unsupported("an account without a home tenant"))
     }
@@ -1730,11 +1998,12 @@ impl Remote for Graph {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &serde_json::Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .create(inner_thread_id, html, send_at, display_name)
+            .create(inner_thread_id, html, properties, send_at, display_name)
             .await?)
     }
 
@@ -1742,14 +2011,42 @@ impl Remote for Graph {
         Ok(ScheduledDrafts::new(self.session()).list().await?)
     }
 
+    async fn draft_list(&self) -> Result<DraftList> {
+        Ok(ScheduledDrafts::new(self.session())
+            .list_all_at(Utc::now())
+            .await?)
+    }
+
+    async fn save_compose_draft(
+        &self,
+        inner_thread_id: &str,
+        content: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+        client_message_id: &str,
+        draft_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(ScheduledDrafts::new(self.session())
+            .save_compose(
+                inner_thread_id,
+                content,
+                properties,
+                display_name,
+                client_message_id,
+                draft_id,
+            )
+            .await?)
+    }
+
     async fn update_scheduled(
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &serde_json::Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         Ok(ScheduledDrafts::new(self.session())
-            .update(draft, html, display_name)
+            .update(draft, html, properties, display_name)
             .await?)
     }
 
@@ -1758,6 +2055,19 @@ impl Remote for Graph {
             .cancel(draft_id)
             .await?)
     }
+}
+
+async fn one_on_one_chat(
+    graph: &Graph,
+    chat_id: &str,
+    my_user_id: &str,
+    user_id: &str,
+) -> Result<Chat> {
+    let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
+    pair.sort();
+    NativeChats::new(graph.session())
+        .created_chat(chat_id, "oneOnOne", None, &pair)
+        .await
 }
 
 fn chatsvc_conversation(target: &MessageTarget) -> Option<ConversationRef> {
@@ -1828,6 +2138,56 @@ fn directory_address_unknown(error: &graph::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn folder_remote_page_transport_refuses_before_reading() {
+        struct NoReads;
+        impl session::Transport for NoReads {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(
+                &self,
+                _: session::App,
+                _: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                panic!("no remote read")
+            }
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                panic!("no wake")
+            }
+            fn diagnose(
+                &self,
+                _: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                panic!("no diagnosis")
+            }
+        }
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(NoReads),
+            session::SessionConfig {
+                native_http: false,
+                ..session::SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let graph = Graph::new(session);
+        assert!(!Remote::can_attempt_folder_download(&graph));
+        let parent = DriveFolder {
+            drive_id: "b!drive".into(),
+            item_id: "parent".into(),
+        };
+        let entry: DriveEntry = serde_json::from_value(serde_json::json!({
+            "id": "folder", "name": "Archive", "folder": {}, "eTag": "v1",
+            "parentReference": { "driveId": "b!drive", "id": "parent" }
+        }))
+        .unwrap();
+        assert!(matches!(
+            Remote::prepare_folder_download(&graph, &parent, &entry, &AtomicBool::new(false)).await,
+            Err(FolderDownloadApiError::Unsupported)
+        ));
+    }
 
     #[test]
     fn only_a_missing_address_is_an_unknown_directory() {

@@ -62,8 +62,21 @@ pub fn user_direct_reports(user_id: &str) -> String {
     )
 }
 
+pub fn places_rooms() -> String {
+    format!("{GRAPH}/v1.0/places/microsoft.graph.room?$top=100")
+}
+
+/// At most the first 100 rooms, without paging. Only the beta has it.
+pub fn find_rooms() -> String {
+    format!("{GRAPH}/beta/me/findRooms")
+}
+
 pub fn mailbox_settings() -> String {
     format!("{GRAPH}/v1.0/me/mailboxSettings")
+}
+
+pub fn master_categories() -> String {
+    format!("{GRAPH}/v1.0/me/outlook/masterCategories")
 }
 
 pub fn get_schedule() -> String {
@@ -153,8 +166,10 @@ pub fn channel_members(team_id: &str, channel_id: &str) -> String {
 }
 
 pub fn channel_member_list(team_id: &str, channel_id: &str) -> String {
+    // Shared channels also admit people through other teams. Graph's
+    // allMembers supports every channel type and supplies its own nextLink.
     format!(
-        "{GRAPH}/v1.0/teams/{}/channels/{}/members?$top=999",
+        "{GRAPH}/v1.0/teams/{}/channels/{}/allMembers",
         segment(team_id),
         segment(channel_id)
     )
@@ -176,6 +191,13 @@ pub fn folder_children(drive_id: &str, folder_id: &str) -> String {
         "{GRAPH}/v1.0/drives/{}/items/{}/children?$top={CHILDREN_PAGE_SIZE}",
         segment(drive_id),
         segment(folder_id)
+    )
+}
+
+pub fn folder_children_with_colors(drive_id: &str, folder_id: &str) -> String {
+    format!(
+        "{}&$expand=listItem($expand=fields($select=_ColorHex))",
+        folder_children(drive_id, folder_id),
     )
 }
 
@@ -222,6 +244,11 @@ pub fn shared_drive_item(share_id: &str) -> String {
     format!("{GRAPH}/v1.0/shares/{}/driveItem", segment(share_id))
 }
 
+/// Graph converts Loop components of up to 2 MB, and redirects to the result.
+pub fn shared_drive_item_as_html(share_id: &str) -> String {
+    format!("{}/content?format=html", shared_drive_item(share_id))
+}
+
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/invite",
@@ -243,10 +270,8 @@ pub fn joined_teams() -> String {
 }
 
 pub fn team_tags(team_id: &str) -> String {
-    format!(
-        "{GRAPH}/v1.0/teams/{}/tags?$select=id,displayName,memberCount",
-        segment(team_id)
-    )
+    // List teamworkTags supports $filter and $top, but not $select.
+    format!("{GRAPH}/v1.0/teams/{}/tags", segment(team_id))
 }
 
 pub fn channels(team_id: &str) -> String {
@@ -356,6 +381,11 @@ pub fn user_by_address(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_tags_use_the_documented_collection_without_select() {
+        assert_eq!(team_tags("t 1"), format!("{GRAPH}/v1.0/teams/t%201/tags"));
+    }
 
     #[test]
     fn channel_members_ask_for_ids_only_in_large_pages() {

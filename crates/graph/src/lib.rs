@@ -10,12 +10,13 @@ mod outgoing;
 mod page;
 mod people;
 mod profile;
+mod rooms;
 mod tabs;
 mod target;
 mod urls;
 mod writes;
 
-pub use client::{BATCH_SIZE, CHAT_PAGE_SIZE, Graph, MESSAGE_PAGE_SIZE};
+pub use client::{BATCH_SIZE, Graph, MESSAGE_PAGE_SIZE};
 pub use cloud_files::{CloudFile, QuickSite};
 pub use error::{Error, Result};
 pub use files::{
@@ -23,8 +24,15 @@ pub use files::{
     UploadDestination, UploadedFile, chunk_range_at, chunk_ranges, download_ranges, etag_guid,
     next_expected_start, percent_done, share_id,
 };
-pub use library::DriveEntry;
-pub use mailbox::{MailboxWorkingHours, parse_working_hours, working_hours_body};
+pub use library::{
+    DriveEntry, FolderDownloadError, FolderDownloadOperation, FolderPublicationGuard,
+    LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+};
+pub use mailbox::{
+    AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,
+    MailboxSettings, MailboxWorkingHours, OutlookCategory, automatic_replies_body,
+    parse_automatic_replies, parse_master_categories, parse_working_hours, working_hours_body,
+};
 pub use models::{
     Attachment, Body, Channel, Chat, ChatViewpoint, Identity, Member, Mention, Message,
     OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME, User,
@@ -35,4 +43,5 @@ pub use outgoing::{
 };
 pub use page::Page;
 pub use profile::{OrgPerson, ProfileDetails, UserProfile};
+pub use rooms::MeetingRoom;
 pub use target::MessageTarget;

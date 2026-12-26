@@ -20,6 +20,10 @@
 #include "system_wrappers/include/metrics.h"
 #include "third_party/libyuv/include/libyuv/convert.h"
 #include "third_party/libyuv/include/libyuv/scale.h"
+#if defined(__linux__)
+#include "livekit/linux_dmabuf_video_frame_buffer.h"
+#include "vaapi_dmabuf_vpp.h"
+#endif
 
 #define VA_FOURCC_I420 0x30323449  // I420
 
@@ -181,7 +185,7 @@ int32_t VAAPIH264EncoderWrapper::Release() {
 int32_t VAAPIH264EncoderWrapper::Encode(
     const VideoFrame& input_frame,
     const std::vector<VideoFrameType>* frame_types) {
-  if (!encoder_) {
+  if (!encoder_ || !encoder_->IsInitialized()) {
     ReportError();
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
@@ -193,17 +197,14 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
 
-  webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
-      input_frame.video_frame_buffer()->ToI420();
-  if (!frame_buffer) {
-    RTC_LOG(LS_ERROR) << "Failed to convert "
-                      << VideoFrameBufferTypeToString(
-                             input_frame.video_frame_buffer()->type())
-                      << " image to I420. Can't encode frame.";
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+  if (!configuration_.sending) {
+    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
   }
-  RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420 ||
-            frame_buffer->type() == VideoFrameBuffer::Type::kI420A);
+
+  if (frame_types != nullptr && !frame_types->empty() &&
+      (*frame_types)[0] == VideoFrameType::kEmptyFrame) {
+    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+  }
 
   bool is_keyframe_needed = false;
   if (configuration_.key_frame_request && configuration_.sending) {
@@ -212,33 +213,104 @@ int32_t VAAPIH264EncoderWrapper::Encode(
 
   bool send_key_frame =
       is_keyframe_needed ||
-      (frame_types && (*frame_types)[0] == VideoFrameType::kVideoFrameKey);
-  if (send_key_frame) {
-    is_keyframe_needed = true;
-    configuration_.key_frame_request = false;
+      (frame_types && !frame_types->empty() &&
+       (*frame_types)[0] == VideoFrameType::kVideoFrameKey);
+
+  std::vector<uint8_t> output;
+  bool encoded_from_dmabuf = false;
+  bool dmabuf_vpp_failed = false;
+
+#if defined(__linux__)
+  if (auto* dmabuf = livekit::LinuxDmaBufVideoFrameBuffer::FromNative(
+          input_frame.video_frame_buffer().get())) {
+    if (dmabuf->width() != configuration_.width ||
+        dmabuf->height() != configuration_.height) {
+      RTC_LOG(LS_ERROR) << "VAAPI H264 DMA-BUF frame size mismatch: got "
+                        << dmabuf->width() << "x" << dmabuf->height()
+                        << ", expected " << configuration_.width << "x"
+                        << configuration_.height;
+      ReportError();
+      return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+    }
+
+    const auto dmabuf_res =
+        encoder_->EncodeDmaBuf(*dmabuf, send_key_frame, output);
+    if (dmabuf_res == livekit_ffi::VaapiH264EncoderWrapper::DmaBufEncodeResult::kOk) {
+      if (output.empty()) {
+        RTC_LOG(LS_ERROR) << "VAAPI H264 DMA-BUF encode produced empty output.";
+        ReportError();
+        return WEBRTC_VIDEO_CODEC_ERROR;
+      }
+      encoded_from_dmabuf = true;
+    } else if (dmabuf_res ==
+               livekit_ffi::VaapiH264EncoderWrapper::DmaBufEncodeResult::
+                   kImportOrVppFailed) {
+      dmabuf_vpp_failed = true;
+      dmabuf->NotifyVppFailure();
+      if (dmabuf->drm_modifier() != livekit::kDrmFormatModLinear) {
+        // Non-linear tiled DMA-BUF cannot be linearly mmap'd; drop this single
+        // frame while PipeWire blacklists the modifier and renegotiates.
+        if (send_key_frame) {
+          configuration_.key_frame_request = true;
+        }
+        return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+      }
+      RTC_LOG(LS_WARNING)
+          << "VAAPI VPP failed for LINEAR DMA-BUF; falling back to CPU ToI420 "
+             "for this frame.";
+    } else {
+      RTC_LOG(LS_ERROR) << "Failed to encode DMA-BUF frame.";
+      ReportError();
+      return WEBRTC_VIDEO_CODEC_ERROR;
+    }
   }
+#endif
 
-  RTC_DCHECK_EQ(configuration_.width, frame_buffer->width());
-  RTC_DCHECK_EQ(configuration_.height, frame_buffer->height());
+  if (!encoded_from_dmabuf) {
+    webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
+        input_frame.video_frame_buffer()->ToI420();
+    if (!frame_buffer) {
+      if (dmabuf_vpp_failed) {
+        // PipeWire was already notified to blacklist this modifier and switch
+        // to MemFd; drop this single frame without triggering permanent
+        // software fallback.
+        if (send_key_frame) {
+          configuration_.key_frame_request = true;
+        }
+        return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+      }
+      RTC_LOG(LS_ERROR) << "Failed to convert "
+                        << VideoFrameBufferTypeToString(
+                               input_frame.video_frame_buffer()->type())
+                        << " image to I420. Can't encode frame.";
+      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+    }
+    RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420 ||
+              frame_buffer->type() == VideoFrameBuffer::Type::kI420A);
 
-  if (!configuration_.sending) {
-    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
-  }
+    if (frame_buffer->width() != configuration_.width ||
+        frame_buffer->height() != configuration_.height) {
+      RTC_LOG(LS_ERROR) << "VAAPI H264 input frame size mismatch: got "
+                        << frame_buffer->width() << "x"
+                        << frame_buffer->height() << ", expected "
+                        << configuration_.width << "x" << configuration_.height;
+      ReportError();
+      return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+    }
 
-  if (frame_types != nullptr) {
-    // Skip frame?
-    if ((*frame_types)[0] == VideoFrameType::kEmptyFrame) {
-      return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+    if (!encoder_->Encode(VA_FOURCC_I420, frame_buffer->DataY(),
+                          frame_buffer->StrideY(), frame_buffer->DataU(),
+                          frame_buffer->StrideU(), frame_buffer->DataV(),
+                          frame_buffer->StrideV(), send_key_frame, output) ||
+        output.empty()) {
+      RTC_LOG(LS_ERROR) << "Failed to encode frame.";
+      ReportError();
+      return WEBRTC_VIDEO_CODEC_ERROR;
     }
   }
 
-  std::vector<uint8_t> output;
-  encoder_->Encode(VA_FOURCC_I420, frame_buffer->DataY(), frame_buffer->DataU(),
-                   frame_buffer->DataV(), send_key_frame, output);
-
-  if (output.empty()) {
-    RTC_LOG(LS_ERROR) << "Failed to encode frame.";
-    return WEBRTC_VIDEO_CODEC_ERROR;
+  if (send_key_frame) {
+    configuration_.key_frame_request = false;
   }
 
   encoded_image_.SetEncodedData(
@@ -267,12 +339,23 @@ int32_t VAAPIH264EncoderWrapper::Encode(
 
 VideoEncoder::EncoderInfo VAAPIH264EncoderWrapper::GetEncoderInfo() const {
   EncoderInfo info;
+#if defined(__linux__)
+  const bool native_dmabuf = livekit_ffi::IsVaapiDmaBufVppSupported();
+  info.supports_native_handle = native_dmabuf;
+  if (native_dmabuf) {
+    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kNative,
+                                    VideoFrameBuffer::Type::kI420};
+  } else {
+    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
+  }
+#else
   info.supports_native_handle = false;
+  info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
+#endif
   info.implementation_name = "VAAPI H264 Encoder";
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;
-  info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
   return info;
 }
 

@@ -8,6 +8,59 @@ use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
 use super::common::*;
 use super::folders::FakeFolders;
 
+#[tokio::test]
+async fn channel_posts_are_published_while_the_initial_delta_is_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.channel_delta_gate.lock().unwrap() = Some(gate.clone());
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHANNEL.to_owned(),
+        }
+    );
+    assert!(!engine.open_conversation(CHANNEL).unwrap().is_empty());
+
+    gate.notify_one();
+    assert!(!fetch.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn channel_reaction_requests_run_in_parallel_with_a_limit() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![
+        thread(30, 30, 1),
+        thread(20, 20, 1),
+        thread(10, 10, 1),
+    ]];
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *fake.emotion_page_gate.lock().unwrap() = Some(gate.clone());
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let reaction_calls = || {
+        fake.calls()
+            .iter()
+            .filter(|call| *call == "message_emotions")
+            .count()
+    };
+
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(reaction_calls(), 3);
+
+    gate.add_permits(4);
+    assert!(!fetch.await.unwrap().is_empty());
+    assert_eq!(reaction_calls(), 4);
+}
+
 pub(crate) fn thread(id: u32, minute: i64, reply_count: u32) -> Message {
     let mut value = json!({
         "id": format!("m{id:04}"),
@@ -66,6 +119,43 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
         engine.send_message(CHANNEL, "x", None).await,
         Err(Error::Unsupported(_))
     ));
+}
+
+#[tokio::test]
+async fn a_flat_send_in_a_channel_meeting_chat_goes_to_chatsvc_not_a_new_post() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let meeting = "19:meeting_abc@thread.v2";
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: meeting.into(),
+            team_id: "team-1".into(),
+            name: "Standup".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+
+    engine
+        .send_message(meeting, "anchor test", None)
+        .await
+        .unwrap();
+
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].0, meeting);
+    assert!(
+        fake.calls()
+            .iter()
+            .all(|call| !call.starts_with("post subject")),
+        "{:?}",
+        fake.calls()
+    );
 }
 async fn squad_channel(fake: &Arc<Fake>, pages: Vec<Vec<Message>>) -> SyncEngine<Handle> {
     *fake.teams.lock().unwrap() =
@@ -160,6 +250,67 @@ async fn opening_an_uncached_post_stores_it_with_its_replies_in_one_go() {
     assert_eq!(thread.len(), 3);
 }
 #[tokio::test]
+async fn channel_meeting_opens_an_older_root_and_refreshes_its_replies_on_reopen() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.channel_pages
+        .lock()
+        .unwrap()
+        .push(vec![thread(10, 10, 0)]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let messages = || engine.store().thread_messages(CHANNEL, "m0010").unwrap();
+    assert!(messages().is_empty());
+
+    engine.open_channel_thread(CHANNEL, "m0010").await.unwrap();
+    assert_eq!(messages()[0].message_id, "m0010");
+    let mut reply = message(11, 11, "<p>hello</p>");
+    reply.reply_to_id = Some("m0010".into());
+    fake.thread_replies.lock().unwrap().push(reply);
+    engine.open_channel_thread(CHANNEL, "m0010").await.unwrap();
+    assert_eq!(messages()[1].message_id, "m0011");
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| *call == "channel_message m0010")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn channel_meeting_quotes_cannot_redirect_a_reply_to_a_different_thread() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let extras = MessageExtras::default();
+    for quotes in [
+        &["m0030"][..],
+        &["r0030-0"],
+        &["uncached"],
+        &["m0010", "m0030"],
+    ] {
+        let result = engine
+            .reply_in_thread_with_extras(CHANNEL, quotes, Some("m0010"), "hello", &[], &extras)
+            .await;
+        assert!(matches!(result, Err(Error::Unsupported(_))));
+    }
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("chatsvc post") || call.starts_with("reply to"))
+    );
+    engine
+        .reply_in_thread_with_extras(CHANNEL, &["m0030"], Some("m0030"), "hello", &[], &extras)
+        .await
+        .unwrap();
+    assert!(
+        fake.calls()
+            .contains(&format!("chatsvc post {CHANNEL};messageid=m0030"))
+    );
+}
+
+#[tokio::test]
 async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -198,6 +349,141 @@ async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
             .as_deref(),
         Some("delta:2")
     );
+}
+#[tokio::test]
+async fn channel_delta_preserves_metadata_from_a_reply_before_an_unchanged_copy() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let root = thread(30, 30, 1);
+    let unchanged = root.replies[0].clone();
+    let cached = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    assert_eq!(cached[&unchanged.id].subject, None);
+    assert_eq!(
+        cached[&unchanged.id].importance,
+        store::MessageImportance::Normal
+    );
+
+    let mut enriched = unchanged.clone();
+    enriched.subject = Some("Important reply".to_owned());
+    enriched.importance = Some("high".to_owned());
+
+    // The delta carries the richer reply, then fetching all replies of its root
+    // appends an otherwise identical copy without these optional properties.
+    *fake.delta_items.lock().unwrap() = vec![root, enriched];
+    *fake.thread_replies.lock().unwrap() = vec![unchanged.clone()];
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert!(delta.added.is_empty());
+    assert_eq!(delta.updated.len(), 1);
+    assert_eq!(delta.updated[0].subject.as_deref(), Some("Important reply"));
+    assert_eq!(delta.updated[0].importance, store::MessageImportance::High);
+
+    let stored = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    let record = &stored[&unchanged.id];
+    assert_eq!(record.subject.as_deref(), Some("Important reply"));
+    assert_eq!(record.importance, store::MessageImportance::High);
+}
+
+/// Post `id` is created and last changed `id` minutes after this time yesterday.
+fn dated_post(id: u32) -> Message {
+    let time = chrono::Utc::now() - Duration::days(1) + Duration::minutes(i64::from(id));
+    let mut post = thread(id, 0, 0);
+    post.created_date_time = Some(time);
+    post.last_modified_date_time = Some(time);
+    post
+}
+/// A channel with only post 1 cached, then `backlog` more posts on the server while the delta fails.
+async fn channel_behind_a_failed_delta(fake: &Arc<Fake>, backlog: u32) -> SyncEngine<Handle> {
+    let engine = channel_engine(fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let posts: Vec<_> = (1..=backlog + 1).rev().map(dated_post).collect();
+    *fake.delta_items.lock().unwrap() = posts.clone();
+    *fake.channel_pages.lock().unwrap() = posts
+        .chunks(small_pages().page_size)
+        .map(<[Message]>::to_vec)
+        .collect();
+    *fake.delta_fails.lock().unwrap() = true;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine
+}
+#[tokio::test]
+async fn posts_beyond_the_first_page_arrive_once_a_failed_delta_works_again() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    // The first page shows at once, also while the delta keeps failing.
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 11);
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+}
+#[tokio::test]
+async fn an_own_post_after_a_failed_delta_does_not_hide_the_missing_posts() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    *fake.sent_at.lock().unwrap() = Some(chrono::Utc::now());
+    engine
+        .post_to_channel(CHANNEL, "hello", None)
+        .await
+        .unwrap();
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 27);
+}
+#[tokio::test]
+async fn a_thread_whose_replies_are_refused_does_not_stop_the_channel() {
+    // A refusal is skipped; a passing failure keeps the gap open for the next refresh.
+    for (status, expected) in [(403, 26), (404, 26), (429, 11), (503, 11)] {
+        let fake = Arc::new(Fake::default());
+        let engine = channel_behind_a_failed_delta(&fake, 25).await;
+        *fake.delta_fails.lock().unwrap() = false;
+        *fake.failing_replies.lock().unwrap() = Some((dated_post(2).id, status));
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let count = engine.store().message_count(CHANNEL).unwrap();
+        assert_eq!(count, expected, "status {status}");
+
+        *fake.failing_replies.lock().unwrap() = None;
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+    }
+}
+#[tokio::test]
+async fn a_delta_cut_off_by_the_page_limit_resumes_before_its_unread_pages() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let known = engine
+        .store()
+        .sync_state(CHANNEL)
+        .unwrap()
+        .unwrap()
+        .newest_seen;
+
+    *fake.delta_items.lock().unwrap() = vec![dated_post(30)];
+    *fake.delta_next.lock().unwrap() = Some("delta:more".to_owned());
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.delta_link.as_deref(), Some("delta:more"));
+    assert_eq!(state.newest_seen, known);
+
+    *fake.delta_next.lock().unwrap() = None;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.delta_items.lock().unwrap() = vec![dated_post(31)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert!(state.newest_seen > known);
 }
 #[tokio::test]
 async fn channel_delta_failure_falls_back_to_the_first_page() {
@@ -331,7 +617,10 @@ async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     let mut events = engine.subscribe();
 
     engine
@@ -360,7 +649,10 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
     store_alpha_team(&engine);
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
 
     engine
         .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
@@ -385,13 +677,40 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     );
 }
 #[tokio::test]
+async fn a_left_team_stays_gone_while_graph_still_lists_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_sidebar_full().await.unwrap();
+    let teams = || engine.store().sidebar().unwrap().teams.len();
+
+    let refused = engine.leave_team("team-1").await.unwrap();
+    assert_eq!(refused, chatsvc::LeaveTeamOutcome::LastOwner);
+    assert_eq!(teams(), 1, "the last owner stays");
+
+    engine.leave_team("team-1").await.unwrap();
+    assert_eq!(
+        source.calls.lock().unwrap().last().unwrap(),
+        &format!("leave {CHANNEL} team-1 {ME}")
+    );
+    assert_eq!(teams(), 0);
+    assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(teams(), 0);
+}
+#[tokio::test]
 async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =
         vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
     let source = FakeFolders::new();
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
-    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine
+        .store()
+        .set_meta("me_home_tenant_id", "tenant-1")
+        .unwrap();
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_some());
 
@@ -403,4 +722,179 @@ async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
     assert!(engine.store().channel(CHANNEL).unwrap().is_none());
     engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn folders_linked_to_a_channel_show_next_to_its_own_files() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(FakeFolders::new());
+    let root = graph::DriveFolder {
+        drive_id: "drive-1".into(),
+        item_id: "root".into(),
+    };
+    let entries = engine
+        .channel_library_children(CHANNEL, &root)
+        .await
+        .unwrap();
+    let shown: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.drive_id.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Homework", "drive-1"), ("Class Materials", "drive-2")],
+        "a folder that does not open is left out"
+    );
+}
+
+/// A channel never read before, with `posts` posts on the server in pages of 20.
+async fn unread_channel(fake: &Arc<Fake>, posts: u32) -> SyncEngine<Handle> {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    *fake.channel_pages.lock().unwrap() = (1..=posts)
+        .rev()
+        .map(dated_post)
+        .collect::<Vec<_>>()
+        .chunks(20)
+        .map(<[Message]>::to_vec)
+        .collect();
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine
+}
+
+#[tokio::test]
+async fn an_opened_channel_shows_a_small_page_first_and_fills_up_behind_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    let cached = || engine.store().message_count(CHANNEL).unwrap();
+
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20]);
+    assert_eq!(cached(), 20);
+
+    // Agents and the local search see at least the 50 posts a full page has.
+    engine.fill_channel(CHANNEL).await.unwrap();
+    assert_eq!(cached(), 60);
+
+    // Scrolling up goes on from there, without a gap, until the start.
+    while !engine.load_older(CHANNEL).await.unwrap().is_empty() {}
+    assert_eq!(cached(), 90);
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20]);
+}
+
+#[tokio::test]
+async fn filling_up_a_short_channel_stops_at_its_start() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 25).await;
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    engine.fill_channel(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 25);
+}
+
+#[tokio::test]
+async fn a_channel_read_without_a_view_and_a_chat_ask_for_a_full_page() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [50]);
+
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    fake.newest_page_sizes.lock().unwrap().clear();
+    engine.fetch_newer_for_view(CHAT).await.unwrap();
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [50]);
+}
+
+#[tokio::test]
+async fn a_failed_delta_of_a_cached_channel_asks_for_a_full_page() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    // Once with the link kept, once with a link that is no longer valid.
+    for status in [503, 410] {
+        *fake.delta_error_status.lock().unwrap() = Some(status);
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    }
+    assert_eq!(*fake.newest_page_sizes.lock().unwrap(), [20, 50, 50]);
+}
+
+#[tokio::test]
+async fn a_fill_goes_on_over_pages_with_few_posts_up_to_a_limit() {
+    for (posts_per_page, expected) in [(10, 50), (5, 30)] {
+        let fake = Arc::new(Fake::default());
+        let engine = unread_channel(&fake, 90).await;
+        let posts: Vec<_> = fake.channel_pages.lock().unwrap().concat();
+        *fake.channel_pages.lock().unwrap() = posts
+            .chunks(posts_per_page)
+            .map(<[Message]>::to_vec)
+            .collect();
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+        engine.fill_channel(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().post_count(CHANNEL).unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn posts_that_fill_a_channel_get_their_link_previews() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 50).await;
+    let older_post = {
+        let mut pages = fake.channel_pages.lock().unwrap();
+        let post = &mut pages[1][0];
+        post.body.as_mut().unwrap().content =
+            Some(r#"<p><a href="https://example.com/">example</a></p>"#.into());
+        post.id.clone()
+    };
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    let links = r#"[{"url":"https://example.com/","itemid":"1"}]"#;
+    *fake.link_pages.lock().unwrap() = vec![chatsvc::MessageLinks {
+        message_id: older_post.clone(),
+        links_json: links.into(),
+    }];
+    engine.fill_channel(CHANNEL).await.unwrap();
+    let stored = engine
+        .store()
+        .messages_by_id(CHANNEL, std::slice::from_ref(&older_post));
+    assert_eq!(stored.unwrap()[&older_post].links_json, links);
+}
+
+#[tokio::test]
+async fn an_edit_that_arrived_before_an_older_page_stays() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut edited = engine.load_older(CHANNEL).await.unwrap().remove(0);
+    edited.body_html = "<p>edited</p>".into();
+    edited.edited_at = Some(edited.created_at + chrono::Duration::hours(1));
+    engine
+        .store()
+        .update_sync_state(CHANNEL, |state| state.older_cursor = Some("1".into()))
+        .unwrap();
+    engine
+        .store()
+        .upsert_messages(std::slice::from_ref(&edited))
+        .unwrap();
+
+    // The same page again, as it was before the edit.
+    engine.load_older(CHANNEL).await.unwrap();
+    let id = edited.message_id;
+    let stored = engine.store().messages_by_id(CHANNEL, &[id.clone()]);
+    assert_eq!(stored.unwrap()[&id].body_html, "<p>edited</p>");
+}
+
+#[tokio::test]
+async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
+    let fake = Arc::new(Fake::default());
+    let engine = unread_channel(&fake, 90).await;
+    let cached = || engine.store().post_count(CHANNEL).unwrap();
+    engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+    assert_eq!(cached(), 20);
+
+    // The app was closed before the fill ran.
+    for _ in 0..2 {
+        engine.fetch_newer_for_view(CHANNEL).await.unwrap();
+        engine.fill_channel(CHANNEL).await.unwrap();
+        assert_eq!(cached(), 60);
+    }
 }

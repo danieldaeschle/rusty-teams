@@ -7,11 +7,30 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MentionTarget {
-    User { user_id: String },
-    Channel { channel_id: String },
-    Team { team_id: String },
-    Everyone { chat_id: String },
-    Tag { tag_id: String },
+    User {
+        user_id: String,
+    },
+    /// Shared contact info: it names a person without notifying them.
+    Contact {
+        user_id: String,
+    },
+    Channel {
+        channel_id: String,
+    },
+    Team {
+        team_id: String,
+    },
+    Everyone {
+        chat_id: String,
+    },
+    Tag {
+        tag_id: String,
+    },
+    /// An app's bot; `app_id` is unknown for a mention read back from a stored message.
+    Bot {
+        bot_id: String,
+        app_id: Option<String>,
+    },
 }
 
 /// `id` matches the `<at id="n">` tag in the html body.
@@ -25,7 +44,7 @@ pub struct OutgoingMention {
 impl OutgoingMention {
     pub fn to_json(&self) -> Value {
         let mentioned = match &self.target {
-            MentionTarget::User { user_id } => json!({
+            MentionTarget::User { user_id } | MentionTarget::Contact { user_id } => json!({
                 "user": {"id": user_id, "displayName": self.text, "userIdentityType": "aadUser"}
             }),
             MentionTarget::Channel { channel_id } => json!({
@@ -39,6 +58,9 @@ impl OutgoingMention {
             }),
             MentionTarget::Tag { tag_id } => json!({
                 "tag": {"id": tag_id, "displayName": self.text}
+            }),
+            MentionTarget::Bot { bot_id, .. } => json!({
+                "application": {"id": bot_id, "displayName": self.text, "applicationIdentityType": "bot"}
             }),
         };
         json!({"id": self.id, "mentionText": self.text, "mentioned": mentioned})
@@ -272,6 +294,23 @@ mod tests {
         assert_eq!(
             tag,
             json!({"id": 1, "mentionText": "Designers", "mentioned": {"tag": {"id": "tag-1", "displayName": "Designers"}}})
+        );
+    }
+
+    #[test]
+    fn bot_mention_matches_the_documented_payload() {
+        let bot = mention(
+            0,
+            "Wiki",
+            MentionTarget::Bot {
+                bot_id: "b1".into(),
+                app_id: Some("app-1".into()),
+            },
+        )
+        .to_json();
+        assert_eq!(
+            bot["mentioned"],
+            json!({"application": {"id": "b1", "displayName": "Wiki", "applicationIdentityType": "bot"}})
         );
     }
 

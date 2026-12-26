@@ -6,14 +6,16 @@ use gpui_kit::*;
 use super::widgets::icon;
 use crate::connection_banner::BannerText;
 use crate::theme;
-use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH};
+use app_ui_kit::layout::ISLAND_GAP;
 
 const BANNER_HEIGHT: f32 = 32.;
 const BANNER_TEXT_SIZE: f32 = 12.;
 const BANNER_ICON_SIZE: f32 = 14.;
 
+/// `left` is the space the rail takes left of the islands, so the banner lines up with them.
 pub fn render_connection_banner(
     banner: BannerText,
+    left: f32,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_leave: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -22,7 +24,7 @@ pub fn render_connection_banner(
         .debug_selector(|| "shell/connection-banner".into())
         .flex_none()
         .h(px(BANNER_HEIGHT))
-        .ml(px(RAIL_WIDTH))
+        .ml(px(left))
         .mr(px(ISLAND_GAP))
         .mb(px(ISLAND_GAP))
         .px(px(12.))
@@ -60,7 +62,7 @@ pub fn render_connection_banner(
         })
 }
 
-pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
+pub(crate) fn banner_button(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -72,4 +74,63 @@ pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
         .text_color(theme::accent_text())
         .hover(|button| button.bg(theme::row_hover()))
         .child(label)
+}
+
+/// A call that is ringing while all notifications are off: shown in the window, without sound.
+pub fn render_pending_call_banner(
+    ring_id: u64,
+    left: f32,
+    caller: String,
+    subtitle: &'static str,
+    ends_current_call: Option<String>,
+    decline_label: String,
+    accept_label: &'static str,
+    on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_accept: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .debug_selector(|| "shell/pending-call-banner".into())
+        .flex_none()
+        .h(px(BANNER_HEIGHT))
+        .ml(px(left))
+        .mr(px(ISLAND_GAP))
+        .mb(px(ISLAND_GAP))
+        .px(px(12.))
+        .gap(px(8.))
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme::green().opacity(0.16))
+        .text_size(px(BANNER_TEXT_SIZE))
+        .text_color(theme::text())
+        .child(icon(IconName::Phone, BANNER_ICON_SIZE, theme::green()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(caller),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::text_muted())
+                .child(subtitle),
+        )
+        .children(ends_current_call.map(|warning| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::amber())
+                .child(warning)
+        }))
+        .child(
+            banner_button(("pending-call-decline", ring_id), decline_label)
+                .ml_auto()
+                .on_click(on_decline),
+        )
+        .child(
+            banner_button(("pending-call-accept", ring_id), accept_label.to_owned())
+                .on_click(on_accept),
+        )
 }

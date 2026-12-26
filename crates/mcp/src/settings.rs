@@ -30,6 +30,26 @@ pub fn load(store: &Store) -> AgentPolicy {
     policy
 }
 
+/// Where the running app listens, for the `teams` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalServer {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Reads the app's data without writing to it. None when local access is off.
+pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalServer>> {
+    let read = |key| store::read_meta(database, key);
+    let (Some(settings), Some(token)) = (read(SETTINGS_KEY)?, read(TOKEN_KEY)?) else {
+        return Ok(None);
+    };
+    let policy = parse(&settings);
+    Ok(policy.enabled.then_some(LocalServer {
+        port: policy.port,
+        token,
+    }))
+}
+
 pub fn save(store: &Store, policy: &AgentPolicy) {
     let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
 }
@@ -41,10 +61,14 @@ pub fn load_or_create_token(store: &Store) -> store::Result<String> {
     }
 }
 
-pub fn regenerate_token(store: &Store) -> store::Result<String> {
+pub(crate) fn random_token() -> String {
     let mut bytes = [0_u8; TOKEN_BYTES];
     rand::rng().fill_bytes(&mut bytes);
-    let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn regenerate_token(store: &Store) -> store::Result<String> {
+    let token = random_token();
     store.set_meta(TOKEN_KEY, &token)?;
     Ok(token)
 }
@@ -84,6 +108,7 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
         ("calendar", policy.calendar.to_string()),
+        ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
         ("meetings", policy.meetings.to_string()),
     ]
@@ -108,10 +133,14 @@ fn parse(text: &str) -> AgentPolicy {
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
             "calendar" => policy.calendar = flag,
+            "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
             "meetings" => policy.meetings = flag,
             _ => {}
         }
+    }
+    if !policy.calendar {
+        policy.calendar_details = false;
     }
     policy
 }
@@ -135,10 +164,19 @@ mod tests {
             write: true,
             review: false,
             calendar: true,
+            calendar_details: true,
             transcripts: true,
             meetings: true,
+            granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
+    }
+
+    #[test]
+    fn calendar_details_cannot_stay_on_without_calendar_access() {
+        let policy = parse("calendar=false\ncalendar_details=true");
+        assert!(!policy.calendar);
+        assert!(!policy.calendar_details);
     }
 
     #[test]

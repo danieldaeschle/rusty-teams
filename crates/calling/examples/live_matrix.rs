@@ -377,6 +377,7 @@ impl Matrix {
                         Some(VideoWant {
                             mri: self.mri_of(name)?,
                             detail,
+                            width: 0,
                         })
                     })
                     .collect();
@@ -533,6 +534,7 @@ async fn run() {
     }
     let target = MeetingTarget {
         thread_id: thread_id.clone(),
+        message_id: None,
         tenant_id: tenant_id.expect("tenant id"),
         organizer_id: organizer_id.unwrap_or_else(|| me.object_id.clone()),
         meeting_data: None,
@@ -645,7 +647,7 @@ async fn run() {
                     CaptionState::Failed(reason) => format!("failed: {reason}"),
                 }})),
                 Some(CallUpdate::Caption(entry)) => {
-                    if entry.is_final {
+                    if entry.is_final == Some(true) {
                         emit(json!({"event": "caption", "speaker": entry.display_name, "text": entry.text}));
                     }
                 }

@@ -15,6 +15,7 @@
 //! and Tailwind-like styling that you can use to build your own custom elements. Div is
 //! constructed by combining these two systems into an all-in-one element.
 
+use crate::wheel_glide::{GlideStep, ScrollArea};
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Bounds, ClickEvent, DispatchPhase,
     Display, Element, ElementId, Entity, EntityId, ExternalDragPayload, ExternalDragPayloadSource,
@@ -788,6 +789,14 @@ pub trait InteractiveElement: Sized {
     fn track_focus(mut self, focus_handle: &FocusHandle) -> Self {
         self.interactivity().focusable = true;
         self.interactivity().tracked_focus_handle = Some(focus_handle.clone());
+        self
+    }
+
+    /// Report this element to assistive technology as the focused one while
+    /// `focus_handle` has focus, for a control whose focus lives in an inner element.
+    /// Like [`role`][Self::role], it needs an id to produce a node.
+    fn a11y_focused_by(mut self, focus_handle: &FocusHandle) -> Self {
+        self.interactivity().a11y_focus_source = Some(focus_handle.clone());
         self
     }
 
@@ -1728,6 +1737,31 @@ pub(crate) type MouseExitListener =
 pub(crate) type FileDropExitListener =
     Box<dyn Fn(&FileDropEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
 
+/// Keeps the offset inside the range of the last layout (never further out than
+/// it already is). Unclamped, a delta past an edge moved the offset and
+/// re-rendered the view until the next prepaint clamped it back, and apps that
+/// guarded against that had to swallow the event, which starved nested scroll areas.
+fn scroll_within(
+    scroll_offset: &RefCell<Point<Pixels>>,
+    delta: Point<Pixels>,
+    scroll_max: Point<Pixels>,
+    view: EntityId,
+    cx: &mut App,
+) {
+    let clamp = |offset: Pixels, delta: Pixels, max: Pixels| {
+        (offset + delta).clamp(offset.min(-max), offset.max(Pixels::ZERO))
+    };
+    let mut offset = scroll_offset.borrow_mut();
+    let moved = point(
+        clamp(offset.x, delta.x, scroll_max.x),
+        clamp(offset.y, delta.y, scroll_max.y),
+    );
+    if *offset != moved {
+        *offset = moved;
+        cx.notify(view);
+    }
+}
+
 pub(crate) type ScrollWheelListener =
     Box<dyn Fn(&ScrollWheelEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
 
@@ -2140,6 +2174,8 @@ pub struct Interactivity {
     pub hovered: Option<bool>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
+    /// The scroll range from this frame's layout, for clamping wheel deltas.
+    pub(crate) scroll_max: Cell<Point<Pixels>>,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
@@ -2194,6 +2230,7 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    pub(crate) a11y_focus_source: Option<FocusHandle>,
     pub(crate) override_role: Option<accesskit::Role>,
     pub(crate) aria: AriaProperties,
 
@@ -2298,6 +2335,21 @@ impl Interactivity {
         )
     }
 
+    /// Stands in for the inner element holding `a11y_focused_by`'s focus, unless an outer node already does.
+    fn report_a11y_focus_source(&self, global_id: Option<&GlobalElementId>, window: &mut Window) {
+        let (Some(source), Some(global_id)) = (self.a11y_focus_source.as_ref(), global_id) else {
+            return;
+        };
+        if !window.a11y.is_active() {
+            return;
+        }
+        let node_id = global_id.accesskit_node_id();
+        window.a11y.set_focusable(node_id, source.id);
+        if source.is_focused(window) && !window.a11y.focus_claimed() {
+            window.a11y.set_focus(node_id);
+        }
+    }
+
     /// Commit the bounds of this element according to this interactivity state's configured styles.
     pub fn prepaint<R>(
         &mut self,
@@ -2344,6 +2396,7 @@ impl Interactivity {
             }
         }
 
+        self.report_a11y_focus_source(global_id, window);
         if self.report_active_descendant_focus && window.a11y.is_active() {
             if let Some(global_id) = global_id {
                 window
@@ -2485,6 +2538,7 @@ impl Interactivity {
                 scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
             }
 
+            self.scroll_max.set(scroll_max);
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
@@ -3333,13 +3387,18 @@ impl Interactivity {
             let overflow = style.overflow;
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
+            let scroll_max = self.scroll_max.get();
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            let area_id = Rc::as_ptr(&scroll_offset) as usize;
+            let area: ScrollArea = Rc::new(move |delta, _, cx| {
+                scroll_within(&scroll_offset, delta, scroll_max, current_view, cx);
+                GlideStep::Scrolled
+            });
+            window.wheel_glides.repaint_area(area_id, &area);
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                    let mut scroll_offset = scroll_offset.borrow_mut();
-                    let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
 
                     if restrict_scroll_to_axis
@@ -3376,10 +3435,9 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
-                    if *scroll_offset != old_scroll_offset {
-                        cx.notify(current_view);
+                    let delta = point(delta_x, delta_y);
+                    if !window.glide_wheel_step(event, delta, area_id, area.clone(), cx) {
+                        area(delta, window, cx);
                     }
                 }
             });

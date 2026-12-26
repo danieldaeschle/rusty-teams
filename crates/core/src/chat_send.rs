@@ -30,10 +30,10 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
-        quote: Option<&TeamsQuote>,
+        quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
         let properties = message_properties(
-            quote,
+            quotes,
             mentions,
             extras.importance,
             &files_property(&extras.files),
@@ -55,7 +55,7 @@ impl<R: Remote> SyncEngine<R> {
             );
         }
         let body = with_ams_images(html, &uploaded);
-        let quote_html = quote.map(|quote| quote.html.as_str()).unwrap_or_default();
+        let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
         let content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
         let message_id = self
             .remote
@@ -98,7 +98,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-fn image_file_name(image: &HostedImage) -> String {
+pub fn image_file_name(image: &HostedImage) -> String {
     let extension = image
         .content_type
         .rsplit('/')
@@ -109,7 +109,7 @@ fn image_file_name(image: &HostedImage) -> String {
 }
 
 /// Swaps each Graph `../hostedContents/{n}/$value` image for its AMS upload; images not placed in the text go last.
-fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
+pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
     let mut body = html.to_owned();
     for (index, image) in uploaded.iter().enumerate() {
         let tag = format!(

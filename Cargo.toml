@@ -1,11 +1,26 @@
 [workspace]
-members = ["crates/*"]
-exclude = ["spikes/*", "vendor"]
+members = [
+    "crates/agents",
+    "crates/app",
+    "crates/browser",
+    "crates/calling",
+    "crates/chatsvc",
+    "crates/cli",
+    "crates/command-line",
+    "crates/core",
+    "crates/graph",
+    "crates/mcp",
+    "crates/session",
+    "crates/store",
+    "crates/webview",
+    "crates/ui/*",
+]
+exclude = ["vendor"]
 resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.9.0"
+version = "0.12.0"
 license = "MIT"
 publish = false
 
@@ -17,7 +32,7 @@ directories = "6"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 percent-encoding = "2"
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 scraper = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,15 +43,32 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["c
 url = "2"
 uuid = { version = "1", default-features = false, features = ["v4"] }
 
-app-base = { path = "crates/app-base" }
-app-call-model = { path = "crates/app-call-model" }
-app-state = { path = "crates/app-state" }
-app-ui-kit = { path = "crates/app-ui-kit" }
+app-base = { path = "crates/ui/base" }
+app-agents-state = { path = "crates/ui/agents-state" }
+app-calendar-state = { path = "crates/ui/calendar-state" }
+app-call-model = { path = "crates/ui/call-model" }
+app-cards = { path = "crates/ui/cards" }
+app-desktop = { path = "crates/ui/desktop" }
+app-demo = { path = "crates/ui/demo" }
+app-people = { path = "crates/ui/people" }
+app-agents = { path = "crates/ui/agents" }
+app-calendar = { path = "crates/ui/calendar" }
+app-composer = { path = "crates/ui/composer" }
+app-conversation = { path = "crates/ui/conversation" }
+app-call = { path = "crates/ui/call" }
+app-notify = { path = "crates/ui/notify" }
+app-sidebar = { path = "crates/ui/sidebar" }
+app-settings = { path = "crates/ui/settings" }
+app-state = { path = "crates/ui/state" }
+app-ui-kit = { path = "crates/ui/ui-kit" }
+app-viewers = { path = "crates/ui/viewers" }
+app-widgets = { path = "crates/ui/widgets" }
 agents = { path = "crates/agents" }
 session = { path = "crates/session" }
 graph = { path = "crates/graph" }
 store = { path = "crates/store" }
 mcp = { path = "crates/mcp" }
+command-line = { path = "crates/command-line" }
 teams-core = { path = "crates/core" }
 gpui-kit = "=0.7.1"
 reqwest_client = { package = "gpui-pre-reqwest-client", version = "=0.3.8" }
@@ -51,16 +83,23 @@ gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
+webrtc-sys-build = { path = "vendor/webrtc-sys-build" }
 libwebrtc = { path = "vendor/libwebrtc" }
 nokhwa = { path = "vendor/nokhwa" }
+nokhwa-core = { path = "vendor/nokhwa-core" }
+nokhwa-bindings-linux = { path = "vendor/nokhwa-bindings-linux" }
 nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
+nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }
+xim-ctext = { path = "vendor/xim-ctext" }
 
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 1
 
 [profile.release]
 incremental = true
@@ -75,10 +114,58 @@ opt-level = 1
 [profile.release.package.app-base]
 opt-level = 1
 
+[profile.release.package.app-agents-state]
+opt-level = 1
+
+[profile.release.package.app-calendar-state]
+opt-level = 1
+
 [profile.release.package.app-call-model]
 opt-level = 1
 
+[profile.release.package.app-cards]
+opt-level = 1
+
 [profile.release.package.app-ui-kit]
+opt-level = 1
+
+[profile.release.package.app-viewers]
+opt-level = 1
+
+[profile.release.package.app-widgets]
+opt-level = 1
+
+[profile.release.package.app-desktop]
+opt-level = 1
+
+[profile.release.package.app-demo]
+opt-level = 1
+
+[profile.release.package.app-people]
+opt-level = 1
+
+[profile.release.package.app-agents]
+opt-level = 1
+
+[profile.release.package.app-calendar]
+opt-level = 1
+
+[profile.release.package.app-composer]
+opt-level = 1
+
+[profile.release.package.app-conversation]
+opt-level = 1
+
+[profile.release.package.app-call]
+opt-level = 1
+
+[profile.release.package.app-notify]
+opt-level = 1
+
+[profile.release.package.app-sidebar]
+opt-level = 1
+
+[profile.release.package.app-settings]
 opt-level = 1
 
 [profile.release.package.app-state]

@@ -7,24 +7,44 @@ use session::{ApiResponse, Method, Request, Session};
 use crate::error::Result;
 use crate::messages::{
     DEFAULT_RETRY_DELAY, MessageTransport, SessionMessageTransport, encode, ensure_success,
-    new_client_message_id,
+    message_body, new_client_message_id,
 };
 use crate::pins::DEFAULT_REGION;
 
 const SCHEDULED_DRAFT: &str = "ScheduledDraft";
+const COMPOSE_DRAFT: &str = "RegularDraft";
 const NOT_FOUND_RETRIES: u32 = 3;
 const BACKOFF_FACTOR: u32 = 3;
 const LIST_PAGE_SIZE: u32 = 200;
 const LIST_WINDOW_DAYS: i64 = 8;
+const COMPOSE_WINDOW_DAYS: i64 = 30;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledDraft {
     pub id: String,
     pub client_message_id: String,
     pub inner_thread_id: String,
     pub send_at: DateTime<Utc>,
     pub html: String,
+    pub properties: Value,
     pub delivery_state: Option<String>,
+}
+
+/// A message left unsent in a composer, which Teams keeps on the server for every client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposeDraft {
+    pub id: String,
+    pub client_message_id: String,
+    pub inner_thread_id: String,
+    pub version: i64,
+    /// The draft as a chat service message; `None` once it was sent or cleared.
+    pub message: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DraftList {
+    pub scheduled: Vec<ScheduledDraft>,
+    pub compose: Vec<ComposeDraft>,
 }
 
 pub struct ScheduledDrafts<T: MessageTransport = SessionMessageTransport> {
@@ -67,6 +87,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         &self,
         inner_thread_id: &str,
         html: &str,
+        properties: &Value,
         send_at: DateTime<Utc>,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
@@ -74,6 +95,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         let body = draft_body(
             inner_thread_id,
             html,
+            properties,
             send_at,
             display_name,
             &client_message_id,
@@ -100,6 +122,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
             inner_thread_id: inner_thread_id.to_owned(),
             send_at,
             html: html.to_owned(),
+            properties: properties.clone(),
             delivery_state: None,
         })
     }
@@ -109,28 +132,76 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
     }
 
     pub async fn list_at(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledDraft>> {
-        let start_time = (now - ChronoDuration::days(LIST_WINDOW_DAYS)).timestamp_millis();
+        let body = self.fetch(now, LIST_WINDOW_DAYS).await?;
+        Ok(parse_drafts(&body))
+    }
+
+    /// Scheduled messages and unsent drafts in one request.
+    pub async fn list_all_at(&self, now: DateTime<Utc>) -> Result<DraftList> {
+        let body = self.fetch(now, COMPOSE_WINDOW_DAYS).await?;
+        let oldest = now - ChronoDuration::days(LIST_WINDOW_DAYS);
+        Ok(DraftList {
+            scheduled: parse_drafts(&body)
+                .into_iter()
+                .filter(|draft| draft.send_at >= oldest)
+                .collect(),
+            compose: raw_drafts(&body).filter_map(parse_compose).collect(),
+        })
+    }
+
+    /// Creates the draft, or replaces the one `draft_id` names.
+    pub async fn save_compose(
+        &self,
+        inner_thread_id: &str,
+        content: &str,
+        properties: &Value,
+        display_name: &str,
+        client_message_id: &str,
+        draft_id: Option<&str>,
+    ) -> Result<()> {
+        let body = json!({
+            "draftType": COMPOSE_DRAFT,
+            "innerThreadId": inner_thread_id,
+            "message": message_body(client_message_id, content, display_name, properties, draft_id),
+        });
+        let answer = match draft_id {
+            Some(id) => {
+                self.send_retrying_not_found(Method::Put, &self.draft_url(id), &body)
+                    .await?
+            }
+            None => {
+                self.send_retrying_not_found(Method::Post, &self.base_url, &body)
+                    .await?
+            }
+        };
+        ensure_success(&answer)
+    }
+
+    async fn fetch(&self, now: DateTime<Utc>, days: i64) -> Result<Value> {
+        let start_time = (now - ChronoDuration::days(days)).timestamp_millis();
         let url = format!(
             "{}?view=msnp24Equivalent&pageSize={LIST_PAGE_SIZE}&startTime={start_time}",
             self.base_url
         );
         let answer = self.transport.send(Request::get(&url)).await?;
         if answer.status == 404 {
-            return Ok(Vec::new());
+            return Ok(Value::Null);
         }
         ensure_success(&answer)?;
-        Ok(parse_drafts(&answer.body))
+        Ok(answer.body)
     }
 
     pub async fn update(
         &self,
         draft: &ScheduledDraft,
         html: &str,
+        properties: &Value,
         display_name: &str,
     ) -> Result<ScheduledDraft> {
         let body = draft_body(
             &draft.inner_thread_id,
             html,
+            properties,
             draft.send_at,
             display_name,
             &draft.client_message_id,
@@ -142,6 +213,7 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
         ensure_success(&answer)?;
         Ok(ScheduledDraft {
             html: html.to_owned(),
+            properties: properties.clone(),
             ..draft.clone()
         })
     }
@@ -191,37 +263,51 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
 fn draft_body(
     inner_thread_id: &str,
     html: &str,
+    properties: &Value,
     send_at: DateTime<Utc>,
     display_name: &str,
     client_message_id: &str,
     draft_id: Option<&str>,
 ) -> Value {
-    let mut message = json!({
-        "content": html,
-        "messagetype": "RichText/Html",
-        "contenttype": "text",
-        "clientmessageid": client_message_id,
-        "imdisplayname": display_name,
-        "properties": {},
-    });
-    if let Some(draft_id) = draft_id {
-        message["id"] = json!(draft_id);
-    }
     json!({
         "draftDetails": {"sendAt": send_at.timestamp_millis().to_string()},
         "draftType": SCHEDULED_DRAFT,
         "innerThreadId": inner_thread_id,
-        "message": message,
+        "message": message_body(client_message_id, html, display_name, properties, draft_id),
     })
 }
 
-fn parse_drafts(body: &Value) -> Vec<ScheduledDraft> {
+fn raw_drafts(body: &Value) -> impl Iterator<Item = &Value> {
     body.get("drafts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(parse_draft)
-        .collect()
+}
+
+fn parse_drafts(body: &Value) -> Vec<ScheduledDraft> {
+    raw_drafts(body).filter_map(parse_draft).collect()
+}
+
+fn parse_compose(draft: &Value) -> Option<ComposeDraft> {
+    if draft["draftType"].as_str()? != COMPOSE_DRAFT {
+        return None;
+    }
+    let live = draft["properties"]["deletetime"].is_null()
+        && draft["content"]
+            .as_str()
+            .is_some_and(|content| !content.is_empty());
+    Some(ComposeDraft {
+        id: draft["id"].as_str()?.to_owned(),
+        client_message_id: crate::id_text(&draft["clientmessageid"]).unwrap_or_default(),
+        inner_thread_id: draft["innerThreadId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        version: crate::id_text(&draft["version"])
+            .and_then(|version| version.parse().ok())
+            .unwrap_or_default(),
+        message: live.then(|| draft.clone()),
+    })
 }
 
 fn parse_draft(draft: &Value) -> Option<ScheduledDraft> {
@@ -243,6 +329,11 @@ fn parse_draft(draft: &Value) -> Option<ScheduledDraft> {
         inner_thread_id: draft["innerThreadId"].as_str()?.to_owned(),
         send_at: DateTime::from_timestamp_millis(send_at_millis)?,
         html: html.to_owned(),
+        properties: if properties.is_object() {
+            properties.clone()
+        } else {
+            json!({})
+        },
         delivery_state: properties["deliveryState"].as_str().map(str::to_owned),
     })
 }

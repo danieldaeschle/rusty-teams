@@ -1,6 +1,7 @@
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde_json::Value;
 
+use super::write::SHARED_UID_PROPERTY;
 use crate::calendar::{
     AttendeeResponseCounts, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs,
     strip_html, truncate_preview,
@@ -100,7 +101,19 @@ fn parse_event(
             .pointer("/organizer/email")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        ical_uid: text(entry, "iCalUID"),
+        ical_uid: entry
+            .pointer("/extendedProperties/private")
+            .and_then(|properties| text(properties, SHARED_UID_PROPERTY))
+            .or_else(|| text(entry, "iCalUID")),
+        event_type: None,
+        is_series_master: false,
+        last_modified: None,
+        time_zone: entry
+            .pointer("/start/timeZone")
+            .and_then(Value::as_str)
+            .filter(|zone| !zone.is_empty())
+            .map(str::to_owned),
+        sensitivity: None,
         response: response_status(entry),
         show_as: ShowAs::Busy,
         dial_in: None,
@@ -119,6 +132,9 @@ fn parse_event(
         source_link: google_source_link(entry),
         web_link: text(entry, "htmlLink"),
         calendar_name: None,
+        categories: Vec::new(),
+        reminder: None,
+        allow_time_proposals: None,
     })
 }
 

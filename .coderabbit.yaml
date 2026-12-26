@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Be brief and direct. Per finding: one line on the problem, one on the impact,
+  then the fix as a suggestion. No praise, no filler. Mention a repeated pattern once.
+knowledge_base:
+  code_guidelines:
+    # AGENTS.md and CLAUDE.md are read by default. GUARDRAILS.md decides where the app must
+    # behave like Teams, and it wins over everything else.
+    filePatterns:
+      - GUARDRAILS.md
+      - CONTRIBUTING.md
+reviews:
+  # Inline comments only for the findings that matter most. "chill" and "assertive" add
+  # smaller points that contributors chase push after push.
+  profile: quiet
+  # Requests changes for major findings and approves once those threads are resolved and the
+  # latest commit is reviewed: the approval is the "clean" signal.
+  auto_approvals:
+    enabled: true
+    min_blocking_severity: major
+  auto_review:
+    auto_incremental_review: true
+    # The default pauses after 5 reviewed pushes, so the last pushes of a long PR got no review.
+    auto_pause_after_reviewed_commits: 0
+    drafts: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  poem: false
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Comment only on issues that block merging: bugs, security, data loss and GUARDRAILS.md
+        violations. Ignore style and formatting; rustfmt and CI handle them. Mention a repeated
+        pattern once, in the summary.
+    - path: "crates/**/*.rs"
+      instructions: |
+        - Code under cfg(windows) is not compiled by the Linux and macOS tests; check it by reading.
+        - Anything that other people see (messages, reactions, presence, call signaling) or that
+          is written to the Teams account must match the Teams web client (GUARDRAILS.md).
+          Flag new requests or payloads that Teams would not send.
+    - path: "crates/{calling,app-call-model}/**"
+      instructions: |
+        Calls run concurrent tasks. Look for races between hangup, hold, rejoin and network
+        changes, state left behind after a call ends, and anything that keeps a camera or
+        microphone open.
+    - path: "crates/store/src/migrations/**"
+      instructions: |
+        Never change a migration that is already on main; add a new one. Each migration number
+        must be unique, and migrations run per org store when it opens. Say what cached or user
+        data a migration deletes.
+    - path: "crates/ui/base/locales/**"
+      instructions: |
+        Every key must keep the placeholders of en.yml. Texts that Teams also shows should use
+        Teams' wording in that language. Do not comment on style choices that are not wrong.
+    - path: "vendor/**"
+      instructions: |
+        Patched forks of upstream crates. A change belongs here only when the fix belongs in the
+        fork, and the commit or PR must say why. Keep the patch as small as possible.
+    - path: ".github/**"
+      instructions: |
+        Actions are pinned to a full commit SHA. Keep job permissions minimal. Workflows started
+        by fork pull requests must not get secrets or write tokens.
+    - path: "docs/decisions/**"
+      instructions: |
+        ADR numbers must be unique and the index in docs/decisions/README.md must list the new ADR.
+  tools:
+    # Never finishes in CodeRabbit's sandbox: a cold build of this workspace exceeds its
+    # 180 s budget, and webrtc-sys needs clang 21 plus the libwebrtc artifact (setup-linux).
+    clippy:
+      enabled: false

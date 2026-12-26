@@ -9,9 +9,247 @@ use teams_core::{
     SyncConfig, SyncEngine, substrate_search,
 };
 
-use super::channels::channel_engine;
+use super::cards::chat_app;
+use super::channels::{channel_engine, thread};
 use super::common::*;
 use super::receipts::read_event;
+
+#[tokio::test]
+async fn missing_one_on_one_retries_and_caches_only_under_the_provisioned_id() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    assert_eq!(engine.create_one_on_one("user-ada").await.unwrap(), old);
+    let probes =
+        [&old, &new].map(|id| format!("GET {}", chatsvc::conversations::thread_url("emea", id)));
+    assert_eq!(fake.calls(), probes);
+
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    *fake.next_post_error.lock().unwrap() = Some(missing_thread());
+    let mut events = engine.subscribe();
+    let sent = engine
+        .send_message_with_rekey(&old, "hello", None, &[], &MessageExtras::default())
+        .await
+        .unwrap();
+
+    assert_eq!(sent.record.conversation_id, new);
+    assert!(engine.store().chat(&old).unwrap().is_none());
+    assert_eq!(engine.open_conversation(&new).unwrap().len(), 1);
+    assert_eq!(
+        &fake.calls()[2..],
+        [
+            format!("chatsvc post {old}"),
+            probes[0].clone(),
+            probes[1].clone(),
+            format!("POST {}", chatsvc::members::threads_url("emea")),
+            format!("chatsvc post {new}"),
+        ]
+    );
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::ChatRekeyed {
+            old_id: old,
+            new_id: new,
+            kept_target_draft: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn first_image_upload_only_targets_the_provisioned_one_on_one() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let old = engine.create_one_on_one("user-ada").await.unwrap();
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let extras = MessageExtras {
+        images: vec![HostedImage {
+            content_type: "image/png".into(),
+            bytes: Arc::new(vec![9]),
+        }],
+        ..MessageExtras::default()
+    };
+    let sent = engine
+        .send_message_with_extras(&old, "look", None, &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(sent.conversation_id, new);
+    let calls = fake.calls();
+    let upload = format!("ams upload {new} image.png 1");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("ams upload"))
+            .collect::<Vec<_>>(),
+        [&upload]
+    );
+    assert!(calls.ends_with(&[
+        format!("POST {}", chatsvc::members::threads_url("emea")),
+        upload.clone(),
+        format!("chatsvc post {new}"),
+    ]));
+
+    // The cached send confirms the thread even before a history sync.
+    engine
+        .send_message_with_extras(&new, "again", None, &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(
+        &fake.calls()[calls.len()..],
+        [upload, format!("chatsvc post {new}")]
+    );
+}
+
+#[tokio::test]
+async fn unknown_one_on_one_sends_and_caches_under_the_canonical_id() {
+    let old = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let new = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let engine = engine_with(&fake, small_pages());
+    let mut events = engine.subscribe();
+    let sent = engine.send_message(&old, "hello", None).await.unwrap();
+    assert_eq!(sent.conversation_id, new);
+    assert!(fake.calls().ends_with(&[
+        format!("POST {}", chatsvc::members::threads_url("emea")),
+        format!("chatsvc post {new}"),
+    ]));
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(engine.open_conversation(&new).unwrap().len(), 1);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::ChatRekeyed {
+            old_id: old,
+            new_id: new,
+            kept_target_draft: false,
+        }
+    );
+}
+
+#[tokio::test]
+async fn outbox_retry_uses_the_rekeyed_id_even_after_a_failed_send() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let fake = Arc::new(Fake::default());
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let engine = engine_with(&fake, small_pages());
+    engine
+        .store()
+        .put_outbox(&store::OutboxRecord {
+            id: "queued".into(),
+            conversation_id: old.clone(),
+            target: store::OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".into(),
+            images: Vec::new(),
+            state: store::OutboxState::Sending,
+            last_error: None,
+            created_at: base(),
+        })
+        .unwrap();
+
+    let error = engine.fetch_newer(&old).await.unwrap_err();
+    let chat = engine.recover_one_on_one(&old, error).await.unwrap();
+    assert_eq!(chat.conversation_id, new);
+    engine.fetch_newer(&new).await.unwrap();
+    *fake.next_post_error.lock().unwrap() = Some(Error::Unsupported("refused"));
+    assert!(matches!(
+        engine.send_message(&new, "hello", None).await,
+        Err(Error::Unsupported("refused"))
+    ));
+    let retry_id = engine
+        .store()
+        .outbox_conversation("queued")
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry_id, new);
+    engine.send_message(&retry_id, "hello", None).await.unwrap();
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].0, new);
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("POST "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_message_does_not_provision_an_unknown_one_on_one() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let id = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let result = engine
+        .send_message_with_mentions(&id, "@Squad", None, &[MentionInput::team("t", "Squad")])
+        .await;
+    assert!(matches!(result, Err(Error::Unsupported(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn recovery_never_provisions_a_group_self_chat_or_unrelated_pair() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    for id in [
+        CHAT,
+        &format!("19:{ME}_{ME}@unq.gbl.spaces"),
+        "19:ann_bob@unq.gbl.spaces",
+    ] {
+        assert!(matches!(
+            engine.recover_one_on_one(id, Error::UnknownConversation(id.into())).await,
+            Err(Error::UnknownConversation(unknown)) if unknown == id
+        ));
+    }
+    assert!(!fake.calls().iter().any(|call| call.starts_with("POST ")));
+}
+
+#[tokio::test]
+async fn messages_are_published_while_link_previews_are_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.link_page_gate.lock().unwrap() = Some(gate.clone());
+    let preview =
+        r#"[{"url":"https://example.com/","preview":{"title":"Example"},"previewenabled":true}]"#;
+    *fake.link_pages.lock().unwrap() = vec![chatsvc::MessageLinks {
+        message_id: "m0001".into(),
+        links_json: preview.into(),
+    }];
+    fake.set_chat_messages(vec![message(
+        1,
+        1,
+        r#"<p><a href="https://example.com/">a link</a></p>"#,
+    )]);
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHAT);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(fake.link_page_calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHAT.to_owned(),
+        }
+    );
+    assert_eq!(
+        engine.open_conversation(CHAT).unwrap()[0].message_id,
+        "m0001"
+    );
+
+    gate.notify_one();
+    let delta = fetch.await.unwrap();
+    assert_eq!(delta.added[0].links_json, preview);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            CoreEvent::MessagesChanged { conversation_id } if conversation_id == CHAT
+        ))
+    );
+}
 
 #[tokio::test]
 async fn system_messages_are_not_cached() {
@@ -68,7 +306,7 @@ async fn send_message_converts_markdown_and_caches_the_answer() {
         .unwrap();
     assert_eq!(
         fake.chatsvc_posts.lock().unwrap()[0].1,
-        "hi <b>there</b> &lt;x&gt;"
+        "<p>hi <b>there</b> &lt;x&gt;</p>"
     );
     assert_eq!(record.message_id, "1727203440000");
     assert_eq!(engine.store().message_count(CHAT).unwrap(), 4);
@@ -78,16 +316,20 @@ async fn send_message_converts_markdown_and_caches_the_answer() {
             conversation_id: CHAT.to_owned()
         }
     );
-    assert!(
-        engine
-            .store()
-            .sync_state(CHAT)
-            .unwrap()
-            .unwrap()
-            .newest_seen
-            .unwrap()
-            >= record.created_at
-    );
+}
+#[tokio::test]
+async fn sending_before_a_chat_caught_up_keeps_the_missed_messages() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    fake.set_chat_messages(numbered(38));
+    *fake.sent_at.lock().unwrap() = Some(base() + Duration::days(1));
+    engine.send_message(CHAT, "hi", None).await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    while !engine.load_older(CHAT).await.unwrap().is_empty() {}
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 39);
 }
 #[tokio::test]
 async fn unknown_chat_is_fetched_stored_and_resolves() {
@@ -189,7 +431,6 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let calls = fake.calls();
     for expected in [
         "chatsvc post 48:notes",
-        "edit 1727203440000 edited",
         "set_reaction 1727203440000 \u{1f44d}",
         "unset_reaction 1727203440000 \u{1f44d}",
         "upload chat-files plan.txt 4",
@@ -200,6 +441,12 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
             "{expected} in {calls:?}"
         );
     }
+    let edit = calls
+        .iter()
+        .find(|call| call.starts_with("edit 1727203440000 "))
+        .unwrap_or_else(|| panic!("edit call in {calls:?}"));
+    assert!(edit.contains("<blockquote"), "{edit}");
+    assert!(edit.ends_with("edited"), "{edit}");
     assert!(
         calls
             .iter()
@@ -373,7 +620,7 @@ async fn chat_actions_call_the_remote_with_the_right_ids() {
     assert!(calls[0].starts_with(&format!("read horizon {CHAT} ")));
     assert!(calls.contains(&"set_reaction m0001 like".to_owned()));
     assert!(calls.contains(&"unset_reaction m0001 like".to_owned()));
-    assert!(calls.contains(&"edit m0002 new <b>text</b>".to_owned()));
+    assert!(calls.contains(&"edit m0002 <p>new <b>text</b></p>".to_owned()));
     assert!(calls.contains(&format!("soft_delete {ME} m0003")));
     assert!(calls.contains(&format!("undo_soft_delete {ME} m0003")));
     assert!(!engine.sidebar().unwrap().chats[0].unread);
@@ -413,6 +660,42 @@ async fn local_search_finds_cached_messages_and_titles() {
     );
 }
 #[tokio::test]
+async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let sent = engine.reply_to(CHAT, "m0001", "answer").await.unwrap();
+    let mut synced = message(2, 2, r#"<attachment id="m0001"></attachment>answer"#);
+    synced.attachments = serde_json::from_value(json!([{
+        "id":"m0001", "contentType":"messageReference",
+        "content":json!({"messageId":"m0001","messagePreview":"n1","messageSender":{"user":{"id":"user-ada","displayName":"Ada Example"}}}).to_string()
+    }])).unwrap();
+    let mut fresh = message(3, 3, &sent.body_html);
+    fresh.id = sent.message_id.clone();
+    fake.set_chat_messages(vec![synced, fresh]);
+    engine.refresh_message(CHAT, "m0002").await.unwrap();
+    for id in [&sent.message_id[..], "m0002"] {
+        engine.edit_message(CHAT, id, "changed").await.unwrap();
+        let edits = fake.extras_sent.lock().unwrap();
+        let kept = &edits.last().unwrap().kept;
+        let calls = fake.calls();
+        let body = calls
+            .iter()
+            .find_map(|call| call.strip_prefix(&format!("edit {id} ")))
+            .unwrap();
+        let (html, quoted) = teams_core::chatsvc_kept_html(kept, body, "8:orgid:");
+        assert_eq!(html.matches("<blockquote").count(), 1);
+        assert!(html.contains(r#"itemprop="preview">n1</p>"#));
+        assert!(!html.contains("<attachment"));
+        assert!(html.ends_with("<p>changed</p>"));
+        let quoted: serde_json::Value = serde_json::from_str(&quoted.unwrap()).unwrap();
+        assert_eq!(quoted[0]["messageId"], "m0001");
+        assert_eq!(quoted[0]["sender"], "8:orgid:user-ada");
+    }
+}
+
+#[tokio::test]
 async fn chat_reply_quotes_and_channel_reply_uses_the_thread_root() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(2));
@@ -442,6 +725,33 @@ async fn chat_reply_quotes_and_channel_reply_uses_the_thread_root() {
     );
     assert!(engine.reply_to("unknown", "m1", "x").await.is_err());
 }
+#[tokio::test]
+async fn one_message_quotes_several_others_in_order() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .reply_in_thread_with_extras(
+            CHAT,
+            &["m0002", "m0001"],
+            None,
+            "<p>both</p>",
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    let (_, html, _, properties) = fake.chatsvc_posts.lock().unwrap()[0].clone();
+    assert_eq!(html.matches("<blockquote").count(), 2);
+    assert!(html.find("m0002") < html.find("m0001"));
+    assert!(html.ends_with("</blockquote><p>both</p>"));
+    let quoted: serde_json::Value =
+        serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
+    assert_eq!(quoted[0]["messageId"], "m0002");
+    assert_eq!(quoted[1]["messageId"], "m0001");
+}
+
 #[tokio::test]
 async fn can_edit_and_delete_need_an_own_live_chat_message() {
     let fake = Arc::new(Fake::default());
@@ -492,8 +802,10 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     let calls = fake.calls();
     assert!(calls.contains(&"set_reaction channel:-:m0030 like".to_owned()));
     assert!(calls.contains(&format!("unset_reaction channel:m0030:{reply_id} like")));
-    assert!(calls.contains(&format!("edit channel:m0030:{reply_id} new <b>text</b>")));
-    assert!(calls.contains(&"edit channel:-:m0030 root".to_owned()));
+    assert!(calls.contains(&format!(
+        "edit channel:m0030:{reply_id} <p>new <b>text</b></p>"
+    )));
+    assert!(calls.contains(&"edit channel:-:m0030 <p>root</p>".to_owned()));
     assert!(calls.contains(&format!("soft_delete {ME} channel:m0030:{reply_id}")));
     assert!(calls.contains(&format!("soft_delete {ME} channel:-:m0030")));
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
@@ -577,7 +889,7 @@ async fn chat_mentions_become_at_tags_and_a_mentions_array() {
         .unwrap();
     let posts = fake.chatsvc_posts.lock().unwrap().clone();
     assert!(posts[0].1.contains("Ada Example</span>"), "{}", posts[0].1);
-    assert!(posts[0].1.ends_with(" &amp; co"), "{}", posts[0].1);
+    assert!(posts[0].1.ends_with(" &amp; co</p>"), "{}", posts[0].1);
     let mentions: serde_json::Value =
         serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
     assert_eq!(mentions.as_array().unwrap().len(), 1);
@@ -626,6 +938,319 @@ async fn channel_mentions_cover_users_channel_and_team_on_post_reply_and_edit() 
     }
     assert_eq!(fake.mentions_sent.lock().unwrap().len(), 3);
 }
+fn candidate_names(candidates: &[MentionCandidate]) -> Vec<&str> {
+    candidates
+        .iter()
+        .map(|candidate| candidate.display_name())
+        .collect()
+}
+#[tokio::test]
+async fn a_bot_of_the_chat_is_offered_and_sent_as_a_bot_mention() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-tabs", "Adam Tabs", &[]),
+        chat_app("app-wiki", "My Ada Wiki", &["bot-1"]),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&all),
+        ["My Ada Wiki", "Ada Example", "Everyone"]
+    );
+    let better_match_first = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&better_match_first),
+        ["Ada Example", "My Ada Wiki", "Everyone"]
+    );
+    assert_eq!(*fake.app_calls.lock().unwrap(), 1);
+
+    let mention = all[0].to_mention();
+    engine
+        .send_message_with_mentions(CHAT, "@My Ada Wiki hello", None, &[mention])
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap().clone();
+    let mentions: serde_json::Value =
+        serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(mentions[0]["mri"], "28:bot-1");
+    assert_eq!(mentions[0]["appId"], "app-wiki");
+    assert_eq!(mentions[0]["mentionType"], "bot");
+}
+#[tokio::test]
+async fn a_chat_list_full_of_members_and_apps_does_not_search_the_directory() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "My Ada Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    // Directory hits go between the app and Everyone, so a three-row list has no room for them.
+    let full = engine.mention_candidates(CHAT, "ada", 3).await.unwrap();
+    assert_eq!(
+        candidate_names(&full),
+        ["Ada Example", "My Ada Wiki", "Everyone"]
+    );
+    assert!(!fake.calls().contains(&"search ada".to_owned()));
+    // With a row left, the directory is still searched.
+    engine.mention_candidates(CHAT, "ada", 4).await.unwrap();
+    assert!(fake.calls().contains(&"search ada".to_owned()));
+}
+#[tokio::test]
+async fn the_partner_of_a_bot_chat_is_offered_once_as_a_bot() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.kind = "oneOnOne".into();
+    record.members = vec![store::MemberRecord {
+        user_id: Some("28:bot-1".into()),
+        display_name: "Wiki".into(),
+    }];
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "wiki", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(matches!(&found[0], MentionCandidate::Bot { .. }));
+}
+#[tokio::test]
+async fn a_member_without_a_name_takes_it_from_their_messages() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(1, 1, "<p>a</p>")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.kind = "oneOnOne".into();
+    record.members = vec![store::MemberRecord {
+        user_id: Some("user-ada".into()),
+        display_name: graph::UNKNOWN_USER_NAME.into(),
+    }];
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Ada Example"]);
+    let found = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Ada Example"]);
+}
+#[tokio::test]
+async fn an_edit_sends_the_app_id_of_a_bot_mention() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    fake.set_chat_messages(vec![message(1, 1, "<p>a</p>")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let stored_mention = MentionInput::bot("bot-1", None, "Wiki");
+    engine
+        .edit_message_with_mentions(CHAT, "m0001", "@Wiki hi", &[stored_mention])
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.mentions_sent.lock().unwrap()[0][0].target,
+        MentionTarget::Bot {
+            bot_id: "bot-1".into(),
+            app_id: Some("app-wiki".into()),
+        }
+    );
+}
+#[tokio::test]
+async fn a_slow_or_failed_app_lookup_keeps_people_and_the_known_bots() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    tokio::time::pause();
+    let calls = || *fake.app_calls.lock().unwrap();
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.apps_fail.lock().unwrap() = true;
+    for _ in 0..2 {
+        let people = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+        assert_eq!(candidate_names(&people), ["Ada Example", "Everyone"]);
+        assert_eq!(calls(), 1, "a failed lookup is not repeated on every key");
+    }
+
+    *fake.apps_fail.lock().unwrap() = false;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    let with_bot = ["Wiki", "Ada Example", "Everyone"];
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), with_bot);
+
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    let started = tokio::time::Instant::now();
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), with_bot);
+    assert_eq!(
+        started.elapsed(),
+        std::time::Duration::ZERO,
+        "a known list shows at once"
+    );
+    assert_eq!(
+        calls(),
+        2,
+        "the picker itself does not read a known list again"
+    );
+
+    engine.refresh_chat_apps(CHAT).await;
+    assert_eq!(calls(), 3);
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&found),
+        with_bot,
+        "a slow refresh keeps the list"
+    );
+
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::ZERO;
+    fake.apps
+        .lock()
+        .unwrap()
+        .push(chat_app("app-notes", "Notes Agent", &["bot-2"]));
+    engine.refresh_chat_apps(CHAT).await;
+    assert_eq!(calls(), 3, "a failed refresh waits before the next try");
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    engine.refresh_chat_apps(CHAT).await;
+    let found = engine.mention_candidates(CHAT, "notes", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Notes Agent", "Everyone"]);
+}
+#[tokio::test]
+async fn a_slow_app_lookup_in_one_chat_does_not_hold_up_another() {
+    let fake = Arc::new(Fake::default());
+    let other = "19:other@thread.v2";
+    *fake.chats.lock().unwrap() = vec![
+        chat(CHAT, Some("Planning"), 5, 5, ME, false),
+        chat(other, Some("Other"), 5, 5, ME, false),
+    ];
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    *fake.apps_slow_chat.lock().unwrap() = Some(CHAT.to_owned());
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let slow = engine.mention_candidates(CHAT, "", 10);
+    let fast = async {
+        let found = engine.mention_candidates(other, "wiki", 10).await.unwrap();
+        (found, start.elapsed())
+    };
+    let (_, (found, waited)) = tokio::join!(slow, fast);
+    assert_eq!(candidate_names(&found), ["Wiki", "Everyone"]);
+    assert!(
+        waited < std::time::Duration::from_secs(1),
+        "waited {waited:?}"
+    );
+}
+#[tokio::test]
+async fn a_bot_member_missing_from_the_chat_apps_is_found_among_the_user_apps() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![
+        chat_app("app-helper", "Helper", &["bot-2"]),
+        chat_app("app-unrelated", "Unrelated", &["bot-3"]),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.members.push(store::MemberRecord {
+        user_id: Some("28:bot-2".into()),
+        display_name: "Helper".into(),
+    });
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    let bots: Vec<&str> = found
+        .iter()
+        .filter(|candidate| matches!(candidate, MentionCandidate::Bot { .. }))
+        .map(|candidate| candidate.display_name())
+        .collect();
+    assert_eq!(bots, ["Wiki", "Helper"]);
+}
+fn add_bot_member(engine: &SyncEngine<Handle>, bot_id: &str, name: &str) {
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.members.push(store::MemberRecord {
+        user_id: Some(bot_id.into()),
+        display_name: name.into(),
+    });
+    engine.store().upsert_chats(&[record]).unwrap();
+}
+#[tokio::test]
+async fn a_bot_member_without_a_known_app_is_still_offered_as_a_bot() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps_fail.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper", "Everyone"]);
+    assert_eq!(
+        found[0].to_mention().target,
+        MentionTarget::Bot {
+            bot_id: "bot-2".into(),
+            app_id: None,
+        }
+    );
+
+    *fake.apps_fail.lock().unwrap() = false;
+    *fake.apps.lock().unwrap() = vec![chat_app("app-helper", "Helper App", &["bot-2"])];
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    engine
+        .send_message_with_mentions(CHAT, "@Helper hi", None, &[found[0].to_mention()])
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap().clone();
+    let mentions: serde_json::Value =
+        serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(mentions[0]["mri"], "28:bot-2");
+    assert_eq!(
+        mentions[0]["appId"], "app-helper",
+        "a send looks the app id up, as an edit does"
+    );
+}
+#[tokio::test]
+async fn a_slow_user_apps_lookup_keeps_the_chat_apps_and_tries_again_soon() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![chat_app("app-helper", "Helper", &["bot-2"])];
+    *fake.user_apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    tokio::time::pause();
+    let found = engine.mention_candidates(CHAT, "wiki", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Wiki", "Everyone"]);
+
+    *fake.user_apps_delay.lock().unwrap() = std::time::Duration::ZERO;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    assert!(engine.refresh_chat_apps(CHAT).await);
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper", "Everyone"]);
+}
+#[tokio::test]
+async fn a_failed_user_apps_lookup_is_tried_again_after_thirty_seconds() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![chat_app("app-helper", "Helper", &["bot-2"])];
+    *fake.user_apps_fail.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    tokio::time::pause();
+    assert!(engine.refresh_chat_apps(CHAT).await);
+    *fake.user_apps_fail.lock().unwrap() = false;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    assert!(
+        engine.refresh_chat_apps(CHAT).await,
+        "due again after 30 seconds, not five minutes"
+    );
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper", "Everyone"]);
+}
+#[tokio::test]
+async fn a_refresh_says_whether_the_chat_apps_changed() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    tokio::time::pause();
+    assert!(
+        engine.refresh_chat_apps(CHAT).await,
+        "the first list is a change"
+    );
+    assert!(!engine.refresh_chat_apps(CHAT).await, "not due yet");
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    assert!(!engine.refresh_chat_apps(CHAT).await, "the same list again");
+    fake.apps
+        .lock()
+        .unwrap()
+        .push(chat_app("app-notes", "Notes", &["bot-2"]));
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    assert!(engine.refresh_chat_apps(CHAT).await);
+}
 fn directory_user(id: &str, name: &str) -> User {
     serde_json::from_value(
         json!({"id": id, "displayName": name, "mail": format!("{id}@example.test")}),
@@ -644,12 +1269,14 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
 
     let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(all.len(), 2);
-    assert!(matches!(&all[0], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
+    assert!(matches!(&all[1], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
     assert_eq!(
-        all[0].to_mention(),
+        all[1].to_mention(),
         MentionInput::everyone(CHAT, "Everyone")
     );
-    assert_eq!(all[1].display_name(), "Ada Example");
+    assert_eq!(all[0].display_name(), "Ada Example");
+    let cut = engine.mention_candidates(CHAT, "", 1).await.unwrap();
+    assert!(matches!(cut[..], [MentionCandidate::Everyone { .. }]));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search")));
 
     let found = engine.mention_candidates(CHAT, "@ada", 10).await.unwrap();
@@ -657,13 +1284,12 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         .iter()
         .map(|candidate| candidate.display_name())
         .collect();
-    assert_eq!(names, ["Ada Example", "Adam Directory"]);
+    assert_eq!(names, ["Ada Example", "Adam Directory", "Everyone"]);
     assert!(
         matches!(&found[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
     );
-    assert!(
-        matches!(&found[1], MentionCandidate::Person(person) if person.source == PersonSource::Directory)
-    );
+    assert!(!found[0].is_not_in_chat());
+    assert!(found[1].is_not_in_chat());
 
     engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
     engine.search_people("ADA").await.unwrap();
@@ -674,15 +1300,86 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         .count();
     assert_eq!(searches, 1);
 
-    assert_eq!(
-        engine
-            .mention_candidates(CHAT, "ada", 1)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    let cut = engine.mention_candidates(CHAT, "ada", 2).await.unwrap();
+    assert_eq!(candidate_names(&cut), ["Ada Example", "Everyone"]);
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
+
+    // Fake::search_people ignores the query, so return only the non-member directory hit here.
+    *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
+    let everyone = engine.mention_candidates(CHAT, "every", 10).await.unwrap();
+    assert!(
+        matches!(
+            everyone[..],
+            [
+                MentionCandidate::Person(_),
+                MentionCandidate::Everyone { .. }
+            ]
+        ),
+        "below the directory hits too: {everyone:?}"
+    );
+}
+#[tokio::test]
+async fn everyone_is_last_in_group_and_meeting_chats_whatever_is_typed() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    for (kind, offered) in [("group", true), ("meeting", true), ("oneOnOne", false)] {
+        chat.kind = kind.to_owned();
+        engine.store().upsert_chats(&[chat.clone()]).unwrap();
+        for query in ["", "ada", "ev", "nobody"] {
+            let found = engine.mention_candidates(CHAT, query, 10).await.unwrap();
+            let is_everyone =
+                |row: &MentionCandidate| matches!(row, MentionCandidate::Everyone { .. });
+            assert_eq!(
+                found.last().is_some_and(is_everyone),
+                offered,
+                "{kind} {query:?}"
+            );
+            let rows = found.iter().filter(|row| is_everyone(row)).count();
+            assert_eq!(rows, usize::from(offered), "{kind} {query:?}");
+        }
+    }
+}
+#[tokio::test]
+async fn an_everyone_mention_is_sent_in_a_meeting_chat() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    chat.kind = "meeting".to_owned();
+    engine.store().upsert_chats(&[chat]).unwrap();
+    let found = engine.mention_candidates(CHAT, "ev", 10).await.unwrap();
+    let everyone = found.last().unwrap().to_mention();
+    engine
+        .send_message_with_mentions(CHAT, "@Everyone hello", None, &[everyone])
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap().clone();
+    let mentions: serde_json::Value =
+        serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(mentions[0]["mri"], CHAT);
+    assert_eq!(mentions[0]["mentionType"], "everyone");
+}
+#[tokio::test]
+async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
+    let fake = Arc::new(Fake::default());
+    *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    let member = |user_id: &str| store::MemberRecord {
+        user_id: Some(user_id.to_owned()),
+        display_name: user_id.to_owned(),
+    };
+    for (members, marked) in [
+        (vec![], false),
+        (vec![member("user-bob")], false),
+        (vec![member(ME)], true),
+    ] {
+        chat.members = members;
+        engine.store().upsert_chats(&[chat.clone()]).unwrap();
+        let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
+        assert_eq!(candidate_names(&found), ["Adam Directory", "Everyone"]);
+        assert_eq!(found[0].is_not_in_chat(), marked);
+    }
 }
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {
@@ -707,7 +1404,7 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
         .iter()
         .map(|candidate| candidate.display_name())
         .collect();
-    assert_eq!(names, ["Adam Directory"]);
+    assert_eq!(names, ["Adam Directory", "Everyone"]);
 
     // The chat member holds no address locally and stays; a typed address keeps its hit.
     let member = engine.mention_candidates(CHAT, "ada ex", 10).await.unwrap();
@@ -723,38 +1420,673 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
     );
 }
 #[tokio::test]
-async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
+async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_mark() {
     let fake = Arc::new(Fake::default());
+    let member_with_alias: User = serde_json::from_value(json!({
+        "id": "user-member-cjk",
+        "displayName": "林偉",
+        "mail": "w.lin@example.test",
+        "userPrincipalName": "linwei@example.test",
+    }))
+    .unwrap();
+    let member_without_mail: User = serde_json::from_value(json!({
+        "id": "user-member-nomail",
+        "displayName": "陳安",
+        "mail": null,
+        "userPrincipalName": "an-chen@example.test",
+    }))
+    .unwrap();
+    let outsider = directory_user("user-outsider", "Lin Outsider");
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    chat.members = vec![
+        store::MemberRecord {
+            user_id: Some(ME.to_owned()),
+            display_name: "Me Myself".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-member-cjk".to_owned()),
+            display_name: "林偉".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-member-nomail".to_owned()),
+            display_name: "陳安".to_owned(),
+        },
+    ];
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    // Alias match where neither displayName nor mail contains the query ("li") ranks member
+    // before a non-member directory hit even when the outsider arrives first, and keeps
+    // PersonSource::Member.
+    *fake.directory_users.lock().unwrap() = vec![outsider, member_with_alias.clone()];
+    let by_alias = engine.mention_candidates(CHAT, "@li", 10).await.unwrap();
+    let names: Vec<&str> = by_alias
+        .iter()
+        .map(|candidate| candidate.display_name())
+        .collect();
+    assert_eq!(names, ["林偉", "Lin Outsider", "Everyone"]);
+    assert!(
+        matches!(&by_alias[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
+    );
+    assert!(!by_alias[0].is_not_in_chat());
+    assert!(by_alias[1].is_not_in_chat());
+
+    // Member with no mail address still matches by query because they belong to the chat,
+    // while an outsider without mail is still filtered out.
+    let outsider_without_mail: User = serde_json::from_value(json!({
+        "id": "user-outsider-nomail",
+        "displayName": "An Outsider",
+        "mail": null,
+        "userPrincipalName": "an-outsider@example.test",
+    }))
+    .unwrap();
+    *fake.directory_users.lock().unwrap() = vec![outsider_without_mail, member_without_mail];
+    let without_mail = engine.mention_candidates(CHAT, "@an", 10).await.unwrap();
+    assert_eq!(candidate_names(&without_mail), ["陳安", "Everyone"]);
+    assert!(
+        matches!(&without_mail[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
+    );
+
+    // Matching by display name still returns the member once (no directory duplicate).
+    *fake.directory_users.lock().unwrap() = vec![member_with_alias];
+    let by_name = engine.mention_candidates(CHAT, "@林偉", 10).await.unwrap();
+    assert_eq!(candidate_names(&by_name), ["林偉", "Everyone"]);
+}
+#[tokio::test]
+async fn chat_member_found_by_alias_comes_before_an_outsider_and_everyone() {
+    let fake = Arc::new(Fake::default());
+    let member: User = serde_json::from_value(json!({
+        "id": "user-every-member",
+        "displayName": "王小華",
+        "mail": "h.wang@example.test",
+        "userPrincipalName": "every-user@example.test",
+    }))
+    .unwrap();
+    let outsider = directory_user("user-outsider", "Every Outsider");
+    *fake.directory_users.lock().unwrap() = vec![outsider, member];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    chat.kind = "group".to_owned();
+    chat.members = vec![
+        store::MemberRecord {
+            user_id: Some(ME.to_owned()),
+            display_name: "Me Myself".to_owned(),
+        },
+        store::MemberRecord {
+            user_id: Some("user-every-member".to_owned()),
+            display_name: "王小華".to_owned(),
+        },
+    ];
+    engine.store().upsert_chats(&[chat]).unwrap();
+
+    // Run the limit=1 check before caching "@every" so a wasted directory lookup would show up.
+    let before = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
+    let limited = engine.mention_candidates(CHAT, "@every", 1).await.unwrap();
+    assert!(matches!(
+        limited.as_slice(),
+        [MentionCandidate::Everyone { .. }]
+    ));
+    let after = fake
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("search "))
+        .count();
+    assert_eq!(after, before);
+
+    let found = engine.mention_candidates(CHAT, "@every", 10).await.unwrap();
+    assert!(matches!(
+        found.as_slice(),
+        [
+            MentionCandidate::Person(member),
+            MentionCandidate::Person(outsider),
+            MentionCandidate::Everyone { .. },
+        ] if member.user_id == "user-every-member"
+            && member.source == PersonSource::Member
+            && outsider.source == PersonSource::NotInChat
+    ));
+}
+fn confirm_team_thread(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            copy_blocked: false,
+            team_id: "team-1".into(),
+            hidden: false,
+            rights: Default::default(),
+            channels: vec![store::ChannelLayoutRecord {
+                channel_id: CHANNEL.into(),
+                general: true,
+                hidden: false,
+                tabs: vec![],
+                notifications: Default::default(),
+                substrate_group_id: None,
+                threaded: false,
+            }],
+        }])
+        .unwrap();
+}
+
+#[tokio::test]
+async fn channel_mentions_never_infer_the_parent_from_a_channel_name() {
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
     let engine = channel_engine(&fake).await;
-    engine.fetch_newer(CHANNEL).await.unwrap();
-    let all = engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
-    assert_eq!(all.len(), 4);
-    assert!(matches!(&all[0], MentionCandidate::Person(person) if person.user_id == "user-ada"));
+    let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+    channel.id = "standard".into();
+    channel.name = "Studio".into();
+    channel.membership_type = Some("standard".into());
+    engine.store().upsert_channels(&[channel]).unwrap();
+    engine.mention_candidates("standard", "", 8).await.unwrap();
+    let calls = fake.calls();
+    assert!(calls.iter().any(|call| call == "full roster standard"));
     assert!(
-        matches!(&all[1], MentionCandidate::Channel { channel_id, .. } if channel_id == CHANNEL)
+        !calls
+            .iter()
+            .any(|call| call == &format!("full roster {CHANNEL}") || call.starts_with("cards "))
     );
-    assert!(matches!(&all[2], MentionCandidate::Team { team_id, .. } if team_id == "team-1"));
+}
+
+#[tokio::test]
+async fn channel_mentions_use_team_cards_and_the_exact_thread_when_graph_needs_login() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
+    let mut private = engine.store().channel(CHANNEL).unwrap().unwrap();
+    private.id = "private".into();
+    private.name = "Studio".into();
+    private.membership_type = Some("private".into());
+    engine.store().upsert_channels(&[private]).unwrap();
+
+    let bare = engine.mention_candidates("private", "@", 8).await.unwrap();
+    assert_eq!(
+        bare[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
+    );
     assert!(
-        matches!(&all[3], MentionCandidate::Tag { tag_id, member_count: Some(4), .. } if tag_id == "tag-design")
+        !bare
+            .iter()
+            .any(|c| matches!(c, MentionCandidate::Person(p) if p.user_id == ME))
     );
-    let design = engine
-        .mention_candidates(CHANNEL, "desi", 10)
+    let tags = engine
+        .mention_candidates("private", "@artists", 8)
+        .await
+        .unwrap();
+    let MentionCandidate::Tag {
+        tag_id,
+        member_count: Some(3),
+        ..
+    } = &tags[0]
+    else {
+        panic!("expected a tag");
+    };
+    assert_eq!(STANDARD.decode(tag_id).unwrap(), b"tenant-1##team-1##short");
+    let people = engine
+        .mention_candidates("private", "ada", 8)
         .await
         .unwrap();
     assert_eq!(
-        design[0].to_mention(),
-        MentionInput::tag("tag-design", "Designers")
+        people[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
     );
-    engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
+    let calls = fake.calls();
+    assert!(calls.contains(&format!("cards {CHANNEL}")));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("full roster "))
+            .collect::<Vec<_>>(),
+        ["full roster private"]
+    );
+    assert!(!calls.iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test]
+async fn channel_mentions_offer_the_bots_of_the_team() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-wiki", "Wiki helper", &["bot-1"]),
+        chat_app("app-tab", "Wiki tab", &[]),
+    ];
+    let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
+    let found = engine
+        .mention_candidates(CHANNEL, "@wiki", 8)
+        .await
+        .unwrap();
+    let bots: Vec<_> = found
+        .iter()
+        .filter(|found| matches!(found, MentionCandidate::Bot { .. }))
+        .collect();
+    let [bot] = bots.as_slice() else {
+        panic!("one bot: {found:?}");
+    };
+    assert_eq!(bot.display_name(), "Wiki helper");
+    assert!(matches!(
+        &bot.to_mention().target,
+        graph::MentionTarget::Bot { bot_id, app_id: Some(app) } if bot_id == "bot-1" && app == "app-wiki"
+    ));
+}
+
+#[tokio::test]
+async fn channel_mentions_use_the_parent_roster_only_for_standard_channels() {
+    let mut fake = Fake::default();
+    fake.missing_mention_scopes = true;
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    confirm_team_thread(&engine);
+    for kind in ["standard", "shared", "private", "unknown"] {
+        let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+        channel.id = kind.into();
+        channel.membership_type = (kind != "unknown").then(|| kind.to_owned());
+        engine.store().upsert_channels(&[channel]).unwrap();
+        let found = engine.mention_candidates(kind, "artist", 8).await.unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|entry| entry.to_mention() == MentionInput::user("quiet", "Ada Artist"))
+        );
+    }
+    let calls = fake.calls();
+    let rosters: Vec<_> = calls
+        .iter()
+        .filter_map(|call| call.strip_prefix("full roster "))
+        .collect();
+    assert_eq!(rosters, [CHANNEL, "shared", "private", "unknown"]);
+}
+
+#[tokio::test]
+async fn channel_mentions_never_restore_recent_authors_after_denial_or_missing_names() {
+    for denied_roster in [true, false] {
+        let mut fake = Fake::default();
+        fake.denied_roster = denied_roster;
+        *fake.channel_roster.lock().unwrap() = Some(vec![
+            serde_json::from_value(json!({"userId":"unknown","displayName":null})).unwrap(),
+        ]);
+        let fake = Arc::new(fake);
+        let engine = channel_engine(&fake).await;
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let found = engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
+        assert!(!found.iter().any(|entry| matches!(
+            entry,
+            MentionCandidate::Person(_)
+                | MentionCandidate::Tag {
+                    member_count: Some(0),
+                    ..
+                }
+        )));
+    }
+}
+
+#[tokio::test]
+async fn channel_mentions_restore_known_names_only_for_confirmed_member_ids() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"user-ada","displayName":null})).unwrap(),
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Other Member"})).unwrap(),
+    ]);
+    let found = engine.mention_candidates(CHANNEL, "ada", 8).await.unwrap();
+    assert!(matches!(found.as_slice(), [MentionCandidate::Person(p)] if p.user_id == "user-ada"));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_mentions_deliver_the_final_roster_to_a_replacement_query() {
+    use std::time::Duration;
+    let mut fake = Fake::default();
+    fake.roster_delay = Duration::from_secs(8);
+    let fake = Arc::new(fake);
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Design Studio"})).unwrap(),
+    ]);
+    let (sender, preview) = tokio::sync::oneshot::channel();
+    let first = engine.mention_candidates(CHANNEL, "d", 8);
+    let current = engine.mention_candidates_with_preview(CHANNEL, "des", 8, Some(sender));
+    let started = tokio::time::Instant::now();
+    let check = async {
+        let rows = preview.await.unwrap();
+        assert_eq!(started.elapsed(), Duration::from_secs(3));
+        assert!(matches!(rows.as_slice(), [MentionCandidate::Tag { .. }]));
+    };
+    let (_, final_rows, _) = tokio::join!(biased; first, current, check);
+    assert!(
+        final_rows
+            .unwrap()
+            .iter()
+            .any(|row| row.to_mention() == MentionInput::user("quiet", "Design Studio"))
+    );
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|c| c.starts_with("roster "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_mention_prefetch_retries_partial_names_after_fifteen_seconds() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+        serde_json::from_value(json!({"userId":"unknown","displayName":null})).unwrap(),
+    ]);
+    engine.prefetch_channel_mentions(CHANNEL).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"unknown","displayName":"Recovered"})).unwrap(),
+    ]);
+    assert!(
+        engine
+            .mention_candidates(CHANNEL, "recovered", 8)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tokio::time::advance(std::time::Duration::from_secs(15)).await;
+    let found = engine
+        .mention_candidates(CHANNEL, "recovered", 8)
+        .await
+        .unwrap();
+    assert!(matches!(found.as_slice(), [MentionCandidate::Person(p)] if p.user_id == "unknown"));
+}
+
+#[tokio::test]
+async fn channel_mention_prefetch_warms_both_sources_before_typing() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+    ]);
+    engine.prefetch_channel_mentions(CHANNEL).await;
+    let requests = || {
+        fake.calls()
+            .into_iter()
+            .filter(|c| c.starts_with("roster ") || c.starts_with("tags "))
+            .count()
+    };
+    assert_eq!(requests(), 2);
+    for query in ["@", "a", "ada"] {
+        let found = engine.mention_candidates(CHANNEL, query, 8).await.unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|c| c.to_mention() == MentionInput::user("quiet", "Ada Artist"))
+        );
+    }
+    assert_eq!(requests(), 2);
+}
+
+#[tokio::test]
+async fn channel_mentions_match_aliases_only_for_confirmed_members() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(
+            json!({"userId":"quiet","displayName":"Ada Artist","email":"ada@example.test"}),
+        )
+        .unwrap(),
+    ]);
+    *fake.directory_users.lock().unwrap() = vec![
+        serde_json::from_value(json!({"id":"outside","displayName":"Other","userPrincipalName":"paint@example.test"})).unwrap(),
+        serde_json::from_value(json!({"id":"quiet","displayName":"Directory Name","userPrincipalName":"painter@example.test"})).unwrap(),
+    ];
+    let results = engine
+        .mention_candidates(CHANNEL, "paint", 8)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].to_mention(),
+        MentionInput::user("quiet", "Ada Artist")
+    );
+}
+
+#[tokio::test]
+async fn channel_mentions_search_aliases_when_only_a_keyword_matches() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Ada Artist"})).unwrap(),
+    ]);
+    *fake.directory_users.lock().unwrap() = vec![
+        serde_json::from_value(
+            json!({"id":"quiet","displayName":"Directory Name","userPrincipalName":"teal@example.test"}),
+        )
+        .unwrap(),
+    ];
+    // `tea` finds the team only by its keyword, so the member's alias is still looked up.
+    let found = engine.mention_candidates(CHANNEL, "tea", 8).await.unwrap();
+    let found: Vec<_> = found.iter().map(|c| c.to_mention()).collect();
+    assert_eq!(
+        found,
+        [
+            MentionInput::user("quiet", "Ada Artist"),
+            MentionInput::team("team-1", "Squad")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn channel_mentions_offer_recent_bots_only_once_as_bots() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut row = engine.open_conversation(CHANNEL).unwrap().remove(0);
+    row.sender_id = Some("28:bot-2".into());
+    row.sender_name = Some("Helper".into());
+    let mut other = row.clone();
+    other.message_id = "other-bot-message".into();
+    engine.store().upsert_messages(&[row, other]).unwrap();
+    let found = engine.mention_candidates(CHANNEL, "help", 8).await.unwrap();
+    assert!(
+        matches!(found.as_slice(), [MentionCandidate::Bot { bot_id, app_id, .. }] if bot_id == "bot-2" && app_id.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn channel_mentions_find_tags_and_quiet_members_before_searching_aliases() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.channel_roster.lock().unwrap() = Some(vec![
+        serde_json::from_value(json!({"userId":"quiet","displayName":"Design Studio"})).unwrap(),
+        serde_json::from_value(json!({"userId":ME,"displayName":"Design Lead"})).unwrap(),
+    ]);
+    *fake.directory_users.lock().unwrap() = vec![
+        serde_json::from_value(
+            json!({"id":"outside","displayName":"Design External","mail":"outside@example.test"}),
+        )
+        .unwrap(),
+    ];
+    let (prefix, full) = tokio::join!(
+        engine.mention_candidates(CHANNEL, "@des", 1),
+        engine.mention_candidates(CHANNEL, "@designers", 10),
+    );
+    let tag = MentionInput::tag("tag-design", "Designers");
+    let studio = MentionInput::user("quiet", "Design Studio");
+    // The people's limit leaves the tag its own room, below them.
+    let prefix: Vec<_> = prefix.unwrap().iter().map(|c| c.to_mention()).collect();
+    assert_eq!(prefix, [studio.clone(), tag.clone()]);
+    assert_eq!(full.unwrap()[0].to_mention(), tag);
+    let results = engine
+        .mention_candidates(CHANNEL, "design", 10)
+        .await
+        .unwrap();
+    let results: Vec<_> = results.iter().map(|c| c.to_mention()).collect();
+    assert_eq!(results, [studio, tag]);
+    assert!(
+        engine
+            .mention_candidates(CHANNEL, "ada", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("search "))
+            .collect::<Vec<_>>(),
+        ["search ada"]
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("roster "))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("tags "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn channel_candidates_list_people_then_the_team_the_channel_and_tags() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    // `@` alone lists people only.
+    let all = engine.mention_candidates(CHANNEL, "", 10).await.unwrap();
+    assert!(
+        matches!(all.as_slice(), [MentionCandidate::Person(person)] if person.user_id == "user-ada")
+    );
+    let names = |found: Vec<MentionCandidate>| -> Vec<MentionInput> {
+        found.iter().map(|c| c.to_mention()).collect()
+    };
+    let ada = MentionInput::user("user-ada", "Ada Example");
+    let team = MentionInput::team("team-1", "Squad");
+    let general = MentionInput::channel(CHANNEL, "General");
+    let designers = MentionInput::tag("tag-design", "Designers");
+    let found = engine.mention_candidates(CHANNEL, "a", 10).await.unwrap();
+    assert_eq!(names(found), [ada.clone(), team.clone(), general.clone()]);
+    let found = engine
+        .mention_candidates(CHANNEL, "desi", 10)
+        .await
+        .unwrap();
+    assert_eq!(names(found), [designers]);
+    let found = engine.mention_candidates(CHANNEL, "squ", 10).await.unwrap();
+    assert_eq!(names(found), [team.clone()]);
+    // The keywords find the channel and the team whatever their names.
+    for (query, expected) in [
+        ("channel", &general),
+        ("@chan", &general),
+        ("team", &team),
+        ("Te", &team),
+    ] {
+        let found = engine.mention_candidates(CHANNEL, query, 10).await.unwrap();
+        assert_eq!(names(found), [expected.clone()], "{query}");
+    }
     let tag_loads = fake
         .calls()
         .into_iter()
         .filter(|call| call.starts_with("tags"))
         .count();
     assert_eq!(tag_loads, 1);
-    let squad = engine.mention_candidates(CHANNEL, "squ", 10).await.unwrap();
-    assert_eq!(squad[0].to_mention(), MentionInput::team("team-1", "Squad"));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("search ")));
 }
+
+#[tokio::test]
+async fn channel_candidates_keep_the_team_and_the_channel_below_a_full_list_of_people() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_roster.lock().unwrap() = Some(
+        (1..=9)
+            .map(|index| {
+                serde_json::from_value(json!({"userId": format!("user-{index}"), "displayName": format!("Alex {index}")}))
+                    .unwrap()
+            })
+            .collect(),
+    );
+    let all = engine.mention_candidates(CHANNEL, "", 8).await.unwrap();
+    assert_eq!(all.len(), 8);
+    assert!(
+        all.iter()
+            .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+    );
+    let found = engine.mention_candidates(CHANNEL, "a", 8).await.unwrap();
+    assert_eq!(found.len(), 10);
+    assert!(
+        found[..8]
+            .iter()
+            .all(|candidate| matches!(candidate, MentionCandidate::Person(_)))
+    );
+    assert!(matches!(&found[8], MentionCandidate::Team { .. }));
+    assert!(matches!(&found[9], MentionCandidate::Channel { .. }));
+}
+
+#[tokio::test]
+async fn channel_candidates_offer_the_team_only_in_a_standard_channel() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    for (kind, offered) in [
+        (Some("standard"), true),
+        (None, true),
+        (Some("unknown"), true),
+        (Some("Private"), false),
+        (Some("private"), false),
+        (Some("shared"), false),
+    ] {
+        let mut channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+        channel.membership_type = kind.map(str::to_owned);
+        engine.store().upsert_channels(&[channel]).unwrap();
+        let found = engine.mention_candidates(CHANNEL, "team", 8).await.unwrap();
+        let team = found
+            .iter()
+            .any(|candidate| matches!(candidate, MentionCandidate::Team { .. }));
+        assert_eq!(team, offered, "{kind:?}");
+        let found = engine
+            .mention_candidates(CHANNEL, "channel", 8)
+            .await
+            .unwrap();
+        assert!(
+            matches!(found.as_slice(), [MentionCandidate::Channel { .. }]),
+            "{kind:?}"
+        );
+    }
+}
+#[tokio::test]
+async fn schedule_message_recovers_unknown_and_missing_one_on_ones() {
+    let old = format!("19:user-ada_{ME}@unq.gbl.spaces");
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    let send_at = base() + Duration::days(1);
+    for opened in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let engine = engine_with(&fake, small_pages());
+        *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+        if opened {
+            assert_eq!(engine.create_one_on_one("user-ada").await.unwrap(), old);
+            *fake.next_schedule_error.lock().unwrap() = Some(missing_thread());
+        }
+        let draft = engine
+            .schedule_message(&old, None, "later", &[], send_at)
+            .await
+            .unwrap();
+        assert_eq!(draft.inner_thread_id, new);
+        let created = fake.scheduled.lock().unwrap();
+        let ids: Vec<_> = created.iter().map(|call| &call.0).collect();
+        assert_eq!(ids, if opened { vec![&old, &new] } else { vec![&new] });
+        assert_eq!(draft.send_at, send_at);
+        assert_eq!(draft.html, "later");
+    }
+}
+
 #[tokio::test]
 async fn schedule_message_resolves_the_inner_thread_id() {
     let fake = Arc::new(Fake::default());
@@ -766,16 +2098,16 @@ async fn schedule_message_resolves_the_inner_thread_id() {
     let send_at = base() + Duration::days(1);
 
     let draft = engine
-        .schedule_message(CHAT, None, "<p>a</p>", send_at)
+        .schedule_message(CHAT, None, "<p>a</p>", &[], send_at)
         .await
         .unwrap();
     assert_eq!(draft.id, "d1");
     engine
-        .schedule_message(CHANNEL, None, "<p>b</p>", send_at)
+        .schedule_message(CHANNEL, None, "<p>b</p>", &[], send_at)
         .await
         .unwrap();
     engine
-        .schedule_message(CHANNEL, Some("m0030"), "<p>c</p>", send_at)
+        .schedule_message(CHANNEL, Some("m0030"), "<p>c</p>", &[], send_at)
         .await
         .unwrap();
 
@@ -785,8 +2117,87 @@ async fn schedule_message_resolves_the_inner_thread_id() {
         thread_ids,
         [CHAT, CHANNEL, "19:channel@thread.tacv2;messageid=m0030"]
     );
-    assert_eq!(created[0].3, "Me Myself");
+    assert_eq!(created[0].4, "Me Myself");
 }
+
+#[tokio::test]
+async fn schedule_message_writes_mentions_to_draft_properties() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let send_at = base() + Duration::days(1);
+    let mentions = [teams_core::MentionInput::user("ada", "Ada")];
+
+    let draft = engine
+        .schedule_message(CHAT, None, "<p>hi @Ada</p>", &mentions, send_at)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        draft.html,
+        r#"<p>hi <span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Ada</span></p>"#
+    );
+    let stored_mentions: serde_json::Value =
+        serde_json::from_str(draft.properties["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(stored_mentions[0]["mri"], "8:orgid:ada");
+    assert_eq!(stored_mentions[0]["mentionType"], "person");
+    assert_eq!(stored_mentions[0]["displayName"], "Ada");
+
+    assert!(matches!(
+        engine
+            .schedule_message(
+                CHAT,
+                None,
+                "<p>hi @General</p>",
+                &[teams_core::MentionInput::channel(CHANNEL, "General")],
+                send_at,
+            )
+            .await,
+        Err(Error::Unsupported(_))
+    ));
+}
+#[tokio::test]
+async fn a_scheduled_post_sent_at_once_gets_the_team_and_tag_ids_of_graph_back() {
+    use base64::Engine as _;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let team = engine.store().channel(CHANNEL).unwrap().unwrap().team_id;
+    let target = |target| {
+        let mut mention = teams_core::MentionInput::user("ada", "x");
+        mention.target = target;
+        mention
+    };
+    let graph_tag =
+        base64::engine::general_purpose::STANDARD.encode(format!("tenant-1##{team}##tag-1"));
+    let restored = engine
+        .with_graph_ids(
+            CHANNEL,
+            &[
+                target(MentionTarget::Team {
+                    team_id: "19:general@thread.tacv2".to_owned(),
+                }),
+                target(MentionTarget::Tag {
+                    tag_id: "tag-1".to_owned(),
+                }),
+                target(MentionTarget::Tag {
+                    tag_id: graph_tag.clone(),
+                }),
+            ],
+        )
+        .await
+        .unwrap();
+    let targets: Vec<_> = restored.into_iter().map(|mention| mention.target).collect();
+    assert_eq!(
+        targets,
+        [
+            MentionTarget::Team { team_id: team },
+            MentionTarget::Tag {
+                tag_id: graph_tag.clone()
+            },
+            MentionTarget::Tag { tag_id: graph_tag },
+        ]
+    );
+}
+
 #[tokio::test]
 async fn schedule_message_rejects_notes_and_chat_threads() {
     let fake = Arc::new(Fake::default());
@@ -794,13 +2205,13 @@ async fn schedule_message_rejects_notes_and_chat_threads() {
     let send_at = base();
     assert!(matches!(
         engine
-            .schedule_message(teams_core::NOTES_CHAT_ID, None, "<p>a</p>", send_at)
+            .schedule_message(teams_core::NOTES_CHAT_ID, None, "<p>a</p>", &[], send_at)
             .await,
         Err(Error::Unsupported(_))
     ));
     assert!(matches!(
         engine
-            .schedule_message(CHAT, Some("m1"), "<p>a</p>", send_at)
+            .schedule_message(CHAT, Some("m1"), "<p>a</p>", &[], send_at)
             .await,
         Err(Error::Unsupported(_))
     ));
@@ -819,10 +2230,7 @@ async fn forward_converts_the_comment_and_fetches_the_target() {
     assert_eq!(result.message_id, "99");
     assert_eq!(
         fake.calls().last().unwrap(),
-        &format!(
-            "forward 19:source@thread.v2 {CHAT} m0001,m0002 {}",
-            teams_core::markdown_to_html("**fyi**")
-        )
+        &format!("forward 19:source@thread.v2 {CHAT} m0001,m0002 <p><b>fyi</b></p>")
     );
     assert_eq!(engine.open_conversation(CHAT).unwrap().len(), 1);
     engine
@@ -890,7 +2298,7 @@ async fn channel_pins_use_the_post_pin_routes_of_the_team_thread() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
-    let pins = engine.chat_pins(CHANNEL).await.unwrap();
+    let pins = engine.pinbar(CHANNEL).await.unwrap().messages;
     assert_eq!(pins[0].message_id, "30");
     assert_eq!(
         fake.calls().last().unwrap(),
@@ -917,26 +2325,30 @@ async fn channel_pins_use_the_post_pin_routes_of_the_team_thread() {
 #[tokio::test]
 async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     let fake = Arc::new(Fake::default());
+    let newer_activity = chrono::Utc::now().timestamp_millis() + 60_000;
     fake.read_states.lock().unwrap().push((
         CHANNEL.to_owned(),
         chatsvc::ReadHorizon {
             consumed_until_ms: 5,
-            last_message_ms: 9,
+            last_message_ms: newer_activity,
             last_message_from: Some("8:orgid:user-ada".to_owned()),
             ..chatsvc::ReadHorizon::default()
         },
     ));
-    let mention = |activity_id: &str, subtype: &str| chatsvc::ActivityItem {
+    let mention = |activity_id: &str, subtype: &str, timestamp_ms| chatsvc::ActivityItem {
         message_id: activity_id.to_owned(),
         activity_id: activity_id.to_owned(),
         activity_type: "mention".to_owned(),
         activity_subtype: subtype.to_owned(),
         source_thread_id: CHANNEL.to_owned(),
-        timestamp_ms: 8,
-        version_ms: 8,
+        timestamp_ms,
+        version_ms: timestamp_ms,
         ..chatsvc::ActivityItem::default()
     };
-    fake.activity_feed.lock().unwrap().items = vec![mention("1", "person"), mention("2", "team")];
+    fake.activity_feed.lock().unwrap().items = vec![
+        mention("1", "person", 8),
+        mention("2", "team", newer_activity),
+    ];
     let engine = channel_engine(&fake).await;
     engine.refresh_sidebar().await.unwrap();
     let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
@@ -945,19 +2357,13 @@ async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     engine.mark_all_channels_read().await.unwrap();
 
     assert_eq!(fake.calls().last().unwrap(), "mark all channels read");
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
     engine.refresh_sidebar().await.unwrap();
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
 }
 #[tokio::test]
 async fn activity_feed_is_stored_and_marked_read_like_teams() {
@@ -1094,7 +2500,42 @@ async fn channel_translation_groups_messages_by_thread_root() {
     assert_eq!(translations.len(), 1);
     assert_eq!(
         *fake.translate_calls.lock().unwrap(),
-        [format!("channel team-1 {CHANNEL} {root_id} fr 1")]
+        // The service names the team by its thread id, the General channel's id, not the group id.
+        [format!("channel {CHANNEL} {CHANNEL} {root_id} fr 1")]
+    );
+}
+#[tokio::test]
+async fn channel_translation_names_the_team_by_its_general_channel() {
+    const OTHER: &str = "19:other@thread.tacv2";
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: OTHER.to_owned(),
+            team_id: "team-1".to_owned(),
+            name: "Design".to_owned(),
+            membership_type: Some("standard".to_owned()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let message = teams_core::message_record(OTHER, &thread(30, 30, 1)).unwrap();
+    let message_id = message.message_id.clone();
+    engine.store().upsert_messages(&[message]).unwrap();
+
+    engine
+        .translate_messages(
+            OTHER,
+            std::slice::from_ref(&message_id),
+            "fr",
+            &teams_core::TranslationTrigger::OnDemand,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *fake.translate_calls.lock().unwrap(),
+        [format!("channel {CHANNEL} {OTHER} {message_id} fr 1")]
     );
 }
 #[tokio::test]
@@ -1187,6 +2628,34 @@ async fn server_search_is_anchored_to_my_user_and_tenant() {
         tenant_id: "tenant-1".to_owned(),
     };
     assert_eq!(identities, [expected.clone(), expected]);
+}
+#[tokio::test]
+async fn a_complete_email_finds_only_the_person_who_has_it() {
+    let fake = Arc::new(Fake::default());
+    let mut ada = directory_user("user-ada", "Ada Example");
+    ada.mail = Some("ada@other.example".to_owned());
+    let adam = directory_user("user-adam", "Adam Example");
+    *fake.directory_users.lock().unwrap() = vec![adam, ada];
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    let session = substrate_search::SearchSession::new();
+    let ids = |people: Vec<substrate_search::SearchPerson>| -> Vec<_> {
+        people.into_iter().map(|person| person.user_id).collect()
+    };
+    let ada_id = Some("user-ada".to_owned());
+    // A mail contact without a user id does not stop the lookup.
+    let contact = substrate_search::SearchPerson {
+        email_addresses: vec!["ada@other.example".to_owned()],
+        ..Default::default()
+    };
+    *fake.suggested_people.lock().unwrap() = vec![contact];
+
+    let email = "Ada@Other.example ";
+    assert_eq!(
+        ids(engine.people_with_email(email).await),
+        std::slice::from_ref(&ada_id)
+    );
+    let suggestions = engine.server_suggestions(&session, email).await.unwrap();
+    assert_eq!(ids(suggestions.people), [ada_id, None]);
 }
 const STALE_FORWARD: &str = r#"[{"content_type":"forwardedMessageReference","name":null,"url":null,"text":null,"size":null,"quote":null,"id":"orig-1","content":null}]"#;
 fn stale_forward(conversation_id: &str, message_id: &str, minute: i64) -> store::MessageRecord {
@@ -1556,7 +3025,7 @@ async fn a_reply_to_an_unknown_message_is_sent_without_a_quote() {
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
     engine.reply_to(CHAT, "m7777", "hi").await.unwrap();
-    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].1, "hi");
+    assert_eq!(fake.chatsvc_posts.lock().unwrap()[0].1, "<p>hi</p>");
 }
 #[tokio::test]
 async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_shape() {
@@ -1576,7 +3045,7 @@ async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_sh
     let quote = format!(
         "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"m0030\"><strong itemprop=\"mri\" itemid=\"8:orgid:user-ada\">Ada Example</strong><span itemprop=\"time\" itemid=\"{time}\"></span><p itemprop=\"preview\">root</p></blockquote>"
     );
-    assert_eq!(html, format!("{quote}answer"));
+    assert_eq!(html, format!("{quote}<p>answer</p>"));
     let quoted: serde_json::Value =
         serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -1625,4 +3094,54 @@ async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
         .unwrap();
     assert_eq!(cached.links_json, links_json);
     assert!(teams_core::link_preview(&cached).is_some());
+}
+
+#[tokio::test]
+async fn a_notes_chat_without_a_thread_on_the_server_is_an_empty_history() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    *fake.chat_thread_missing.lock().unwrap() = true;
+
+    assert!(engine.load_older(NOTES_CHAT_ID).await.unwrap().is_empty());
+    let state = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(!state.has_more);
+    // Any other chat still reports the failed read.
+    assert!(engine.load_older(CHAT).await.is_err());
+}
+
+#[tokio::test]
+async fn a_notes_chat_with_stored_history_keeps_it_open_when_the_thread_is_not_located() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(numbered(25));
+    engine.fetch_newer(NOTES_CHAT_ID).await.unwrap();
+    let before = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(before.has_more);
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    *fake.refused_chat_links.lock().unwrap() = Some(404);
+
+    // The stored link is refused and dropped, then the walk from the newest page fails too.
+    let _ = engine.load_older(NOTES_CHAT_ID).await;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
+    let after = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
+    assert!(after.has_more);
+}
+
+#[tokio::test]
+async fn a_cached_sent_note_keeps_a_failed_first_history_read_retryable() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine
+        .store()
+        .upsert_messages(&[store::MessageRecord {
+            conversation_id: NOTES_CHAT_ID.to_owned(),
+            message_id: "sent-note".to_owned(),
+            body_html: "<p>Saved note</p>".to_owned(),
+            created_at: base(),
+            ..store::MessageRecord::default()
+        }])
+        .unwrap();
+    assert!(engine.store().sync_state(NOTES_CHAT_ID).unwrap().is_none());
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
 }

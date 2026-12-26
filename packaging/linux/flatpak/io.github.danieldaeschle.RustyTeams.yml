@@ -8,7 +8,8 @@
 # (crates/browser, ADR 0003). The app finds, starts and stops it through `flatpak-spawn --host`
 # (crates/browser/src/host.rs, needs --talk-name=org.freedesktop.Flatpak below); the debug port
 # is reachable since the network is shared, and the profile under ~/.var/app is the same path
-# on the host.
+# on the host. A browser installed from Flathub cannot see that profile from its own sandbox, so
+# it starts as `flatpak run --filesystem=<profile>:create <app ID>` (crates/browser/src/launch.rs).
 #
 # The app id must be reverse-DNS, so the desktop file and icon are renamed to it; the window's
 # Wayland app id stays rusty-teams (StartupWMClass in the desktop file pairs them on X11).
@@ -44,6 +45,9 @@ finish-args:
   - --talk-name=org.gnome.Mutter.IdleMonitor
   # Downloaded files and attachments.
   - --filesystem=xdg-download
+  # Snap Firefox keeps the session profile in ~/snap/<name>/common, which the snap can write
+  # and the app must prepare and sign-out must erase. The sandbox does not see that tree otherwise.
+  - --filesystem=~/snap:create
 build-options:
   no-debuginfo: true
 modules:

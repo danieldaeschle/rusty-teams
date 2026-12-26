@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 use session::{Method, Request, Scope, Session};
-use uuid::Uuid;
 
 use super::base;
 use crate::error::Result;
@@ -8,7 +7,6 @@ use crate::error::Result;
 pub const MAX_PRESENCE_IDS: usize = 650;
 pub const MAX_SUBSCRIBE_IDS: usize = 200;
 const PRESENCE_SERVICE_SCOPE: &str = "user_impersonation";
-const PRESENCE_CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +14,24 @@ pub struct UserPresence {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+    pub last_active_at: Option<String>,
+    pub device_type: Option<String>,
+}
+
+impl UserPresence {
+    /// Returns `true` when the service reports `Offline` with `activity: "OffWork"`.
+    pub fn is_off_work(&self) -> bool {
+        self.availability == "Offline" && self.activity.as_deref() == Some(super::OFFLINE_ACTIVITY)
+    }
+}
+
+pub(crate) fn non_empty_str(presence: &Value, key: &str) -> Option<String> {
+    presence
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 pub struct PresenceLookup {
@@ -31,22 +47,42 @@ impl PresenceLookup {
 
     /// Graph `Presence.Read.All` is not in the web app tokens.
     pub async fn presences(&self, user_ids: &[String]) -> Result<Vec<UserPresence>> {
-        let endpoint = base::resolve(&self.session).await;
-        let scope = Scope::new(endpoint.resource, PRESENCE_SERVICE_SCOPE);
-        let url = format!("{}/presence/getpresence/", endpoint.base);
+        let mut endpoint = base::resolve(&self.session).await;
         let mut presences = Vec::with_capacity(user_ids.len());
         for chunk in user_ids.chunks(MAX_PRESENCE_IDS) {
-            let body: Vec<Value> = chunk
-                .iter()
-                .map(|user_id| json!({"mri": format!("{ORGID_PREFIX}{user_id}")}))
-                .collect();
-            let answer = self
-                .session
-                .request(Method::Post, &url, &scope, Some(Value::Array(body)))
-                .await?;
+            let answer = match self.read(&endpoint, chunk).await {
+                Err(error @ session::Error::Api { status: 401, .. }) => {
+                    let Some(direct) = base::direct_after_refusal(&endpoint) else {
+                        return Err(error.into());
+                    };
+                    let answer = self.read(&direct, chunk).await?;
+                    base::keep_direct(&self.session, &endpoint, direct.clone()).await;
+                    endpoint = direct;
+                    answer
+                }
+                answer => answer?,
+            };
             presences.extend(parse_service_presences(&answer.body));
         }
         Ok(presences)
+    }
+
+    async fn read(
+        &self,
+        endpoint: &base::PresenceEndpoint,
+        chunk: &[String],
+    ) -> std::result::Result<session::ApiResponse, session::Error> {
+        let body: Vec<Value> = chunk
+            .iter()
+            .map(|user_id| json!({"mri": format!("{ORGID_PREFIX}{user_id}")}))
+            .collect();
+        let url = format!("{}/presence/getpresence/", endpoint.base);
+        let request = Request {
+            headers: client_headers(),
+            ..Request::with_body(Method::Post, &url, Value::Array(body))
+        };
+        let scope = Scope::new(endpoint.resource.clone(), PRESENCE_SERVICE_SCOPE);
+        self.session.send(request, &scope).await
     }
 
     pub async fn subscribe(
@@ -75,15 +111,16 @@ impl PresenceLookup {
     }
 }
 
+fn client_headers() -> Vec<(String, String)> {
+    super::service_headers(super::WEB_USER_AGENT)
+}
+
 // The service answers 400 naming each of the three x-ms-* client headers when one is missing.
 fn subscribe_headers(endpoint_id: &str) -> Vec<(String, String)> {
-    vec![
-        ("x-ms-client-user-agent".into(), "Teams-V2-Web".into()),
-        ("x-ms-correlation-id".into(), Uuid::new_v4().to_string()),
-        ("x-ms-client-version".into(), PRESENCE_CLIENT_VERSION.into()),
-        ("x-ms-endpoint-id".into(), endpoint_id.into()),
-        ("x-ms-client-type".into(), "cdlworker".into()),
-    ]
+    let mut headers = client_headers();
+    headers.push(("x-ms-endpoint-id".into(), endpoint_id.into()));
+    headers.push(("x-ms-client-type".into(), "cdlworker".into()));
+    headers
 }
 
 fn subscribe_body(trouter_uri: &str, user_ids: &[String], purge: bool) -> Value {
@@ -121,6 +158,8 @@ fn parse_service_presences(body: &Value) -> Vec<UserPresence> {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 },
+                last_active_at: non_empty_str(presence, "lastActiveTime"),
+                device_type: non_empty_str(presence, "deviceType"),
             })
         })
         .collect()
@@ -179,5 +218,38 @@ mod tests {
         ]));
         assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
         assert_eq!(parsed[1].activity.as_deref(), Some("Available"));
+    }
+
+    #[test]
+    fn service_presences_parse_last_active_device_and_off_work() {
+        let parsed = parse_service_presences(&json!([
+            {
+                "mri": "8:orgid:offwork",
+                "presence": {
+                    "availability": "Offline",
+                    "activity": "OffWork",
+                    "deviceType": "Mobile",
+                    "lastActiveTime": "2026-12-21T10:00:00Z"
+                }
+            },
+            {
+                "mri": "8:orgid:plain",
+                "presence": {
+                    "availability": "Offline",
+                    "activity": "Offline",
+                    "lastActiveTime": "   "
+                }
+            }
+        ]));
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].is_off_work());
+        assert_eq!(parsed[0].device_type.as_deref(), Some("Mobile"));
+        assert_eq!(
+            parsed[0].last_active_at.as_deref(),
+            Some("2026-12-21T10:00:00Z")
+        );
+        assert!(!parsed[1].is_off_work());
+        assert_eq!(parsed[1].device_type, None);
+        assert_eq!(parsed[1].last_active_at, None);
     }
 }

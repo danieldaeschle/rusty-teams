@@ -9,9 +9,6 @@ body = """
 {% if commit.remote.pr_number %} ([#{{ commit.remote.pr_number }}](https://github.com/danieldaeschle/rusty-teams/pull/{{ commit.remote.pr_number }}){% if commit.remote.username and commit.remote.username != "danieldaeschle" %} by @{{ commit.remote.username }}{% endif %}){% endif %}
 {%- endfor %}
 {% endfor %}
-{% if previous.version %}
-**Full changelog**: https://github.com/danieldaeschle/rusty-teams/compare/{{ previous.version }}...{{ version }}
-{% endif %}
 """
 trim = true
 

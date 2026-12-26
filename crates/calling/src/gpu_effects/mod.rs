@@ -1,21 +1,25 @@
-//! Background replacement on the GPU. The per-pixel work of `matte::refine` and
-//! `composite::composite` runs as compute shaders; the small grids between them (guided
-//! filter coefficients, background estimates) stay on the CPU, shared with the CPU path.
+//! Background replacement on the GPU. `matte::refine`, `composite::PersonGrid`,
+//! `composite::estimate_from_means`, and `composite::composite` run as compute shaders in a
+//! single submission per frame; only the small guided filter coefficients stay on the CPU.
 //!
-//! A frame takes two submissions: the matte and its cell means, read back for the
-//! estimates, then the composite of all three planes, read back into the frame.
-//! Any error turns the GPU path off for the rest of the call; the CPU path takes over.
+//! Device errors turn the GPU path off for the rest of the call; transient wait timeouts
+//! fall back to the CPU for that frame and only retire the GPU path after repeated consecutive
+//! timeouts.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::composite::{
-    BACKGROUND_SCALE, MIN_FOREGROUND_ALPHA, PersonGrid, PicturePlanes, WRAP_STRENGTH,
-    estimate_from_means, reach,
+    BACKGROUND_SCALE, ESTIMATE_REGULARISER, MIN_FOREGROUND_ALPHA, PicturePlanes, WRAP_PASSES,
+    WRAP_RADIUS, WRAP_STRENGTH, reach,
+};
+use crate::gpu_compositor::{
+    GpuComposeError, GpuCompositor, GpuCompositorFactory, GpuOpenInfo, GpuPollStatus,
+    IN_FLIGHT_MAX_WAIT,
 };
 use crate::mask::Mask;
 use crate::matte::{
@@ -25,25 +29,16 @@ use crate::matte::{
 /// `0` keeps camera effects on the CPU.
 pub const GPU_EFFECTS_ENV: &str = "CALLING_GPU_EFFECTS";
 
-/// A frame the GPU has not finished by then is late enough to give the call back to the CPU.
-const WAIT: Duration = Duration::from_millis(250);
+/// A frame the GPU has not finished by then falls back to the CPU; 500 ms leaves headroom when
+/// the iGPU is shared with VA-API encoding/VPP and segmentation while still capping stalls.
+const WAIT: Duration = Duration::from_millis(500);
 const WORKGROUP: u32 = 8;
 const STORAGE_BUFFERS: u32 = 7;
 const COMMON: &str = include_str!("common.wgsl");
 // cells.wgsl sums 4x4 luma and 2x2 chroma cells.
 const _: () = assert!(BACKGROUND_SCALE == 4);
 
-#[derive(Clone, Debug, thiserror::Error)]
-pub enum GpuError {
-    #[error("GPU effects are off")]
-    Disabled,
-    #[error("no usable GPU: {0}")]
-    NoAdapter(String),
-    #[error("GPU device: {0}")]
-    Device(String),
-    #[error("frame layout the GPU path does not handle")]
-    Layout,
-}
+pub type GpuError = GpuComposeError;
 
 /// Whether the shaders can read `buffer`: they take rows in whole 4-byte words.
 pub fn handles(buffer: &I420Buffer) -> bool {
@@ -62,22 +57,26 @@ enum Field {
     F(f32),
 }
 
-fn uniform(fields: &[Field]) -> Vec<u8> {
-    debug_assert_eq!(fields.len() % 4, 0, "uniforms are padded to 16 bytes");
-    fields
-        .iter()
-        .flat_map(|field| match field {
+fn write_uniform<const N: usize>(fields: &[Field; N]) -> [u8; 64] {
+    debug_assert_eq!(N % 4, 0, "uniforms are padded to 16 bytes");
+    debug_assert!(N * 4 <= 64);
+    let mut out = [0u8; 64];
+    for (index, field) in fields.iter().enumerate() {
+        let bytes = match field {
             Field::U(value) => value.to_le_bytes(),
             Field::F(value) => value.to_le_bytes(),
-        })
-        .collect()
+        };
+        out[index * 4..index * 4 + 4].copy_from_slice(&bytes);
+    }
+    out
 }
 
-fn float_bytes(values: &[f32]) -> Vec<u8> {
-    values
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect()
+fn fill_float_bytes(dst: &mut Vec<u8>, values: &[f32]) {
+    dst.clear();
+    dst.reserve(values.len() * 4);
+    for value in values {
+        dst.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 fn groups(count: usize, per_group: u32) -> u32 {
@@ -115,6 +114,10 @@ impl Pool {
         self.buffers.insert(name, buffer.clone());
         buffer
     }
+
+    fn discard(&mut self, name: &'static str) {
+        self.buffers.remove(name);
+    }
 }
 
 /// The chosen picture, uploaded once.
@@ -132,34 +135,172 @@ struct Shared {
     queue: wgpu::Queue,
     adapter_name: String,
     failed: Arc<AtomicBool>,
+    /// Held while a frame is composed, so overlapping camera workers never submit at the same
+    /// time. Keeps the submission a worker stopped waiting for, which outlives that worker.
+    in_flight: Mutex<Option<InFlight>>,
     matte: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
+    prep: wgpu::ComputePipeline,
+    box_h: wgpu::ComputePipeline,
+    box_v: wgpu::ComputePipeline,
+    finalize: wgpu::ComputePipeline,
     composite: wgpu::ComputePipeline,
 }
 
-/// `None` until the first camera start that composes a background. A missing or unusable GPU
-/// stays cached; a device that failed is made again on the next camera start.
+/// `None` until the first camera start that composes a background. Explicit disable stays cached;
+/// transient `NoAdapter` errors and failed devices retry on a later open.
 static SHARED: Mutex<Option<Result<Arc<Shared>, GpuError>>> = Mutex::new(None);
 
-fn shared() -> Result<Arc<Shared>, GpuError> {
-    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+fn open_or_reuse_shared<T>(
+    slot: &mut Option<Result<Arc<T>, GpuError>>,
+    is_healthy: impl Fn(&T) -> bool,
+    open: impl FnOnce() -> Result<T, GpuError>,
+) -> Result<(Arc<T>, bool), GpuError> {
     match slot.as_ref() {
-        Some(Ok(shared)) if shared.check().is_ok() => return Ok(shared.clone()),
-        Some(Err(error @ (GpuError::Disabled | GpuError::NoAdapter(_)))) => {
-            return Err(error.clone());
-        }
+        Some(Ok(shared)) if is_healthy(shared) => return Ok((shared.clone(), true)),
+        Some(Err(GpuError::Disabled)) => return Err(GpuError::Disabled),
         _ => {}
     }
-    let opened = Shared::open().map(Arc::new);
-    *slot = Some(opened.clone());
-    opened
+    let opened = open().map(Arc::new);
+    *slot = match &opened {
+        Ok(_) | Err(GpuError::Disabled) => Some(opened.clone()),
+        Err(_) => None,
+    };
+    opened.map(|shared| (shared, false))
+}
+
+fn shared() -> Result<(Arc<Shared>, bool), GpuError> {
+    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    open_or_reuse_shared(&mut slot, |shared| shared.check().is_ok(), Shared::open)
+}
+
+/// A submission that was not finished when the wait for it ended.
+struct InFlight {
+    submission: wgpu::SubmissionIndex,
+    since: Instant,
+}
+
+fn try_lock_compose<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>, GpuError> {
+    match lock.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::WouldBlock) => Err(GpuError::Busy),
+        Err(TryLockError::Poisoned(poison)) => Ok(poison.into_inner()),
+    }
 }
 
 /// One camera's compositor: its own buffers on the shared device.
 pub struct GpuEffects {
     gpu: Arc<Shared>,
+    open_info: GpuOpenInfo,
     pool: Pool,
     picture: Option<PictureOnGpu>,
+    /// Reusable staging buffer for uploading packed `f32` slices without per-frame allocations.
+    upload_scratch: Vec<u8>,
+}
+
+/// Linux [`GpuCompositorFactory`] backed by [`GpuEffects`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxGpuCompositorFactory;
+
+impl GpuCompositorFactory for LinuxGpuCompositorFactory {
+    fn handles_layout(&self, buffer: &I420Buffer) -> bool {
+        handles(buffer)
+    }
+
+    fn open(&self) -> Result<Box<dyn GpuCompositor>, GpuComposeError> {
+        Ok(Box::new(GpuEffects::new()?))
+    }
+}
+
+/// Copies mapped GPU readback bytes into cached host memory.
+///
+/// On integrated GPUs without a `HOST_COHERENT | HOST_CACHED` Vulkan memory type
+/// (such as Intel Meteor Lake / Arc), `wgpu` allocates `MAP_READ` buffers in
+/// write-combining (WC) memory. Ordinary `memcpy` loads from WC memory do not
+/// engage the 64-byte streaming load buffer and stall at ~15 MB/s (~100 ms per
+/// 720p frame); SSE4.1 `movntdqa` loads fill that buffer and remain fast on
+/// cached memory (where `movntdqa` behaves as a normal aligned load).
+fn copy_from_readback(source: &[u8], destination: &mut [u8]) {
+    assert_eq!(source.len(), destination.len());
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("sse4.1") {
+        // SAFETY: SSE4.1 was checked above and `source.len() == destination.len()`.
+        unsafe {
+            copy_from_readback_sse41(source, destination);
+        }
+        return;
+    }
+    destination.copy_from_slice(source);
+}
+
+/// # Safety
+///
+/// The caller must ensure the CPU supports SSE4.1 and `source.len() == destination.len()`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.1")]
+unsafe fn copy_from_readback_sse41(source: &[u8], destination: &mut [u8]) {
+    use std::arch::x86_64::{__m128i, _mm_mfence, _mm_storeu_si128, _mm_stream_load_si128};
+
+    let length = source.len();
+    let align_offset = source.as_ptr().align_offset(16).min(length);
+    let (head_source, rest_source) = source.split_at(align_offset);
+    let (head_destination, rest_destination) = destination.split_at_mut(align_offset);
+    if !head_source.is_empty() {
+        head_destination.copy_from_slice(head_source);
+    }
+
+    let body_length = rest_source.len() & !15;
+    let (body_source, tail_source) = rest_source.split_at(body_length);
+    let (body_destination, tail_destination) = rest_destination.split_at_mut(body_length);
+
+    if body_length > 0 {
+        let source_pointer = body_source.as_ptr();
+        let destination_pointer = body_destination.as_mut_ptr();
+        let mut offset = 0;
+        while offset + 64 <= body_length {
+            // SAFETY: `source_pointer` is 16-byte aligned because `rest_source` starts at
+            // `align_offset`; `offset + 64 <= body_length` keeps all four 16-byte loads and
+            // unaligned stores in bounds of disjoint slices.
+            unsafe {
+                let chunk_0 = _mm_stream_load_si128(source_pointer.add(offset).cast::<__m128i>());
+                let chunk_1 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 16).cast::<__m128i>());
+                let chunk_2 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 32).cast::<__m128i>());
+                let chunk_3 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 48).cast::<__m128i>());
+                _mm_storeu_si128(destination_pointer.add(offset).cast::<__m128i>(), chunk_0);
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 16).cast::<__m128i>(),
+                    chunk_1,
+                );
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 32).cast::<__m128i>(),
+                    chunk_2,
+                );
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 48).cast::<__m128i>(),
+                    chunk_3,
+                );
+            }
+            offset += 64;
+        }
+        while offset + 16 <= body_length {
+            // SAFETY: `source_pointer` is 16-byte aligned and `offset + 16 <= body_length` keeps
+            // the load and unaligned store in bounds of disjoint slices.
+            unsafe {
+                let chunk = _mm_stream_load_si128(source_pointer.add(offset).cast::<__m128i>());
+                _mm_storeu_si128(destination_pointer.add(offset).cast::<__m128i>(), chunk);
+            }
+            offset += 16;
+        }
+        // Order weakly ordered WC `movntdqa` loads before buffer unmap or reuse (Intel SDM Vol. 2B).
+        _mm_mfence();
+    }
+
+    if !tail_source.is_empty() {
+        tail_destination.copy_from_slice(tail_source);
+    }
 }
 
 const UPLOAD: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_DST);
@@ -250,14 +391,33 @@ impl Shared {
                 cache: None,
             })
         };
+        let estimate_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("estimate"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("estimate.wgsl").into()),
+        });
+        let estimate_pipeline = |label: &'static str, entry: &'static str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &estimate_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
         let shared = Shared {
             matte: pipeline("matte", include_str!("matte.wgsl")),
             cells: pipeline("cells", include_str!("cells.wgsl")),
+            prep: estimate_pipeline("estimate prep", "prep"),
+            box_h: estimate_pipeline("estimate box_h", "box_h"),
+            box_v: estimate_pipeline("estimate box_v", "box_v"),
+            finalize: estimate_pipeline("estimate finalize", "finalize"),
             composite: pipeline("composite", include_str!("composite.wgsl")),
             adapter_name: info.name,
             device,
             queue,
             failed,
+            in_flight: Mutex::new(None),
         };
         shared.check()?;
         Ok(shared)
@@ -270,19 +430,129 @@ impl Shared {
             Ok(())
         }
     }
+
+    /// Submits `encoder`, waits for it and hands the first `size` bytes of `readback` to `read`.
+    /// When the wait times out on a healthy device, stores the in-flight submission in `in_flight`.
+    fn finish<R>(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        readback: &wgpu::Buffer,
+        size: usize,
+        in_flight: &mut Option<InFlight>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, GpuError> {
+        self.finish_with_wait(encoder, readback, size, WAIT, in_flight, read)
+    }
+
+    fn poll_in_flight(&self, in_flight: &mut Option<InFlight>) -> Result<GpuPollStatus, GpuError> {
+        let Some(work) = in_flight else {
+            return Ok(GpuPollStatus::Ready);
+        };
+        match self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(work.submission.clone()),
+            timeout: Some(Duration::ZERO),
+        }) {
+            Ok(_) => {
+                self.check()?;
+                *in_flight = None;
+                Ok(GpuPollStatus::Ready)
+            }
+            Err(wgpu::PollError::Timeout) => {
+                self.check()?;
+                Ok(GpuPollStatus::Pending)
+            }
+            Err(other) => {
+                self.failed.store(true, Ordering::Relaxed);
+                *in_flight = None;
+                Err(GpuError::Device(other.to_string()))
+            }
+        }
+    }
+
+    fn finish_with_wait<R>(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        readback: &wgpu::Buffer,
+        size: usize,
+        wait: Duration,
+        in_flight: &mut Option<InFlight>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, GpuError> {
+        let submission = self.queue.submit(std::iter::once(encoder.finish()));
+        let size = size as u64;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        readback.map_async(wgpu::MapMode::Read, ..size, move |result| {
+            let _ = sender.send(result);
+        });
+        let deadline = Instant::now() + wait;
+        let mapped = self
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission.clone()),
+                timeout: Some(wait),
+            })
+            .map_err(|error| match error {
+                wgpu::PollError::Timeout => GpuError::Timeout,
+                other => GpuError::Device(other.to_string()),
+            })
+            .and_then(|_| {
+                receiver
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|error| match error {
+                        std::sync::mpsc::RecvTimeoutError::Timeout => GpuError::Timeout,
+                        other => GpuError::Device(other.to_string()),
+                    })?
+                    .map_err(|error| GpuError::Device(error.to_string()))
+            })
+            // Before `read`: a frame written from a failed submission would be composed twice.
+            .and_then(|()| self.check());
+        if let Err(error) = mapped {
+            readback.unmap();
+            if matches!(error, GpuError::Timeout) && self.check().is_ok() {
+                *in_flight = Some(InFlight {
+                    submission,
+                    since: Instant::now(),
+                });
+                return Err(GpuError::Timeout);
+            }
+            *in_flight = None;
+            // A lost or errored device: the next camera start opens a new one.
+            self.failed.store(true, Ordering::Relaxed);
+            return Err(error);
+        }
+        *in_flight = None;
+        let result = read(&readback.get_mapped_range(..size));
+        readback.unmap();
+        Ok(result)
+    }
 }
 
 impl GpuEffects {
     pub fn new() -> Result<GpuEffects, GpuError> {
+        let (gpu, reused) = shared()?;
+        let open_info = GpuOpenInfo {
+            adapter_name: gpu.adapter_name.clone(),
+            reused,
+        };
         Ok(GpuEffects {
-            gpu: shared()?,
+            gpu,
+            open_info,
             pool: Pool::default(),
             picture: None,
+            upload_scratch: Vec::new(),
         })
     }
 
     pub fn adapter_name(&self) -> &str {
-        &self.gpu.adapter_name
+        &self.open_info.adapter_name
+    }
+
+    pub fn reused(&self) -> bool {
+        self.open_info.reused
+    }
+
+    pub fn mark_failed(&self) {
+        self.gpu.failed.store(true, Ordering::Relaxed);
     }
 
     fn check(&self) -> Result<(), GpuError> {
@@ -307,63 +577,26 @@ impl GpuEffects {
     }
 
     fn bind(&self, pipeline: &wgpu::ComputePipeline, buffers: &[&wgpu::Buffer]) -> wgpu::BindGroup {
-        let entries: Vec<wgpu::BindGroupEntry> = buffers
-            .iter()
-            .enumerate()
-            .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding: binding as u32,
+        debug_assert!(buffers.len() <= 8);
+        let dummy = &buffers[0];
+        let mut entries: [wgpu::BindGroupEntry<'_>; 8] =
+            std::array::from_fn(|index| wgpu::BindGroupEntry {
+                binding: index as u32,
+                resource: dummy.as_entire_binding(),
+            });
+        for (index, buffer) in buffers.iter().enumerate() {
+            entries[index] = wgpu::BindGroupEntry {
+                binding: index as u32,
                 resource: buffer.as_entire_binding(),
-            })
-            .collect();
+            };
+        }
         self.gpu
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries,
+                entries: &entries[..buffers.len()],
             })
-    }
-
-    /// Submits `encoder`, waits for it and hands the first `size` bytes of `readback` to `read`.
-    fn finish<R>(
-        &self,
-        encoder: wgpu::CommandEncoder,
-        readback: &wgpu::Buffer,
-        size: usize,
-        read: impl FnOnce(&[u8]) -> R,
-    ) -> Result<R, GpuError> {
-        let submission = self.gpu.queue.submit(std::iter::once(encoder.finish()));
-        let size = size as u64;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        readback.map_async(wgpu::MapMode::Read, ..size, move |result| {
-            let _ = sender.send(result);
-        });
-        let deadline = Instant::now() + WAIT;
-        let mapped = self
-            .gpu
-            .device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(WAIT),
-            })
-            .map_err(|error| GpuError::Device(error.to_string()))
-            .and_then(|_| {
-                receiver
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .map_err(|error| GpuError::Device(error.to_string()))?
-                    .map_err(|error| GpuError::Device(error.to_string()))
-            })
-            // Before `read`: a frame written from a failed submission would be composed twice.
-            .and_then(|()| self.check());
-        if let Err(error) = mapped {
-            // A late or lost device: the next camera start opens a new one.
-            self.gpu.failed.store(true, Ordering::Relaxed);
-            readback.unmap();
-            return Err(error);
-        }
-        let result = read(&readback.get_mapped_range(..size));
-        readback.unmap();
-        Ok(result)
     }
 
     fn refresh_picture(&mut self, picture: &PicturePlanes) {
@@ -374,24 +607,34 @@ impl GpuEffects {
         {
             return;
         }
-        let buffer = |data: &[u8], label: &'static str| {
-            let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let device = &self.gpu.device;
+        let queue = &self.gpu.queue;
+        let scratch = &mut self.upload_scratch;
+        let mut make_buffer = |data: &[u8], label: &'static str| {
+            let size = (data.len().max(16) as u64).next_multiple_of(4);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: (data.len().max(16) as u64).next_multiple_of(4),
+                size,
                 usage: UPLOAD,
                 mapped_at_creation: false,
             });
-            let mut padded = data.to_vec();
-            padded.resize(buffer.size() as usize, 0);
-            self.gpu.queue.write_buffer(&buffer, 0, &padded);
+            scratch.clear();
+            scratch.extend_from_slice(data);
+            scratch.resize(size as usize, 0);
+            queue.write_buffer(&buffer, 0, scratch);
             buffer
         };
+        let planes =
+            std::array::from_fn(|index| make_buffer(&picture.planes[index], "picture plane"));
+        let mut soft_bytes = Vec::new();
+        let soft = std::array::from_fn(|index| {
+            fill_float_bytes(&mut soft_bytes, &picture.soft[index].0);
+            make_buffer(&soft_bytes, "picture soft")
+        });
         self.picture = Some(PictureOnGpu {
             id: picture.id,
-            planes: std::array::from_fn(|index| buffer(&picture.planes[index], "picture plane")),
-            soft: std::array::from_fn(|index| {
-                buffer(&float_bytes(&picture.soft[index].0), "picture soft")
-            }),
+            planes,
+            soft,
         });
     }
 
@@ -425,32 +668,65 @@ impl GpuEffects {
             return Err(GpuError::Layout);
         }
 
+        // Prevent an overlapping camera worker (e.g. after a detached EffectsThread::drop)
+        // from submitting concurrently onto the same shared wgpu::Queue.
+        let shared = self.gpu.clone();
+        let mut in_flight = try_lock_compose(&shared.in_flight)?;
+        if shared.poll_in_flight(&mut in_flight)? == GpuPollStatus::Pending {
+            // Counts as a timeout once it hangs, so that a new camera also gets to the rebuild.
+            let hangs = in_flight
+                .as_ref()
+                .is_some_and(|work| work.since.elapsed() > IN_FLIGHT_MAX_WAIT);
+            return Err(if hangs {
+                GpuError::Timeout
+            } else {
+                GpuError::Busy
+            });
+        }
+
         // The matte and the cell means it and the planes have on the background grid.
         let settings = RefineSettings::default();
-        let (packed, prior, (small_width, small_height), mode) = if mask.matte {
-            (
-                vec![0f32; 4],
-                mask.values.clone(),
-                (mask.width, mask.height),
-                1,
-            )
+        let (fitted_buf, prior_buf, (small_width, small_height), mode) = if mask.matte {
+            let fitted = self.upload("coefficients", &[0u8; 16], UPLOAD);
+            fill_float_bytes(&mut self.upload_scratch, &mask.values);
+            let prior = self
+                .pool
+                .get(&self.gpu.device, "prior", self.upload_scratch.len(), UPLOAD);
+            self.gpu.queue.write_buffer(&prior, 0, &self.upload_scratch);
+            (fitted, prior, (mask.width, mask.height), 1)
         } else {
             let planes = Planes::of(buffer);
             let (guide, small_width, small_height) =
                 small_guide(&planes, guide_factor(width, &settings));
-            let prior = mask.resampled(small_width, small_height);
-            let fitted = coefficients(&guide, &prior, small_width, small_height);
-            let packed = (0..small_width * small_height)
-                .flat_map(|index| {
-                    [
-                        fitted.slope[0][index],
-                        fitted.slope[1][index],
-                        fitted.slope[2][index],
-                        fitted.offset[index],
-                    ]
-                })
-                .collect();
-            (packed, prior, (small_width, small_height), 0)
+            let prior_values = mask.resampled(small_width, small_height);
+            let fitted_values = coefficients(&guide, &prior_values, small_width, small_height);
+            self.upload_scratch.clear();
+            self.upload_scratch.reserve(small_width * small_height * 16);
+            for index in 0..small_width * small_height {
+                self.upload_scratch
+                    .extend_from_slice(&fitted_values.slope[0][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&fitted_values.slope[1][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&fitted_values.slope[2][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&fitted_values.offset[index].to_le_bytes());
+            }
+            let fitted = self.pool.get(
+                &self.gpu.device,
+                "coefficients",
+                self.upload_scratch.len(),
+                UPLOAD,
+            );
+            self.gpu
+                .queue
+                .write_buffer(&fitted, 0, &self.upload_scratch);
+            fill_float_bytes(&mut self.upload_scratch, &prior_values);
+            let prior = self
+                .pool
+                .get(&self.gpu.device, "prior", self.upload_scratch.len(), UPLOAD);
+            self.gpu.queue.write_buffer(&prior, 0, &self.upload_scratch);
+            (fitted, prior, (small_width, small_height), 0)
         };
         let (luma, blue, red) = buffer.data();
         let planes = [
@@ -459,44 +735,62 @@ impl GpuEffects {
             self.upload("red", red, UPLOAD),
         ];
         let plane_sizes = [luma.len(), blue.len(), red.len()];
-        let fitted = self.upload("coefficients", &float_bytes(&packed), UPLOAD);
-        let prior = self.upload("prior", &float_bytes(&prior), UPLOAD);
-        let matte_params = self.upload(
-            "matte params",
-            &uniform(&[
-                Field::U(width as u32),
-                Field::U(height as u32),
-                Field::U(luma_pitch as u32),
-                Field::U(chroma_pitch as u32),
-                Field::U(small_width as u32),
-                Field::U(small_height as u32),
-                Field::U(mode),
-                Field::U(0),
-                Field::F(settings.edge_low),
-                Field::F(settings.edge_high),
-                Field::F(settings.sure_person),
-                Field::F(settings.sure_background),
-                Field::F(CERTAINTY_RAMP),
-                Field::F(CHROMA_WEIGHT),
-                Field::F(0.),
-                Field::F(0.),
-            ]),
-            UNIFORM,
-        );
-        let cell_params = self.upload(
-            "cell params",
-            &uniform(&[
-                Field::U(width as u32),
-                Field::U(height as u32),
-                Field::U(luma_pitch as u32),
-                Field::U(chroma_width as u32),
-                Field::U(chroma_height as u32),
-                Field::U(chroma_pitch as u32),
+        let matte_bytes = write_uniform(&[
+            Field::U(width as u32),
+            Field::U(height as u32),
+            Field::U(luma_pitch as u32),
+            Field::U(chroma_pitch as u32),
+            Field::U(small_width as u32),
+            Field::U(small_height as u32),
+            Field::U(mode),
+            Field::U(0),
+            Field::F(settings.edge_low),
+            Field::F(settings.edge_high),
+            Field::F(settings.sure_person),
+            Field::F(settings.sure_background),
+            Field::F(CERTAINTY_RAMP),
+            Field::F(CHROMA_WEIGHT),
+            Field::F(0.),
+            Field::F(0.),
+        ]);
+        let matte_params = self.upload("matte params", &matte_bytes, UNIFORM);
+        let cell_bytes = write_uniform(&[
+            Field::U(width as u32),
+            Field::U(height as u32),
+            Field::U(luma_pitch as u32),
+            Field::U(chroma_width as u32),
+            Field::U(chroma_height as u32),
+            Field::U(chroma_pitch as u32),
+            Field::U(cells_width as u32),
+            Field::U(cells_height as u32),
+        ]);
+        let cell_params = self.upload("cell params", &cell_bytes[..32], UNIFORM);
+        let has_picture = picture.is_some();
+        let (radius, passes) = reach(has_picture);
+        let estimate_bytes = write_uniform(&[
+            Field::U(cells_width as u32),
+            Field::U(cells_height as u32),
+            Field::U(radius as u32),
+            Field::U(u32::from(has_picture)),
+            Field::F(ESTIMATE_REGULARISER),
+            Field::F(0.),
+            Field::F(0.),
+            Field::F(0.),
+        ]);
+        let estimate_params = self.upload("estimate params", &estimate_bytes[..32], UNIFORM);
+        let wrap_params = has_picture.then(|| {
+            let wrap_bytes = write_uniform(&[
                 Field::U(cells_width as u32),
                 Field::U(cells_height as u32),
-            ]),
-            UNIFORM,
-        );
+                Field::U(WRAP_RADIUS as u32),
+                Field::U(1),
+                Field::F(ESTIMATE_REGULARISER),
+                Field::F(0.),
+                Field::F(0.),
+                Field::F(0.),
+            ]);
+            self.upload("wrap params", &wrap_bytes[..32], UNIFORM)
+        });
         let matte = self.pool.get(
             &self.gpu.device,
             "matte",
@@ -504,10 +798,71 @@ impl GpuEffects {
             wgpu::BufferUsages::STORAGE,
         );
         let cells_size = cells_width * cells_height * 16;
-        let cells = self.pool.get(&self.gpu.device, "cells", cells_size, RESULT);
-        let cells_readback =
-            self.pool
-                .get(&self.gpu.device, "cells readback", cells_size, READBACK);
+        let cells = self.pool.get(
+            &self.gpu.device,
+            "cells",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let weighted_a = self.pool.get(
+            &self.gpu.device,
+            "weighted a",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let weighted_b = self.pool.get(
+            &self.gpu.device,
+            "weighted b",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let plain_a = self.pool.get(
+            &self.gpu.device,
+            "plain a",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let plain_b = self.pool.get(
+            &self.gpu.device,
+            "plain b",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let estimate_tmp = self.pool.get(
+            &self.gpu.device,
+            "estimate tmp",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let estimates = self.pool.get(
+            &self.gpu.device,
+            "estimates",
+            cells_size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let (wrap_a, wrap_b) = if has_picture {
+            (
+                Some(self.pool.get(
+                    &self.gpu.device,
+                    "wrap a",
+                    cells_size,
+                    wgpu::BufferUsages::STORAGE,
+                )),
+                Some(self.pool.get(
+                    &self.gpu.device,
+                    "wrap b",
+                    cells_size,
+                    wgpu::BufferUsages::STORAGE,
+                )),
+            )
+        } else {
+            (None, None)
+        };
+        if let Some(picture) = picture {
+            self.refresh_picture(picture);
+        }
+        let dummy = self.pool.get(&self.gpu.device, "dummy", 16, UPLOAD);
+
         let matte_group = self.bind(
             &self.gpu.matte,
             &[
@@ -515,8 +870,8 @@ impl GpuEffects {
                 &planes[0],
                 &planes[1],
                 &planes[2],
-                &fitted,
-                &prior,
+                &fitted_buf,
+                &prior_buf,
                 &matte,
             ],
         );
@@ -531,6 +886,10 @@ impl GpuEffects {
                 &cells,
             ],
         );
+        let prep_group = self.bind(&self.gpu.prep, &[&estimate_params, &cells, &weighted_a]);
+
+        let cell_gx = groups(cells_width, WORKGROUP);
+        let cell_gy = groups(cells_height, WORKGROUP);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -541,62 +900,87 @@ impl GpuEffects {
                 groups(height, WORKGROUP),
                 1,
             );
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.gpu.cells);
             pass.set_bind_group(0, &cells_group, &[]);
-            pass.dispatch_workgroups(
-                groups(cells_width, WORKGROUP),
-                groups(cells_height, WORKGROUP),
-                1,
-            );
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
         }
-        encoder.copy_buffer_to_buffer(&cells, 0, &cells_readback, 0, cells_size as u64);
-        let means: [Vec<f32>; 4] = self.finish(encoder, &cells_readback, cells_size, |bytes| {
-            std::array::from_fn(|channel| {
-                let (cells, _) = bytes.as_chunks::<16>();
-                cells
-                    .iter()
-                    .map(|cell| {
-                        f32::from_le_bytes(cell[channel * 4..][..4].try_into().expect("4 bytes"))
-                    })
-                    .collect()
-            })
-        })?;
-
-        // Background estimates on the CPU, as `composite` makes them.
-        let [person, luma_means, blue_means, red_means] = means;
-        let reach = reach(picture.is_some());
-        let grid = PersonGrid::from_means(
-            person,
-            (cells_width, cells_height),
-            reach,
-            picture.is_some(),
-        );
-        let [luma_estimate, blue_estimate, red_estimate] = std::thread::scope(|scope| {
-            let grid = &grid;
-            let blue = scope.spawn(move || estimate_from_means(&blue_means, grid, reach));
-            let red = scope.spawn(move || estimate_from_means(&red_means, grid, reach));
-            [
-                estimate_from_means(&luma_means, grid, reach),
-                blue.join().expect("blue estimate"),
-                red.join().expect("red estimate"),
-            ]
-        });
-        let estimates = [
-            self.upload("estimate luma", &float_bytes(&luma_estimate), UPLOAD),
-            self.upload("estimate blue", &float_bytes(&blue_estimate), UPLOAD),
-            self.upload("estimate red", &float_bytes(&red_estimate), UPLOAD),
-        ];
-        let wide = self.upload(
-            "wide",
-            &float_bytes(grid.wide.as_deref().unwrap_or(&[0.; 4])),
-            UPLOAD,
-        );
-        if let Some(picture) = picture {
-            self.refresh_picture(picture);
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.prep);
+            pass.set_bind_group(0, &prep_group, &[]);
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
         }
-        let dummy = self.pool.get(&self.gpu.device, "dummy", 16, UPLOAD);
 
-        // The composite of each plane, read back into the frame.
+        let mut dispatch_box =
+            |params_buf: &wgpu::Buffer, src_buf: &wgpu::Buffer, dst_buf: &wgpu::Buffer| {
+                let h_group = self.bind(&self.gpu.box_h, &[params_buf, src_buf, &estimate_tmp]);
+                let v_group = self.bind(&self.gpu.box_v, &[params_buf, &estimate_tmp, dst_buf]);
+                {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&self.gpu.box_h);
+                    pass.set_bind_group(0, &h_group, &[]);
+                    pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+                }
+                {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&self.gpu.box_v);
+                    pass.set_bind_group(0, &v_group, &[]);
+                    pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+                }
+            };
+
+        let mut weighted_cur = &weighted_a;
+        let mut weighted_next = &weighted_b;
+        let mut plain_cur = &cells;
+        let mut plain_next = &plain_a;
+        for pass_index in 0..passes {
+            dispatch_box(&estimate_params, weighted_cur, weighted_next);
+            std::mem::swap(&mut weighted_cur, &mut weighted_next);
+            dispatch_box(&estimate_params, plain_cur, plain_next);
+            plain_cur = plain_next;
+            plain_next = if pass_index % 2 == 0 {
+                &plain_b
+            } else {
+                &plain_a
+            };
+        }
+
+        let wrap_final = if let (Some(wrap_params), Some(wrap_a), Some(wrap_b)) =
+            (&wrap_params, &wrap_a, &wrap_b)
+        {
+            let mut wrap_cur = &cells;
+            let mut wrap_next = wrap_a;
+            for pass_index in 0..WRAP_PASSES {
+                dispatch_box(wrap_params, wrap_cur, wrap_next);
+                wrap_cur = wrap_next;
+                wrap_next = if pass_index % 2 == 0 { wrap_b } else { wrap_a };
+            }
+            wrap_cur
+        } else {
+            &cells
+        };
+
+        let finalize_group = self.bind(
+            &self.gpu.finalize,
+            &[
+                &estimate_params,
+                weighted_cur,
+                &estimates,
+                plain_cur,
+                wrap_final,
+            ],
+        );
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.finalize);
+            pass.set_bind_group(0, &finalize_group, &[]);
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+        }
+
+        // The composite of each plane, read back into the frame in the same submission.
         let offsets = [0, plane_sizes[0], plane_sizes[0] + plane_sizes[1]];
         let total = plane_sizes.iter().sum::<usize>();
         let output_readback = self
@@ -619,29 +1003,26 @@ impl GpuEffects {
             } else {
                 (width, height, luma_pitch)
             };
-            let params = self.upload(
-                PARAMS[index],
-                &uniform(&[
-                    Field::U(plane_width as u32),
-                    Field::U(plane_height as u32),
-                    Field::U(pitch as u32),
-                    Field::U(width as u32),
-                    Field::U(height as u32),
-                    Field::U(luma_pitch as u32),
-                    Field::U(u32::from(chroma)),
-                    Field::U(cells_width as u32),
-                    Field::U(cells_height as u32),
-                    Field::U(plane_width as u32),
-                    Field::U(u32::from(picture.is_some())),
-                    Field::U(0),
-                    Field::F(WRAP_STRENGTH),
-                    Field::F(MIN_FOREGROUND_ALPHA),
-                    Field::F(0.),
-                    Field::F(0.),
-                ]),
-                UNIFORM,
-            );
-            let (backdrop, soft) = match self.picture.as_ref().filter(|_| picture.is_some()) {
+            let params_bytes = write_uniform(&[
+                Field::U(plane_width as u32),
+                Field::U(plane_height as u32),
+                Field::U(pitch as u32),
+                Field::U(width as u32),
+                Field::U(height as u32),
+                Field::U(luma_pitch as u32),
+                Field::U(u32::from(chroma)),
+                Field::U(cells_width as u32),
+                Field::U(cells_height as u32),
+                Field::U(plane_width as u32),
+                Field::U(u32::from(has_picture)),
+                Field::U(index as u32),
+                Field::F(WRAP_STRENGTH),
+                Field::F(MIN_FOREGROUND_ALPHA),
+                Field::F(0.),
+                Field::F(0.),
+            ]);
+            let params = self.upload(PARAMS[index], &params_bytes, UNIFORM);
+            let (backdrop, soft) = match self.picture.as_ref().filter(|_| has_picture) {
                 Some(gpu) => (&gpu.planes[index], &gpu.soft[index]),
                 None => (&dummy, &dummy),
             };
@@ -651,16 +1032,14 @@ impl GpuEffects {
                     &params,
                     &planes[index],
                     &matte,
-                    &estimates[index],
+                    &estimates,
                     backdrop,
                     soft,
-                    &wide,
                     &outputs[index],
                 ],
             );
             groups_by_plane.push((group, pitch, plane_height));
         }
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.gpu.composite);
@@ -683,11 +1062,45 @@ impl GpuEffects {
             );
         }
         let (luma, blue, red) = buffer.data_mut();
-        self.finish(encoder, &output_readback, total, |bytes| {
-            for (index, plane) in [luma, blue, red].into_iter().enumerate() {
-                plane.copy_from_slice(&bytes[offsets[index]..][..plane_sizes[index]]);
-            }
-        })
+        let result = self
+            .gpu
+            .finish(encoder, &output_readback, total, &mut in_flight, |bytes| {
+                for (index, plane) in [luma, blue, red].into_iter().enumerate() {
+                    copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
+                }
+            });
+        if matches!(result, Err(GpuError::Timeout)) {
+            self.pool.discard("output readback");
+        }
+        result
+    }
+}
+
+impl GpuCompositor for GpuEffects {
+    fn open_info(&self) -> &GpuOpenInfo {
+        &self.open_info
+    }
+
+    fn compose(
+        &mut self,
+        buffer: &mut I420Buffer,
+        mask: &Mask,
+        picture: Option<&PicturePlanes>,
+    ) -> Result<(), GpuComposeError> {
+        GpuEffects::compose(self, buffer, mask, picture)
+    }
+
+    fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
+        self.check()?;
+        match try_lock_compose(&self.gpu.in_flight) {
+            Ok(mut in_flight) => self.gpu.poll_in_flight(&mut in_flight),
+            // Another worker composes: `compose` answers Busy as long as it does.
+            Err(_) => Ok(GpuPollStatus::Ready),
+        }
+    }
+
+    fn mark_failed(&self) {
+        GpuEffects::mark_failed(self);
     }
 }
 

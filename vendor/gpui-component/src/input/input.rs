@@ -396,10 +396,13 @@ impl Input {
     /// belong in app-owned state beside the input (e.g. `Attachment`s), never
     /// inside it.
     ///
-    /// Known limit: on web `read_from_clipboard()` is `None`, so the handler
-    /// is skipped there and the input inserts the plain text itself (a
-    /// keyboard paste arrives through the platform input handler, a menu
-    /// paste through the asynchronous clipboard read); image paste there
+    /// The clipboard has no entries when gpui knows none of its formats, for
+    /// example when it holds only HTML.
+    ///
+    /// Known limit: on web `read_from_clipboard()` is always `None`. The input
+    /// inserts the plain text itself (a keyboard paste arrives through the
+    /// platform input handler, a menu paste through the asynchronous
+    /// clipboard read); image paste there
     /// needs `read_from_clipboard_async` and permission, out of scope here.
     pub fn on_paste(
         mut self,
@@ -754,6 +757,8 @@ impl RenderOnce for Input {
             .focused(focused)
             .disabled(disabled)
             .track_focus(&frame_focus_handle)
+            // The editor inside holds keyboard focus; dictation apps need the text field reported.
+            .a11y_focused_by(presentation.focus_handle())
             .when(disabled, |this| {
                 this.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             })
@@ -849,10 +854,11 @@ impl RenderOnce for Input {
             .children(overlays.floating)
             .when_some(paste_handler, |this, handler| {
                 this.capture_action(move |_: &gpui_base::input::Paste, window, cx| {
-                    if let Some(clipboard) = cx.read_from_clipboard() {
-                        if handler(&clipboard, window, cx) {
-                            cx.stop_propagation();
-                        }
+                    let clipboard = cx.read_from_clipboard().unwrap_or(gpui::ClipboardItem {
+                        entries: Vec::new(),
+                    });
+                    if handler(&clipboard, window, cx) {
+                        cx.stop_propagation();
                     }
                 })
             })

@@ -3,10 +3,16 @@
 // An anonymous Teams web guest (own incognito context) joins with a second speech file as its mic,
 // and process loopback records what the app plays. Both directions must show speech with pauses.
 // After audio it runs the video, screen share, mute and rejoin scenarios and judges each from both sides' stats.
+// The video the guest receives is recorded to <work dir>/guest-video-*.webm with a contact sheet and frame times.
 // Usage: node scripts/call-e2e.mjs <work dir> [meeting link]
+// VIDEO_ONLY=1 checks only the camera picture and leaves the default mic and speaker alone.
+// The default speaker is muted during the run (AUDIBLE=1 keeps it); start the guest browser with --mute-audio too.
+// On Linux and macOS the app's sign-in Chrome talks over a private pipe and has no port: start the
+// app with TEAMS_DEBUG_PORT=1 for OWN_CDP (anything on the computer can then drive that session).
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { Browser, FAKE_MEDIA, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { guestNow, measureFrames, saveRecordings, VIDEO_RECORDER } from './guest-video.mjs';
+import { Browser, FAKE_MEDIA, NO_L16, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
 
 const [workDir, givenLink] = process.argv.slice(2);
 const OWN_ENDPOINT = process.env.OWN_CDP ?? 'http://127.0.0.1:9222';
@@ -30,9 +36,12 @@ const WEB_THRESHOLD = { speech: 0.005, floor: 0.0005 };
 const APP_THRESHOLD = { speech: 200, floor: 20 };
 const SPEECH_TO_PAUSE = 4;
 const SCENARIO_SETTLE_MS = 8_000;
-const SCENARIO_MEASURE_MS = 8_000;
+const VIDEO_ONLY = Boolean(process.env.VIDEO_ONLY);
+const SCENARIO_MEASURE_MS = VIDEO_ONLY ? 30_000 : 8_000;
 const STATS_WAIT_MS = 1_500;
 const MIN_FRAMES = 30;
+const MIN_CAMERA_FPS = 20;
+const MAX_CAMERA_FREEZE_MS = 1_000;
 
 const windowsPath = (path) => execFileSync('wslpath', ['-w', path]).toString().trim();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -139,24 +148,6 @@ const LOCATE = (step) => `(() => {
   return label(target).slice(0, 80);
 })()`;
 
-// Teams web offers audio/L16 109 first; headless Chrome decodes none of it, so the guest is held to Opus.
-const NO_L16 = `(() => {
-  const strip = (sdp) => {
-    if (!sdp) return sdp;
-    const payload = (sdp.match(/a=rtpmap:(\\d+) L16\\//) || [])[1];
-    if (!payload) return sdp;
-    return sdp.split('\\r\\n').filter((line) => !line.startsWith('a=rtpmap:' + payload + ' ') && !line.startsWith('a=fmtp:' + payload + ' ') && !line.startsWith('a=rtcp-fb:' + payload + ' '))
-      .map((line) => line.startsWith('m=audio') ? line.split(' ').filter((part, index) => index < 3 || part !== payload).join(' ') : line).join('\\r\\n');
-  };
-  const prototype = RTCPeerConnection.prototype;
-  for (const name of ['createOffer', 'createAnswer']) {
-    const original = prototype[name];
-    prototype[name] = async function (...args) { const description = await original.apply(this, args); return { type: description.type, sdp: strip(description.sdp) }; };
-  }
-  const setLocal = prototype.setLocalDescription;
-  prototype.setLocalDescription = function (description) { return description && description.sdp ? setLocal.call(this, { type: description.type, sdp: strip(description.sdp) }) : setLocal.apply(this, arguments); };
-})();`;
-
 const AUDIO_DECODER = `(async () => {
     const out = [];
     for (const peer of window.__pcs || []) {
@@ -187,6 +178,7 @@ class GuestTab {
     await this.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: PEER_HOOK }, sessionId);
     await this.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_L16 }, sessionId);
     await this.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: REMOTE_AUDIO_TAP }, sessionId);
+    await this.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: VIDEO_RECORDER }, sessionId);
     await this.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_MEDIA(speechDataUrl()) }, sessionId);
     for (const origin of TEAMS_ORIGINS) {
       await this.browser.send('Browser.grantPermissions', { permissions: ['audioCapture', 'videoCapture'], origin, ...context }).catch(() => {});
@@ -299,7 +291,9 @@ async function guestVideo(tab) {
 
 async function measure(tab, workDir) {
   const [appBefore, guestBefore] = [await appStats(workDir), await guestVideo(tab)];
+  const measuredFrom = await guestNow(tab);
   await delay(SCENARIO_MEASURE_MS);
+  const guestSees = await measureFrames(tab, measuredFrom, await guestNow(tab));
   const [appAfter, guestAfter] = [await appStats(workDir), await guestVideo(tab)];
   const grew = (after, before, key) => (after[key] || 0) - (before[key] || 0);
   return {
@@ -311,11 +305,12 @@ async function measure(tab, workDir) {
     appShareIn: grew(appAfter, appBefore, 'shareInPackets'),
     guestVideoIn: guestAfter.decoded - guestBefore.decoded,
     guestWidest: guestAfter.widest,
+    guestSees,
     guestVideoOut: guestAfter.sentFrames - guestBefore.sentFrames,
   };
 }
 
-const ONLY = process.env.SCENARIOS?.split(',');
+const ONLY = process.env.SCENARIOS?.split(',') ?? (VIDEO_ONLY ? ['app-camera-on'] : undefined);
 
 async function scenario(name, report, tab, workDir, act, check) {
   if (ONLY && !ONLY.includes(name)) return;
@@ -358,7 +353,7 @@ async function guestCamera(tab, on) {
 async function runScenarios(report, tab, workDir) {
   report.scenarios = {};
   await scenario('app-camera-on', report, tab, workDir, () => runTeams('--call', 'camera on'),
-    (m) => m.app.cameraOn && m.appVideoOut >= MIN_FRAMES && m.guestVideoIn >= MIN_FRAMES);
+    (m) => m.app.cameraOn && m.appVideoOut >= MIN_FRAMES && m.guestSees.fpsP10 >= MIN_CAMERA_FPS && m.guestSees.longestFreezeMs <= MAX_CAMERA_FREEZE_MS && m.guestSees.changed >= m.guestSees.frames / 2);
   await scenario('guest-camera-on', report, tab, workDir, () => guestCamera(tab, true),
     (m) => m.guestVideoOut >= MIN_FRAMES && m.appVideoIn >= MIN_FRAMES && m.appVideoShown >= MIN_FRAMES);
   await scenario('app-camera-off', report, tab, workDir, () => runTeams('--call', 'camera off'),
@@ -380,15 +375,17 @@ async function runScenarios(report, tab, workDir) {
   await scenario('guest-stop-share', report, tab, workDir, () => guestClick(tab, ['Stop sharing', 'Stop presenting']),
     (m) => !m.app.screenSharer && m.appShareIn < 20);
   await scenario('app-mute', report, tab, workDir, () => runTeams('--call', 'mute'), (m) => m.app.muted);
-  const muted = await sampleWeb(tab, 6);
-  report.scenarios['app-mute'].guestHeardWhileMuted = judge(muted, WEB_THRESHOLD);
-  if (report.scenarios['app-mute'].guestHeardWhileMuted.p90 >= WEB_THRESHOLD.speech) report.scenarios['app-mute'].pass = false;
+  const muteEntry = report.scenarios['app-mute'];
+  if (muteEntry) {
+    muteEntry.guestHeardWhileMuted = judge(await sampleWeb(tab, 6), WEB_THRESHOLD);
+    if (muteEntry.guestHeardWhileMuted.p90 >= WEB_THRESHOLD.speech) muteEntry.pass = false;
+  }
   await scenario('app-unmute', report, tab, workDir, () => runTeams('--call', 'unmute'), (m) => !m.app.muted);
-  await audioCheck(report, 'app-unmute', tab, true);
+  await audioCheck(report, 'app-unmute', tab, workDir, true);
   await scenario('mic-to-other-device', report, tab, workDir, () => runTeams('--call', 'input microphone array'),
     (m) => m.app.inCall && /Device/.test(m.app.input ?? ''));
   await scenario('mic-back-to-cable', report, tab, workDir, () => runTeams('--call', 'input cable output'), (m) => m.app.inCall);
-  await audioCheck(report, 'mic-back-to-cable', tab, true);
+  await audioCheck(report, 'mic-back-to-cable', tab, workDir, true);
   await scenario('leave-and-rejoin', report, tab, workDir, async () => {
     runTeams('--hang-up');
     await delay(8_000);
@@ -396,60 +393,23 @@ async function runScenarios(report, tab, workDir) {
     await delay(APP_JOIN_WAIT_MS);
     runTeams('--unmute');
   }, (m) => m.app.inCall);
-  await audioCheck(report, 'leave-and-rejoin', tab, true);
+  await audioCheck(report, 'leave-and-rejoin', tab, workDir, true);
 }
 
-async function audioCheck(report, name, tab, expectSpeech) {
+async function audioCheck(report, name, tab, workDir, expectSpeech) {
   const entry = report.scenarios[name];
   if (!entry) return;
   entry.guestHears = judge(await sampleWeb(tab, 8), WEB_THRESHOLD);
-  if (entry.guestHears.pass !== expectSpeech) entry.pass = false;
+  if (entry.guestHears.pass === expectSpeech) return;
+  entry.pass = false;
+  await tab.shot(`${workDir}/${name}-audio.png`).catch(() => {});
+  const before = await tab.evaluate(PEER_STATS).catch(() => ({}));
+  await delay(2_000);
+  const after = await tab.evaluate(PEER_STATS).catch(() => ({}));
+  entry.guestAudio = { peers: after.peers, before: { in: before.audioIn, out: before.audioOut }, after: { in: after.audioIn, out: after.audioOut } };
 }
 
-const report = { started: new Date().toISOString() };
-const savedCapture = defaultAudio('get', 'capture');
-const restoreCapture = () => defaultAudio('set', 'capture', savedCapture);
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restoreCapture(); process.exit(130); });
-const browser = await new Browser(OWN_ENDPOINT).connect();
-const tab = new GuestTab(browser);
-const secondTab = process.env.SECOND_GUEST ? new GuestTab(browser) : null;
-try {
-  if (!teamsProcessId()) {
-    log(`starting the app, waiting ${APP_START_WAIT_MS / 1000}s`);
-    runTeams();
-    await delay(APP_START_WAIT_MS);
-  }
-  const link = givenLink ?? createMeeting();
-  report.link = link;
-  log('meeting ready');
-  defaultAudio('set', 'capture', 'CABLE Output');
-  log('default mic: CABLE Output');
-  const playSeconds = Math.ceil((APP_JOIN_WAIT_MS + WEB_JOIN_TIMEOUT_MS) / 1000) + MEASURE_SECONDS + 10 + (process.env.AUDIO_ONLY ? 0 : 360);
-  const playing = runProbe('play', 'CABLE Input', windowsPath(PROBE_DIR + '/app.wav'), String(playSeconds));
-  runTeams('--join', link);
-  log(`app joining, waiting ${APP_JOIN_WAIT_MS / 1000}s`);
-  await delay(APP_JOIN_WAIT_MS);
-  const joined = await appStats(workDir).catch(() => ({ inCall: false }));
-  if (!joined.inCall) throw new Error('the app is not in the call after --join');
-  await tab.open(link);
-  const admitting = setInterval(() => runTeams('--admit-all'), ADMIT_INTERVAL_MS);
-  report.webJoined = await tab.join().finally(() => clearInterval(admitting));
-  if (secondTab) {
-    await secondTab.open(link);
-    const admittingSecond = setInterval(() => runTeams('--admit-all'), ADMIT_INTERVAL_MS);
-    report.secondJoined = await secondTab.join().finally(() => clearInterval(admittingSecond));
-    log(`second guest joined: ${report.secondJoined}`);
-    runTeams('--call', 'mute');
-    await delay(10_000);
-    report.secondHearsFirstOnly = await secondTab.evaluate(AUDIO_DECODER).catch((error) => error.message);
-    report.firstWhileAppMuted = await tab.evaluate(AUDIO_DECODER).catch((error) => error.message);
-  }
-  log(`web guest joined: ${report.webJoined}`);
-  if (!report.webJoined) {
-    await tab.shot(workDir + '/web-join.png');
-    throw new Error('Teams web guest did not join, see web-join.png');
-  }
-  await tab.activate();
+async function checkAudio() {
   runTeams('--unmute');
   const processId = teamsProcessId();
   if (!processId) throw new Error('teams.exe is not running');
@@ -472,12 +432,74 @@ try {
   report.webLevels = webLevels.map((level) => Number(level.toFixed(4)));
   report.appLevels = JSON.parse(recorded).rms;
   await tab.shot(workDir + '/web-in-call.png');
+}
+
+const report = { started: new Date().toISOString() };
+const missingProbeFiles = (VIDEO_ONLY ? ['web.wav'] : ['audio_probe.exe', 'app.wav', 'web.wav']).filter((name) => !existsSync(PROBE_DIR + '/' + name));
+if (missingProbeFiles.length) {
+  console.error(`missing in ${PROBE_DIR}: ${missingProbeFiles.join(', ')}`);
+  process.exit(2);
+}
+const savedCapture = VIDEO_ONLY ? null : defaultAudio('get', 'capture');
+let speakerWasMuted = null;
+const restoreCapture = () => {
+  if (savedCapture) defaultAudio('set', 'capture', savedCapture);
+  if (speakerWasMuted === '0') defaultAudio('mute', 'render', '0');
+};
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restoreCapture(); process.exit(130); });
+const browser = await new Browser(OWN_ENDPOINT).connect();
+if (!process.env.AUDIBLE && !VIDEO_ONLY) speakerWasMuted = defaultAudio('mute', 'render', '1');
+const tab = new GuestTab(browser);
+const secondTab = process.env.SECOND_GUEST ? new GuestTab(browser) : null;
+try {
+  if (!teamsProcessId()) {
+    log(`starting the app, waiting ${APP_START_WAIT_MS / 1000}s`);
+    runTeams();
+    await delay(APP_START_WAIT_MS);
+  }
+  const link = givenLink ?? createMeeting();
+  report.link = link;
+  log('meeting ready');
+  if (!VIDEO_ONLY) {
+    defaultAudio('set', 'capture', 'CABLE Output');
+    log('default mic: CABLE Output');
+  }
+  const playSeconds = Math.ceil((APP_JOIN_WAIT_MS + WEB_JOIN_TIMEOUT_MS) / 1000) + MEASURE_SECONDS + 10 + (process.env.AUDIO_ONLY ? 0 : 360);
+  const playing = VIDEO_ONLY ? Promise.resolve() : runProbe('play', 'CABLE Input', windowsPath(PROBE_DIR + '/app.wav'), String(playSeconds));
+  playing.catch(() => {});
+  runTeams('--join', link);
+  log(`app joining, waiting ${APP_JOIN_WAIT_MS / 1000}s`);
+  await delay(APP_JOIN_WAIT_MS);
+  const joined = await appStats(workDir).catch(() => ({ inCall: false }));
+  if (!joined.inCall) throw new Error('the app is not in the call after --join');
+  if (VIDEO_ONLY) runTeams('--call', 'mute');
+  await tab.open(link);
+  const admitting = setInterval(() => runTeams('--admit-all'), ADMIT_INTERVAL_MS);
+  report.webJoined = await tab.join().finally(() => clearInterval(admitting));
+  if (secondTab) {
+    await secondTab.open(link);
+    const admittingSecond = setInterval(() => runTeams('--admit-all'), ADMIT_INTERVAL_MS);
+    report.secondJoined = await secondTab.join().finally(() => clearInterval(admittingSecond));
+    log(`second guest joined: ${report.secondJoined}`);
+    runTeams('--call', 'mute');
+    await delay(10_000);
+    report.secondHearsFirstOnly = await secondTab.evaluate(AUDIO_DECODER).catch((error) => error.message);
+    report.firstWhileAppMuted = await tab.evaluate(AUDIO_DECODER).catch((error) => error.message);
+  }
+  log(`web guest joined: ${report.webJoined}`);
+  if (!report.webJoined) {
+    await tab.shot(workDir + '/web-join.png');
+    throw new Error('Teams web guest did not join, see web-join.png');
+  }
+  await tab.activate();
+  if (!VIDEO_ONLY) await checkAudio();
   if (!process.env.AUDIO_ONLY) await runScenarios(report, tab, workDir);
   await playing.catch((error) => (report.playError = error.message));
 } catch (error) {
   report.error = error.message;
 } finally {
   if (teamsProcessId()) runTeams('--hang-up');
+  if (report.webJoined) report.guestVideo = await saveRecordings(tab, workDir).catch((error) => error.message);
   await tab.close();
   if (secondTab) await secondTab.close();
   restoreCapture();
@@ -490,8 +512,9 @@ try {
   }
 }
 const scenariosPass = Object.values(report.scenarios ?? {}).every((entry) => entry.pass);
-report.pass = Boolean(report.appToWeb?.pass && report.webToApp?.pass && scenariosPass);
+const audioPass = VIDEO_ONLY || Boolean(report.appToWeb?.pass && report.webToApp?.pass);
+report.pass = Boolean(!report.error && (process.env.AUDIO_ONLY || report.scenarios) && audioPass && scenariosPass);
 writeFileSync(workDir + '/report.json', JSON.stringify(report, null, 2));
 const scenarioSummary = Object.fromEntries(Object.entries(report.scenarios ?? {}).map(([name, entry]) => [name, entry.pass ? 'pass' : `FAIL ${entry.error ?? ''}`.trim()]));
-console.log(JSON.stringify({ pass: report.pass, secondHearsFirstOnly: report.secondHearsFirstOnly, firstWhileAppMuted: report.firstWhileAppMuted, guestAudioDecoder: report.guestAudioDecoder, guestPlayback: report.guestPlayback, guestReceiving: report.guestReceiving, appToWeb: report.appToWeb, webToApp: report.webToApp, scenarios: scenarioSummary, guestSending: report.guestSending, error: report.error }));
+console.log(JSON.stringify({ pass: report.pass, secondHearsFirstOnly: report.secondHearsFirstOnly, firstWhileAppMuted: report.firstWhileAppMuted, guestAudioDecoder: report.guestAudioDecoder, guestPlayback: report.guestPlayback, guestReceiving: report.guestReceiving, appToWeb: report.appToWeb, webToApp: report.webToApp, scenarios: scenarioSummary, guestSending: report.guestSending, guestVideo: report.guestVideo, error: report.error }));
 process.exit(report.pass ? 0 : 1);

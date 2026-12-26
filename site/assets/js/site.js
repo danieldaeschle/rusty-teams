@@ -4,6 +4,23 @@
   function $$(s,c){return Array.prototype.slice.call((c||d).querySelectorAll(s))}
   var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion:reduce)").matches;
 
+  // YouTube: nothing loads from Google until the visitor clicks play
+  $$("[data-yt]").forEach(function(box){
+    var btn=$(".yt-play",box);
+    if(!btn)return;
+    btn.addEventListener("click",function(){
+      var f=d.createElement("iframe");
+      f.src="https://www.youtube-nocookie.com/embed/"+encodeURIComponent(box.dataset.yt)+"?rel=0&autoplay=1";
+      f.title=box.dataset.title||"Video";
+      f.width="1600";f.height="900";
+      f.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";
+      f.referrerPolicy="strict-origin-when-cross-origin";
+      f.allowFullscreen=true;
+      box.parentNode.replaceChild(f,box);
+      f.focus();
+    });
+  });
+
   // theme toggle
   var tb=$("#theme");
   if(tb)tb.addEventListener("click",function(){

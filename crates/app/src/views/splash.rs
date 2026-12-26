@@ -40,6 +40,8 @@ pub struct StartupFacts<'a> {
     pub synced: bool,
     pub demo: bool,
     pub opening: Option<String>,
+    /// The host the sign-in window shows, while it is open.
+    pub sign_in_host: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +120,10 @@ fn browser_phase(facts: &StartupFacts) -> Option<Phase> {
         BrowserSignInState::AwaitingSignIn => Some(Phase::Loading {
             status: tr("auth.splash.awaiting_browser"),
             running: false,
-            hint: late_browser_hint,
+            hint: facts
+                .sign_in_host
+                .map(crate::connection_banner::sign_in_page_text)
+                .or(late_browser_hint),
         }),
         BrowserSignInState::Finishing => Some(Phase::Loading {
             status: tr("auth.splash.finishing"),
@@ -158,6 +163,12 @@ impl Splash {
         self.hidden_at.is_none()
     }
 
+    /// The splash still covers the window while it fades out.
+    pub fn covers_window(&self) -> bool {
+        self.hidden_at
+            .is_none_or(|hidden_at| hidden_at.elapsed() < FADE_OUT)
+    }
+
     pub fn hide(&mut self) {
         self.hidden_at.get_or_insert_with(Instant::now);
     }
@@ -175,10 +186,10 @@ impl Splash {
         corners: Corners<Pixels>,
         cx: &App,
     ) -> Option<AnyElement> {
-        let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
-        if fading.is_some_and(|since| since >= FADE_OUT) {
+        if !self.covers_window() {
             return None;
         }
+        let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         let still = cx.reduce_motion();
         let app_icon = crate::active_appearance::current(cx).app_icon;
         let (status, running, hint) = match phase {
@@ -338,6 +349,7 @@ mod tests {
             synced: false,
             demo: false,
             opening: None,
+            sign_in_host: None,
         }
     }
 
@@ -451,6 +463,18 @@ mod tests {
         };
         assert!(!running);
         assert_translated(&status);
+    }
+
+    #[test]
+    fn browser_awaiting_sign_in_names_the_host_of_the_sign_in_page() {
+        let connecting = ConnectionState::Connecting;
+        let awaiting = BrowserSignInState::AwaitingSignIn;
+        let mut facts = facts_with(2_000, &connecting, &awaiting);
+        facts.sign_in_host = Some("idp.example.org");
+        let Phase::Loading { hint, .. } = phase(&facts) else {
+            panic!("still loading")
+        };
+        assert!(hint.is_some_and(|hint| hint.contains("idp.example.org")));
     }
 
     #[test]

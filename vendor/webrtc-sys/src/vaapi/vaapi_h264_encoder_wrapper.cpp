@@ -5,9 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+#include <limits>
 #include <map>
+#include <vector>
 
 #include "rtc_base/logging.h"
+#include "third_party/libyuv/include/libyuv/convert.h"
+#include "third_party/libyuv/include/libyuv/convert_from.h"
+#include "third_party/libyuv/include/libyuv/planar_functions.h"
+#if defined(__linux__)
+#include "vaapi_dmabuf_vpp.h"
+#endif
 
 #define NAL_REF_IDC_NONE 0
 #define NAL_REF_IDC_LOW 1
@@ -49,92 +58,286 @@ static const int rc_default_modes[] = {
     VA_RC_CBR, VA_RC_VCM, VA_RC_NONE,
 };
 
-VAImageFormat kImageFormatI420 = {
-    .fourcc = VA_FOURCC_I420,
-    .byte_order = VA_LSB_FIRST,
-    .bits_per_pixel = 12,
-};
+static bool is_supported_va_upload_fourcc(uint32_t fourcc) {
+  return fourcc == VA_FOURCC_NV12 || fourcc == VA_FOURCC_I420 ||
+         fourcc == VA_FOURCC_IYUV || fourcc == VA_FOURCC_YV12;
+}
+
+static bool create_staging_image(VADisplay va_dpy,
+                                 int width,
+                                 int height,
+                                 VAImage* out_image) {
+  const int max_formats = vaMaxNumImageFormats(va_dpy);
+  if (max_formats > 0) {
+    std::vector<VAImageFormat> formats(static_cast<size_t>(max_formats));
+    int num_formats = max_formats;
+    if (vaQueryImageFormats(va_dpy, formats.data(), &num_formats) ==
+            VA_STATUS_SUCCESS &&
+        num_formats > 0) {
+      num_formats = std::min(num_formats, max_formats);
+      constexpr uint32_t kPreferredFourccs[] = {
+          VA_FOURCC_NV12,
+          VA_FOURCC_I420,
+          VA_FOURCC_IYUV,
+          VA_FOURCC_YV12,
+      };
+      for (uint32_t preferred : kPreferredFourccs) {
+        for (int i = 0; i < num_formats; ++i) {
+          if (formats[i].fourcc != preferred) {
+            continue;
+          }
+          VAImageFormat local_format = formats[i];
+          *out_image = {};
+          if (vaCreateImage(va_dpy, &local_format, width, height, out_image) ==
+              VA_STATUS_SUCCESS) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+
+  // Last-resort fallback if vaQueryImageFormats returned nothing usable.
+  constexpr uint32_t kFallbackFourccs[] = {VA_FOURCC_NV12, VA_FOURCC_I420};
+  for (uint32_t fourcc : kFallbackFourccs) {
+    VAImageFormat local_format = {
+        .fourcc = fourcc,
+        .byte_order = VA_LSB_FIRST,
+        .bits_per_pixel = 12,
+    };
+    *out_image = {};
+    if (vaCreateImage(va_dpy, &local_format, width, height, out_image) ==
+        VA_STATUS_SUCCESS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool plane_fits_in_image(const VAImage& image,
+                                int plane_index,
+                                int min_row_bytes,
+                                int plane_height) {
+  if (plane_index < 0 || plane_index >= image.num_planes) {
+    return false;
+  }
+  const uint32_t pitch = image.pitches[plane_index];
+  if (pitch < static_cast<uint32_t>(min_row_bytes) ||
+      pitch > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+    return false;
+  }
+  if (image.data_size > 0 && plane_height > 0) {
+    const uint64_t offset = image.offsets[plane_index];
+    const uint64_t plane_bytes =
+        static_cast<uint64_t>(plane_height - 1) * pitch +
+        static_cast<uint64_t>(min_row_bytes);
+    if (offset > image.data_size || plane_bytes > image.data_size - offset) {
+      return false;
+    }
+  }
+  return true;
+}
 
 static int upload_surface_yuv(VADisplay va_dpy,
                               VASurfaceID surface_id,
                               int src_fourcc,
                               int src_width,
                               int src_height,
-                              uint8_t* src_Y,
-                              uint8_t* src_U,
-                              uint8_t* src_V) {
-  VAImage surface_image;
-  uint8_t *surface_p = NULL, *Y_start = NULL, *U_start = NULL;
-  int Y_pitch = 0, U_pitch = 0, row;
-  VAStatus va_status;
+                              const uint8_t* src_Y,
+                              int src_stride_y,
+                              const uint8_t* src_U,
+                              int src_stride_u,
+                              const uint8_t* src_V,
+                              int src_stride_v) {
+  if (src_width <= 0 || src_height <= 0 || !src_Y || !src_U ||
+      src_stride_y < src_width) {
+    RTC_LOG(LS_ERROR) << "Invalid source buffer parameters for VA-API upload";
+    return -1;
+  }
 
-  va_status = vaDeriveImage(va_dpy, surface_id, &surface_image);
+  const int uv_width_planar = (src_width + 1) / 2;
+  const int uv_width_nv12 = (src_width + 1) & ~1;
+  const int uv_height = (src_height + 1) / 2;
+  if (src_fourcc == VA_FOURCC_NV12) {
+    if (src_stride_u < uv_width_nv12) {
+      RTC_LOG(LS_ERROR) << "Invalid NV12 chroma stride for VA-API upload";
+      return -1;
+    }
+  } else if (src_fourcc == VA_FOURCC_I420 || src_fourcc == VA_FOURCC_YV12) {
+    if (!src_V || src_stride_u < uv_width_planar ||
+        src_stride_v < uv_width_planar) {
+      RTC_LOG(LS_ERROR) << "Invalid planar chroma parameters for VA-API upload";
+      return -1;
+    }
+  } else {
+    RTC_LOG(LS_ERROR) << "Unsupported source fourcc for VA-API upload: "
+                      << src_fourcc;
+    return -1;
+  }
+
+  VAImage surface_image = {};
+  bool derived = true;
+  VAStatus va_status = vaDeriveImage(va_dpy, surface_id, &surface_image);
+  if (va_status == VA_STATUS_SUCCESS &&
+      !is_supported_va_upload_fourcc(surface_image.format.fourcc)) {
+    vaDestroyImage(va_dpy, surface_image.image_id);
+    surface_image = {};
+    va_status = VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+  }
   if (va_status != VA_STATUS_SUCCESS) {
-    // If the driver does not support vaDeriveImage, create a new image.
-    va_status = vaCreateImage(va_dpy, &kImageFormatI420, src_width, src_height,
-                              &surface_image);
-    if (va_status != VA_STATUS_SUCCESS) {
-      RTC_LOG(LS_ERROR) << "vaCreateImage failed with status " << va_status;
+    // If the driver does not support vaDeriveImage (or exposes an unhandled
+    // derived fourcc), create a staging image and upload it via vaPutImage.
+    derived = false;
+    if (!create_staging_image(va_dpy, src_width, src_height, &surface_image)) {
+      RTC_LOG(LS_ERROR) << "vaCreateImage failed for VA-API surface upload";
       return -1;
     }
   }
 
-  vaMapBuffer(va_dpy, surface_image.buf, (void**)&surface_p);
-  assert(VA_STATUS_SUCCESS == va_status);
+  if (surface_image.width < static_cast<uint16_t>(src_width) ||
+      surface_image.height < static_cast<uint16_t>(src_height)) {
+    RTC_LOG(LS_ERROR) << "VAImage dimensions (" << surface_image.width << "x"
+                      << surface_image.height << ") smaller than source ("
+                      << src_width << "x" << src_height << ")";
+    vaDestroyImage(va_dpy, surface_image.image_id);
+    return -1;
+  }
 
-  Y_start = surface_p;
-  Y_pitch = surface_image.pitches[0];
+  uint8_t* surface_p = NULL;
+  va_status = vaMapBuffer(va_dpy, surface_image.buf, (void**)&surface_p);
+  if (va_status != VA_STATUS_SUCCESS || !surface_p) {
+    RTC_LOG(LS_ERROR) << "vaMapBuffer failed with status " << va_status;
+    if (va_status == VA_STATUS_SUCCESS) {
+      vaUnmapBuffer(va_dpy, surface_image.buf);
+    }
+    vaDestroyImage(va_dpy, surface_image.image_id);
+    return -1;
+  }
+
+  int conv_ret = -1;
   switch (surface_image.format.fourcc) {
-    case VA_FOURCC_NV12:
-      U_start = (unsigned char*)surface_p + surface_image.offsets[1];
-      U_pitch = surface_image.pitches[1];
+    case VA_FOURCC_NV12: {
+      if (plane_fits_in_image(surface_image, 0, src_width, src_height) &&
+          plane_fits_in_image(surface_image, 1, uv_width_nv12, uv_height)) {
+        uint8_t* dst_y = surface_p + surface_image.offsets[0];
+        int dst_y_pitch = static_cast<int>(surface_image.pitches[0]);
+        uint8_t* dst_uv = surface_p + surface_image.offsets[1];
+        int dst_uv_pitch = static_cast<int>(surface_image.pitches[1]);
+        if (src_fourcc == VA_FOURCC_I420) {
+          conv_ret = libyuv::I420ToNV12(
+              src_Y, src_stride_y, src_U, src_stride_u, src_V, src_stride_v,
+              dst_y, dst_y_pitch, dst_uv, dst_uv_pitch, src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_YV12) {
+          conv_ret = libyuv::I420ToNV12(
+              src_Y, src_stride_y, src_V, src_stride_v, src_U, src_stride_u,
+              dst_y, dst_y_pitch, dst_uv, dst_uv_pitch, src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_NV12) {
+          conv_ret = libyuv::NV12Copy(src_Y, src_stride_y, src_U, src_stride_u,
+                                      dst_y, dst_y_pitch, dst_uv, dst_uv_pitch,
+                                      src_width, src_height);
+        }
+      } else {
+        RTC_LOG(LS_ERROR) << "Invalid destination NV12 VAImage plane layout";
+      }
       break;
+    }
     case VA_FOURCC_I420:
-      U_start = (unsigned char*)surface_p + surface_image.offsets[1];
-      U_pitch = surface_image.pitches[1];
+    case VA_FOURCC_IYUV: {
+      if (plane_fits_in_image(surface_image, 0, src_width, src_height) &&
+          plane_fits_in_image(surface_image, 1, uv_width_planar, uv_height) &&
+          plane_fits_in_image(surface_image, 2, uv_width_planar, uv_height)) {
+        uint8_t* dst_y = surface_p + surface_image.offsets[0];
+        int dst_y_pitch = static_cast<int>(surface_image.pitches[0]);
+        uint8_t* dst_u = surface_p + surface_image.offsets[1];
+        int dst_u_pitch = static_cast<int>(surface_image.pitches[1]);
+        uint8_t* dst_v = surface_p + surface_image.offsets[2];
+        int dst_v_pitch = static_cast<int>(surface_image.pitches[2]);
+        if (src_fourcc == VA_FOURCC_I420) {
+          conv_ret = libyuv::I420Copy(src_Y, src_stride_y, src_U, src_stride_u,
+                                      src_V, src_stride_v, dst_y, dst_y_pitch,
+                                      dst_u, dst_u_pitch, dst_v, dst_v_pitch,
+                                      src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_YV12) {
+          conv_ret = libyuv::I420Copy(src_Y, src_stride_y, src_V, src_stride_v,
+                                      src_U, src_stride_u, dst_y, dst_y_pitch,
+                                      dst_u, dst_u_pitch, dst_v, dst_v_pitch,
+                                      src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_NV12) {
+          conv_ret = libyuv::NV12ToI420(src_Y, src_stride_y, src_U,
+                                        src_stride_u, dst_y, dst_y_pitch, dst_u,
+                                        dst_u_pitch, dst_v, dst_v_pitch,
+                                        src_width, src_height);
+        }
+      } else {
+        RTC_LOG(LS_ERROR) << "Invalid destination I420 VAImage plane layout";
+      }
       break;
-    case VA_FOURCC_YV12:
-      U_start = (unsigned char*)surface_p + surface_image.offsets[2];
-      U_pitch = surface_image.pitches[2];
+    }
+    case VA_FOURCC_YV12: {
+      // In VA_FOURCC_YV12, plane 1 is V and plane 2 is U.
+      if (plane_fits_in_image(surface_image, 0, src_width, src_height) &&
+          plane_fits_in_image(surface_image, 1, uv_width_planar, uv_height) &&
+          plane_fits_in_image(surface_image, 2, uv_width_planar, uv_height)) {
+        uint8_t* dst_y = surface_p + surface_image.offsets[0];
+        int dst_y_pitch = static_cast<int>(surface_image.pitches[0]);
+        uint8_t* dst_v = surface_p + surface_image.offsets[1];
+        int dst_v_pitch = static_cast<int>(surface_image.pitches[1]);
+        uint8_t* dst_u = surface_p + surface_image.offsets[2];
+        int dst_u_pitch = static_cast<int>(surface_image.pitches[2]);
+        if (src_fourcc == VA_FOURCC_I420) {
+          conv_ret = libyuv::I420Copy(src_Y, src_stride_y, src_U, src_stride_u,
+                                      src_V, src_stride_v, dst_y, dst_y_pitch,
+                                      dst_u, dst_u_pitch, dst_v, dst_v_pitch,
+                                      src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_YV12) {
+          conv_ret = libyuv::I420Copy(src_Y, src_stride_y, src_V, src_stride_v,
+                                      src_U, src_stride_u, dst_y, dst_y_pitch,
+                                      dst_u, dst_u_pitch, dst_v, dst_v_pitch,
+                                      src_width, src_height);
+        } else if (src_fourcc == VA_FOURCC_NV12) {
+          conv_ret = libyuv::NV12ToI420(src_Y, src_stride_y, src_U,
+                                        src_stride_u, dst_y, dst_y_pitch, dst_u,
+                                        dst_u_pitch, dst_v, dst_v_pitch,
+                                        src_width, src_height);
+        }
+      } else {
+        RTC_LOG(LS_ERROR) << "Invalid destination YV12 VAImage plane layout";
+      }
       break;
-    case VA_FOURCC_YUY2:
-      U_start = surface_p + 1;
-      U_pitch = surface_image.pitches[0];
-      break;
+    }
     default:
-      assert(0);
+      RTC_LOG(LS_ERROR) << "Unsupported VAImage fourcc for upload: "
+                        << surface_image.format.fourcc;
+      break;
   }
 
-  /* copy Y plane */
-  for (row = 0; row < src_height; row++) {
-    uint8_t* Y_row = Y_start + row * Y_pitch;
-    memcpy(Y_row, src_Y + row * src_width, src_width);
+  if (conv_ret != 0) {
+    RTC_LOG(LS_ERROR) << "VA-API surface pixel conversion failed (" << conv_ret
+                      << ")";
   }
-  for (row = 0; row < src_height / 2; row++) {
-    uint8_t* U_row = U_start + row * U_pitch;
-    uint8_t *u_ptr = NULL, *v_ptr = NULL;
-    int j;
-    if (src_fourcc == VA_FOURCC_NV12) {
-      memcpy(U_row, src_U + row * src_width, src_width);
-      break;
-    } else if (src_fourcc == VA_FOURCC_I420) {
-      u_ptr = src_U + row * (src_width / 2);
-      v_ptr = src_V + row * (src_width / 2);
-    } else if (src_fourcc == VA_FOURCC_YV12) {
-      v_ptr = src_U + row * (src_width / 2);
-      u_ptr = src_V + row * (src_width / 2);
-    }
-    if ((src_fourcc == VA_FOURCC_I420) || (src_fourcc == VA_FOURCC_YV12)) {
-      for (j = 0; j < src_width / 2; j++) {
-        U_row[2 * j] = u_ptr[j];
-        U_row[2 * j + 1] = v_ptr[j];
-      }
+
+  VAStatus unmap_status = vaUnmapBuffer(va_dpy, surface_image.buf);
+  if (unmap_status != VA_STATUS_SUCCESS) {
+    RTC_LOG(LS_ERROR) << "vaUnmapBuffer failed with status " << unmap_status;
+  }
+
+  VAStatus put_status = VA_STATUS_SUCCESS;
+  if (conv_ret == 0 && unmap_status == VA_STATUS_SUCCESS && !derived) {
+    const unsigned int copy_width = static_cast<unsigned int>(src_width);
+    const unsigned int copy_height = static_cast<unsigned int>(src_height);
+    put_status = vaPutImage(va_dpy, surface_id, surface_image.image_id, 0, 0,
+                            copy_width, copy_height, 0, 0, copy_width,
+                            copy_height);
+    if (put_status != VA_STATUS_SUCCESS) {
+      RTC_LOG(LS_ERROR) << "vaPutImage failed with status " << put_status;
     }
   }
-  vaUnmapBuffer(va_dpy, surface_image.buf);
   vaDestroyImage(va_dpy, surface_image.image_id);
 
-  return 0;
+  return (conv_ret == 0 && unmap_status == VA_STATUS_SUCCESS &&
+          put_status == VA_STATUS_SUCCESS)
+             ? 0
+             : -1;
 }
 
 #define MIN(a, b) ((a) > (b) ? (b) : (a))
@@ -1643,6 +1846,8 @@ static void reset_context(VA264Context* context) {
   memset(context, 0, sizeof(VA264Context));
   context->config_id = VA_INVALID_ID;
   context->context_id = VA_INVALID_ID;
+  context->vpp_config_id = VA_INVALID_ID;
+  context->vpp_context_id = VA_INVALID_ID;
   context->requested_entrypoint = -1;
   context->selected_entrypoint = -1;
   for (int i = 0; i < SURFACE_NUM; ++i) {
@@ -1665,6 +1870,12 @@ VaapiH264EncoderWrapper::~VaapiH264EncoderWrapper() {
 void VaapiH264EncoderWrapper::Destroy() {
   // Release VAAPI resources in reverse initialization order.
   if (context_->va_dpy) {
+    if (context_->vpp_context_id != VA_INVALID_ID) {
+      vaDestroyContext(context_->va_dpy, context_->vpp_context_id);
+    }
+    if (context_->vpp_config_id != VA_INVALID_ID) {
+      vaDestroyConfig(context_->va_dpy, context_->vpp_config_id);
+    }
     for (int i = 0; i < SURFACE_NUM; ++i) {
       if (context_->coded_buf[i] != VA_INVALID_ID) {
         vaDestroyBuffer(context_->va_dpy, context_->coded_buf[i]);
@@ -1793,12 +2004,106 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
   return true;
 }
 
+#if defined(__linux__)
+bool VaapiH264EncoderWrapper::EnsureVppContext() {
+  if (!initialized_ || !context_->va_dpy) {
+    return false;
+  }
+  if (context_->vpp_context_id != VA_INVALID_ID) {
+    return true;
+  }
+  if (context_->vpp_config_id == VA_INVALID_ID) {
+    const VAStatus status = vaCreateConfig(
+        context_->va_dpy, VAProfileNone, VAEntrypointVideoProc, nullptr, 0,
+        &context_->vpp_config_id);
+    if (status != VA_STATUS_SUCCESS ||
+        context_->vpp_config_id == VA_INVALID_ID) {
+      RTC_LOG(LS_WARNING) << "VPP vaCreateConfig failed: "
+                          << vaErrorStr(status);
+      context_->vpp_config_id = VA_INVALID_ID;
+      return false;
+    }
+  }
+  const VAStatus status = vaCreateContext(
+      context_->va_dpy, context_->vpp_config_id,
+      context_->frame_width_mbaligned, context_->frame_height_mbaligned,
+      VA_PROGRESSIVE, &context_->src_surface[0], SURFACE_NUM,
+      &context_->vpp_context_id);
+  if (status != VA_STATUS_SUCCESS ||
+      context_->vpp_context_id == VA_INVALID_ID) {
+    RTC_LOG(LS_WARNING) << "VPP vaCreateContext failed: " << vaErrorStr(status);
+    context_->vpp_context_id = VA_INVALID_ID;
+    return false;
+  }
+  return true;
+}
+
+VaapiH264EncoderWrapper::DmaBufEncodeResult
+VaapiH264EncoderWrapper::EncodeDmaBuf(
+    const livekit::LinuxDmaBufVideoFrameBuffer& dmabuf,
+    bool forceIDR,
+    std::vector<uint8_t>& encoded) {
+  if (!initialized_ || !context_->va_dpy) {
+    return DmaBufEncodeResult::kEncodeFailed;
+  }
+  if (!EnsureVppContext()) {
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  VASurfaceID imported = VA_INVALID_SURFACE;
+  if (!ImportDmaBufToVaSurface(context_->va_dpy, dmabuf, &imported)) {
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  const uint64_t next_encoding_slot =
+      forceIDR ? 0 : (context_->current_frame_encoding % SURFACE_NUM);
+  VASurfaceID dst_surface = context_->src_surface[next_encoding_slot];
+
+  if (!SubmitVaapiVppConvert(context_->va_dpy, context_->vpp_context_id,
+                             imported, dmabuf, dst_surface,
+                             context_->config.frame_width,
+                             context_->config.frame_height)) {
+    vaDestroySurfaces(context_->va_dpy, &imported, 1);
+    return DmaBufEncodeResult::kImportOrVppFailed;
+  }
+
+  // Keep `imported` alive until after vaSyncSurface(dst_surface) finishes so
+  // the pipelined VPP->H.264 submission stays zero-stall and driver-safe on
+  // both Intel iHD and AMD Mesa VA-API.
+  return EncodePreparedSurface(forceIDR, encoded, imported)
+             ? DmaBufEncodeResult::kOk
+             : DmaBufEncodeResult::kEncodeFailed;
+}
+#endif
+
 bool VaapiH264EncoderWrapper::Encode(int fourcc,
                                      const uint8_t* y,
+                                     int stride_y,
                                      const uint8_t* u,
+                                     int stride_u,
                                      const uint8_t* v,
+                                     int stride_v,
                                      bool forceIDR,
                                      std::vector<uint8_t>& encoded) {
+  const uint64_t next_encoding_slot =
+      forceIDR ? 0 : (context_->current_frame_encoding % SURFACE_NUM);
+  VASurfaceID surface = context_->src_surface[next_encoding_slot];
+  int retv = upload_surface_yuv(
+      context_->va_dpy, surface, fourcc, context_->config.frame_width,
+      context_->config.frame_height, y, stride_y, u, stride_u, v, stride_v);
+
+  if (retv != 0) {
+    RTC_LOG(LS_ERROR) << "Failed to upload surface";
+    return false;
+  }
+
+  return EncodePreparedSurface(forceIDR, encoded, VA_INVALID_SURFACE);
+}
+
+bool VaapiH264EncoderWrapper::EncodePreparedSurface(
+    bool forceIDR,
+    std::vector<uint8_t>& encoded,
+    VASurfaceID imported_to_release) {
   if (forceIDR) {
     // reset the sequence to start with a new IDR regardless of layout
     context_->current_frame_num = context_->current_frame_display =
@@ -1806,16 +2111,19 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
   }
 
   uint8_t* output = context_->encoded_buffer;
-  VASurfaceID surface =
-      context_->src_surface[context_->current_frame_encoding % SURFACE_NUM];
-  int retv = upload_surface_yuv(
-      context_->va_dpy, surface, fourcc, context_->config.frame_width,
-      context_->config.frame_height, (uint8_t*)y, (uint8_t*)u, (uint8_t*)v);
+  const uint64_t prepared_slot = context_->current_frame_encoding % SURFACE_NUM;
+  VASurfaceID prepared_surface = context_->src_surface[prepared_slot];
 
-  if (retv != 0) {
-    RTC_LOG(LS_ERROR) << "Failed to upload surface";
-    return false;
-  }
+  auto release_imported = [&](bool already_synced) {
+    if (imported_to_release == VA_INVALID_SURFACE) {
+      return;
+    }
+    if (!already_synced) {
+      vaSyncSurface(context_->va_dpy, prepared_surface);
+    }
+    vaDestroySurfaces(context_->va_dpy, &imported_to_release, 1);
+    imported_to_release = VA_INVALID_SURFACE;
+  };
 
   encoding2display_order(
       context_->current_frame_encoding, context_->config.intra_period,
@@ -1828,12 +2136,14 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     context_->current_idr_display = context_->current_frame_display;
   }
 
-  VAStatus va_status = vaBeginPicture(
-      context_->va_dpy, context_->context_id,
-      context_->src_surface[(context_->current_frame_display % SURFACE_NUM)]);
+  VASurfaceID encode_surface =
+      context_->src_surface[(context_->current_frame_display % SURFACE_NUM)];
+  VAStatus va_status =
+      vaBeginPicture(context_->va_dpy, context_->context_id, encode_surface);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaBeginPicture failed va_status = " << va_status;
+    release_imported(false);
     return false;
   }
 
@@ -1854,11 +2164,12 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaEndPicture failed va_status = " << va_status;
+    release_imported(false);
     return false;
   }
-  va_status = vaSyncSurface(
-      context_->va_dpy,
-      context_->src_surface[context_->current_frame_display % SURFACE_NUM]);
+  va_status = vaSyncSurface(context_->va_dpy, encode_surface);
+  release_imported(encode_surface == prepared_surface &&
+                   va_status == VA_STATUS_SUCCESS);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaSyncSurface failed va_status = " << va_status;

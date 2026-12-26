@@ -66,6 +66,7 @@ async fn edit_chat_puts_the_message_object() {
     assert_eq!(body["content"], "<p>hi</p>");
     assert_eq!(body["messagetype"], "RichText/Html");
     assert_eq!(body["contenttype"], "text");
+    assert!(body["properties"].get("qtdMsgs").is_none());
     assert!(
         body["properties"]["edittime"]
             .as_str()
@@ -73,6 +74,56 @@ async fn edit_chat_puts_the_message_object() {
             .parse::<i64>()
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_subject() {
+    let mock = Mock::new(&[200]);
+    let quoted = r#"[{"messageId":"42","sender":"8:orgid:ada","time":42}]"#;
+    messages(&mock)
+        .edit_message_with_mentions(
+            &ConversationRef::chat("19:a"),
+            "m1",
+            "answer",
+            Some("[]"),
+            Some("Plan"),
+            Some(quoted),
+        )
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let properties = &requests[0].body.as_ref().unwrap()["properties"];
+    assert_eq!(requests[0].method, Method::Put);
+    assert_eq!(properties["qtdMsgs"], quoted);
+    assert_eq!(properties["mentions"], "[]");
+    assert_eq!(properties["subject"], "Plan");
+}
+
+#[tokio::test]
+async fn personal_messages_edit_put_keeps_the_quote_property() {
+    let mock = Mock::new(&[200]);
+    let quoted = r#"[{"messageId":"42","sender":"8:live:ada","time":42}]"#;
+    let html =
+        r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"></blockquote>answer"#;
+    chatsvc::personal::edit_html_with_quotes(
+        &Messages::for_personal(&mock),
+        "19:a",
+        "m1",
+        html,
+        Some(quoted),
+    )
+    .await
+    .unwrap();
+    let requests = mock.requests();
+    assert_eq!(requests[0].method, Method::Put);
+    assert!(
+        requests[0]
+            .url
+            .starts_with("https://teams.live.com/api/chatsvc/consumer/")
+    );
+    let body = requests[0].body.as_ref().unwrap();
+    assert_eq!(body["content"], html);
+    assert_eq!(body["properties"]["qtdMsgs"], quoted);
 }
 
 #[tokio::test]
@@ -211,6 +262,28 @@ async fn set_emotion_puts_key_and_numeric_timestamp() {
     let emotions = &requests[0].body.as_ref().unwrap()["emotions"];
     assert_eq!(emotions["key"], "1f603_grinningfacewithbigeyes");
     assert!(emotions["value"].is_number());
+}
+
+#[tokio::test]
+async fn a_refused_reaction_key_leads_to_the_other_one_of_the_same_glyph() {
+    let keys = chatsvc::reaction_keys_to_send("\u{231B}");
+    assert_eq!(keys, ["holdon", "231b_hourglassdone"]);
+    let conversation = ConversationRef::chat("19:a@thread.v2");
+    let mock = Mock::new(&[400, 200]);
+    messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let sent = &requests[1].body.as_ref().unwrap()["emotions"]["key"];
+    assert_eq!(sent, "231b_hourglassdone");
+
+    let mock = Mock::new(&[403]);
+    let denied = messages(&mock)
+        .set_first_accepted_emotion(&conversation, "m1", &keys)
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(mock.requests().len(), 1);
 }
 
 #[tokio::test]
@@ -462,4 +535,119 @@ async fn cards_go_to_the_cards_property_of_the_post() {
         format!("{BASE}/19%3Ac%40thread.skype/messages/17/properties?name=cards")
     );
     assert_eq!(requests[1].body.as_ref().unwrap()["cards"], "[]");
+}
+
+struct ReplyMock {
+    status: u16,
+    body: Value,
+}
+
+impl chatsvc::messages::MessageTransport for &ReplyMock {
+    async fn send(&self, _request: Request) -> Result<ApiResponse> {
+        Ok(ApiResponse {
+            status: self.status,
+            body: self.body.clone(),
+            retry_after: None,
+        })
+    }
+}
+
+async fn post_with(status: u16, body: Value) -> Result<String> {
+    let mock = ReplyMock { status, body };
+    Messages::with_transport(&mock, "emea")
+        .post_message(
+            &ConversationRef::chat("19:a@thread.v2"),
+            "<p>hi</p>",
+            "Daniel",
+            &serde_json::json!({}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn post_message_reads_alternate_id_fields() {
+    for (key, value, expected) in [
+        (
+            "originalArrivalTime",
+            serde_json::json!(1727203440000u64),
+            "1727203440000",
+        ),
+        (
+            "ORIGINALARRIVALTIME",
+            serde_json::json!("1727203440001"),
+            "1727203440001",
+        ),
+        ("ID", serde_json::json!("1727203440002"), "1727203440002"),
+        (
+            "MessageId",
+            serde_json::json!(1727203440003u64),
+            "1727203440003",
+        ),
+    ] {
+        let body = serde_json::json!({ key: value });
+        assert_eq!(post_with(201, body).await.unwrap(), expected, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn post_message_reads_the_id_from_a_created_location_header() {
+    let body = serde_json::json!({
+        "location": "https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages/1727203440000?x=1"
+    });
+    assert_eq!(post_with(201, body).await.unwrap(), "1727203440000");
+}
+
+#[tokio::test]
+async fn post_message_ignores_a_location_that_is_not_a_message() {
+    for (status, body) in [
+        (
+            201,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/"}),
+        ),
+        (
+            201,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/messages"}),
+        ),
+        (
+            200,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/messages/1727203440000"}),
+        ),
+    ] {
+        let error = post_with(status, body).await.unwrap_err();
+        assert!(
+            matches!(error, Error::UnexpectedAnswer(_)),
+            "{status}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn post_message_reports_the_status_and_shape_of_a_malformed_answer() {
+    let body = serde_json::json!({
+        "_metadata": {"type": "x"},
+        "messages": [{"content": "private message text"}],
+        "tenantId": "t"
+    });
+    let error = post_with(200, body).await.unwrap_err();
+    let Error::UnexpectedAnswer(message) = error else {
+        panic!("expected UnexpectedAnswer, got {error:?}");
+    };
+    assert!(message.contains("HTTP 200"), "{message}");
+    assert!(
+        message.contains("keys [_metadata, messages, tenantId]"),
+        "{message}"
+    );
+    assert!(!message.contains("private message text"), "{message}");
+}
+
+#[tokio::test]
+async fn post_message_reports_a_redirect_instead_of_a_missing_id() {
+    let body = serde_json::json!({
+        "location": "https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages"
+    });
+    let error = post_with(302, body).await.unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Session(session::Error::Api { status: 302, .. })
+    ));
 }

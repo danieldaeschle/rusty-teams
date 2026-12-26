@@ -1,0 +1,360 @@
+use gpui_kit::*;
+use store::TeamRights;
+use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH};
+
+use crate::app_state::{AppState, Selection};
+
+pub fn create_channel_failure() -> String {
+    app_base::ui_locale::tr("state.team_admin.create_failed")
+}
+pub fn edit_channel_failure() -> String {
+    app_base::ui_locale::tr("state.team_admin.edit_failed")
+}
+pub fn channel_name_characters() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_characters")
+}
+pub fn channel_name_edges() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_edges")
+}
+pub fn channel_name_length() -> String {
+    app_base::ui_locale::tr("state.team_admin.name_length")
+}
+const FORBIDDEN_CHARACTERS: &[char] = &[
+    '~', '#', '%', '&', '*', '{', '}', '+', '/', '\\', ':', '<', '>', '?', '|', '\'', '"', ',',
+];
+
+/// Why Teams would refuse this channel name, `None` when it may be created.
+pub fn channel_name_problem(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    if name.chars().count() > MAX_CHANNEL_NAME_LENGTH {
+        return Some(channel_name_length());
+    }
+    if name.contains(FORBIDDEN_CHARACTERS) || name.contains("..") {
+        return Some(channel_name_characters());
+    }
+    if name.starts_with(['_', '.']) || name.ends_with('.') {
+        return Some(channel_name_edges());
+    }
+    None
+}
+
+pub fn can_create_channel(raw: &str) -> bool {
+    !raw.trim().is_empty() && channel_name_problem(raw).is_none()
+}
+
+pub fn delete_channel_failure(channel_name: &str) -> String {
+    app_base::ui_locale::tr_with("state.team_admin.delete_failed", &[("name", channel_name)])
+}
+
+pub fn channel_deleted_notice(channel_name: &str) -> String {
+    app_base::ui_locale::tr_with("state.team_admin.deleted", &[("name", channel_name)])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    General,
+    Standard,
+    Private,
+    Shared,
+}
+
+impl ChannelKind {
+    pub fn of(general: bool, membership_type: Option<&str>) -> Self {
+        match membership_type.map(str::to_ascii_lowercase).as_deref() {
+            _ if general => ChannelKind::General,
+            Some("private") => ChannelKind::Private,
+            Some("shared") => ChannelKind::Shared,
+            _ => ChannelKind::Standard,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChannelAdmin {
+    pub can_edit: bool,
+    pub can_delete: bool,
+}
+
+/// Private channels are managed by team owners here, the channel's own owner role is not loaded.
+pub fn channel_admin(rights: TeamRights, kind: ChannelKind) -> ChannelAdmin {
+    match kind {
+        ChannelKind::General | ChannelKind::Shared => ChannelAdmin::default(),
+        ChannelKind::Private => ChannelAdmin {
+            can_edit: rights.owner,
+            can_delete: rights.owner,
+        },
+        ChannelKind::Standard => ChannelAdmin {
+            can_edit: rights.edit_channel,
+            can_delete: rights.delete_channel,
+        },
+    }
+}
+
+impl AppState {
+    pub fn team_rights(&self, team_id: &str) -> TeamRights {
+        self.sidebar
+            .teams
+            .iter()
+            .find(|team| team.team.id == team_id)
+            .map(|team| team.rights)
+            .unwrap_or_default()
+    }
+
+    pub fn team_name(&self, team_id: &str) -> Option<String> {
+        self.sidebar
+            .teams
+            .iter()
+            .find(|team| team.team.id == team_id)
+            .map(|team| team.team.name.clone())
+    }
+
+    pub fn channel_admin(&self, channel_id: &str) -> ChannelAdmin {
+        let Some((team, channel)) = self.sidebar.teams.iter().find_map(|team| {
+            team.channels
+                .iter()
+                .find(|channel| channel.id == channel_id)
+                .map(|channel| (team, channel))
+        }) else {
+            return ChannelAdmin::default();
+        };
+        let general = self
+            .store
+            .team_thread_id(&team.team.id)
+            .ok()
+            .flatten()
+            .is_some_and(|thread_id| thread_id == channel_id);
+        let kind = ChannelKind::of(general, channel.membership_type.as_deref());
+        channel_admin(team.rights, kind)
+    }
+
+    pub fn channel_is_private(&self, channel_id: &str) -> bool {
+        self.sidebar
+            .teams
+            .iter()
+            .flat_map(|team| &team.channels)
+            .find(|channel| channel.id == channel_id)
+            .is_some_and(|channel| {
+                ChannelKind::of(false, channel.membership_type.as_deref()) == ChannelKind::Private
+            })
+    }
+
+    pub fn load_channel_description(
+        &self,
+        channel_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        let Some(engine) = self.engine.clone() else {
+            return Task::ready(None);
+        };
+        let channel_id = channel_id.to_owned();
+        let receiver =
+            crate::runtime::spawn(async move { engine.channel_description(&channel_id).await });
+        cx.background_spawn(async move { receiver.await.ok().and_then(Result::ok) })
+    }
+
+    pub fn edit_channel(
+        &mut self,
+        channel_id: &str,
+        name: &str,
+        description: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Some(engine)) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let (channel_id, name, description) = (
+            channel_id.to_owned(),
+            name.to_owned(),
+            description.map(str::to_owned),
+        );
+        self.run_channel_action(
+            edit_channel_failure(),
+            async move {
+                engine
+                    .edit_channel(&channel_id, &name, description.as_deref())
+                    .await
+            },
+            |_, _| {},
+            None,
+            cx,
+        );
+    }
+
+    pub fn delete_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let Some(Some(engine)) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let channel_name = self.channel_name(channel_id).unwrap_or_default();
+        let general_id = self
+            .channel_team_id(channel_id)
+            .and_then(|team_id| self.store.team_thread_id(&team_id).ok().flatten());
+        let owned_id = channel_id.to_owned();
+        let receiver = crate::runtime::spawn(async move { engine.delete_channel(&owned_id).await });
+        let channel_id = channel_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let deleted = matches!(receiver.await, Ok(Ok(())));
+            this.update(cx, |state, cx| {
+                if !deleted {
+                    state.raise_notice(delete_channel_failure(&channel_name), None, cx);
+                    return;
+                }
+                if state.selection == Some(Selection::Channel(channel_id.clone()))
+                    && let Some(general_id) = general_id
+                {
+                    state.select(Selection::Channel(general_id), cx);
+                }
+                state.raise_notice(channel_deleted_notice(&channel_name), None, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn leave_team(&mut self, team_id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let team_name = self.team_name(team_id).unwrap_or_default();
+        let team_id = team_id.to_owned();
+        let Some(engine) = engine else {
+            let _ = self.store.remove_team(&team_id);
+            self.after_leaving(cx);
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move { engine.leave_team(&team_id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |state, cx| match answer {
+                Some(LeaveTeamOutcome::Left) => state.after_leaving(cx),
+                Some(LeaveTeamOutcome::LastOwner) => {
+                    let notice = app_base::ui_locale::tr_with(
+                        "state.team_admin.leave_last_owner",
+                        &[("team", &team_name)],
+                    );
+                    state.raise_notice(notice, None, cx);
+                }
+                None => {
+                    let notice = app_base::ui_locale::tr("state.team_admin.leave_failed");
+                    state.raise_notice(notice, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The conversation on screen can be a channel of the team that is gone.
+    fn after_leaving(&mut self, cx: &mut Context<Self>) {
+        self.reload_sidebar(cx);
+        if let Some(Selection::Channel(channel_id)) = &self.selection
+            && self.store.channel(channel_id).ok().flatten().is_none()
+        {
+            self.leave_removed_selection(None, cx);
+        }
+    }
+
+    pub fn create_channel(
+        &mut self,
+        team_id: &str,
+        name: &str,
+        description: &str,
+        privacy: ChannelPrivacy,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Some(engine)) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let (team_id, name, description) =
+            (team_id.to_owned(), name.to_owned(), description.to_owned());
+        self.run_channel_action(
+            create_channel_failure(),
+            async move {
+                engine
+                    .create_channel(&team_id, &name, &description, privacy)
+                    .await
+            },
+            |_, _| {},
+            None,
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use teams_core::MAX_CHANNEL_NAME_LENGTH;
+
+    use store::TeamRights;
+
+    use super::{
+        ChannelAdmin, ChannelKind, can_create_channel, channel_admin, channel_name_characters,
+        channel_name_edges, channel_name_length, channel_name_problem,
+    };
+
+    #[test]
+    fn channel_names_follow_the_teams_rules() {
+        assert!(can_create_channel(" Planning 2027 "));
+        assert!(!can_create_channel("   "));
+        assert!(!can_create_channel(
+            &"a".repeat(MAX_CHANNEL_NAME_LENGTH + 1)
+        ));
+        assert_eq!(
+            channel_name_problem(&"a".repeat(MAX_CHANNEL_NAME_LENGTH + 1)),
+            Some(channel_name_length())
+        );
+        assert_eq!(channel_name_problem("Q&A"), Some(channel_name_characters()));
+        assert_eq!(
+            channel_name_problem("a..b"),
+            Some(channel_name_characters())
+        );
+        assert_eq!(channel_name_problem("_drafts"), Some(channel_name_edges()));
+        assert_eq!(channel_name_problem("notes."), Some(channel_name_edges()));
+        assert_eq!(channel_name_problem("Release notes"), None);
+    }
+
+    #[test]
+    fn channel_admin_follows_the_team_rights_and_channel_kind() {
+        let member = TeamRights {
+            edit_channel: true,
+            delete_channel: false,
+            ..TeamRights::default()
+        };
+        assert_eq!(
+            channel_admin(member, ChannelKind::Standard),
+            ChannelAdmin {
+                can_edit: true,
+                can_delete: false
+            }
+        );
+        assert_eq!(
+            channel_admin(member, ChannelKind::Private),
+            ChannelAdmin::default()
+        );
+        let owner = TeamRights {
+            owner: true,
+            edit_channel: true,
+            delete_channel: true,
+            ..TeamRights::default()
+        };
+        assert_eq!(
+            channel_admin(owner, ChannelKind::General),
+            ChannelAdmin::default()
+        );
+        assert_eq!(
+            channel_admin(owner, ChannelKind::Private),
+            ChannelAdmin {
+                can_edit: true,
+                can_delete: true
+            }
+        );
+        assert_eq!(
+            ChannelKind::of(false, Some("Private")),
+            ChannelKind::Private
+        );
+        assert_eq!(
+            ChannelKind::of(true, Some("standard")),
+            ChannelKind::General
+        );
+        assert_eq!(ChannelKind::of(false, None), ChannelKind::Standard);
+    }
+}

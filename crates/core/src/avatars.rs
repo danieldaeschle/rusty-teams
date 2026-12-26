@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::Mutex;
+
 use chrono::{DateTime, Duration, Utc};
 use futures_util::stream::{self, StreamExt};
 use graph::Photo;
@@ -8,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::remote::Remote;
 
-const AVATAR_MAX_AGE_DAYS: i64 = 7;
+const AVATAR_MAX_AGE: Duration = Duration::hours(24);
 const AVATAR_BATCH: usize = 60;
 const PHOTO_RENDITION_SINCE: &str = "2026-10-17T17:00:00Z";
 const TEAM_AVATAR_PREFIX: &str = "team:";
@@ -146,11 +149,11 @@ fn encode_jpeg_on_white(square: &image::RgbaImage, quality: u8) -> Option<Vec<u8
     Some(jpeg)
 }
 
-fn avatar_cutoff(now: DateTime<Utc>) -> DateTime<Utc> {
+pub fn avatar_cutoff(now: DateTime<Utc>) -> DateTime<Utc> {
     let since = DateTime::parse_from_rfc3339(PHOTO_RENDITION_SINCE)
         .map(|since| since.with_timezone(&Utc))
         .unwrap_or(DateTime::UNIX_EPOCH);
-    (now - Duration::days(AVATAR_MAX_AGE_DAYS)).max(since)
+    (now - AVATAR_MAX_AGE).max(since)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,10 +177,8 @@ impl<R: Remote> SyncEngine<R> {
         unique.sort();
         unique.dedup();
         let wanted = self.store.avatar_ids_needing_fetch(&unique, cutoff)?;
-        let claimed = self.claim_avatar_ids(wanted);
-        let outcome = self.fetch_claimed_avatars(&claimed).await;
-        self.release_avatar_ids(&claimed);
-        outcome
+        let claim = self.claim_avatar_ids(wanted);
+        self.fetch_claimed_avatars(&claim.ids).await
     }
 
     async fn fetch_claimed_avatars(&self, claimed: &[String]) -> Result<()> {
@@ -240,7 +241,9 @@ impl<R: Remote> SyncEngine<R> {
                     }
                 };
                 fetched_any = true;
-                if bytes.is_some() {
+                let previous = self.store.avatar(user_id)?;
+                if previous.as_ref().and_then(|record| record.bytes.as_deref()) != bytes.as_deref()
+                {
                     changed.push(user_id.clone());
                 }
                 self.store.upsert_avatar(&AvatarRecord {
@@ -293,13 +296,18 @@ impl<R: Remote> SyncEngine<R> {
             .collect()
             .await;
         let mut first_error = None;
+        let mut fetched_any = false;
         let mut changed = Vec::new();
         for (key, photo) in outcomes {
+            let previous = self.store.avatar(&key)?;
             let record = match photo {
                 Ok(photo) => {
+                    fetched_any = true;
                     let (bytes, content_type) =
                         fitted_picture(photo.bytes, photo.content_type).unzip();
-                    if bytes.is_some() {
+                    if previous.as_ref().and_then(|record| record.bytes.as_deref())
+                        != bytes.as_deref()
+                    {
                         changed.push(key.clone());
                     }
                     AvatarRecord {
@@ -311,25 +319,29 @@ impl<R: Remote> SyncEngine<R> {
                 }
                 Err(error) => {
                     first_error.get_or_insert(error);
+                    let (bytes, content_type) = match previous {
+                        Some(previous) if previous.bytes.is_some() => {
+                            (previous.bytes, previous.content_type)
+                        }
+                        _ => (None, String::new()),
+                    };
                     AvatarRecord {
                         user_id: key,
-                        bytes: None,
-                        content_type: String::new(),
-                        fetched_at: Utc::now() - Duration::days(AVATAR_MAX_AGE_DAYS)
-                            + CHAT_PICTURE_RETRY,
+                        bytes,
+                        content_type,
+                        fetched_at: Utc::now() - AVATAR_MAX_AGE + CHAT_PICTURE_RETRY,
                     }
                 }
             };
             self.store.upsert_avatar(&record)?;
         }
-        let fetched_none = changed.is_empty();
-        if !fetched_none {
+        if !changed.is_empty() {
             let _ = self
                 .events
                 .send(CoreEvent::AvatarsChanged { user_ids: changed });
         }
         match first_error {
-            Some(error) if fetched_none => Err(error),
+            Some(error) if !fetched_any => Err(error),
             Some(error) => {
                 self.report(format!("some chat pictures could not be fetched: {error}"));
                 Ok(())
@@ -371,23 +383,37 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn claim_avatar_ids(&self, wanted: Vec<String>) -> Vec<String> {
+    fn claim_avatar_ids(&self, wanted: Vec<String>) -> AvatarClaim<'_> {
         let mut in_flight = self
             .avatars_in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        wanted
+        let ids = wanted
             .into_iter()
             .filter(|user_id| in_flight.insert(user_id.clone()))
-            .collect()
+            .collect();
+        AvatarClaim {
+            in_flight: &self.avatars_in_flight,
+            ids,
+        }
     }
+}
 
-    fn release_avatar_ids(&self, claimed: &[String]) {
+struct AvatarClaim<'a> {
+    in_flight: &'a Mutex<HashSet<String>>,
+    ids: Vec<String>,
+}
+
+impl Drop for AvatarClaim<'_> {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
         let mut in_flight = self
-            .avatars_in_flight
+            .in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for user_id in claimed {
+        for user_id in &self.ids {
             in_flight.remove(user_id);
         }
     }
@@ -480,9 +506,6 @@ mod tests {
             .with_timezone(&Utc);
         assert_eq!(avatar_cutoff(since + Duration::days(1)), since);
         let later = since + Duration::days(30);
-        assert_eq!(
-            avatar_cutoff(later),
-            later - Duration::days(AVATAR_MAX_AGE_DAYS)
-        );
+        assert_eq!(avatar_cutoff(later), later - AVATAR_MAX_AGE);
     }
 }

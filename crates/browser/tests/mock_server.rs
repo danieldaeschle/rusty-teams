@@ -1,11 +1,12 @@
 mod common;
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use browser::{
     App, BrowserError, BrowserEvent, LoginState, Mode, RendererState, Watchdog, WatchdogConfig,
 };
-use common::harness;
+use common::{harness, harness_with_profile_release};
 use tokio::sync::mpsc::Receiver;
 
 const TEAMS: &str = "https://teams.cloud.microsoft/";
@@ -97,6 +98,36 @@ async fn ensure_running_on_a_running_browser_opens_only_missing_tabs() {
 }
 
 #[tokio::test]
+async fn an_identity_provider_page_reached_from_teams_is_a_sign_in_and_gets_no_extra_tab() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    harness.mock.set_history("P0", &[TEAMS]);
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(harness.mock.urls(), [FOREIGN]);
+    let status = harness.browser.status().await.unwrap();
+    assert_eq!(status.login_state, LoginState::Required);
+    assert_eq!(status.sign_in_host.as_deref(), Some("example.com"));
+}
+
+#[tokio::test]
+async fn a_stray_page_without_teams_is_no_sign_in() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    let status = harness.browser.status().await.unwrap();
+    assert_eq!(status.login_state, LoginState::NotRequired);
+    assert_eq!(status.sign_in_host, None);
+}
+
+#[tokio::test]
+async fn a_link_that_went_through_microsoft_sign_in_is_no_sign_in() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    harness.mock.set_history("P0", &[FOREIGN_ICON, LOGIN]);
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(harness.mock.urls(), [FOREIGN, TEAMS]);
+}
+
+#[tokio::test]
 async fn a_browser_that_shows_its_own_page_gets_the_start_urls_as_tabs() {
     let harness = harness().await;
     *harness.launcher.foreign.lock().unwrap() = Some(vec!["chrome://brave-origin-startup/"]);
@@ -167,6 +198,39 @@ async fn login_window_restarts_visible_and_headless_goes_back() {
 }
 
 #[tokio::test]
+async fn sign_in_brings_the_open_window_forward_without_a_restart() {
+    let harness = harness().await;
+    assert_eq!(harness.browser.show_login_window().await, None);
+
+    harness.browser.login_window().await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().len();
+    let pid = harness.mock.starts.load(Ordering::SeqCst);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert_eq!(harness.launcher.requests.lock().unwrap().len(), launches);
+    let brought_forward = |harness: &common::Harness| {
+        let requests = std::mem::take(&mut harness.mock.state.lock().unwrap().requests);
+        requests
+            .iter()
+            .any(|request| request == "CDP Page.bringToFront")
+    };
+    assert!(brought_forward(&harness));
+
+    // The Microsoft sign-in page replaced the Teams tab.
+    harness.mock.set_urls(&[LOGIN]);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert!(brought_forward(&harness));
+
+    // The organization's own sign-in page, reached from Teams.
+    harness.mock.set_urls(&[FOREIGN]);
+    harness.mock.set_history("P0", &[TEAMS]);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert!(brought_forward(&harness));
+
+    harness.browser.headless().await.unwrap();
+    assert_eq!(harness.browser.show_login_window().await, None);
+}
+
+#[tokio::test]
 async fn login_window_without_teams_tab_opens_only_teams() {
     let harness = harness().await;
     harness.browser.login_window().await.unwrap();
@@ -215,6 +279,130 @@ async fn stop_closes_the_browser_over_cdp() {
     harness.browser.stop().await.unwrap();
     assert!(!harness.browser.is_running().await);
     harness.browser.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn headless_parked_starts_on_the_park_page() {
+    let harness = harness().await;
+    harness.browser.headless_parked().await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches[0].start_urls, [PARKED_TEAMS]);
+}
+
+#[tokio::test]
+async fn watchdog_leaves_a_sleeping_browser_down_until_it_is_woken() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), fast_watchdog());
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+    harness.browser.fall_asleep().await.unwrap();
+    assert!(harness.browser.is_asleep());
+    assert!(!harness.browser.is_running().await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!harness.browser.is_running().await);
+    harness.browser.wake_from_sleep(true).await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    assert!(harness.browser.is_running().await);
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [PARKED_TEAMS]);
+    harness.browser.fall_asleep().await.unwrap();
+    harness.browser.wake_from_sleep(false).await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [TEAMS]);
+}
+
+#[tokio::test]
+async fn ensure_running_brings_a_sleeping_browser_back_on_the_park_page() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    harness.browser.fall_asleep().await.unwrap();
+    harness.browser.ensure_running().await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [PARKED_TEAMS]);
+}
+
+#[tokio::test]
+async fn idle_sleep_leaves_a_visible_sign_in_window_running() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    harness.browser.login_window().await.unwrap();
+    harness.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    assert!(harness.browser.is_running().await);
+    assert!(harness.browser.is_visible_managed());
+}
+
+#[tokio::test]
+async fn idle_sleep_waits_until_the_chromium_tab_is_parked() {
+    let unparked = harness().await;
+    unparked.browser.ensure_running().await.unwrap();
+    unparked.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(!unparked.browser.is_asleep());
+    assert!(unparked.browser.is_running().await);
+
+    let parked = harness().await;
+    parked.mock.start(&[PARKED_TEAMS]).await;
+    parked.browser.ensure_running().await.unwrap();
+    parked.browser.fall_asleep_if_idle(|| true).await.unwrap();
+    assert!(parked.browser.is_asleep());
+    assert!(!parked.browser.is_running().await);
+}
+
+#[tokio::test]
+async fn parked_msal_cache_check_reads_the_park_page() {
+    let harness = harness().await;
+    harness.mock.start(&[PARKED_TEAMS]).await;
+    assert!(!harness.browser.teams_has_msal_cache().await);
+    assert!(
+        !harness
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.contains("Runtime.evaluate"))
+    );
+    let _ = harness.browser.teams_has_msal_cache_on_parked_tab().await;
+    assert!(
+        harness
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.contains("Runtime.evaluate"))
+    );
+}
+
+#[tokio::test]
+async fn stop_waits_for_the_browser_process_and_no_longer() {
+    let limit = Duration::from_secs(10);
+    let harness = harness_with_profile_release(limit).await;
+    harness.browser.ensure_running().await.unwrap();
+
+    let held = Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let launcher = harness.launcher.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(held).await;
+        launcher.exited.store(true, Ordering::SeqCst);
+    });
+    harness.browser.stop().await.unwrap();
+    assert!(harness.launcher.exited.load(Ordering::SeqCst));
+    assert!(started.elapsed() >= held);
+    assert!(started.elapsed() < limit);
+}
+
+#[tokio::test]
+async fn stop_waits_the_whole_time_when_the_process_is_unknown() {
+    let limit = Duration::from_millis(400);
+    let harness = harness_with_profile_release(limit).await;
+    harness.browser.ensure_running().await.unwrap();
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    harness.launcher.exited.store(true, Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    harness.browser.stop().await.unwrap();
+    assert!(started.elapsed() >= limit);
 }
 
 #[tokio::test]
@@ -530,6 +718,47 @@ async fn hung_stop_falls_back_to_kill_when_close_is_ignored() {
 }
 
 #[tokio::test]
+async fn watchdog_backs_off_repeated_hung_restarts() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let config = WatchdogConfig {
+        probe_interval: Duration::from_millis(600),
+        ..fast_watchdog()
+    };
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), config);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+
+    // Keep the mock hung across the relaunch so no slow-wakeup race can produce an Ok probe
+    // before the test re-arms the hang.
+    harness.mock.set_stay_hung(true);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+
+    let first_restart_seen = tokio::time::Instant::now();
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    let second_gap = first_restart_seen.elapsed();
+    // With 600 ms probe_interval and 200 ms probe timeout, two unbacked-off probes take ~1.6 s;
+    // the 4x cooldown waits at least 2.4 s from restart completion (2.1 s leaves scheduling slack).
+    assert!(
+        second_gap >= Duration::from_millis(2100),
+        "second hung restart happened too quickly: {second_gap:?}"
+    );
+    harness.mock.answer_again();
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert_eq!(harness.launcher.requests.lock().unwrap().len(), 3);
+    assert_eq!(harness.browser.probe_renderer().await, RendererState::Ok);
+}
+
+#[tokio::test]
 async fn the_mcas_proxy_is_remembered_per_profile_not_per_process() {
     let proxied = harness().await;
     let plain = harness().await;
@@ -720,4 +949,12 @@ async fn a_foreign_listener_during_start_returns_port_taken_instead_of_timeout()
         matches!(started, Err(BrowserError::PortTaken(_))),
         "{started:?}"
     );
+}
+
+#[tokio::test]
+async fn mocks_never_share_a_port() {
+    let mut ports = std::collections::HashSet::new();
+    for _ in 0..200 {
+        assert!(ports.insert(common::MockChrome::new().await.port));
+    }
 }

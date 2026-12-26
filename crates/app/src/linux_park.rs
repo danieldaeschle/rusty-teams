@@ -1,7 +1,7 @@
-//! Linux with a Chromium browser: parks the hidden Teams tab on a static page of its own
-//! origin, like the WebView2 host does on Windows. The running Teams web app holds close to a
-//! gigabyte; the parked page keeps the MSAL cache reachable for token refreshes at a fraction
-//! of that. The session wakes the tab when it needs the running app again
+//! Linux and macOS with a Chromium browser: parks the hidden Teams tab on a static page of
+//! its own origin, like the WebView2 host does on Windows. The running Teams web app holds
+//! close to a gigabyte; the parked page keeps the MSAL cache reachable for token refreshes at
+//! a fraction of that. The session wakes the tab when it needs the running app again
 //! (`Transport::wake`), and this parks it once more.
 //!
 //! The quiet period counts from the last time the session opened or woke the tab, not from
@@ -23,10 +23,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use session::Transport as _;
 
 const PARK_DELAY: Duration = Duration::from_secs(60);
 const PARK_POLL: Duration = Duration::from_secs(15);
+/// Same idle window as Windows WebView2 (`webview::sleep::SLEEP_AFTER`).
+pub(crate) const SLEEP_AFTER: Duration = Duration::from_secs(180);
 /// How long the navigation to the park page may take before it counts as not landed.
 const PARK_SETTLE: Duration = Duration::from_secs(10);
 const PARK_CHECK: Duration = Duration::from_secs(1);
@@ -51,6 +52,8 @@ pub struct ParkClock {
     // goes up on every open, wake and park attempt, so a wake in between is seen
     uses: AtomicU64,
     last_use: Mutex<Instant>,
+    /// Last open or wake. Park attempts do not reset this, so sleep can follow 180 s after the last call.
+    last_open: Mutex<Instant>,
 }
 
 impl ParkClock {
@@ -60,12 +63,16 @@ impl ParkClock {
             failures: AtomicUsize::new(0),
             uses: AtomicU64::new(0),
             last_use: Mutex::new(Instant::now()),
+            last_open: Mutex::new(Instant::now()),
         })
     }
 
     /// The tab was just opened or woken: leave it running for the quiet period.
     pub fn touch(&self) {
         let _ = self.mark_use();
+        if let Ok(mut last_open) = self.last_open.lock() {
+            *last_open = Instant::now();
+        }
     }
 
     /// Also call before a park, so the next try waits a full quiet period. Returns the new use
@@ -122,18 +129,39 @@ impl ParkClock {
                 .lock()
                 .is_ok_and(|last_use| now.duration_since(*last_use) >= PARK_DELAY)
     }
+
+    /// Idle long enough to stop the browser. Counts from the last open or wake, not from a park.
+    pub(crate) fn sleep_due(&self, now: Instant) -> bool {
+        self.holds.load(Ordering::SeqCst) == 0
+            && self
+                .last_open
+                .lock()
+                .is_ok_and(|last_open| now.duration_since(*last_open) >= SLEEP_AFTER)
+    }
+
+    fn held(&self) -> bool {
+        self.holds.load(Ordering::SeqCst) > 0
+    }
 }
 
-pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
-    let transport = session::CdpTransport::new(endpoint);
+pub fn spawn(
+    clock: Arc<ParkClock>,
+    browser: browser::Browser,
+    endpoint: &str,
+    on_guest_tenant: impl Fn() -> bool + Send + 'static,
+) {
+    let transport = browser::session_transport(&browser, endpoint);
     app_base::runtime::handle().spawn(async move {
         while !clock.given_up() {
             tokio::time::sleep(PARK_POLL).await;
-            // the proxy can make the park page a blocked download, so dont park behind it
-            if browser.behind_mcas() {
+            if !session_may_park(browser.behind_mcas(), on_guest_tenant()) {
                 continue;
             }
-            if !clock.due(Instant::now()) || browser.is_busy() || browser.is_visible_managed() {
+            if browser.is_asleep()
+                || !clock.due(Instant::now())
+                || browser.is_busy()
+                || browser.is_visible_managed()
+            {
                 continue;
             }
             // False for a parked tab, a login page and a Teams that has not signed in yet.
@@ -161,6 +189,100 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     });
 }
 
+/// The MCAS proxy can turn the park page into a blocked download. A guest sign-in moves the tab
+/// onto that tenant, and a wake loads the plain start URL, which drops the tenantId.
+fn session_may_park(behind_mcas: bool, on_guest_tenant: bool) -> bool {
+    !behind_mcas && !on_guest_tenant
+}
+
+/// Why the managed browser stays up. Same idea as Windows `webview::sleep::blocker`.
+pub(crate) fn sleep_blocker(
+    personal: bool,
+    visible: bool,
+    held: bool,
+    behind_mcas: bool,
+    on_guest_tenant: bool,
+    login_pending: bool,
+    chromium_unparked: bool,
+    busy: bool,
+) -> Option<&'static str> {
+    [
+        (personal, "personal"),
+        (visible, "sign-in window"),
+        (held, "tab held"),
+        (behind_mcas, "MCAS"),
+        (on_guest_tenant, "guest tenant"),
+        (login_pending, "sign-in pending"),
+        (chromium_unparked, "tab is not parked"),
+        (busy, "browser busy"),
+    ]
+    .into_iter()
+    .find_map(|(blocked, reason)| blocked.then_some(reason))
+}
+
+pub fn spawn_sleep(
+    clock: Arc<ParkClock>,
+    browser: browser::Browser,
+    personal: bool,
+    on_guest_tenant: impl Fn() -> bool + Send + Sync + 'static,
+) {
+    app_base::runtime::handle().spawn(async move {
+        loop {
+            tokio::time::sleep(PARK_POLL).await;
+            if browser.is_asleep() || !clock.sleep_due(Instant::now()) {
+                continue;
+            }
+            let Ok(status) = browser.status().await else {
+                continue;
+            };
+            if !status.running {
+                continue;
+            }
+            let login_pending = status.login_state == browser::LoginState::Required;
+            let chromium = browser.bidi().is_none();
+            let parked = status
+                .tabs
+                .iter()
+                .any(|tab| tab.app == Some(browser::App::Teams) && tab.parked);
+            // Firefox never parks through the Chromium park loop, so the cache check happens here.
+            // After sign-in and a token wake the tab sits on robots.txt; that page is still the
+            // Teams origin, so the cache check must allow a parked tab.
+            if !chromium && !browser.teams_has_msal_cache_on_parked_tab().await {
+                continue;
+            }
+            if let Some(reason) = sleep_blocker(
+                personal,
+                browser.is_visible_managed(),
+                clock.held(),
+                browser.behind_mcas(),
+                on_guest_tenant(),
+                login_pending,
+                chromium && !parked,
+                browser.is_busy(),
+            ) {
+                log::debug!("managed browser stays awake, {reason}");
+                continue;
+            }
+            if !clock.sleep_due(Instant::now()) {
+                continue;
+            }
+            let clock_for_sleep = clock.clone();
+            let guest_for_sleep = &on_guest_tenant;
+            if let Err(error) = browser
+                .fall_asleep_if_idle(|| {
+                    clock_for_sleep.sleep_due(Instant::now())
+                        && !clock_for_sleep.held()
+                        && !guest_for_sleep()
+                        && !personal
+                })
+                .await
+            {
+                log::warn!("managed browser did not sleep: {error}");
+            }
+        }
+    });
+}
+
 /// What one park attempt says about the park page.
 #[derive(Debug, PartialEq, Eq)]
 enum Attempt {
@@ -174,7 +296,7 @@ enum Attempt {
 
 async fn park(
     browser: &browser::Browser,
-    transport: &session::CdpTransport,
+    transport: &std::sync::Arc<dyn session::Transport>,
     clock: &ParkClock,
     attempt: u64,
 ) -> Attempt {
@@ -194,11 +316,17 @@ async fn park(
     if !clock.may_navigate(attempt) {
         return Attempt::Inconclusive;
     }
+    let park_url = tabs
+        .iter()
+        .find(|tab| tab.app == Some(browser::App::Teams))
+        .and_then(|tab| tab.host.as_deref())
+        .map(|host| app.park_url_like(&format!("https://{host}/")))
+        .unwrap_or_else(|| app.park_url(false));
     // the tab is not on the proxy, so the park page is the plain origin one. A blocked or
     // failed page load still answers Ok, an Err is a lost connection to the tab, which says
     // nothing about the park page.
     if let Err(error) = control
-        .call("Page.navigate", json!({ "url": app.park_url(false) }))
+        .call("Page.navigate", json!({ "url": park_url }))
         .await
     {
         log::debug!("park navigation lost the tab: {error}");
@@ -265,6 +393,7 @@ mod tests {
     fn clock_used(ago: Duration) -> Arc<ParkClock> {
         let clock = ParkClock::new();
         *clock.last_use.lock().unwrap() = Instant::now() - ago;
+        *clock.last_open.lock().unwrap() = Instant::now() - ago;
         clock
     }
 
@@ -309,7 +438,15 @@ mod tests {
             login: false,
             parked: false,
             web: host.is_some(),
+            secure: host.is_some(),
         }
+    }
+
+    #[test]
+    fn a_tab_on_a_guest_tenant_or_behind_mcas_never_parks() {
+        assert!(session_may_park(false, false));
+        assert!(!session_may_park(false, true));
+        assert!(!session_may_park(true, false));
     }
 
     #[test]
@@ -462,5 +599,60 @@ mod tests {
         assert!(clock.keep_parking_after(true));
         assert!(clock.keep_parking_after(false));
         assert!(!clock.given_up());
+    }
+
+    #[test]
+    fn a_browser_sleeps_only_after_the_sleep_window() {
+        assert!(!clock_used(SLEEP_AFTER - Duration::from_secs(1)).sleep_due(Instant::now()));
+        assert!(clock_used(SLEEP_AFTER).sleep_due(Instant::now()));
+    }
+
+    #[test]
+    fn a_park_does_not_restart_the_sleep_clock() {
+        let clock = clock_used(SLEEP_AFTER);
+        let _ = clock.mark_use();
+        assert!(clock.sleep_due(Instant::now()));
+        clock.touch();
+        assert!(!clock.sleep_due(Instant::now()));
+    }
+
+    #[test]
+    fn sleep_waits_for_work_park_and_an_idle_tab() {
+        assert_eq!(
+            sleep_blocker(false, false, false, false, false, false, false, false),
+            None
+        );
+        assert_eq!(
+            sleep_blocker(true, false, false, false, false, false, false, false),
+            Some("personal")
+        );
+        assert_eq!(
+            sleep_blocker(false, true, false, false, false, false, false, false),
+            Some("sign-in window")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, true, false, false, false, false, false),
+            Some("tab held")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, false, true, false, false, false, false),
+            Some("MCAS")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, false, false, true, false, false, false),
+            Some("guest tenant")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, false, false, false, true, false, false),
+            Some("sign-in pending")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, false, false, false, false, true, false),
+            Some("tab is not parked")
+        );
+        assert_eq!(
+            sleep_blocker(false, false, false, false, false, false, false, true),
+            Some("browser busy")
+        );
     }
 }

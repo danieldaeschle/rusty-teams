@@ -21,12 +21,16 @@ const ENDPOINT_NAME: &str = "WebDriver BiDi";
 
 static NEXT_CHANNEL: AtomicU64 = AtomicU64::new(1);
 
-/// The transport that fits the browser: BiDi for Firefox, the CDP endpoint otherwise.
+/// The transport that fits the browser: BiDi for Firefox, the debugging pipe for a Chromium
+/// started on one, the CDP endpoint on its port otherwise.
 pub fn session_transport(browser: &Browser, endpoint: &str) -> Arc<dyn Transport> {
-    match browser.bidi() {
-        Some(bidi) => Arc::new(BidiTransport::new(bidi.clone())),
-        None => Arc::new(session::CdpTransport::new(endpoint)),
+    if let Some(bidi) = browser.bidi() {
+        return Arc::new(BidiTransport::new(bidi.clone()));
     }
+    if browser.config().uses_pipe() {
+        return Arc::new(crate::pipe_transport::PipeTransport::new(browser.clone()));
+    }
+    Arc::new(session::CdpTransport::new(endpoint))
 }
 
 pub struct BidiTransport {
@@ -120,12 +124,12 @@ impl Transport for BidiTransport {
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let contexts = self.contexts().await?;
             Ok(Diagnosis {
                 login_pending: contexts.iter().any(|context| is_login_url(&context.url)),
-                app_tab_open: App::ALL
+                app_tab_open: apps
                     .iter()
                     .any(|&app| contexts.iter().any(|context| is_app_url(app, &context.url))),
             })
@@ -156,9 +160,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (bidi, context, state) = (bidi.clone(), context.clone(), state.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome =
                             translate(&bidi, &context, &state, &command.method, &command.params).await;
                         command.respond(outcome);
@@ -306,6 +313,29 @@ async fn translate(
             "{other} is not available over WebDriver BiDi"
         ))),
     }
+}
+
+/// Cookies from every open Firefox tab, in the CDP shape `Storage.getCookies` answers.
+pub(crate) async fn all_cookies(bidi: &Bidi) -> std::result::Result<Value, BrowserError> {
+    let mut collected = Vec::new();
+    for context in bidi.contexts().await? {
+        let page = cookies(bidi, &context.id).await?;
+        if let Some(page) = page["cookies"].as_array() {
+            collected.extend(page.iter().cloned());
+        }
+    }
+    Ok(json!({"cookies": collected}))
+}
+
+/// Writes `Storage.setCookies` parameters through BiDi.
+pub(crate) async fn set_cookies(
+    bidi: &Bidi,
+    params: &Value,
+) -> std::result::Result<(), BrowserError> {
+    for cookie in params["cookies"].as_array().into_iter().flatten() {
+        set_cookie(bidi, cookie).await?;
+    }
+    Ok(())
 }
 
 /// `Storage.getCookies` for one tab, answered in the CDP shape `session::msal_key` reads.

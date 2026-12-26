@@ -7,6 +7,7 @@ use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
+use crate::meeting_timer::{self, MeetingTimerState};
 use crate::organizer::{self, Invitee, Target};
 use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
@@ -17,7 +18,7 @@ use crate::transfer::{self, TransferTarget};
 use crate::trouter_events::{CallbackLinks, acceptance_links, acknowledgement_links};
 use crate::video_layout::MediaDescription;
 
-pub const EPCONV_URL: &str = "https://api-emea.flightproxy.teams.microsoft.com/api/v2/epconv";
+pub const EPCONV_URL: &str = chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE;
 pub const ECHO_BOT_MRI: &str = "28:cf28171e-fcfd-47e4-a1d6-79460b0b3ca0";
 pub const CHATSVC_REGION: &str = "emea";
 const CLIENT_HEADER: &str = "SkypeSpaces/1415/26091712213/os=windows; osVer=NT 10.0; deviceType=computer; browser=chrome; browserVer=155.0.0.0/TsCallingVersion=2026.36.01.5/Ovb=97a9cc3f0dd74681da27f28dfcebcf05da30ef6e";
@@ -27,10 +28,25 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
+const WORK_TEAMS_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("teams.microsoft.com"),
+    HostRule::Domain("teams.microsoft.us"),
+];
+const PERSONAL_TEAMS_HOSTS: [HostRule; 3] = [
+    HostRule::Domain("teams.live.com"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
+];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
+/// Consumer calling flightproxy prefix used by personal Teams Free (`teams.live.com`).
+pub const FLIGHTPROXY_CP: &str = "https://api.flightproxy.skype.com/api/v2/cp";
+/// Consumer conversation-controller start URL (`POST` with `X-Skypetoken`).
+pub const PERSONAL_CPCONV_URL: &str = "https://api.flightproxy.skype.com/api/v2/cpconv";
+/// The parts of a conversation answer Teams applies like a conversationUpdate when the answer
+/// arrives (`processConversationServiceResponse` in the web client).
+const MEETING_STATE_KEYS: [&str; 2] = ["meetingDetails", "meetingStates"];
 const CONVERSATION_LINK_NAMES: [&str; 11] = [
     "conversationEnd",
     "conversationUpdate",
@@ -59,7 +75,6 @@ const CALL_LINK_NAMES: [&str; 5] = [
     "redirection",
     "end",
 ];
-const AUDIO_MODALITIES: [&str; 1] = ["Audio"];
 pub(crate) const MEETING_MESSAGE_ID: &str = "0";
 const RAISE_HANDS: &str = "raiseHands";
 const CANCEL_CODE: i64 = 487;
@@ -95,6 +110,8 @@ pub struct Callee {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeetingTarget {
     pub thread_id: String,
+    /// The chat message the meeting is anchored to; `None` falls back to `MEETING_MESSAGE_ID`.
+    pub message_id: Option<String>,
     pub tenant_id: String,
     pub organizer_id: String,
     pub meeting_data: Option<Value>,
@@ -132,7 +149,11 @@ pub struct Conversation {
     pub controller: String,
     pub links: BTreeMap<String, String>,
     pub chat_thread: Option<String>,
+    pub chat_message_id: Option<String>,
     pub roster: Option<Value>,
+    /// Meeting details and states already set when the conversation answered, such as a
+    /// recording consent that is required from the start.
+    pub meeting_state: Option<Value>,
 }
 
 impl Conversation {
@@ -157,13 +178,26 @@ fn plain_https(url: &str) -> Result<Url> {
         .ok_or_else(|| Error::Signaling("link is not plain https".into()))
 }
 
+fn trusted_epconv_url(url: String) -> String {
+    let cleaned = url.trim_end_matches('/').to_owned();
+    if ensure_teams_url(&cleaned).is_ok() && cleaned.to_ascii_lowercase().contains("/epconv") {
+        cleaned
+    } else {
+        EPCONV_URL.to_owned()
+    }
+}
+
 /// Bearer requests only go to Teams hosts; links come from server answers.
 pub fn ensure_teams_url(url: &str) -> Result<()> {
     trusted_teams_url(url).map(|_| ())
 }
 
 fn trusted_teams_url(url: &str) -> Result<Url> {
-    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+    trusted_url_for_hosts(url, &WORK_TEAMS_HOSTS)
+}
+
+fn trusted_url_for_hosts(url: &str, hosts: &[HostRule]) -> Result<Url> {
+    trusted_https_url(url, hosts).ok_or_else(|| {
         let host = Url::parse(url)
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_owned))
@@ -172,9 +206,11 @@ fn trusted_teams_url(url: &str) -> Result<Url> {
     })
 }
 
-fn is_backend_host(host: &str) -> bool {
+fn is_backend_host(host: &str, personal: bool) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
+        && !(personal
+            && (host == "api.flightproxy.skype.com" || host.ends_with(".flightproxy.skype.com")))
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -184,13 +220,24 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
+    routed_url_with_base(url, FLIGHTPROXY_EP)
+}
+
+/// Same as [`routed_url`], parameterized for work (`FLIGHTPROXY_EP`) vs personal (`FLIGHTPROXY_CP`).
+pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String> {
     let parsed = plain_https(url)?;
     let host = parsed.host_str().unwrap_or_default();
-    if !is_backend_host(host) {
-        return Ok(trusted_teams_url(url)?.into());
+    let personal = flightproxy_base == FLIGHTPROXY_CP;
+    if !is_backend_host(host, personal) {
+        let hosts: &[HostRule] = if personal {
+            &PERSONAL_TEAMS_HOSTS
+        } else {
+            &WORK_TEAMS_HOSTS
+        };
+        return Ok(trusted_url_for_hosts(url, hosts)?.into());
     }
     let path = &parsed[Position::BeforePath..];
-    Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+    Ok(format!("{flightproxy_base}/{host}{path}"))
 }
 
 const FAILURE_BODY_CHARS: usize = 240;
@@ -210,10 +257,43 @@ fn success_line(status: u16, traced: bool) -> Option<String> {
     (!traced).then(|| format!("HTTP {status}"))
 }
 
+fn status_delivery_uncertain(status: u16) -> bool {
+    matches!(status, 0 | 408 | 500..=599)
+}
+
+fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
+    match response {
+        // Native HTTP reports a transport failure as status zero.
+        Ok(response) => status_delivery_uncertain(response.status),
+        Err(error) => error.delivery_uncertain(),
+    }
+}
+
 /// Status plus a short body excerpt for the timeline and `Error::Signaling`.
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
     format!("HTTP {status} {reason}")
+}
+
+pub(crate) fn signaling_response_error(label: &str, status: u16, body: &str) -> Error {
+    let detail = signaling_failure_detail(status, body);
+    let message = format!("{label} answered {detail}");
+    if status_delivery_uncertain(status) {
+        Error::SignalingUncertain(message)
+    } else {
+        Error::Signaling(message)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionsAnswer {
+    Accepted,
+    /// The mixer is still taking the call over and refused the change; it may be sent again.
+    EscalationInProgress,
+}
+
+fn escalation_in_progress(body: &Value) -> bool {
+    body["operationFailure"]["code"].as_i64() == Some(491)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,6 +314,9 @@ pub struct Signaling {
     timeline: Timeline,
     endpoint_state_sequence: std::sync::atomic::AtomicU32,
     state_sequence: std::sync::atomic::AtomicU32,
+    epconv_url: String,
+    flightproxy_base: &'static str,
+    personal: bool,
 }
 
 pub struct Invitation<'a> {
@@ -284,6 +367,16 @@ impl Signaling {
         routing: TenantRouting,
         timeline: Timeline,
     ) -> Self {
+        Self::with_epconv(session, poll_session, routing, timeline, EPCONV_URL)
+    }
+
+    pub fn with_epconv(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+        epconv_url: impl Into<String>,
+    ) -> Self {
         Signaling {
             session,
             poll_session,
@@ -292,6 +385,31 @@ impl Signaling {
             timeline,
             endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
             state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: trusted_epconv_url(epconv_url.into()),
+            flightproxy_base: FLIGHTPROXY_EP,
+            personal: false,
+        }
+    }
+
+    /// Personal Teams Free (`teams.live.com`) signaling over `cpconv` / `/api/v2/cp/`
+    /// with `X-Skypetoken` injected inside the personal tab (`PersonalCookieTransport`).
+    pub fn with_personal(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+    ) -> Self {
+        Signaling {
+            session,
+            poll_session,
+            chain_id: uuid::Uuid::new_v4().to_string(),
+            routing,
+            timeline,
+            endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
+            state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: PERSONAL_CPCONV_URL.to_owned(),
+            flightproxy_base: FLIGHTPROXY_CP,
+            personal: true,
         }
     }
 
@@ -332,25 +450,66 @@ impl Signaling {
         &self,
         session: &Session,
         label: &str,
+        request: Request,
+        trace: Option<&RequestTrace>,
+    ) -> Result<ApiResponse> {
+        let response = self.exchange_raw(session, request, trace).await?;
+        self.check_response(label, response, trace.is_some())
+    }
+
+    async fn exchange_raw(
+        &self,
+        session: &Session,
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
-        request.url = routed_url(&request.url)?;
+        request.url = routed_url_with_base(&request.url, self.flightproxy_base)?;
+        if self.personal {
+            use chatsvc::messages::MessageTransport;
+            let response = chatsvc::personal::PersonalCookieTransport::new(session)
+                .send(request)
+                .await
+                .map_err(|error| Error::Signaling(format!("personal signaling: {error}")))?;
+            return Ok(response);
+        }
         let requests = [request];
-        let response = match trace {
+        Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
             None => session.batch(&requests, &ic3_scope()).await?,
         }
-        .remove(0);
+        .remove(0))
+    }
+
+    fn check_response(
+        &self,
+        label: &str,
+        response: ApiResponse,
+        traced: bool,
+    ) -> Result<ApiResponse> {
         if response.is_success() {
-            if let Some(line) = success_line(response.status, trace.is_some()) {
+            if let Some(line) = success_line(response.status, traced) {
                 self.timeline.record(label, line);
             }
             return Ok(response);
         }
-        let detail = signaling_failure_detail(response.status, &response.body.to_string());
-        self.timeline.record(label, detail.clone());
-        Err(Error::Signaling(format!("{label} answered {detail}")))
+        let body = response.body.to_string();
+        let detail = signaling_failure_detail(response.status, &body);
+        self.timeline.record(label, detail);
+        Err(signaling_response_error(label, response.status, &body))
+    }
+
+    /// A lost HTTP response does not cancel the offer. Its tagged answer
+    /// or rejection can still arrive through the callback channel.
+    pub(crate) async fn post_meeting_offer(&self, url: &str, body: Value) -> Result<()> {
+        let label = "POST mediaRenegotiation (same peer)";
+        let request = self.request(Method::Post, url, Some(body));
+        let response = self.exchange_raw(&self.session, request, None).await;
+        if delivery_uncertain(&response) {
+            self.timeline
+                .record(label, "delivery uncertain, awaiting callback");
+            return Ok(());
+        }
+        self.check_response(label, response?, false).map(|_| ())
     }
 
     async fn send(
@@ -404,7 +563,7 @@ impl Signaling {
             .send_traced(
                 "POST epconv",
                 Method::Post,
-                EPCONV_URL,
+                &self.epconv_url,
                 epconv_body(invitation),
             )
             .await?;
@@ -417,9 +576,20 @@ impl Signaling {
         callbacks: &CallbackLinks,
         meeting: &MeetingTarget,
     ) -> Result<Conversation> {
+        self.subscribe_meeting_at(&self.epconv_url, from, callbacks, meeting)
+            .await
+    }
+
+    pub(crate) async fn subscribe_meeting_at(
+        &self,
+        url: &str,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+        meeting: &MeetingTarget,
+    ) -> Result<Conversation> {
         let body = subscribe_body(from, callbacks, meeting);
         let response = self
-            .send_traced("POST epconv subscribe", Method::Post, EPCONV_URL, body)
+            .send_traced("POST epconv subscribe", Method::Post, url, body)
             .await?;
         conversation_from(&response.body)
     }
@@ -433,7 +603,7 @@ impl Signaling {
     ) -> Result<(MeetingTarget, Conversation)> {
         let body = crate::join::resolve_body(from, callbacks, meeting_data);
         let response = self
-            .send_traced("POST epconv resolve", Method::Post, EPCONV_URL, body)
+            .send_traced("POST epconv resolve", Method::Post, &self.epconv_url, body)
             .await?;
         let target = crate::join::target_from_answer(&response.body, meeting_data)?;
         Ok((target, conversation_from(&response.body)?))
@@ -444,14 +614,14 @@ impl Signaling {
         &self,
         subscribed: &Conversation,
         invitation: &Invitation<'_>,
+        prepared: bool,
     ) -> Result<Conversation> {
+        let mut body = epconv_body(invitation);
+        if prepared {
+            body["endpointState"]["endpointProperties"][PREHEAT] = json!(1);
+        }
         let response = self
-            .send_traced(
-                "POST join",
-                Method::Post,
-                &subscribed.controller,
-                epconv_body(invitation),
-            )
+            .send_traced("POST join", Method::Post, &subscribed.controller, body)
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
     }
@@ -468,16 +638,34 @@ impl Signaling {
         from: &Participant,
         muted: bool,
     ) -> Result<()> {
-        let body = json!({
+        let body = self.endpoint_state_body(from, muted);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState", url, body).await
+    }
+
+    /// Makes a prepared join a real one: from here on the others see the user.
+    pub async fn enter_prepared(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        muted: bool,
+    ) -> Result<()> {
+        let mut body = self.endpoint_state_body(from, muted);
+        body["endpointState"]["endpointProperties"][PREHEAT] = json!(0);
+        let url = conversation.link("updateEndpointState")?;
+        self.post_json("POST updateEndpointState, join", url, body)
+            .await
+    }
+
+    fn endpoint_state_body(&self, from: &Participant, muted: bool) -> Value {
+        json!({
             "from": from.wire(),
             "endpointState": {
                 "endpointStateSequenceNumber": self.next_endpoint_sequence(),
                 "endpointProperties": {"additionalEndpointProperties": {"infoShownInReportMode": "FullInformation"}},
                 "state": {"isMuted": muted},
             },
-        });
-        let url = conversation.link("updateEndpointState")?;
-        self.post_json("POST updateEndpointState", url, body).await
+        })
     }
 
     fn next_state_sequence(&self) -> u32 {
@@ -545,7 +733,7 @@ impl Signaling {
         url: &str,
         descriptions: &[MediaDescription],
         request_id: u32,
-    ) -> Result<()> {
+    ) -> Result<DescriptionsAnswer> {
         let body = json!({
             "UpdateMediaDescriptions": {
                 "mediaDescriptions": {
@@ -554,8 +742,19 @@ impl Signaling {
                 },
             },
         });
-        self.post_json("POST updateMediaDescriptions", url, body)
-            .await
+        let response = self
+            .exchange_raw(
+                &self.session,
+                self.request(Method::Post, url, Some(body)),
+                None,
+            )
+            .await?;
+        let in_progress = escalation_in_progress(&response.body);
+        match self.check_response("POST updateMediaDescriptions", response, false) {
+            Ok(_) => Ok(DescriptionsAnswer::Accepted),
+            Err(_) if in_progress => Ok(DescriptionsAnswer::EscalationInProgress),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn add_echo_bot(
@@ -785,6 +984,31 @@ impl Signaling {
             .map(|response| response.status)
     }
 
+    pub async fn update_meeting_timer(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        state: &MeetingTimerState,
+        callbacks: &CallbackLinks,
+    ) -> Result<String> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let status_url = callbacks.conversation("updateMeetingStatesStatus");
+        let body = meeting_timer::update_meeting_states_body(
+            from.wire(),
+            state,
+            &status_url,
+            &operation_id,
+        );
+        self.send(
+            "POST updateMeetingStates",
+            Method::Post,
+            conversation.link("updateMeetingStates")?,
+            Some(body),
+        )
+        .await?;
+        Ok(operation_id)
+    }
+
     pub async fn add_caption_bot(
         &self,
         conversation: &Conversation,
@@ -864,6 +1088,7 @@ impl Signaling {
                 captions::COMMAND_SCRIPT,
                 &arguments,
                 false,
+                true,
             )
             .await?;
         let status = answer["status"].as_u64().unwrap_or_default();
@@ -1039,19 +1264,40 @@ impl Signaling {
         .await
     }
 
+    pub(crate) async fn refresh_call_links(&self, url: &str, links: &CallbackLinks) -> Result<()> {
+        self.post_json("POST callLeg refresh", url, call_links_body(links))
+            .await
+    }
+
     pub async fn keep_conversation_alive(
         &self,
         conversation: &Conversation,
         from: &Participant,
         callbacks: &CallbackLinks,
     ) -> Result<()> {
+        self.refresh_conversation_links(conversation, from, callbacks)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn refresh_conversation_links(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+    ) -> Result<Option<Value>> {
         let url = conversation.link("notificationLinks")?;
-        self.post_json(
-            "POST notificationLinks",
-            url,
-            notification_links_body(from, callbacks),
-        )
-        .await
+        let mut response = self
+            .post_json_body(
+                "POST notificationLinks",
+                url,
+                notification_links_body(from, callbacks),
+            )
+            .await?;
+        Ok(response
+            .get_mut("roster")
+            .filter(|v| v.is_object())
+            .map(Value::take))
     }
 }
 
@@ -1074,6 +1320,9 @@ fn conversation_properties() -> Value {
         "enableGroupCallMeetupGeneration": false,
     })
 }
+
+/// 1 while the user is still in the join preview, 0 with the click.
+const PREHEAT: &str = "preheatProperties";
 
 pub(crate) fn endpoint_state() -> Value {
     json!({
@@ -1117,7 +1366,9 @@ impl InviteTarget {
     pub fn is_one_to_one(&self) -> bool {
         match self {
             InviteTarget::People { callees, thread_id } => {
-                callees.len() == 1 && thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                callees.len() == 1
+                    && (thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
+                        || thread_id.starts_with("19:uni01_"))
             }
             InviteTarget::Echo | InviteTarget::Meeting(_) => false,
         }
@@ -1141,7 +1392,10 @@ fn group_chat(invitation: &Invitation<'_>) -> Value {
         InviteTarget::Echo => Value::Null,
         InviteTarget::People { thread_id, .. } => json!({"threadId": thread_id, "messageId": null}),
         InviteTarget::Meeting(meeting) => {
-            json!({"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID})
+            json!({
+                "threadId": meeting.thread_id,
+                "messageId": meeting.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+            })
         }
     }
 }
@@ -1219,7 +1473,10 @@ pub fn subscribe_body(
     json!({
         "conversationRequest": subscribe_request(callbacks),
         "participants": {"from": from.wire()},
-        "groupChat": {"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID},
+        "groupChat": {
+            "threadId": meeting.thread_id,
+            "messageId": meeting.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+        },
         "meetingInfo": {"tenantId": meeting.tenant_id, "organizerId": meeting.organizer_id},
         "endpointState": endpoint_state(),
     })
@@ -1370,16 +1627,62 @@ pub fn escalation_answer_body(
     callbacks: &CallbackLinks,
     answer_sdp: &str,
     media_leg_id: &str,
+    sharing: crate::hold::ShareModality,
 ) -> Value {
+    // A mixer re-offer during hold must not advertise Audio alongside an
+    // answer with every media direction inactive. Otherwise, follow Teams'
+    // `getSignalingMediaTypes`: `ScreenSharer` when sending a share,
+    // `ScreenViewer` when receiving a share or on a mixer/conference leg
+    // (without `ScreenViewer` the mixer forwards no screen video), and neither
+    // on a direct 1:1 leg when nobody is sharing.
+    let modalities = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
+        Vec::new()
+    } else {
+        crate::hold::offer_modalities(false, sharing)
+    };
     json!({
         "mediaAnswer": {
-            "callModalities": AUDIO_MODALITIES,
+            "callModalities": modalities,
             "sender": from.wire(),
             "links": {"mediaAcknowledgement": callbacks.call("mediaAcknowledgement")},
             "clientContentForMediaController": media_controller_links(callbacks),
             "mediaContent": media_content(answer_sdp, media_leg_id, false),
         },
     })
+}
+
+fn call_links_body(callbacks: &CallbackLinks) -> Value {
+    // Teams web updateKeepAliveUrl: replace the call and media controller URLs together.
+    let events = [
+        "mediaAcknowledgement",
+        "rejection",
+        "acknowledgement",
+        "mediaRenegotiation",
+        "replacement",
+        "progress",
+        "mediaAnswer",
+        "newMediaOffer",
+        "redirection",
+        "balanceUpdate",
+        "acceptance",
+        "controlVideoStreaming",
+        "dominantSpeakerInfo",
+        "csrcInfo",
+        "end",
+        "retargetCompletion",
+        "transfer",
+        "transferAcceptance",
+        "transferCompletion",
+        "holdCompletion",
+        "resumeCompletion",
+        "updateMediaDescriptions",
+        "monitorCompletion",
+        "updateCallStateCompletion",
+    ];
+    json!({"callParticipantUpdate": {
+        "links": link_map(&events, |name| callbacks.call(name)),
+        "clientContentForMediaController": media_controller_links(callbacks),
+    }})
 }
 
 pub fn notification_links_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
@@ -1407,12 +1710,42 @@ fn conversation_from(body: &Value) -> Result<Conversation> {
     let roster = Some(&body["roster"])
         .filter(|roster| roster.is_object())
         .cloned();
+    let (chat_thread, chat_message_id) = match chat_group(body) {
+        Some((thread_id, message_id)) => (Some(thread_id), message_id),
+        None => (None, None),
+    };
     Ok(Conversation {
         controller,
         links,
-        chat_thread: chat_thread_id(body),
+        chat_thread,
+        chat_message_id,
         roster,
+        meeting_state: meeting_state_from(body),
     })
+}
+
+fn meeting_state_from(body: &Value) -> Option<Value> {
+    let state: serde_json::Map<String, Value> = MEETING_STATE_KEYS
+        .iter()
+        .filter_map(|key| {
+            body.get(*key)
+                .filter(|value| value.is_object())
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
+        .collect();
+    (!state.is_empty()).then_some(Value::Object(state))
+}
+
+/// Teams applies the subscribe answer, then the join answer, so a key the join answer lacks
+/// keeps the subscribe answer's value.
+fn merged_meeting_state(subscribed: Option<&Value>, joined: Option<Value>) -> Option<Value> {
+    let Some(Value::Object(mut merged)) = subscribed.cloned() else {
+        return joined;
+    };
+    if let Some(Value::Object(joined)) = joined {
+        merged.extend(joined);
+    }
+    Some(Value::Object(merged))
 }
 
 fn joined_conversation(subscribed: &Conversation, answer: &Value) -> Conversation {
@@ -1421,13 +1754,22 @@ fn joined_conversation(subscribed: &Conversation, answer: &Value) -> Conversatio
     };
     let mut links = subscribed.links.clone();
     links.extend(joined.links);
+    let (chat_thread, chat_message_id) = merge_group_chat(
+        joined.chat_thread.as_deref(),
+        joined.chat_message_id.as_deref(),
+        subscribed.chat_thread.as_deref(),
+        subscribed.chat_message_id.as_deref(),
+    );
     Conversation {
         controller: joined.controller,
         links,
-        chat_thread: joined
-            .chat_thread
-            .or_else(|| subscribed.chat_thread.clone()),
+        chat_thread,
+        chat_message_id,
         roster: joined.roster.or_else(|| subscribed.roster.clone()),
+        meeting_state: merged_meeting_state(
+            subscribed.meeting_state.as_ref(),
+            joined.meeting_state,
+        ),
     }
 }
 
@@ -1465,10 +1807,57 @@ pub fn remove_all_hands_body(from: Value, sequence_number: u32) -> Value {
     json!({"from": from, "sequenceNumber": sequence_number, "scope": "all", "stateType": RAISE_HANDS})
 }
 
+/// Accepts a non-empty, non-zero channel post message id.
+pub fn valid_message_id(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    (!trimmed.is_empty() && trimmed != "0").then(|| trimmed.to_owned())
+}
+
 pub fn chat_thread_id(body: &Value) -> Option<String> {
     body["activeModalities"]["groupChat"]["threadId"]
         .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
         .map(str::to_owned)
+}
+
+/// Reads the paired `(threadId, messageId)` from `activeModalities.groupChat` in an attach answer
+/// or `conversationUpdate` (matching Teams web `calling-shell` `updateGroupChatIds`).
+pub fn chat_group(body: &Value) -> Option<(String, Option<String>)> {
+    let thread_id = chat_thread_id(body)?;
+    let message_id = valid_message_id(body["activeModalities"]["groupChat"]["messageId"].as_str());
+    Some((thread_id, message_id))
+}
+
+/// Combines `(thread_id, message_id)` from a primary source (join answer / attach conversation)
+/// and a secondary source (subscribe answer / incoming push) without ever pairing a message id
+/// with a different thread id.
+pub(crate) fn merge_group_chat(
+    primary_thread: Option<&str>,
+    primary_message: Option<&str>,
+    fallback_thread: Option<&str>,
+    fallback_message: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let primary_thread = primary_thread
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let fallback_thread = fallback_thread
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    match primary_thread {
+        Some(thread) => {
+            let message = valid_message_id(primary_message).or_else(|| {
+                (fallback_thread == Some(thread))
+                    .then(|| valid_message_id(fallback_message))
+                    .flatten()
+            });
+            (Some(thread.to_owned()), message)
+        }
+        None => match fallback_thread {
+            Some(thread) => (Some(thread.to_owned()), valid_message_id(fallback_message)),
+            None => (None, None),
+        },
+    }
 }
 
 fn attached_from(body: &Value) -> Result<Attached> {
@@ -1568,7 +1957,9 @@ pub async fn find_echo_bot_thread(
         format!("19:{self_object_id}_{bot_id}@unq.gbl.spaces"),
         format!("19:{bot_id}_{self_object_id}@unq.gbl.spaces"),
     ] {
-        let url = chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id);
+        let url = chatsvc::endpoints::resolve(session).await.rewrite_url(
+            &chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id),
+        );
         let response = session
             .batch(&[Request::get(url)], &ic3_scope())
             .await?
@@ -1606,6 +1997,58 @@ pub async fn ensure_echo_bot_thread(session: &Session, self_object_id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_meeting_offers_wait_for_a_callback_but_rejections_do_not() {
+        let response = |status| {
+            Ok(ApiResponse {
+                status,
+                body: Value::Null,
+                retry_after: None,
+            })
+        };
+        for status in [0, 408, 502, 504] {
+            assert!(delivery_uncertain(&response(status)));
+        }
+        let interrupted = session::Error::WriteInterrupted("connection lost".into());
+        assert!(delivery_uncertain(&Err(Error::Session(interrupted))));
+        let before_dispatch = session::Error::Cdp("websocket connect failed".into());
+        assert!(!delivery_uncertain(&Err(Error::Session(before_dispatch))));
+        for status in [200, 400, 403, 409] {
+            assert!(!delivery_uncertain(&response(status)));
+        }
+        assert!(!delivery_uncertain(&Err(Error::Session(
+            session::Error::NoAppTab
+        ))));
+    }
+
+    #[test]
+    fn signaling_response_error_preserves_delivery_uncertainty_and_display() {
+        for status in [0, 408, 500, 502, 503, 504] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::SignalingUncertain(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
+        for status in [400, 403, 404, 406, 409, 415] {
+            let err = signaling_response_error("POST mediaAnswer", status, "{}");
+            assert!(
+                matches!(err, Error::Signaling(_)),
+                "status {status}: {err:?}"
+            );
+            assert!(!err.delivery_uncertain(), "status {status}");
+            assert_eq!(
+                err.to_string(),
+                format!("signaling: POST mediaAnswer answered HTTP {status} {{}}")
+            );
+        }
+    }
 
     #[test]
     fn only_an_untraced_success_writes_a_plain_status_line() {
@@ -1671,6 +2114,122 @@ mod tests {
         assert_eq!(chat_thread_id(&json!({"activeModalities": {}})), None);
     }
 
+    #[test]
+    fn attach_answer_and_conversation_update_carry_channel_meeting_post_id() {
+        let attach_body = json!({
+            "callInvitation": {
+                "links": {"acceptance": "https://cc.skype.com/accept"},
+                "callModalities": ["Audio"],
+                "mediaContent": {"blob": "v=0", "fromMixer": true}
+            },
+            "additionalActionResponses": [{
+                "output": {
+                    "conversationController": "https://conv.skype.com/c",
+                    "links": {},
+                    "activeModalities": {
+                        "groupChat": {
+                            "threadId": "19:channel@thread.tacv2",
+                            "messageId": "1735100000000"
+                        }
+                    }
+                }
+            }]
+        });
+        let attached = attached_from(&attach_body).expect("attach parsed");
+        let conversation = attached.conversation.expect("conversation parsed");
+        assert_eq!(
+            conversation.chat_thread.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(
+            conversation.chat_message_id.as_deref(),
+            Some("1735100000000")
+        );
+
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": "0"}
+                }
+            })),
+            Some(("19:channel@thread.tacv2".into(), None))
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": " "}
+                }
+            })),
+            Some(("19:channel@thread.tacv2".into(), None))
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"messageId": "1735100000000"}
+                }
+            })),
+            None
+        );
+        assert_eq!(
+            chat_group(&json!({
+                "activeModalities": {
+                    "groupChat": {"threadId": " 19:channel@thread.tacv2 ", "messageId": " 1735100000000 "}
+                }
+            })),
+            Some((
+                "19:channel@thread.tacv2".into(),
+                Some("1735100000000".into()),
+            ))
+        );
+    }
+
+    #[test]
+    fn joined_conversation_keeps_or_drops_subscribed_post_id_by_thread_match() {
+        let subscribed = Conversation {
+            controller: "https://conv.skype.com/c".into(),
+            links: BTreeMap::new(),
+            chat_thread: Some("19:channel@thread.tacv2".into()),
+            chat_message_id: Some("1735100000000".into()),
+            roster: None,
+            meeting_state: None,
+        };
+        let same_thread_zero = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {},
+            "activeModalities": {
+                "groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": "0"}
+            }
+        });
+        let kept = joined_conversation(&subscribed, &same_thread_zero);
+        assert_eq!(kept.chat_thread.as_deref(), Some("19:channel@thread.tacv2"));
+        assert_eq!(kept.chat_message_id.as_deref(), Some("1735100000000"));
+
+        let separate_chat = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {},
+            "activeModalities": {
+                "groupChat": {"threadId": "19:meeting_sep@thread.v2"}
+            }
+        });
+        let switched = joined_conversation(&subscribed, &separate_chat);
+        assert_eq!(
+            switched.chat_thread.as_deref(),
+            Some("19:meeting_sep@thread.v2")
+        );
+        assert_eq!(switched.chat_message_id, None);
+
+        let no_chat_in_join = json!({
+            "conversationController": "https://conv.skype.com/c",
+            "links": {}
+        });
+        let inherited = joined_conversation(&subscribed, &no_chat_in_join);
+        assert_eq!(
+            inherited.chat_thread.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(inherited.chat_message_id.as_deref(), Some("1735100000000"));
+    }
+
     fn from() -> Participant {
         Participant {
             mri: "8:orgid:00000000-0000-0000-0000-000000000001".into(),
@@ -1718,6 +2277,20 @@ mod tests {
             .is_ok()
         );
         assert!(ensure_teams_url(EPCONV_URL).is_ok());
+        assert!(
+            ensure_teams_url("https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv")
+                .is_ok()
+        );
+        assert_eq!(
+            trusted_epconv_url(
+                "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv/".into()
+            ),
+            "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv"
+        );
+        assert_eq!(
+            trusted_epconv_url("https://evil.example/api/v2/epconv".into()),
+            EPCONV_URL
+        );
         assert!(ensure_teams_url("https://teams.microsoft.com/trap/tokens").is_ok());
         assert!(ensure_teams_url("https://conv-euno-06-prod-aks.conv.skype.com/conv/1").is_err());
         assert!(ensure_teams_url("https://evil.example/?x=.teams.microsoft.com").is_err());
@@ -1742,6 +2315,18 @@ mod tests {
         assert_eq!(
             routed_url("https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y").unwrap(),
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
+        );
+        assert_eq!(
+            routed_url_with_base(PERSONAL_CPCONV_URL, FLIGHTPROXY_CP).unwrap(),
+            PERSONAL_CPCONV_URL
+        );
+        assert_eq!(
+            routed_url_with_base(
+                "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y",
+                FLIGHTPROXY_CP
+            )
+            .unwrap(),
+            "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
         assert_eq!(
@@ -1872,6 +2457,7 @@ mod tests {
     fn meeting_join_body_carries_thread_and_meeting_info() {
         let target = InviteTarget::Meeting(MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: Some(json!({"meetingCode": "123"})),
@@ -1896,9 +2482,34 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_readdresses_roster_call_and_media_callbacks_on_the_same_route() {
+        let old = callbacks();
+        let new = CallbackLinks::new("https://example.test/new", old.call_id());
+        let conversation = notification_links_body(&from(), &new);
+        let call = call_links_body(&new);
+        let update = &call["callParticipantUpdate"];
+        for url in [
+            &conversation["roster"]["rosterUpdate"],
+            &conversation["links"]["conversationEnd"],
+            &update["links"]["mediaRenegotiation"],
+            &update["links"]["end"],
+            &update["clientContentForMediaController"]["controlVideoStreaming"],
+            &update["clientContentForMediaController"]["csrcInfo"],
+        ] {
+            assert!(
+                url.as_str()
+                    .unwrap()
+                    .starts_with("https://example.test/new/callAgent/call-1/")
+            );
+        }
+        assert_eq!(conversation["participants"]["from"], from().wire());
+    }
+
+    #[test]
     fn meeting_subscribe_is_roster_only() {
         let meeting = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: None,
@@ -2042,6 +2653,65 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_answer_keeps_the_meeting_state_that_is_active_at_join() {
+        let consent = json!({"recordingConsentDetails": {"explicitRecordingConsentEnabled": true, "consentActivelyRequired": true}});
+        let states = json!({"transcription": {"value": {"State": "Active"}, "sequenceNumber": 4}});
+        let subscribed = conversation_from(&json!({
+            "conversationController": "https://conv/subscribed",
+            "links": {},
+            "meetingDetails": {"title": "Standup"},
+        }))
+        .unwrap();
+        assert_eq!(
+            subscribed.meeting_state,
+            Some(json!({"meetingDetails": {"title": "Standup"}}))
+        );
+        let joined = joined_conversation(
+            &subscribed,
+            &json!({
+                "conversationController": "https://conv/joined",
+                "links": {},
+                "meetingDetails": consent,
+                "meetingStates": states,
+            }),
+        );
+        assert_eq!(
+            joined.meeting_state,
+            Some(json!({"meetingDetails": consent, "meetingStates": states}))
+        );
+        let change = crate::recording::RecordingStatus::default()
+            .apply(joined.meeting_state.as_ref().unwrap());
+        assert_eq!(change.consent_required, Some(true));
+        assert_eq!(change.transcription, Some(true));
+        let subscribed_states = conversation_from(&json!({
+            "conversationController": "https://conv/subscribed",
+            "meetingStates": states,
+        }))
+        .unwrap();
+        let details_only = joined_conversation(
+            &subscribed_states,
+            &json!({"conversationController": "https://conv/joined", "meetingDetails": consent}),
+        );
+        assert_eq!(
+            details_only.meeting_state,
+            Some(json!({"meetingDetails": consent, "meetingStates": states}))
+        );
+        let without_state = joined_conversation(
+            &subscribed,
+            &json!({"conversationController": "https://conv/joined", "links": {}}),
+        );
+        assert_eq!(without_state.meeting_state, subscribed.meeting_state);
+        let plain =
+            conversation_from(&json!({"conversationController": "https://conv/c"})).unwrap();
+        assert_eq!(plain.meeting_state, None);
+        let null_details = conversation_from(
+            &json!({"conversationController": "https://conv/c", "meetingDetails": null}),
+        )
+        .unwrap();
+        assert_eq!(null_details.meeting_state, None);
+    }
+
+    #[test]
     fn acceptance_carries_the_answer_and_callback_links() {
         let from = from();
         let callbacks = callbacks();
@@ -2078,6 +2748,17 @@ mod tests {
             Some("19:a1b2_f74e@unq.gbl.spaces")
         );
         assert_eq!(one_to_one_thread("a1b2", "28:bot"), None);
+    }
+
+    #[test]
+    fn only_an_escalation_in_progress_refusal_may_be_sent_again() {
+        let refused = json!({"operationFailure": {"reason": "clientError", "code": 491, "subCode": 10027, "phrase": "Escalation in progress."}});
+        assert!(escalation_in_progress(&refused));
+        let other = json!({"operationFailure": {"reason": "clientError", "code": 415}});
+        assert!(!escalation_in_progress(&other));
+        let offer_glare = json!({"mediaNegotiationFailure": {"code": 491}});
+        assert!(!escalation_in_progress(&offer_glare));
+        assert!(!escalation_in_progress(&Value::Null));
     }
 
     #[test]
@@ -2152,13 +2833,74 @@ mod tests {
                 .unwrap()
                 .ends_with("/call/rejection/")
         );
-        let answer = escalation_answer_body(&from, &callbacks, "v=0\r\n", "AB");
+        let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
+        let answer = escalation_answer_body(
+            &from,
+            &callbacks,
+            active,
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+        let held = escalation_answer_body(
+            &from,
+            &callbacks,
+            &crate::hold::all_inactive(active),
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
+        assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
             answer["mediaAnswer"]["links"]["mediaAcknowledgement"]
                 .as_str()
                 .unwrap()
                 .ends_with("/call/mediaAcknowledgement/")
         );
+    }
+
+    #[test]
+    fn an_escalation_answer_says_it_views_screen_shares() {
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Viewer,
+        );
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+    }
+
+    #[test]
+    fn an_escalation_answer_while_we_share_says_it_shares() {
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\n",
+            "AB",
+            crate::hold::ShareModality::Sharer,
+        );
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenSharer"])
+        );
+    }
+
+    #[test]
+    fn a_direct_answer_without_sharing_omits_screen_modalities() {
+        let answer = escalation_answer_body(
+            &from(),
+            &callbacks(),
+            "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\nm=video 0 RTP/SAVP 34\r\na=mid:0\r\na=label:applicationsharing-video\r\n",
+            "AB",
+            crate::hold::ShareModality::None,
+        );
+        assert_eq!(answer["mediaAnswer"]["callModalities"], json!(["Audio"]));
     }
 
     #[test]

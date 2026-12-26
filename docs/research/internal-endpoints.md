@@ -11,11 +11,11 @@ Columns: R = read, W = write. "Graph?" = could Graph replace it.
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `login.microsoftonline.com/{tenant}/oauth2/v2.0/token` | POST | `crates/session/assets/fetch.js` | refresh access token per resource from the MSAL refresh token | W | no - the auth flow itself |
-| `login.microsoftonline.com/GetUserRealm.srf?login={email}&json=1` | GET | `crates/session/src/user_realm.rs` | cold-start email prompt (ADR 0031, Linux/macOS): classify an email as work/school vs. consumer *before* any browser profile opens, so the right product path (Work vs. Personal) starts first try. Called directly over `reqwest` (rustls) — the only Microsoft request Rust makes itself instead of through a signed-in page; there is no session yet to run a page-fetch in. `ConsumerDomain: true` → Personal, `NameSpaceType: "Managed"`/`"Federated"` → Work, anything else (including a failed request) → `Unknown`, which the cold-start flow (`AppState::submit_cold_start_email`) maps to Work, matching the web client's own fallback | R | no |
+| `login.microsoftonline.com/GetUserRealm.srf?login={email}&json=1` | GET | `crates/session/src/user_realm.rs` | cold-start email prompt (ADR 0031, Linux/macOS): classify an email as work/school vs. consumer *before* any browser profile opens, so the right product path (Work vs. Personal) starts first try. Called directly over `reqwest` (rustls) — the only Microsoft request Rust makes itself instead of through a signed-in page; there is no session yet to run a page-fetch in. `DomainName: "live.com"` → Personal: this endpoint names that domain for outlook.com, hotmail.com, gmail.com, yahoo.com, gmx.de and other emails with a sign-in at `login.live.com`, and never sends the `ConsumerDomain` field of `common/userrealm` (checked 2026-12-23). Otherwise `NameSpaceType: "Managed"`/`"Federated"` → Work, also for icloud.com and proton.me, which are tenants of their own; anything else, such as web.de → `Unknown`. The cold-start flow (`AppState::submit_cold_start_email`) maps `Unknown` and a failed request to Work, matching the web client's own fallback | R | no |
 | `teams.cloud.microsoft/` | page load | `crates/browser/src/targets.rs`, `crates/browser/src/launch.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | Teams web session that holds the MSAL cache | R | no |
 | `teams.cloud.microsoft/robots.txt` | page load | `crates/session/src/app.rs` | parked tab | R | no |
 | `outlook.office.com/mail/`, `outlook.cloud.microsoft/mail/`, `outlook.cloud.microsoft/owa/favicon.ico` | page load | `crates/browser/src/targets.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | second token source (Graph `Chat.*` tokens), parked tab | R | no |
-| `teams.cloud.microsoft/__rusty/dialog` | page load (served locally) | `crates/app-base/src/task_dialog/sdk.rs`, `crates/webview/src/host_dialog.rs` | task dialog host origin | R | no |
+| `teams.cloud.microsoft/__rusty/dialog` | page load (served locally) | `crates/ui/base/src/task_dialog/sdk.rs`, `crates/webview/src/host_dialog.rs` | task dialog host origin | R | no |
 | bot task dialog URL (server data) | page load | `crates/webview/src/host_dialog.rs` | bot task dialogs | R | no - third-party hosts |
 
 Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.office.com`, `presence.teams.microsoft.com`, `outlook.office.com`, `api.spaces.skype.com`; `crates/chatsvc/src/channel_notifications.rs` - `uis.teams.microsoft.com`; chatsvcagg for CSA.
@@ -25,7 +25,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `/users/ME/conversations?view=msnp24Equivalent&pageSize=200` (+ backwardLink) | GET | `crates/chatsvc/src/conversations.rs` | conversation states: mute, hidden, read horizon, notes hide time (`unpinnedTime`/`historyHiddenTime`) | R | partly - `/me/chats` + `viewpoint` (isMuted, lastMessageReadDateTime); no hidden flag, no msg-id horizon |
-| `/users/ME/conversations/{id}?view=msnp24Equivalent` | GET | `crates/chatsvc/src/conversations.rs` (`thread_url`), called from `crates/calling/src/meeting.rs`, `crates/calling/src/signaling.rs` | live meeting state of a thread, Echo bot 1:1 check | R | partly - `/chats/{id}` metadata; no live meeting state |
+| `/threads` | POST | `crates/chatsvc/src/members.rs` (`create_group`, `create_one_to_one`) | create a group chat, provision a missing 1:1 on send, scheduling or outbox retry (not on open), or set up the Echo bot call | W | partly - `POST /chats` creates chats but does not guarantee a sendable chatsvc thread |
+| `/users/ME/conversations/{id}?view=msnp24Equivalent` | GET | `crates/chatsvc/src/conversations.rs` (`thread_url`), called from `crates/calling/src/meeting.rs`, `crates/calling/src/signaling.rs`, `crates/chatsvc/src/members.rs` | live meeting state of a thread, Echo bot 1:1 check, 1:1 thread lookup | R | partly - `/chats/{id}` metadata; no live meeting state |
 | `/users/ME/conversations/{id}/properties?name=alerts` | PUT | `crates/chatsvc/src/conversations.rs` | chat alerts on/off | W | partly - `viewpoint.isMuted` (mute only) |
 | `/users/ME/conversations/{id}/properties?name=consumptionhorizon` | PUT | `crates/chatsvc/src/conversations.rs` (format in `read_horizon.rs`) | mark read | W | partly - `markChatReadForUser`; no message-id horizon |
 | `/users/ME/conversations/{id}/properties?name=consumptionHorizonBookmark` | PUT | `crates/chatsvc/src/conversations.rs` (format in `read_horizon.rs`) | notes chat Mark as unread, cleared on read | W | no - `markChatUnreadForUser` leaves an own last message read |
@@ -41,7 +42,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}/messages?view=msnp24Equivalent&pageSize=200` | GET | `crates/chatsvc/src/thread_activity.rs` | meeting chat system events (`ThreadActivity/MemberJoined`, `ThreadActivity/TopicUpdate`) | R | no - Graph `/chats/{id}/messages` leaves them out for meeting chats |
 | `wss://augloop.office.com/` (AugLoop session: init, seed doc, activate `TeamsCopilotComposeRewriteStreamingAnnotation`, token provision, `TeamsCopilotComposeRewriteSignal`) | WebSocket | `crates/chatsvc/src/compose_copilot.rs`, `crates/session/assets/fetch.js` | composer "Write with Copilot": Rewrite, Proofread (`PROOFREAD_SCENARIO`), Adjust (tone/length), Customised (`customPrompt`) | R | no - Graph has no compose rewrite |
 | `/users/ME/conversations/{id}/messages` (Control/Typing) | POST | `crates/chatsvc/src/messages.rs` | typing indicator | W | no |
-| `/users/ME/conversations/{id}/messages/{messageId}` | PUT | `crates/chatsvc/src/messages.rs` | edit own message | W | yes - PATCH `/chats/{id}/messages/{id}` (edittime not mapped) |
+| `/users/ME/conversations/{id}/messages/{messageId}` | PUT | `crates/chatsvc/src/messages.rs` | edit own message, preserving reply blockquotes and `properties.qtdMsgs` | W | partial - PATCH `/chats/{id}/messages/{id}` uses `messageReference` instead of the Teams quote (edittime not mapped) |
 | `/users/ME/conversations/{id}/messages/{messageId}?behavior=softDelete` | DELETE | `crates/chatsvc/src/messages.rs` | delete own message | W | yes - `softDelete` action |
 | `/users/ME/conversations/{id}/messages/{messageId}/properties?name=emotions` | PUT, DELETE | `crates/chatsvc/src/messages.rs` | add / remove reaction | W | partly - `setReaction` / `unsetReaction`; no skin tone key, no custom emotion keys |
 | `/users/ME/conversations/{source}/messages/forward` | POST | `crates/chatsvc/src/forward.rs` | forward up to 5 messages | W | no - Graph has no forward |
@@ -51,12 +52,15 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/48:notifications/properties?name=consumptionHorizonBookmark` | PUT | `crates/chatsvc/src/activity_feed.rs` | Activity Mark all as read (`0;{now};0`) | W | no |
 | `/users/ME/conversations/48:saved/messages?...` | GET | `crates/chatsvc/src/saved.rs` | saved messages list | R | no |
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/saved.rs` | save / unsave message | W | no |
+| `/users/ME/conversations/48:reminders/messages?...` | GET | `crates/chatsvc/src/message_reminders.rs` | message reminders list (`duedate`, `completeddate`) | R | no - Graph has no message reminders |
+| `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/message_reminders.rs` | Remind me: set `{r, mid}`, complete `{r: 0}`, remove `{dr: true}` | W | no |
 | `/users/ME/conversations/48:calllogs/messages?...` | GET | `crates/chatsvc/src/calllog.rs` | call history | R | no - `callRecords` is app-only |
 | `/users/ME/properties` | GET | `crates/chatsvc/src/settings.rs` | user settings bag (sections, team order, skin tone, personal sound) | R | no |
 | `/users/ME/properties?name={key}` | PUT | `crates/chatsvc/src/settings.rs`, `crates/chatsvc/src/sound_settings.rs` | write user settings | W | no |
 | `/users/ME/drafts?view&pageSize&startTime` | GET | `crates/chatsvc/src/drafts.rs` | scheduled messages | R | no |
 | `/users/ME/drafts`, `/users/ME/drafts/{id}` | POST, PUT, DELETE | `crates/chatsvc/src/drafts.rs` | create, reschedule, cancel scheduled message | W | no |
 | `/threads/{id}/consumptionhorizons` | GET | `crates/chatsvc/src/receipts.rs` | member read receipts | R | no - no per-member read horizons in Graph |
+| `/threads/{id}/members?view=msnp24Equivalent&selectMemberRoles=User%7CAdmin%7CGuest&pageSize=100` | GET | `crates/chatsvc/src/chat_listing.rs` | paged channel mention roster | R | yes, channel members when permitted |
 | `/threads/{id}/properties?name=picture` | PUT | `crates/chatsvc/src/members.rs` (`set_picture`) | group chat picture (`URL@` + AMS `avatar_fullsize` view) | W | no - Graph has no chat picture |
 | `/agents/{botMri}/invoke` (fallback region `de`) | POST | `crates/chatsvc/src/cards.rs` | adaptive card action invoke | W | no - Bot Framework invoke |
 
@@ -68,11 +72,16 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/me/calendarEvents?StartDate={start}&EndDate={end}` | GET | `crates/chatsvc/src/calendar.rs` | Classic Teams calendar range. The official Windows Teams client cache contains the range request; a read-only request to the Teams service returned an object with `type` and `value`. The [synthetic fixture](../../crates/chatsvc/tests/fixtures/classic_calendar_events.json) preserves the observed event keys. | R | partly - Graph calendar access depends on mailbox permissions |
 | `/beta/me/calendarEvents/privateMeeting/schedulingService/create` | POST | `crates/chatsvc/src/calendar.rs` | Meet now | W | partly - `/me/onlineMeetings`; no ad-hoc chat unhide |
 | `/beta/chats/{id}/apps/chatentitlements` | GET | `crates/chatsvc/src/cards.rs` | apps entitled in a chat | R | partly - `/chats/{id}/installedApps` |
+| `/beta/users/apps/aggregatedEntitlements` (body `[]`) | POST | `crates/chatsvc/src/cards.rs` | apps installed for the user (personal scope, admin pre-installed), to find the app of a card's sender bot when the chat's list lacks it | R | partly - `/users/{id}/teamwork/installedApps` |
+| `/beta/users/apps/aggregatedEntitlements?appbarview=userpinned` (body `[]`) | POST | `crates/chatsvc/src/app_bar.rs` | pinned apps and their `appBarOrder` for the left app bar | R | no - Graph lacks `appBarOrder` |
+| `/beta/users/apps/pinned` (`appBarPinnedApps`) | POST | `crates/chatsvc/src/app_bar.rs` | save pinned app order for the left app bar | W | no - Graph lacks `appBarOrder` |
 | `/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0` | POST | `crates/chatsvc/src/gifs.rs` | GIF search and trending | R | no |
-| `/beta/users/tenants` | GET | `crates/chatsvc/src/tenants.rs` | the account's home and guest tenants for the org switcher (`userType` member or guest); the home tenant id for search, links and Copilot (`crates/core/src/remote.rs`) | R | no - Graph lists only the tenant of the token |
+| `/beta/users/tenants` | GET | `crates/chatsvc/src/tenants.rs` | the account's tenants for the org switcher (`userType` member or guest; an account can be a member of several, the home one is the entry whose `userId` is the account's id in a session without a tenant); the home tenant id for search, links and Copilot (`crates/core/src/remote.rs`) | R | no - Graph lists only the tenant of the token |
 | `/beta/users/fetchShortProfile?...&includeBots=true` | POST | `crates/chatsvc/src/bot_profiles.rs` | bot names and images | R | no |
 | `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings, messaging policy (`allowPriorityMessages`, `allowPasteInternetImage`) | R | no |
 | `/beta/users/languageAccountSettings` | PATCH | `crates/chatsvc/src/language_settings.rs` | translation preferences | W | no |
+| `/beta/users/getUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | GET | `crates/chatsvc/src/transcript_settings.rs` | speaker attribution preference in live captions and transcripts (`attributionSettings.enableSpeakerAttribution`) | R | no |
+| `/beta/users/updateUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | PUT | `crates/chatsvc/src/transcript_settings.rs` | update speaker attribution preference in live captions and transcripts | W | no |
 | `/beta/usersettings/{mri}/ringtonesettings` | POST | `crates/chatsvc/src/sound_settings.rs` | ringtone | W | no |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
@@ -84,9 +93,11 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
+| `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
+| `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read` | R | yes, `/teams/{groupId}/tags` when permitted |
 | `/teams/users/me/conversationFolders?...` | GET | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pinned chats and folder tree | R | no |
 | `/teams/users/me/conversationFolders?...` | POST | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pin, unpin, reorder, create and move folder | W | no |
-| `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, delete folder | W | no |
+| `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, sort, delete folder | W | no |
 | `/teams/users/me/pinnedChannels` | GET, POST, DELETE | `crates/chatsvc/src/pins/channels.rs` | pinned channels | R/W | no |
 | `/teams/users/me?isPrefetch=false&enableMembershipSummary=true` | GET | `crates/chatsvc/src/pins/teams.rs` | team and tab layout, sidebar order | R | partly - `/me/joinedTeams` + channels + tabs; no sidebar order |
 | `/chats/{id}/pinbar` | GET, POST, DELETE | `crates/chatsvc/src/pins/pinbar.rs` | pinned messages with folders | R/W | partly - `/chats/{id}/pinnedMessages` (flat, no folders) |
@@ -109,7 +120,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 ## Presence (`presence.teams.microsoft.com/v1`)
 
-Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/authz` (`crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`.
+Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/assets/region_gtms.js`, parsed by `crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`, `teams.microsoft.com/ups/gcc/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`, `presence.gcc.teams.microsoft.com`, `presence.teams.microsoft.us`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`. The same `authz` response supplies `middleTier`, `chatServiceAggregator`, `chatServiceAfd`/`chatService`, `amsV2`/`ams`, `calling_trouterUrl`, `calling_registrarUrl` and `calling_conversationServiceUrl` for commercial and Microsoft 365 Government (GCC / GCC High / DoD) tenants.
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
@@ -126,8 +137,8 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `teams.cloud.microsoft/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/discover_host.js`, `crates/chatsvc/src/realtime/host.rs` | Trouter host discovery | R | no |
-| `teams.cloud.microsoft/registrar/prod/V2/registrations`, `/registrations/{endpointId}` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs`) | register / unregister push endpoint | W | no |
+| `{origin}/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/region_gtms.js`, `crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/src/realtime/host.rs` | Per-tenant `regionGtms` service and Trouter host discovery; `licenseDetails.isCopilot` says whether the chat header and the message box offer Copilot | R | no |
+| `{calling_registrarUrl}` (fallback `{origin}/registrar/prod/V2/registrations`), `/{endpointId}` | POST, DELETE | `crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/assets/trouter.js` (page worker uses the discovered URL only when it is same-origin, otherwise `location.origin`; personal stays the live-captured registrar; run by `crates/chatsvc/src/realtime/runner.rs`), `crates/chatsvc/src/realtime/native.rs` (native resolves paired `(host, registrar)` via `endpoints.rs`, defaults to `teams.cloud.microsoft` when discovery is disabled/pinned, and reuses the accepted registrar on `DELETE`) | register / unregister push endpoint | W | no |
 | `wss://{host}/v4/c?...` (default `go-eu.trouter.teams.microsoft.com`) | WebSocket | `crates/chatsvc/assets/trouter.js`, `crates/chatsvc/src/realtime/host.rs` | messages, presence, call events | R | no - Graph notifications need a public webhook |
 | `{trouterUri}callAgent/{callId}/...` | inbound | `crates/calling/src/trouter_events.rs`, `crates/calling/src/engine.rs` | callback URLs handed to the call controller | R | no |
 
@@ -138,6 +149,27 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 | `/search/api/v2/init?cvid&scenario=powerbar` | GET | `crates/chatsvc/src/substrate_search/mod.rs` | search session | R | no |
 | `/search/api/v1/suggestions?...` | GET, POST | `crates/chatsvc/src/substrate_search/mod.rs` | zero-query and typeahead suggestions | R | partly - `/search/query`; no people or chat ranking |
 | `/searchservice/api/v2/query` | POST | `crates/chatsvc/src/substrate_search/mod.rs` | message, people and file search (KQL) | R | partly - `/search/query` chatMessage, KQL subset |
+
+## Outlook cloud settings (`outlook.office.com/ows/v1/OutlookCloudSettings`, token `https://outlook.office.com/.default`)
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/settings/?settingname=Should_Event_End_Early,shorten_event_scope,End_Short_meetings_by,End_long_meetings_by` | GET | `crates/chatsvc/src/outlook_cloud_settings.rs` | "Shorten duration for all events" (end early / start late, minutes for short and long events), applied to meetings made from the calendar grid. The Outlook calendar inside Teams web reads it here | R | no - not in `mailboxSettings` |
+
+## Outlook calendar list (`outlook.office.com/owa/service.svc`, token `https://outlook.office.com/.default`)
+
+The action is in the query, the JSON payload URL-encoded in the header `x-owa-urlpostdata`, the body empty. Without a browser `User-Agent` the service answers 500.
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `?action=GetCalendarFoldersV2&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | People's calendars: names, addresses, colours, order | R | no - `/me/calendarGroups` lists the group without its people |
+| `?action=GetUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | which calendars are ticked (`OWA.ViewStateConfiguration`, `SelectedCalendarsDesktop`) | R | no |
+| `?action=UpdateUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | tick or untick; replaces the whole list | W | no |
+| `?action=CreateCalendar&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Add from directory (`newCalendarName`, `parentGroupGuid`, `emailAddress`) | W | no |
+| `?action=DeleteCalendar&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | take a person off the list (only ids inside People's calendars) | W | no |
+| `?action=SetCalendarHexColor&app=Calendar`, `SetCalendarColor` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | a person's colour; `SetCalendarColor` with `-1` is "Automatic" | W | no |
+| `?action=CreateCalendarGroup&app=Calendar`, `RenameCalendarGroup`, `DeleteCalendarGroup` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | the user's own calendar groups; only an empty one is deleted | W | yes - `/me/calendarGroups`, but it lists the people's entries as missing, so an empty group cannot be told apart |
+| `/api/v2.0/me/calendars/{id}/reorder`, `/api/v2.0/me/calendarGroups/{id}/reorder` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Move up, Move down, Arrange by name (`PreviousDisplayOrder`, `NextDisplayOrder`) and Move to (`CalendarGroupId`); header `Prefer: exchange.behavior="ReorderCalendars"`; host `outlook.office.com` | W | no |
 
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 
@@ -157,9 +189,14 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `api-emea.flightproxy.teams.microsoft.com/api/v2/epconv` | POST | `crates/calling/src/signaling.rs` | create conversation, subscribe meeting, resolve meeting id | W | no - `/communications/calls` is app-only (bot registration), not a user client |
+| `{calling_conversationServiceUrl}` (fallback `api.flightproxy.teams.microsoft.com/api/v2/epconv`) | POST | `crates/calling/src/signaling.rs`, discovery in `crates/chatsvc/src/endpoints.rs` | create conversation, subscribe meeting (including the pre-join roster), resolve meeting id | W | no - `/communications/calls` is app-only (bot registration), not a user client |
+| Live chat or channel `conversationUrl` (server-provided) | POST | `crates/calling/src/signaling.rs` (`subscribe_meeting_at`) | subscribe to the running meeting's pre-join roster without a media invitation | W | no - Graph has no delegated live meeting roster |
+| `https://api.flightproxy.skype.com/api/v2/cpconv` | POST | `crates/calling/src/signaling.rs` (`PERSONAL_CPCONV_URL`) | create personal Teams Free (`teams.live.com`) 1:1 call conversation using `X-Skypetoken` | W | no - personal Teams Free has no Graph calling API |
+| `https://api.flightproxy.skype.com/api/v2/cp/{host}/{path}` | as link | `crates/calling/src/signaling.rs` (`FLIGHTPROXY_CP`, `routed_url_with_base`) | transport for personal `*.cc.skype.com` / `*.conv.skype.com` links via `X-Skypetoken` | R/W | no |
+| `https://edge.skype.com/trap/tokens` | GET | `crates/calling/src/relay.rs` (`fetch_personal_relay_grant`) | TURN/relay token grant for personal WebRTC media via `X-Skypetoken` | R | no |
+| `https://edge.skype.com/registrar/prod/v2/registrations` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (`productContext: 'TFL'`) | register personal Trouter endpoint for incoming calls via `X-Skypetoken` | W | no |
 | `api.flightproxy.teams.microsoft.com/api/v2/ep/{cc or conv host}/{path}` | as link | `crates/calling/src/signaling.rs` (`routed_url`) | transport for every `*.cc.skype.com` / `*.conv.skype.com` link | R/W | no |
-| conversation controller links (server-provided): join, end for all, broker poll, updateEndpointState, publishState, removeState, sendMessage, addParticipant(AndModality), updateEndpointMetadata, admit, removeParticipant, mute, updateMeetingSettings, updateParticipantRole, notificationLinks, leave, transfer | POST, PUT, GET, DELETE | `crates/calling/src/signaling.rs` | meeting join, roster, hand raise, spotlight, reactions, invite, lobby, mute, lock, roles, keep-alive, leave, transfer | R/W | no - no user-token call control in Graph; `updateMeetingSettings` partly via onlineMeeting PATCH |
+| conversation controller links (server-provided): join, end for all, broker poll, updateEndpointState, publishState, removeState, sendMessage, addParticipant(AndModality), updateEndpointMetadata, admit, removeParticipant, mute, updateMeetingSettings, updateMeetingStates, updateParticipantRole, notificationLinks, leave, transfer | POST, PUT, GET, DELETE | `crates/calling/src/signaling.rs` | meeting join, roster, hand raise, spotlight, reactions, invite, lobby, mute, lock, roles, meeting timer, keep-alive, leave, transfer | R/W | no - no user-token call control in Graph; `updateMeetingSettings` partly via onlineMeeting PATCH |
 | call leg links (server-provided, `*.cc.skype.com`): attach, progress, acceptance, callLeg, rejection, mediaAcknowledgement, applyChannelParameters, controlVideoStreaming, mediaAnswer, updateMediaDescriptions | POST, DELETE | `crates/calling/src/signaling.rs`, `crates/calling/src/call/`, `crates/calling/src/push.rs`, `crates/calling/src/engine.rs` | incoming call, SDP offer / answer, ringing, decline, hangup, keep-alive, renegotiation, video layout | W | no |
 | recording / caption bot command URL (from roster) | POST | `crates/calling/src/signaling.rs`, `crates/calling/assets/caption_command.js` | recording start / stop, captions on / off, caption language | W | no - Graph only has post-meeting recordings and transcripts |
 | `teams.cloud.microsoft/api/authsvc/v1.0/authz` | POST | `crates/calling/assets/caption_command.js` | Skype token for the bot command | R | no |
@@ -168,22 +205,22 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 
 Link parsing only (not requests): `crates/calling/src/breakout.rs` (breakout join links), `crates/calling/src/whiteboard.rs` (whiteboard share detection).
 
-Teams on the web links (opened in a window, not requested by us): `crates/app-state/src/call/web_call.rs` (meetup-join and chat links for the "Use Teams on the web for calls" setting).
+Teams on the web links (opened in a window, not requested by us): `crates/ui/state/src/call/web_call.rs` (meetup-join and chat links for the "Use Teams on the web for calls" setting).
 
 ## Teams CDN (`statics.teams.cdn.office.net`, no auth)
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `/evergreen-assets/audio/{file}.mp3` | GET | `crates/chatsvc/src/teams_cdn.rs` (URL), `crates/app-base/src/notify/sound_cache.rs` (download) | notification sounds | R | no - static asset |
-| `/evergreen-assets/stickerassets/{name}-250x250/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/app-base/src/stickers.rs` | stickers | R | no |
-| `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/app-base/src/emoticons/mod.rs` | emoticon images | R | no |
+| `/evergreen-assets/audio/{file}.mp3` | GET | `crates/chatsvc/src/teams_cdn.rs` (URL), `crates/ui/desktop/src/notify/sound_cache.rs` (download) | notification sounds | R | no - static asset |
+| `/evergreen-assets/stickerassets/{name}-250x250/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | stickers | R | no |
+| `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/ui-kit/src/emoticons/mod.rs` | emoticon images | R | no |
 | `/evergreen-assets/backgroundimages/config.json?v=7` + images from it | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/calling/src/background.rs` | call background catalog | R | no |
 
 ## Third-party and SharePoint
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `media*.giphy.com/...` (URL from message or GIF search) | GET | `crates/app-base/src/remote_image.rs`, `crates/graph/src/content.rs` | GIF display | R | no |
+| `media*.giphy.com/...` (URL from message or GIF search) | GET | `crates/ui/state/src/remote_image.rs`, `crates/graph/src/content.rs` | GIF display | R | no |
 | `{site}/_api/v2.1/shares/{shareId}/driveItem`, `/drives/{d}/items/{i}/listItem`, `/media/transcripts`, `/media/transcripts/{t}/streamContent`, `DELETE /items/{i}` | GET, DELETE | `crates/chatsvc/src/recap.rs`, `crates/chatsvc/src/transcripts.rs` | recording item, expiry, transcripts, delete recording | R/W | partly - Graph `/shares`, listItem, `/onlineMeetings/{id}/transcripts` (vtt only, meeting-scoped), `DELETE /drives/{d}/items/{i}` |
 | pre-authenticated `downloadUrl` / `uploadUrl` (`*.sharepoint.com`, issued by Graph) | GET, PUT, DELETE | `crates/graph/src/files.rs` | file download, chunked upload | R/W | already Graph-issued; chunk PUT is the documented protocol |
 
@@ -192,7 +229,7 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 | Host + path | Method | Module | Used for |
 |---|---|---|---|
 | `127.0.0.1:9222/json/*`, `ws://127.0.0.1:9222/devtools/page/{id}` | GET, PUT, WS | `crates/browser/src/http.rs`, `crates/browser/src/browser.rs`, `crates/session/src/session.rs` | drive headless Chrome |
-| `127.0.0.1:{port}/mcp`, `/healthz` | HTTP | `crates/mcp/src/server.rs`, `crates/mcp/src/install/wsl.rs`, `crates/app-state/src/agent_api/mod.rs` | MCP server for agents |
+| `127.0.0.1:{port}/mcp`, `/healthz` | HTTP | `crates/mcp/src/server.rs`, `crates/mcp/src/install/wsl.rs`, `crates/ui/agents-state/src/agent_api/mod.rs` | MCP server for agents |
 
 ## Graph calls made from service crates (for completeness)
 
@@ -212,20 +249,29 @@ Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, a
 | `login.microsoftonline.com/consumers/oauth2/v2.0/authorize` | GET | (browser) | consumer sign-in | R | no |
 | `login.microsoftonline.com/consumers/oauth2/v2.0/token` | POST | (browser) | consumer token | R | no |
 | `login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/oauth2/v2.0/token` | POST | (browser) | same token, consumer tenant | R | no |
-| `teams.live.com/api/auth/v2.0/authz/consumer` | POST | `crates/chatsvc/assets/personal_cookie_fetch.js` | consumer authz → SkypeToken. Headers: Bearer (auth.fl.teams MSAL access token from page cache), `x-ms-client-type: desktop`, `x-ms-client-version: 27/24010100000`. Answer shape `{ skypeToken: { skypetoken, expiresIn, … } }`. Token stays in the page | R | no |
-| `teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken={token}` | GET | `crates/chatsvc/src/personal/` | personal conversation list. Header `X-Skypetoken`. Empty syncToken is rejected; `0` is the initial sync; reuse `metadata.syncToken` from the answer on the next pass and fall back to `0` if rejected | R | no |
+| `teams.live.com/api/auth/v2.0/authz/consumer` | POST | `crates/chatsvc/assets/personal_cookie_fetch.js` | consumer authz → SkypeToken. Headers: Bearer (auth.fl.teams MSAL access token from page cache), `x-ms-client-type: desktop`, `x-ms-client-version: 27/24010100000`. Answer shape `{ skypeToken: { skypetoken, expiresIn, … }, regionGtms: { ams, … } }`; `ams` is the account's image host. Token stays in the page | R | no |
+| `teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken={token}` | GET | `crates/chatsvc/src/personal/` | personal conversation list. Headers `X-Skypetoken`, `ms-ic3-product: tfl`, `ms-ic3-additional-product: Sfl` (required to include Skype-migrated chats). Empty syncToken is rejected; `0` is the initial sync; reuse `metadata.syncToken` from the answer on the next pass and fall back to `0` if rejected | R | no |
+| `teams.live.com/api/csa/api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true` | GET | `crates/chatsvc/src/personal/chat.rs` | personal Favorites and custom chat sections with their order | R | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=200` (+ backwardLink) | GET | `crates/chatsvc/src/personal/` | full personal conversation list (including `19:uni01_…@thread.v2` and legacy `@thread.skype` chats). Headers `X-Skypetoken`, `ms-ic3-product: tfl`, `ms-ic3-additional-product: Sfl` | R | no |
+| `teams.live.com/api/chatsvc/consumer/v1/threads/{thread}?view=msnp24Equivalent` | GET | `crates/chatsvc/src/personal/` | personal thread roster and properties (`members`, `topic`, `picture`). Headers `X-Skypetoken`, `ms-ic3-product: tfl`, `ms-ic3-additional-product: Sfl` | R | no |
+| `teams.live.com/api/mt/beta/imageauth/cookie` | POST | `crates/chatsvc/assets/personal_cookie_fetch.js` | primes the middle-tier image auth cookie required by `profilepicturev2` (`Authorization: Bearer` from `mtsvc.fl.teams.microsoft.com`, `X-Skypetoken`, `x-ms-client-type: web`) | W | no |
+| `teams.live.com/api/mt/beta/users/{mri}/` | GET | `crates/chatsvc/src/personal/media.rs` | a person's profile; `value.imageUri` is the address `profilepicturev2` needs, without it most people answer 404. Verified on 2026-12-15 | R | no |
+| `teams.live.com/api/mt/beta/users/{mri}/profilepicturev2?size=HR64x64&imageUri={imageUri}`, or `&fetchSkypeAvatar=true` without a profile address | GET | `crates/chatsvc/src/personal/media.rs` | personal user avatar (`credentials: include`, cookie-authenticated; sending bearer or `X-Skypetoken` returns 401) | R | no |
+| `*.asm.skype.com/v1/objects/{id}/{views,content}/*`, `*.asyncgw.teams.microsoft.com/v1/objects/{id}/{views,content}/*` | GET | `crates/chatsvc/src/personal/media.rs` | personal inline images, group chat pictures and file attachments via page-fetch with `Authorization: skype_token …` | R | no |
+| `{regionGtms.ams}/v1/objects/`, `…/{id}/content/imgpsh` (`us-api.asm.skype.com` in the test account) | POST, PUT | `crates/chatsvc/src/personal/media.rs` | upload an inline chat image (`pish/image`, readable by the conversation), `Authorization: skype_token …` in the page. The message links `/views/imgo` as an `AMSImage`, the view received personal messages carry. Verified in `48:notes` on 2026-12-15 | W | no |
 | `us-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token | R | no |
 | `experimental-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token, second host | R | no |
 | `teams.live.com/api/mt/beta/users/me/` | GET | (browser) | own profile (MT bearer; not used as the ready probe) | R | no |
 | `teams.live.com/api/mt/beta/users/searchUsers` | POST | `crates/chatsvc/src/personal/` | New-chat people lookup. Body `{ "emails": ["a@b.c"] }` and/or `{ "searchKeyword": "…" }`. Headers: `Authorization: Bearer` from page MSAL audience `https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite`, plus `X-Skypetoken`. Answer: map email → `{ userProfiles: [{ mri, displayName, email, type, … }], status }` | R | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages` | GET, POST | `crates/chatsvc/src/personal/` | read and send messages. Header `X-Skypetoken`. `{thread}` not stored. Quote reply uses the same POST with `properties.qtdMsgs`. Verified in `48:notes` on 2026-12-03 | R/W | no |
-| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | edit own message (`id`, `content`, `messagetype`, `contenttype`, `properties.edittime`) and soft delete (`?behavior=softDelete`). Verified in `48:notes` | W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | edit own message (`id`, `content`, `messagetype`, `contenttype`, `properties.edittime`) and soft delete (`?behavior=softDelete`). Verified in `48:notes`. Reply edits also carry the POST blockquote and `properties.qtdMsgs` | W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}/properties?name=emotions` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | add / remove reaction with `{"emotions":{"key":...,"value":...}}`; removal omits `value`. Verified in `48:notes` | W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48:notes/messages` | GET, POST | `crates/chatsvc/src/personal/` | notes chat messages | R/W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties` | PUT | `crates/chatsvc/src/personal/hosts.rs` | conversation properties | W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties?name=consumptionhorizon` | PUT, GET | `crates/chatsvc/src/personal/read_horizon.rs` | mark read. Body `{"consumptionhorizon":"{arrival};{now};{messageId}"}` (format shared with the work path, `crates/chatsvc/src/read_horizon.rs`); `GET` on the conversation returns `properties.consumptionhorizon`. Proven by a page probe on `48:notes` on 2026-12-04: `200`, value read back byte for byte, both the message-id and the `;0` form accepted, previous value restored. The capture saw no write because every opened chat was already read | W | no |
 | `teams.live.com/api/mt/v2.0/me/calendars/default/calendarView` | GET | (not wired) | personal calendar view | R | no |
-| `teams.live.com/ups/global/v1/presence/getpresence/` | POST | `crates/chatsvc/src/personal/presence.rs` | consumer presence of many users. Header `x-ms-client-consumer-type: teams4life`, body `[{ "mri": "8:live:…" }]`, answer carries `availability`, `activity`, `deviceType`. Verified live on 2026-12-04 | R | no |
+| `presence.teams.live.com/v1/presence/getpresence/` | POST | `crates/chatsvc/src/personal/presence.rs` | consumer presence of many users (`regionGtms.unifiedPresence`). Headers `X-Skypetoken` and `x-ms-client-consumer-type: teams4life`, body `[{ "mri": "8:live:…" }]`. Verified live: returns 200 (whereas `teams.live.com/ups/global/v1/presence/getpresence/` answers 401 `40102` for legacy Skype accounts) | R | no |
+| `{noam,emea,apac}.presence.teams.live.com/v1/presence/getpresence/` | POST | `crates/chatsvc/src/personal/presence.rs` | the same request at the account's region, when the global host answers 301, which the page may not follow. An account that began as a Skype name is asked as `8:name` instead of `8:live:name`; each entry's `status` is 20000 for an existing account and 40401 for none. `noam` and both forms verified on 2026-12-15, `emea` and `apac` not | R | no |
 | `teams.live.com/ups/global/v1/pubsub/subscriptions/{epid}`, `/me/endpoints/` | POST, PUT | (not wired) | presence push and endpoint registration: consumer UPS answers `400` "value not valid", `401` and `410`. Presence in personal mode refreshes on request, not on push | W | no |
 | `go.trouter.teams.microsoft.com/` | GET | (browser), `crates/chatsvc/src/realtime/host.rs` | Trouter bootstrap; captured default host for the personal client | R | no |
 | `wss://go.trouter.teams.microsoft.com/v4/c` | WS | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs` with `App::Personal`) | personal realtime control channel; `user.authenticate` carries `X-Skypetoken` in-page | R | no |
@@ -241,5 +287,5 @@ Message list JSON matches the work chatsvc shape (`messagetype`, `content`, `fro
 - `chatsvc` builds its service base URLs per module (`https://teams.cloud.microsoft/api/{chatsvc,mt,csa,nss}/{region}`); CSA base exists twice (`pins/mod.rs`, `translate.rs`). One `chatsvc` base-URL module would remove the repeats.
 - `recap.rs` and `transcripts.rs` duplicate the Graph chat scan and SharePoint item lookup.
 - Calling: `CHATSVC_REGION` is owned by `signaling.rs` and reused by MT modules; meeting options read and write use two hosts (`teams.microsoft.com` read with `emea//beta`, `teams.cloud.microsoft` write).
-- Token exchange `authsvc/v1.0/authz` appears in two JS assets (`chatsvc/assets/discover_host.js`, `calling/assets/caption_command.js`).
-- Region is hard-coded `emea` in several places (`recap.rs` `DEFAULT_REGION`, calling `CHATSVC_REGION`, flightproxy `api-emea`).
+- Token exchange `authsvc/v1.0/authz` appears in `chatsvc/assets/region_gtms.js`, `chatsvc/assets/skype_token.js`, and `calling/assets/caption_command.js`.
+- Region is hard-coded `emea` in several places (`recap.rs` `DEFAULT_REGION`, calling `CHATSVC_REGION`). Calling `epconv` follows `calling_conversationServiceUrl`, otherwise `api.flightproxy.teams.microsoft.com`.

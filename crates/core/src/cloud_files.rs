@@ -67,12 +67,7 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn picker_folder(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         let mut entries = self.remote.list_children(folder).await?;
-        entries.sort_by(|first, second| {
-            second
-                .is_folder()
-                .cmp(&first.is_folder())
-                .then_with(|| first.name.to_lowercase().cmp(&second.name.to_lowercase()))
-        });
+        entries.sort_by_cached_key(|entry| (!entry.is_folder(), store::name_sort_key(&entry.name)));
         Ok(entries)
     }
 
@@ -100,10 +95,25 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         file: &CloudFile,
     ) -> Result<FileReference> {
+        // Resolve under the same lock as retries, even for search results with only a URL.
+        let guard = self.discard_lock.lock().await;
+        let home_guard = match &self.home_engine {
+            Some(home) => Some(home.discard_lock.lock().await),
+            None => None,
+        };
         let uploaded = self.remote.cloud_file_reference(file).await?;
         let reference = uploaded
             .reference()
             .ok_or_else(|| Error::Unsupported("a cloud file without an eTag"))?;
+        for owner in [Some(self), self.home_engine.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            owner
+                .store
+                .finish_discard(&uploaded.drive_id, &uploaded.item_id, &uploaded.etag)?;
+        }
+        drop((guard, home_guard));
         self.share_attachment(conversation_id, &uploaded).await.ok();
         Ok(reference)
     }

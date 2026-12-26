@@ -113,6 +113,32 @@ async fn empty_text_asks_for_the_zero_query_state() {
 }
 
 #[tokio::test]
+async fn hiding_apps_is_asked_for_with_the_header_of_teams() {
+    for (filters, flight) in [
+        (
+            vec![MessageFilter::WithoutApps],
+            Some("FilterBotMessagesOnTeamsFlight"),
+        ),
+        (Vec::new(), None),
+    ] {
+        let recorder = Recorder::answering(200, fixture(QUERY));
+        client(&recorder)
+            .query(
+                &SearchSession::new(),
+                &QueryRequest::new("erika", QueryScope::Messages).with_filters(filters),
+            )
+            .await
+            .unwrap();
+        let request = recorder.only_request();
+        assert_eq!(header(&request, "x-client-flights"), flight);
+        assert_eq!(
+            request.body.clone().unwrap()["EntityRequests"][0]["query"]["queryString"],
+            "NOT (isClientSoftDeleted:TRUE) AND erika"
+        );
+    }
+}
+
+#[tokio::test]
 async fn query_posts_to_the_search_service_with_version_one() {
     let recorder = Recorder::answering(200, fixture(QUERY));
     let results = client(&recorder)
@@ -198,6 +224,25 @@ fn suggestions_fixture_parses_every_group() {
 }
 
 #[test]
+fn best_matches_lead_their_group_and_the_rest_keeps_its_order() {
+    let named = |id: &str| json!({"DisplayName": id, "ReferenceId": id});
+    let mut suggestions = parse_suggestions(&json!({
+        "Groups": [{"Type": "People", "Suggestions": [named("a"), named("b"), named("c"), {"DisplayName": "d"}]}],
+        "LayoutHints": {"BestMatchSuggestions": [
+            {"Group": "People", "ReferenceId": "c"},
+            {"Group": "Chat", "ReferenceId": "b"},
+        ]},
+    }));
+    suggestions.put_best_matches_first();
+    let names: Vec<&str> = suggestions
+        .people
+        .iter()
+        .map(|person| person.display_name.as_str())
+        .collect();
+    assert_eq!(names, ["c", "a", "b", "d"]);
+}
+
+#[test]
 fn a_person_without_a_directory_id_uses_the_orgid_mri() {
     let suggestions = parse_suggestions(&json!({"Groups": [{"Type": "People", "Suggestions": [{
         "DisplayName": "Ada Lovelace",
@@ -258,4 +303,38 @@ fn a_null_where_a_list_is_expected_keeps_the_other_results() {
         parse_suggestions(&fixture(SUGGESTIONS)).people
     );
     assert!(!suggestions.people.is_empty());
+}
+
+#[test]
+fn meetings_are_read_from_a_query_in_every_way_exchange_writes_a_time() {
+    let results = parse_query_results(&json!({"EntitySets": [{
+        "EntityType": "Event",
+        "ResultSets": [{"Total": 9, "MoreResultsAvailable": true, "Results": [
+            {"Source": {"Subject": "A", "Start": "2026-12-24T09:00:00Z", "OrganizerName": "Mara"}},
+            {"Source": {"Subject": "B", "Start": "2026-12-24T10:00:00"}},
+            {"Source": {
+                "Subject": "C",
+                "Start": {"DateTime": "2026-12-24T11:00:00.0000000", "TimeZone": "UTC"},
+                "Organizer": {"EmailAddress": {"Name": "Jonas"}},
+            }},
+        ]}],
+    }]}));
+    assert!(results.events.more_available);
+    let read: Vec<_> = results
+        .events
+        .items
+        .iter()
+        .map(|event| {
+            let start = event.start.unwrap().format("%H:%M").to_string();
+            (start, event.organizer_name.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("09:00".to_owned(), Some("Mara")),
+            ("10:00".to_owned(), None),
+            ("11:00".to_owned(), Some("Jonas")),
+        ]
+    );
 }

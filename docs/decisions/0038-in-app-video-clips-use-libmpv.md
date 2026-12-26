@@ -26,7 +26,7 @@ Options were:
 - Untrusted clip isolation: user config, built-in scripts, external autoloading and references are turned off (`config=no`, `load-scripts=no`, `ytdl=no`, `access-references=no`, `ordered-chapters=no`, `autoload-files=no`, `cover-art-auto=no`, `audio-file-auto=no`, `sid=no`, `sub-auto=no`, `load-stats-overlay=no`, `load-osd-console=no`, `load-console=no`, `load-auto-profiles=no`, `load-select=no`, `load-positioning=no`, `load-commands=no`, `load-context-menu=no`, `osd-font-provider=none`, `sub-font-provider=none`). Mandatory isolation and rotation options fail closed at startup; FFmpeg's `demuxer-lavf-o` restricts `protocol_whitelist=none` and a container `format_whitelist` (blocking `sdp`, `ffconcat`, and network manifests), and an `on_load` hook plus `MPV_END_FILE_REASON_REDIRECT` check ensure only the single downloaded clip file ever opens.
 - Only the newest frame is kept, so a slow UI skips frames instead of buffering them. Frames are decoded at most 1280 pixels on the long edge.
 - When libmpv cannot be loaded, clicking a clip opens it in the system player as before. **Open externally** in the viewer keeps that path available.
-- All `unsafe` code is in `crates/app/src/video_player/mpv_ffi.rs`.
+- All `unsafe` code is in `crates/ui/viewers/src/video_player/mpv_ffi.rs`.
 - One clip plays at a time across all windows.
 
 ## Consequences

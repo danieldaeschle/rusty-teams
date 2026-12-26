@@ -6,8 +6,8 @@ use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMOPTIONS_NONE, AUDIO_EFFECT,
-    AUDIO_EFFECT_STATE_OFF, AUDIO_EFFECT_STATE_ON, AudioCategory_Communications,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_NOPERSIST, AUDCLNT_STREAMOPTIONS_NONE,
+    AUDIO_EFFECT, AUDIO_EFFECT_STATE_OFF, AUDIO_EFFECT_STATE_ON, AudioCategory_Communications,
     AudioClientProperties, DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IAudioClient2,
     IAudioEffectsManager, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
     eCapture, eCommunications, eConsole,
@@ -33,6 +33,14 @@ const PCM_TAG: u16 = 1;
 
 fn audio_error(what: &str, error: impl std::fmt::Display) -> Error {
     Error::Audio(format!("{what}: {error}"))
+}
+
+fn open_error(what: &str, error: windows::core::Error) -> Error {
+    if error.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+        Error::MicrophoneDenied
+    } else {
+        audio_error(what, error)
+    }
 }
 
 fn open_device(choice: &DeviceChoice) -> Result<IMMDevice> {
@@ -64,6 +72,60 @@ fn open_device(choice: &DeviceChoice) -> Result<IMMDevice> {
                     .map_err(|error| audio_error("default microphone", error)),
             },
         }
+    }
+}
+
+struct ComApartment(bool);
+
+impl ComApartment {
+    fn enter() -> Self {
+        ComApartment(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// An initialised capture stream that never starts. Fields drop in order: stream, then COM.
+#[cfg_attr(test, allow(dead_code))]
+pub struct HeldEndpoint {
+    _client: IAudioClient,
+    _com: ComApartment,
+}
+
+/// Sets the endpoint up like WebRTC's capture does (shared mode, default category). Create and
+/// drop it on one thread.
+#[cfg_attr(test, allow(dead_code))]
+pub fn hold_endpoint(choice: &DeviceChoice) -> Result<HeldEndpoint> {
+    let com = ComApartment::enter();
+    // A saved microphone that is not present is the system default, as in Teams.
+    let device = open_device(choice).or_else(|_| open_device(&DeviceChoice::SystemDefault))?;
+    unsafe {
+        let client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|error| open_error("activate microphone", error))?;
+        let format = client
+            .GetMixFormat()
+            .map_err(|error| audio_error("microphone format", error))?;
+        let initialised = client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_NOPERSIST,
+            0,
+            0,
+            format,
+            None,
+        );
+        CoTaskMemFree(Some(format.cast_const().cast()));
+        initialised.map_err(|error| open_error("initialize microphone", error))?;
+        Ok(HeldEndpoint {
+            _client: client,
+            _com: com,
+        })
     }
 }
 

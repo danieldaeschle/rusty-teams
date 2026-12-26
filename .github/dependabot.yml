@@ -1,0 +1,38 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["dependencies"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  # Rust crates: one pull request a month with every patch and minor update. Majors are
+  # left to a person. The crates patched in vendor/ are left out: their version must stay
+  # the one the patch was made against.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      cargo:
+        update-types: [patch, minor]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "gpui*"
+      - dependency-name: "webrtc-sys*"
+      - dependency-name: "libwebrtc"
+      - dependency-name: "nokhwa*"
+      - dependency-name: "xim-ctext"
+      - dependency-name: "deep_filter"
+    labels: ["dependencies"]
+    commit-message:
+      prefix: build
+      include: scope

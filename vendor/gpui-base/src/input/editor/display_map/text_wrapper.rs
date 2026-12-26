@@ -762,7 +762,11 @@ impl TextWrapper {
                         width + shape(offset..range.end)
                     },
                 );
-                if header_ends_line && boundaries.last().is_none_or(|last| last.ix < line_str.len()) {
+                if header_ends_line
+                    && boundaries
+                        .last()
+                        .is_none_or(|last| last.ix < line_str.len())
+                {
                     boundaries.push(gpui::Boundary {
                         ix: line_str.len(),
                         next_indent: 0,
@@ -796,12 +800,20 @@ impl TextWrapper {
         if self.font_overrides.is_empty() {
             return;
         }
+        // Spans must stay disjoint, or runs outgrow the text and layout panics.
+        let mut covered = 0;
         self.font_overrides = self
             .font_overrides
             .iter()
             .filter_map(|(span, font_override)| {
-                let span = crate::input::decorations::adjust_range_for_edit(span, range, new_len);
-                (!span.is_empty()).then(|| (span, font_override.clone()))
+                let mut span =
+                    crate::input::decorations::adjust_range_for_edit(span, range, new_len);
+                span.start = span.start.max(covered);
+                if span.is_empty() {
+                    return None;
+                }
+                covered = span.end;
+                Some((span, font_override.clone()))
             })
             .collect();
     }
@@ -1195,10 +1207,13 @@ pub(crate) struct LineLayout {
     /// The soft wrapped lines of this line (Include the first line).
     pub(crate) wrapped_lines: SmallVec<[InputLine; 1]>,
     /// Extra left offset applied to continuation wrapped lines, used to reserve the first line's
-    /// indentation when [`WrappingIndent::Same`] is used.
+    /// indentation when [`WrappingIndent::Same`] is used. Negative when the first line starts on
+    /// the right.
     pub(crate) wrap_indent: Pixels,
     /// Left offset of every visual line, from a whole-line indent.
     pub(crate) first_indent: Pixels,
+    /// Where the rows of a line that is read from the right start. `None` starts them on the left.
+    pub(crate) right_edge: Option<Pixels>,
     pub(crate) longest_width: Pixels,
     pub(crate) whitespace_indicators: Option<WhitespaceIndicators>,
     /// Whitespace indicators: (line_index, x_position, is_tab)
@@ -1216,6 +1231,7 @@ impl LineLayout {
             wrapped_lines: SmallVec::new(),
             wrap_indent: px(0.),
             first_indent: px(0.),
+            right_edge: None,
             whitespace_chars: Vec::new(),
             whitespace_indicators: None,
             has_background: false,
@@ -1247,8 +1263,26 @@ impl LineLayout {
         if line_index == 0 {
             self.first_indent
         } else {
-            self.first_indent + self.wrap_indent
+            self.first_indent + self.wrap_indent.max(px(0.))
         }
+    }
+
+    /// The left edge of a row that starts at `right_edge`. Its indent is on that side too.
+    fn right_aligned_left(&self, row: usize) -> Option<Pixels> {
+        let hanging = if row == 0 {
+            px(0.)
+        } else {
+            self.wrap_indent.abs()
+        };
+        let width = self.wrapped_lines.get(row)?.width;
+        Some((self.right_edge? - hanging - width).max(px(0.)))
+    }
+
+    /// The left edge of a row in the content of the input.
+    pub(crate) fn row_left(&self, row: usize, last_layout: &LastLayout) -> Pixels {
+        self.right_aligned_left(row).unwrap_or_else(|| {
+            last_layout.alignment_offset(self.longest_width) + self.line_indent(row)
+        })
     }
 
     #[inline]
@@ -1356,8 +1390,6 @@ impl LineLayout {
         let mut acc_len = 0;
         let mut offset_y = px(0.);
 
-        let x_offset = last_layout.alignment_offset(self.longest_width);
-
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let is_last = i + 1 == self.wrapped_lines.len();
 
@@ -1374,8 +1406,7 @@ impl LineLayout {
 
             if matches {
                 let x = line.x_for_index(offset.saturating_sub(acc_len))
-                    + x_offset
-                    + self.line_indent(i);
+                    + self.row_left(i, last_layout);
                 return Some(point(x, offset_y));
             }
 
@@ -1400,13 +1431,78 @@ impl LineLayout {
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let line_indent = self.line_indent(i);
-            if x <= line_indent + line.width {
+            // Right of the last row is the start of a right-to-left text, not its end.
+            let is_last = i + 1 == self.wrapped_lines.len();
+            if x <= line_indent + line.width || is_last && line.starts_right() {
                 return acc_len + line.closest_index_for_x(x - line_indent);
             }
             acc_len += line.len;
         }
 
         acc_len
+    }
+
+    /// Whether one of the visual rows holds right-to-left text.
+    pub(crate) fn is_reordered(&self) -> bool {
+        self.wrapped_lines.iter().any(InputLine::is_reordered)
+    }
+
+    /// The next caret place to the right or left of `offset`, as the line is drawn. Past the
+    /// edge of a visual row it is the near end of the row that comes next on that side.
+    pub(crate) fn caret_beside(
+        &self,
+        offset: usize,
+        line_end_affinity: bool,
+        to_right: bool,
+        reads_from_right: bool,
+    ) -> Option<usize> {
+        let mut row_start = 0;
+        let row = self.wrapped_lines.iter().position(|line| {
+            let row_end = row_start + line.len;
+            let is_here = offset < row_end || line_end_affinity && offset == row_end;
+            if !is_here {
+                row_start = row_end;
+            }
+            is_here
+        });
+        let (row, row_start) = match row {
+            Some(row) => (row, row_start),
+            None => {
+                let last = self.wrapped_lines.last()?;
+                (self.wrapped_lines.len() - 1, row_start - last.len)
+            }
+        };
+        let index = offset - row_start;
+        let from = (self.wrapped_lines[row].x_for_index(index), index);
+        let stops = self.caret_stops(row)?;
+        let beside = if to_right {
+            stops.iter().find(|stop| **stop > from)
+        } else {
+            stops.iter().rev().find(|stop| **stop < from)
+        };
+        if let Some((_, index)) = beside {
+            return Some(row_start + index);
+        }
+        let next_row = if to_right == reads_from_right {
+            row.checked_sub(1)?
+        } else {
+            row + 1
+        };
+        self.caret_at_edge(next_row, !to_right)
+    }
+
+    /// The outermost caret place of a visual row.
+    pub(crate) fn caret_at_edge(&self, row: usize, right: bool) -> Option<usize> {
+        let stops = self.caret_stops(row)?;
+        let (_, index) = if right { stops.last() } else { stops.first() }?;
+        let row_start: usize = self.wrapped_lines[..row].iter().map(|line| line.len).sum();
+        Some(row_start + index)
+    }
+
+    /// The end of a wrapped row is the start of the next one, so only the last row has it.
+    fn caret_stops(&self, row: usize) -> Option<Vec<(Pixels, usize)>> {
+        let is_last = row + 1 == self.wrapped_lines.len();
+        Some(self.wrapped_lines.get(row)?.caret_stops(is_last))
     }
 
     /// Resolve `pos` to the wrapped sub-line under it.
@@ -1418,11 +1514,10 @@ impl LineLayout {
         pos: Point<Pixels>,
         last_layout: &LastLayout,
     ) -> Option<(usize, usize, Pixels)> {
-        let x_offset = last_layout.alignment_offset(self.longest_width);
         let i = self.row_at_y(pos.y, last_layout.line_height)?;
         let offset = self.wrapped_lines.iter().take(i).map(|line| line.len).sum();
 
-        Some((i, offset, pos.x - x_offset - self.line_indent(i)))
+        Some((i, offset, pos.x - self.row_left(i, last_layout)))
     }
 
     /// Get the index for the given position (x, y) in this line layout.
@@ -1522,7 +1617,7 @@ impl LineLayout {
         let mut top = px(0.);
         for (ix, line) in self.wrapped_lines.iter().enumerate() {
             _ = line.paint_background(
-                pos + point(self.line_indent(ix), top),
+                pos + point(self.right_aligned_left(ix).unwrap_or(self.line_indent(ix)), top),
                 line_height,
                 text_align,
                 align_width,
@@ -1545,7 +1640,7 @@ impl LineLayout {
         let mut top = px(0.);
         for (ix, line) in self.wrapped_lines.iter().enumerate() {
             _ = line.paint(
-                pos + point(self.line_indent(ix), top),
+                pos + point(self.right_aligned_left(ix).unwrap_or(self.line_indent(ix)), top),
                 line_height,
                 text_align,
                 align_width,
@@ -1565,7 +1660,11 @@ impl LineLayout {
                 };
 
                 let origin = point(
-                    pos.x + *x_position + self.line_indent(*line_index),
+                    pos.x
+                        + *x_position
+                        + self
+                            .right_aligned_left(*line_index)
+                            .unwrap_or(self.line_indent(*line_index)),
                     pos.y + self.row_top(*line_index, line_height),
                 );
 
@@ -1816,6 +1915,37 @@ mod tests {
     }
 
     #[test]
+    fn replacing_text_across_font_overrides_keeps_them_disjoint() {
+        let weight = |weight| FontOverride {
+            weight: Some(weight),
+            ..Default::default()
+        };
+        let (bold, light) = (weight(FontWeight::BOLD), weight(FontWeight::LIGHT));
+        let after_edit = |edit: Range<usize>, new_len: usize, text_len: usize| {
+            let mut wrapper = TextWrapper::new(test_font(), px(14.), None);
+            wrapper.font_overrides = Rc::from([(0..3, bold.clone()), (4..7, light.clone())]);
+            wrapper.adjust_font_overrides(&edit, new_len);
+            let run = TextRun {
+                len: text_len,
+                font: test_font(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let runs = split_run_by_font_overrides(run, 0..text_len, &wrapper.font_overrides);
+            assert_eq!(runs.iter().map(|run| run.len).sum::<usize>(), text_len);
+            wrapper.font_overrides.to_vec()
+        };
+        assert_eq!(after_edit(0..7, 8, 9), [(0..8, bold.clone())]);
+        assert_eq!(
+            after_edit(2..5, 4, 9),
+            [(0..6, bold.clone()), (6..8, light.clone())]
+        );
+        assert_eq!(after_edit(0..7, 0, 1), []);
+    }
+
+    #[test]
     fn measured_wrap_keeps_cjk_latin_boundary_stable_during_edits() {
         let measure = |text: &str| {
             px(text
@@ -1962,6 +2092,7 @@ mod tests {
                 range,
                 width: px(200.),
                 height: Some(px(120.)),
+                opens_row: false,
             };
             for (value, range, rows) in [
                 ("ab[img]cd", 2..7, vec![0..2, 2..7, 7..9]),
@@ -2474,6 +2605,7 @@ mod tests {
     /// A layout context whose only load-bearing field is the line height.
     fn test_last_layout(line_height: Pixels) -> LastLayout {
         LastLayout {
+            document_revision: 0,
             visible_range: 0..1,
             visible_buffer_lines: vec![0],
             visible_line_byte_offsets: vec![0],
@@ -2799,6 +2931,7 @@ mod tests {
         line_layout = line_layout.wrap_indent(px(20.0));
 
         let last_layout = LastLayout {
+            document_revision: 0,
             visible_range: 0..1,
             visible_buffer_lines: vec![0],
             visible_line_byte_offsets: vec![0],

@@ -7,8 +7,8 @@ const GUIDE_WIDTH: usize = 160;
 const FILTER_RADIUS: usize = 3;
 const FILTER_EPSILON: f32 = 3e-3;
 pub(crate) const CHROMA_WEIGHT: f32 = 2.;
-const MATTE_LOW: f32 = 0.2;
-const MATTE_HIGH: f32 = 0.8;
+const MATTE_LOW: f32 = 0.25;
+const MATTE_HIGH: f32 = 0.55;
 const SURE_PERSON: f32 = 0.95;
 const SURE_BACKGROUND: f32 = 0.05;
 pub(crate) const CERTAINTY_RAMP: f32 = 0.05;
@@ -114,11 +114,32 @@ fn ramp(value: f32, start: f32) -> f32 {
 }
 
 fn edge_curve(value: f32, settings: &RefineSettings) -> f32 {
-    let t = ((value - settings.edge_low) / (settings.edge_high - settings.edge_low)).clamp(0., 1.);
+    smooth_step(value, settings.edge_low, settings.edge_high)
+}
+
+fn smooth_step(value: f32, low: f32, high: f32) -> f32 {
+    let t = ((value - low) / (high - low)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
-pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+/// Cap the outline by how much of the surrounding area belongs to the person.
+/// Matting masks are left untouched, and off-frame cells along the bottom and
+/// side edges count as person so a seated subject is not trimmed there.
+/// A straight edge moves inward by about one cell at 320px, while narrow spikes
+/// lose support on both sides. A cap cannot grow the mask into the room.
+pub fn tighten_edges(mask: &mut Mask) {
+    if mask.is_empty() || mask.matte || mask.tight {
+        return;
+    }
+    let radius = mask.width.div_ceil(160);
+    let support = edge_support(&mask.values, mask.width, mask.height, radius);
+    for (alpha, nearby) in mask.values.iter_mut().zip(support) {
+        *alpha = alpha.min(smooth_step(nearby, 0.45, 0.95));
+    }
+}
+
+fn edge_support(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let window = 2 * radius + 1;
     let mut across = vec![0f32; input.len()];
     let mut prefix = vec![0f32; width + 1];
     for (line, output) in input
@@ -129,11 +150,10 @@ pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usi
             prefix[index + 1] = prefix[index] + value;
         }
         for (index, slot) in output.iter_mut().enumerate() {
-            let (low, high) = (
-                index.saturating_sub(radius),
-                (index + radius + 1).min(width),
-            );
-            *slot = (prefix[high] - prefix[low]) / (high - low) as f32;
+            let low = index.saturating_sub(radius);
+            let high = (index + radius + 1).min(width);
+            let outside = window - (high - low);
+            *slot = (prefix[high] - prefix[low] + outside as f32) / window as f32;
         }
     }
     let mut output = vec![0f32; input.len()];
@@ -154,12 +174,88 @@ pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usi
                 .zip(&across[(row - radius - 1) * width..][..width])
                 .for_each(|(sum, value)| *sum -= value);
         }
-        let count = ((row + radius + 1).min(height) - row.saturating_sub(radius)) as f32;
+        let in_frame = (row + radius + 1).min(height) - row.saturating_sub(radius);
+        let bottom_outside = (row + radius + 1).saturating_sub(height);
+        let count = (in_frame + bottom_outside) as f32;
         output[row * width..][..width]
             .iter_mut()
             .zip(&sums)
+            .for_each(|(slot, sum)| *slot = (sum + bottom_outside as f32) / count);
+    }
+    output
+}
+
+#[derive(Default)]
+struct BoxScratch {
+    across: Vec<f32>,
+    prefix: Vec<f32>,
+    sums: Vec<f32>,
+}
+
+fn box_filter_into(
+    input: &[f32],
+    output: &mut [f32],
+    scratch: &mut BoxScratch,
+    width: usize,
+    height: usize,
+    radius: usize,
+) {
+    debug_assert_eq!(input.len(), width * height);
+    debug_assert_eq!(output.len(), input.len());
+    scratch.across.resize(input.len(), 0.);
+    scratch.prefix.resize(width + 1, 0.);
+    scratch.prefix[0] = 0.;
+    for (line, across_line) in input
+        .chunks_exact(width)
+        .zip(scratch.across.chunks_exact_mut(width))
+    {
+        for (index, &value) in line.iter().enumerate() {
+            scratch.prefix[index + 1] = scratch.prefix[index] + value;
+        }
+        for (index, slot) in across_line.iter_mut().enumerate() {
+            let (low, high) = (
+                index.saturating_sub(radius),
+                (index + radius + 1).min(width),
+            );
+            *slot = (scratch.prefix[high] - scratch.prefix[low]) / (high - low) as f32;
+        }
+    }
+    scratch.sums.resize(width, 0.);
+    scratch.sums.fill(0.);
+    for line in scratch.across.chunks_exact(width).take(radius.min(height)) {
+        scratch
+            .sums
+            .iter_mut()
+            .zip(line)
+            .for_each(|(sum, value)| *sum += value);
+    }
+    for row in 0..height {
+        if row + radius < height {
+            scratch
+                .sums
+                .iter_mut()
+                .zip(&scratch.across[(row + radius) * width..][..width])
+                .for_each(|(sum, value)| *sum += value);
+        }
+        if row > radius {
+            scratch
+                .sums
+                .iter_mut()
+                .zip(&scratch.across[(row - radius - 1) * width..][..width])
+                .for_each(|(sum, value)| *sum -= value);
+        }
+        let count = ((row + radius + 1).min(height) - row.saturating_sub(radius)) as f32;
+        output[row * width..][..width]
+            .iter_mut()
+            .zip(&scratch.sums)
             .for_each(|(slot, sum)| *slot = sum / count);
     }
+}
+
+pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let mut output = vec![0f32; input.len()];
+    let mut scratch = BoxScratch::default();
+    box_filter_into(input, &mut output, &mut scratch, width, height, radius);
     output
 }
 
@@ -262,35 +358,40 @@ pub(crate) fn coefficients(
     width: usize,
     height: usize,
 ) -> Coefficients {
-    let mean = |values: Vec<f32>| box_filter(&values, width, height, FILTER_RADIUS);
-    let mean_guide: [Vec<f32>; CHANNELS] =
-        std::array::from_fn(|channel| mean(guide[channel].clone()));
-    let mean_person = mean(person.to_vec());
-    let mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|channel| {
-        mean(
-            guide[channel]
-                .iter()
-                .zip(person)
-                .map(|(guide, person)| guide * person)
-                .collect(),
-        )
-    });
+    let length = person.len();
+    let mut scratch = BoxScratch::default();
+    let mut product = vec![0f32; length];
+    let mut mean_into = |values: &[f32], output: &mut [f32]| {
+        box_filter_into(values, output, &mut scratch, width, height, FILTER_RADIUS);
+    };
+    let mut mean_guide: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        mean_into(&guide[channel], &mut mean_guide[channel]);
+    }
+    let mut mean_person = vec![0f32; length];
+    mean_into(person, &mut mean_person);
+    let mut mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        for ((destination, &guide_value), &person_value) in
+            product.iter_mut().zip(&guide[channel]).zip(person)
+        {
+            *destination = guide_value * person_value;
+        }
+        mean_into(&product, &mut mean_product[channel]);
+    }
     let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
-    let mean_pair: Vec<Vec<f32>> = pairs
-        .iter()
-        .map(|&(first, second)| {
-            mean(
-                guide[first]
-                    .iter()
-                    .zip(&guide[second])
-                    .map(|(first, second)| first * second)
-                    .collect(),
-            )
-        })
-        .collect();
-    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; person.len()]);
-    let mut offset = vec![0f32; person.len()];
-    for index in 0..person.len() {
+    let mut mean_pair: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0f32; length]);
+    for (pair_index, &(first, second)) in pairs.iter().enumerate() {
+        for ((destination, &first_value), &second_value) in
+            product.iter_mut().zip(&guide[first]).zip(&guide[second])
+        {
+            *destination = first_value * second_value;
+        }
+        mean_into(&product, &mut mean_pair[pair_index]);
+    }
+    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    let mut offset = vec![0f32; length];
+    for index in 0..length {
         let mut covariance = [[0f32; CHANNELS]; CHANNELS];
         for (&(first, second), pair) in pairs.iter().zip(&mean_pair) {
             let value = pair[index] - mean_guide[first][index] * mean_guide[second][index]
@@ -310,9 +411,15 @@ pub(crate) fn coefficients(
             slope[channel][index] = solution[channel];
         }
     }
+    let mut smooth_slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    for channel in 0..CHANNELS {
+        mean_into(&slope[channel], &mut smooth_slope[channel]);
+    }
+    let mut smooth_offset = vec![0f32; length];
+    mean_into(&offset, &mut smooth_offset);
     Coefficients {
-        slope: slope.map(mean),
-        offset: mean(offset),
+        slope: smooth_slope,
+        offset: smooth_offset,
         width,
     }
 }
@@ -400,11 +507,9 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
         down: axis(height, small_height),
     };
     let mut alpha = vec![0u8; width * height];
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
     let rows_per_band = height.div_ceil(bands);
-    std::thread::scope(|scope| {
+    crate::blur_pool::scope(|scope| {
         for (index, band) in alpha.chunks_mut(rows_per_band * width).enumerate() {
             let upsampler = &upsampler;
             scope.spawn(move || upsampler.rows(band, index * rows_per_band));
@@ -421,11 +526,9 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
 fn upscaled(mask: &Mask, width: usize, height: usize) -> Matte {
     let (across, down) = (axis(width, mask.width), axis(height, mask.height));
     let mut alpha = vec![0u8; width * height];
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
     let rows_per_band = height.div_ceil(bands);
-    std::thread::scope(|scope| {
+    crate::blur_pool::scope(|scope| {
         for (index, band) in alpha.chunks_mut(rows_per_band * width).enumerate() {
             let (across, down) = (&across, &down);
             scope.spawn(move || {
@@ -618,6 +721,73 @@ mod tests {
         assert_eq!(
             (halved.width, halved.height, halved.alpha),
             (2, 1, vec![128, 255])
+        );
+    }
+
+    #[test]
+    fn background_edges_reject_thin_spikes_but_keep_a_soft_shoulder() {
+        let mut mask = Mask::from_fn(320, 192, |x, _| if x < 0.5 { 1. } else { 0. });
+        for row in 95..97 {
+            mask.values[row * 320 + 160..row * 320 + 168].fill(1.);
+        }
+        let original = mask.clone();
+        tighten_edges(&mut mask);
+        assert_eq!(mask.values[96 * 320 + 165], 0., "spike outside the sleeve");
+        let edge = &mask.values[60 * 320..][..320];
+        assert_eq!(edge[0], 1., "no border along the frame");
+        assert_eq!(edge[157], 1.);
+        assert!(edge[158] > 0.5 && edge[158] < 1.);
+        assert!(edge[159] > 0. && edge[159] < 0.5);
+        assert!(
+            mask.values
+                .iter()
+                .zip(original.values)
+                .all(|(&a, b)| a <= b)
+        );
+    }
+
+    #[test]
+    fn tighten_edges_leaves_matting_masks_untouched() {
+        let mut mask = Mask::from_fn(320, 192, |x, _| if x < 0.5 { 1. } else { 0. }).into_matte();
+        for row in 95..97 {
+            mask.values[row * 320 + 160..row * 320 + 168].fill(1.);
+        }
+        let original = mask.clone();
+        tighten_edges(&mut mask);
+        assert_eq!(mask.values, original.values);
+    }
+
+    #[test]
+    fn tighten_edges_keeps_a_person_touching_the_bottom_and_side_edges() {
+        let width = 320usize;
+        let height = 192usize;
+        let mut values = vec![0f32; width * height];
+        for row in 0..height {
+            for column in 0..width {
+                let bottom_strip = row >= 190 && (100..220).contains(&column);
+                let top_strip = row < 2 && (100..220).contains(&column);
+                let left_strip = column < 2 && (60..120).contains(&row);
+                let right_strip = column >= 318 && (60..120).contains(&row);
+                if bottom_strip || top_strip || left_strip || right_strip {
+                    values[row * width + column] = 1.;
+                }
+            }
+        }
+        let original = values.clone();
+        let mut mask = Mask::new(width, height, values);
+        tighten_edges(&mut mask);
+        assert!(mask.values[191 * width + 160] > 0.7, "bottom edge support");
+        assert!(mask.values[90 * width] > 0.7, "left edge support");
+        assert!(mask.values[90 * width + 319] > 0.7, "right edge support");
+        assert!(
+            mask.values[160] < 0.5,
+            "top edge remains clamped and attenuates thin strip"
+        );
+        assert!(
+            mask.values
+                .iter()
+                .zip(original)
+                .all(|(&after, before)| after <= before)
         );
     }
 

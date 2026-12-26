@@ -1,9 +1,9 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
-    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextAlign,
+    TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
+    WrappedLineLayout, point, px, register_tooltip_mouse_handlers, set_tooltip_on_window, size,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -281,10 +281,10 @@ impl Element for &'static str {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        text_layout.prepaint(bounds, self, window.text_style().text_align)
     }
 
     fn paint(
@@ -355,10 +355,10 @@ impl Element for SharedString {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref())
+        text_layout.prepaint(bounds, self.as_ref(), window.text_style().text_align)
     }
 
     fn paint(
@@ -581,10 +581,11 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout
+            .prepaint(bounds, &self.text, window.text_style().text_align)
     }
 
     fn paint(
@@ -620,6 +621,18 @@ enum TextPaintPass {
     Foreground,
 }
 
+struct PlacedLine<'a> {
+    line: &'a WrappedLine,
+    start: usize,
+    top: Pixels,
+}
+
+impl PlacedLine<'_> {
+    fn end(&self) -> usize {
+        self.start + self.line.len()
+    }
+}
+
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
@@ -628,6 +641,50 @@ struct TextLayoutInner {
     truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
+    text_align: TextAlign,
+}
+
+impl TextLayoutInner {
+    fn has_reordered_line(&self) -> bool {
+        self.lines.iter().any(|line| line.is_reordered())
+    }
+
+    fn placed_lines(&self, bounds: Bounds<Pixels>) -> impl Iterator<Item = PlacedLine<'_>> {
+        self.lines
+            .iter()
+            .scan((0, bounds.top()), |(next_start, next_top), line| {
+                let placed = PlacedLine {
+                    line,
+                    start: *next_start,
+                    top: *next_top,
+                };
+                *next_start += line.len() + 1;
+                *next_top += line.size(self.line_height).height;
+                Some(placed)
+            })
+    }
+
+    fn row_origin(&self, placed: &PlacedLine, row: usize, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        point(
+            bounds.left() + self.aligned_row_offset(placed.line, row, bounds.size.width),
+            placed.top + self.line_height * row,
+        )
+    }
+
+    fn aligned_row_offset(
+        &self,
+        line: &WrappedLineLayout,
+        row: usize,
+        align_width: Pixels,
+    ) -> Pixels {
+        let extent = line.row_extent(row);
+        let free_width = align_width - (extent.end - extent.start);
+        match self.text_align {
+            TextAlign::Left => Pixels::ZERO,
+            TextAlign::Center => free_width / 2.,
+            TextAlign::Right => free_width,
+        }
+    }
 }
 
 impl TextLayout {
@@ -761,6 +818,7 @@ impl TextLayout {
                         truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
+                        text_align: text_style.text_align,
                     });
                     return Size::default();
                 };
@@ -780,6 +838,7 @@ impl TextLayout {
                     truncate_width,
                     size: Some(size),
                     bounds: None,
+                    text_align: text_style.text_align,
                 });
 
                 size
@@ -787,13 +846,14 @@ impl TextLayout {
         })
     }
 
-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
+    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str, text_align: TextAlign) {
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()
             .with_context(|| format!("measurement has not been performed on {text}"))
             .unwrap();
         element_state.bounds = Some(bounds);
+        element_state.text_align = text_align;
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
@@ -882,7 +942,11 @@ impl TextLayout {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
+                let mut position_within_line = position - line_origin;
+                let row = ((position_within_line.y / line_height) as usize)
+                    .min(line.wrap_boundaries.len());
+                position_within_line.x -=
+                    element_state.aligned_row_offset(line, row, bounds.size.width);
                 match line.index_for_position(position_within_line, line_height) {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
@@ -917,11 +981,99 @@ impl TextLayout {
                 continue;
             } else {
                 let ix_within_line = index - line_start_ix;
-                return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
+                let mut position = line.position_for_index(ix_within_line, line_height)?;
+                let row = (position.y / line_height).round() as usize;
+                position.x += element_state.aligned_row_offset(line, row, bounds.size.width);
+                return Some(line_origin + position);
             }
         }
 
         None
+    }
+
+    #[allow(missing_docs)]
+    pub fn row_left_for_index(&self, index: usize) -> Option<Pixels> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        let placed = element_state
+            .placed_lines(bounds)
+            .find(|placed| index <= placed.end())?;
+        let within = index.checked_sub(placed.start)?;
+        let position = placed
+            .line
+            .position_for_index(within, element_state.line_height)?;
+        let row = (position.y / element_state.line_height).round() as usize;
+        Some(element_state.row_origin(&placed, row, bounds).x)
+    }
+
+    #[allow(missing_docs)]
+    pub fn reordered_bounds_for_range(&self, range: Range<usize>) -> Option<Vec<Bounds<Pixels>>> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        let line_height = element_state.line_height;
+        element_state.has_reordered_line().then(|| {
+            element_state
+                .placed_lines(bounds)
+                .filter(|placed| placed.start < range.end && range.start < placed.end())
+                .flat_map(|placed| {
+                    let within = range.start.saturating_sub(placed.start)
+                        ..range.end.min(placed.end()) - placed.start;
+                    placed.line.spans(within).into_iter().map(move |span| {
+                        let origin = element_state.row_origin(&placed, span.row, bounds);
+                        Bounds::new(
+                            point(origin.x + span.left, origin.y),
+                            size(span.right - span.left, line_height),
+                        )
+                    })
+                })
+                .collect()
+        })
+    }
+
+    #[allow(missing_docs)]
+    pub fn reordered_caret_index(&self, position: Point<Pixels>) -> Option<usize> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        if !element_state.has_reordered_line() {
+            return None;
+        }
+        if position.y < bounds.top() {
+            return Some(0);
+        }
+        let line_height = element_state.line_height;
+        let index = element_state
+            .placed_lines(bounds)
+            .find(|placed| position.y < placed.top + placed.line.size(line_height).height)
+            .map_or(element_state.len, |placed| {
+                let row = (((position.y - placed.top) / line_height) as usize)
+                    .min(placed.line.wrap_boundaries.len());
+                let origin = element_state.row_origin(&placed, row, bounds);
+                placed.start + placed.line.caret_index(row, position.x - origin.x)
+            });
+        Some(index)
+    }
+
+    #[allow(missing_docs)]
+    pub fn reordered_selection_points(&self, range: Range<usize>) -> Option<[Point<Pixels>; 2]> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        if !element_state.has_reordered_line() {
+            return None;
+        }
+        let placed = element_state
+            .placed_lines(bounds)
+            .find(|placed| placed.start <= range.start && range.end <= placed.end())?;
+        let ends = placed
+            .line
+            .ends_inside(range.start - placed.start..range.end - placed.start)?;
+        Some(ends.map(|(row, x)| {
+            let origin = element_state.row_origin(&placed, row, bounds);
+            point(origin.x + x, origin.y + px(1.))
+        }))
     }
 
     /// Retrieve the layout for the line containing the given byte index.
@@ -992,10 +1144,8 @@ impl TextLayout {
 
         for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
             let mut seen = 0;
-            for boundary in wrapped.layout.wrap_boundaries.iter() {
-                let index = wrapped.layout.unwrapped_layout.runs[boundary.run_ix].glyphs
-                    [boundary.glyph_ix]
-                    .index;
+            for row in 1..=wrapped.layout.wrap_boundaries.len() {
+                let index = wrapped.layout.row_start_index(row);
 
                 accumulator.push_str(&wrapped.text[seen..index]);
                 accumulator.push('\n');

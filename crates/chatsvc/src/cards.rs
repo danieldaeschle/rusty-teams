@@ -54,6 +54,9 @@ impl SessionCardTransport {
 
 impl CardTransport for SessionCardTransport {
     async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &scope).await?;
         Ok(answers.remove(0))
     }
@@ -110,6 +113,7 @@ pub enum TaskContent {
 pub struct ChatApp {
     pub app_id: String,
     pub name: String,
+    pub short_description: Option<String>,
     pub bot_ids: Vec<String>,
     pub small_image_url: Option<String>,
     pub accent_color: Option<String>,
@@ -121,6 +125,31 @@ impl ChatApp {
     /// Teams loads a task dialog page only over https and, when the manifest lists them, only from its valid domains.
     pub fn allows_task_url(&self, url: &str) -> bool {
         task_url_allowed(&self.valid_domains, url)
+    }
+
+    /// The manifest's SSO resource, only when it names this app: its own bot (`api://botid-<id>`) or
+    /// the host of the dialog page or one of its valid domains (`api://<host>/…`). Another app's
+    /// resource would hand that app's token to this app's page.
+    pub fn own_sso_resource(&self, task_url: &str) -> Option<String> {
+        let resource = self.web_application_resource.as_deref()?;
+        let rest = resource.strip_prefix("api://")?;
+        if let Some(bot) = rest.strip_prefix("botid-") {
+            let bot = bot.trim_end_matches('/');
+            return self.has_bot(bot).then(|| resource.to_owned());
+        }
+        let host = url::Url::parse(resource)
+            .ok()?
+            .host_str()?
+            .to_ascii_lowercase();
+        let page_host = url::Url::parse(task_url)
+            .ok()
+            .and_then(|page| page.host_str().map(str::to_ascii_lowercase));
+        let named = page_host.as_deref() == Some(host.as_str())
+            || self
+                .valid_domains
+                .iter()
+                .any(|domain| domain_allows(domain, &host));
+        named.then(|| resource.to_owned())
     }
 
     pub fn has_bot(&self, bot_id: &str) -> bool {
@@ -153,7 +182,7 @@ impl<T: CardTransport> CardActions<T> {
             transport,
             chatsvc_base: chatsvc_base(region),
             fallback_chatsvc_base: chatsvc_base(FALLBACK_INVOKE_REGION),
-            mt_base: format!("https://teams.cloud.microsoft/api/mt/{mt_region}/beta/chats"),
+            mt_base: format!("https://teams.cloud.microsoft/api/mt/{mt_region}/beta"),
         }
     }
 
@@ -162,7 +191,15 @@ impl<T: CardTransport> CardActions<T> {
     }
 
     pub fn entitlements_url(&self, chat_id: &str) -> String {
-        format!("{}/{}/apps/chatentitlements", self.mt_base, encode(chat_id))
+        format!(
+            "{}/chats/{}/apps/chatentitlements",
+            self.mt_base,
+            encode(chat_id)
+        )
+    }
+
+    pub fn user_apps_url(&self) -> String {
+        format!("{}/users/apps/aggregatedEntitlements", self.mt_base)
     }
 
     pub async fn invoke(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
@@ -183,18 +220,40 @@ impl<T: CardTransport> CardActions<T> {
     }
 
     pub async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
-        let answer = self
-            .transport
-            .send(Request::get(self.entitlements_url(chat_id)), spaces_scope())
+        let body = self
+            .read_apps(
+                Request::get(self.entitlements_url(chat_id)),
+                "chatentitlements",
+            )
             .await?;
+        parse_chat_apps(&body)
+    }
+
+    /// Apps installed for the user, such as a bot an admin installed in personal scope: the chat's own list leaves those out.
+    pub async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        let request = Request::with_body(Method::Post, self.user_apps_url(), json!([]));
+        let body = self.read_apps(request, "aggregatedEntitlements").await?;
+        parse_user_apps(&body)
+    }
+
+    /// Apps added to a team. Teams reads the bots for the `@` picker of its channels from here.
+    pub async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        let url = format!("{}/teams/apps/aggregatedEntitlements", self.mt_base);
+        let request = Request::with_body(Method::Post, url, json!([team_thread_id]));
+        let body = self.read_apps(request, "aggregatedEntitlements").await?;
+        parse_team_apps(&body, team_thread_id)
+    }
+
+    async fn read_apps(&self, request: Request, endpoint: &str) -> Result<Value> {
+        let answer = self.transport.send(request, spaces_scope()).await?;
         if !answer.is_success() {
             return Err(Error::Session(session::Error::api(
                 answer.status,
-                "chatentitlements",
+                endpoint,
                 answer.body,
             )));
         }
-        parse_chat_apps(&answer.body)
+        Ok(answer.body)
     }
 
     async fn post(&self, url: &str, body: &Value) -> Result<ApiResponse> {
@@ -333,10 +392,9 @@ pub fn task_url_allowed(valid_domains: &[String], url: &str) -> bool {
     let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
         return false;
     };
-    valid_domains.is_empty()
-        || valid_domains
-            .iter()
-            .any(|domain| domain_allows(domain, host))
+    valid_domains
+        .iter()
+        .any(|domain| domain_allows(domain, host))
 }
 
 fn domain_allows(domain: &str, host: &str) -> bool {
@@ -360,46 +418,122 @@ pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
         .pointer("/value/definitions")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
-    Ok(definitions
-        .iter()
-        .filter_map(|definition| {
-            let text = |key: &str| {
-                definition
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned)
-            };
-            Some(ChatApp {
-                app_id: text("id")?,
-                name: text("name")?,
-                bot_ids: definition
-                    .get("bots")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|bot| bot.get("id")?.as_str().map(str::to_owned))
-                    .collect(),
-                small_image_url: text("smallImageUrl"),
-                accent_color: text("accentColor"),
-                web_application_resource: definition
-                    .pointer("/webApplicationInfo/resource")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                valid_domains: definition
-                    .get("validDomains")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|domain| domain.as_str().map(str::to_owned))
-                    .collect(),
-            })
+    Ok(definitions.iter().filter_map(parse_app).collect())
+}
+
+/// The user's apps arrive keyed by app id instead of as a list.
+pub fn parse_user_apps(body: &Value) -> Result<Vec<ChatApp>> {
+    let definitions = body
+        .pointer("/value/definitions")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
+    Ok(definitions.values().filter_map(parse_app).collect())
+}
+
+/// The states Teams counts as installed in a team.
+const INSTALLED_IN_TEAM: [&str; 3] = ["Installed", "AdminPreInstalled", "InstalledAndFavorited"];
+
+/// Like the user's apps, with one entry per team that says whether each app is still installed.
+fn parse_team_apps(body: &Value, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+    let removed: Vec<&str> = body["value"]["teamsEntitlements"][team_thread_id]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry["state"]
+                .as_str()
+                .is_some_and(|state| !INSTALLED_IN_TEAM.contains(&state))
         })
-        .collect())
+        .filter_map(|entry| entry["id"].as_str().or(entry["appId"].as_str()))
+        .collect();
+    let mut apps = parse_user_apps(body)?;
+    apps.retain(|app| !removed.contains(&app.app_id.as_str()));
+    for app in &mut apps {
+        let bots = &body["value"]["definitions"][&app.app_id]["bots"];
+        app.bot_ids.retain(|bot_id| works_in_team(bots, bot_id));
+    }
+    Ok(apps)
+}
+
+fn works_in_team(bots: &Value, bot_id: &str) -> bool {
+    let mut listed = bots.as_array().into_iter().flatten();
+    listed.any(|bot| {
+        bot["id"] == bot_id
+            && bot["scopes"].as_array().is_none_or(|scopes| {
+                let mut scopes = scopes.iter().filter_map(Value::as_str);
+                scopes.any(|scope| scope.eq_ignore_ascii_case("team"))
+            })
+    })
+}
+
+fn parse_app(definition: &Value) -> Option<ChatApp> {
+    let text = |key: &str| {
+        definition
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    Some(ChatApp {
+        app_id: text("id")?,
+        name: text("name")?,
+        short_description: text("shortDescription"),
+        bot_ids: definition
+            .get("bots")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|bot| bot.get("id")?.as_str().map(str::to_owned))
+            .collect(),
+        small_image_url: text("smallImageUrl"),
+        accent_color: text("accentColor"),
+        web_application_resource: definition
+            .pointer("/webApplicationInfo/resource")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        valid_domains: definition
+            .get("validDomains")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|domain| domain.as_str().map(str::to_owned))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::ChatApp;
+
+    #[test]
+    fn only_the_apps_own_sso_resource_is_offered() {
+        let app = |resource: &str| ChatApp {
+            short_description: None,
+            app_id: "a".into(),
+            name: "Bot".into(),
+            bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: Some(resource.into()),
+            valid_domains: vec!["*.bot.example".into()],
+        };
+        let page = "https://tasks.bot.example/dialog";
+        for own in [
+            "api://tasks.bot.example/app-1",
+            "api://sso.bot.example/app-1",
+            "api://botid-11111111-2222-3333-4444-555555555555",
+        ] {
+            assert_eq!(app(own).own_sso_resource(page).as_deref(), Some(own));
+        }
+        for foreign in [
+            "api://other.example/app-2",
+            "api://botid-99999999-2222-3333-4444-555555555555",
+            "https://graph.microsoft.com",
+        ] {
+            assert_eq!(app(foreign).own_sso_resource(page), None, "{foreign}");
+        }
+    }
+
     use std::sync::Mutex;
 
     use session::IC3;
@@ -465,6 +599,7 @@ mod tests {
             {
                 "id": "app-1",
                 "name": "Wiki Bot",
+                "shortDescription": "Finds wiki pages",
                 "smallImageUrl": "https://cdn.example/small.png",
                 "largeImageUrl": "https://cdn.example/large.png",
                 "accentColor": "#0052CC",
@@ -511,6 +646,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_invoke_body_has_the_placeholder_once_unless_the_card_carries_it() {
+        let actions = canned(vec![(200, Value::Null), (200, Value::Null)]);
+        // A bot controls the card's data, so it can put the placeholder there.
+        let from_bot = InvokeRequest {
+            value: json!({"action": {"type": "Action.Execute", "data": {"x": TOKEN_PLACEHOLDER}}}),
+            ..sample_request()
+        };
+        actions.invoke(sample_request()).await.unwrap();
+        actions.invoke(from_bot).await.unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert!(sent[0].0.token_placeholders_unambiguous());
+        // Session::batch refuses such a request before the page fills in any placeholder.
+        assert!(!sent[1].0.token_placeholders_unambiguous());
+    }
+
+    #[tokio::test]
     async fn invoke_keeps_a_known_client_message_id() {
         let actions = canned(vec![(200, Value::Null)]);
         let request = InvokeRequest {
@@ -554,6 +705,7 @@ mod tests {
         ChatApp {
             app_id: "a".into(),
             name: "A".into(),
+            short_description: None,
             bot_ids: Vec::new(),
             small_image_url: None,
             accent_color: None,
@@ -573,7 +725,7 @@ mod tests {
         assert!(!app.allows_task_url("javascript:alert(document.cookie)"));
         assert!(!app.allows_task_url("http://bot.example/task"));
         let open = app_with_domains(&[]);
-        assert!(open.allows_task_url("https://anything.example/"));
+        assert!(!open.allows_task_url("https://anything.example/"));
         assert!(!open.allows_task_url("javascript:alert(1)"));
         assert!(!open.allows_task_url("data:text/html,x"));
     }
@@ -677,6 +829,7 @@ mod tests {
         assert_eq!(apps.len(), 2);
         let wiki = &apps[0];
         assert_eq!(wiki.name, "Wiki Bot");
+        assert_eq!(wiki.short_description.as_deref(), Some("Finds wiki pages"));
         assert_eq!(
             wiki.small_image_url.as_deref(),
             Some("https://cdn.example/small.png")
@@ -695,6 +848,73 @@ mod tests {
             "https://teams.cloud.microsoft/api/mt/emea/beta/chats/19%3Achat%40unq.gbl.spaces/apps/chatentitlements"
         );
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn user_apps_post_an_empty_list_and_read_the_keyed_definitions() {
+        let actions = canned(vec![(
+            200,
+            json!({"value": {
+                "definitions": {
+                    "app-1": {
+                        "id": "app-1",
+                        "name": "Notices",
+                        "bots": [{"id": "0000aaaa-0000-0000-0000-000000000001", "scopes": ["Personal"]}]
+                    },
+                    "app-2": {"name": "No Id"}
+                },
+                "userEntitlements": {"user-1": [{"id": "app-1", "state": "AdminPreInstalled"}]}
+            }}),
+        )]);
+        let apps = actions.user_apps().await.unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].app_id, "app-1");
+        assert!(apps[0].has_bot("28:0000aaaa-0000-0000-0000-000000000001"));
+        let sent = actions.transport.sent.lock().unwrap();
+        let (request, scope) = &sent[0];
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/apps/aggregatedEntitlements"
+        );
+        assert_eq!(request.body, Some(json!([])));
+        assert_eq!(*scope, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn team_apps_are_the_installed_ones_with_the_bots_that_work_in_a_team() {
+        const TEAM: &str = "19:team@thread.tacv2";
+        let app = |id: &str, scope: &str| json!({"id": id, "name": id, "bots": [{"id": format!("bot-{id}"), "scopes": [scope]}]});
+        let actions = canned(vec![(
+            200,
+            json!({"value": {
+                "definitions": {
+                    "helper": app("helper", "Team"),
+                    "notes": app("notes", "Personal"),
+                    "old": app("old", "Team"),
+                },
+                "teamsEntitlements": {TEAM: [
+                    {"id": "helper", "state": "Installed"},
+                    {"id": "notes", "state": "InstalledAndFavorited"},
+                    {"id": "old", "state": "Uninstalled"},
+                ]},
+            }}),
+        )]);
+        let apps = actions.team_apps(TEAM).await.unwrap();
+        let bots: Vec<_> = apps
+            .iter()
+            .map(|app| (app.app_id.as_str(), app.bot_ids.clone()))
+            .collect();
+        assert_eq!(
+            bots,
+            [("helper", vec!["bot-helper".to_owned()]), ("notes", vec![])]
+        );
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[0].0.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/teams/apps/aggregatedEntitlements"
+        );
+        assert_eq!(sent[0].0.body, Some(json!([TEAM])));
     }
 
     #[test]

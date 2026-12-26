@@ -1,13 +1,39 @@
-let authz;
-try {
-  authz = await fetch('https://teams.cloud.microsoft/api/authsvc/v1.0/authz', {
-    method: 'POST',
-    headers: {Authorization: 'Bearer ' + token},
-  });
-} catch (error) {
-  return {error: 'authz_unreachable'};
+const ALLOWED_ORIGINS = [
+  'https://teams.cloud.microsoft',
+  'https://teams.cloud.microsoft.mcas.ms',
+  'https://teams.microsoft.com',
+  'https://teams.microsoft.com.mcas.ms',
+  'https://gov.teams.microsoft.us',
+  'https://dod.teams.microsoft.us',
+];
+if (!ALLOWED_ORIGINS.includes(location.origin)) {
+  return {error: 'authz_untrusted_origin'};
 }
-if (!authz.ok) return {error: 'authz_http_' + authz.status};
+const commercialOrigin =
+  location.origin === 'https://teams.cloud.microsoft' ||
+  location.origin === 'https://teams.cloud.microsoft.mcas.ms';
+const authzOrigins = commercialOrigin
+  ? [location.origin, 'https://teams.microsoft.com']
+  : [location.origin];
+let authz = null;
+let lastError = 'authz_unreachable';
+for (const origin of authzOrigins) {
+  try {
+    const attempt = await fetch(origin + '/api/authsvc/v1.0/authz', {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + token},
+    });
+    if (attempt.ok) {
+      authz = attempt;
+      break;
+    }
+    lastError = 'authz_http_' + attempt.status;
+    if (attempt.status !== 401) break;
+  } catch (error) {
+    lastError = 'authz_unreachable';
+  }
+}
+if (!authz) return {error: lastError};
 let skypeToken = null;
 try {
   skypeToken = (await authz.json()).tokens.skypeToken;

@@ -17,6 +17,7 @@ const PREVIEWS_FIELD: &str = "hasUserEnabledMessagePreviews";
 const MUTED_FIELD: &str = "hasUserEnabledMutedChatSection";
 const MEETING_FIELD: &str = "hasUserEnabledMeetingChatSection";
 const ADAPTIVE_RAIL_FIELD: &str = "hasUserEnabledAdaptiveRailForDesktop";
+const UNIFIED_APP_FIELD: &str = "hasUserEnabledUnifiedAppForDesktop";
 const MUTED_DEFAULT: bool = false;
 const MEETING_DEFAULT: bool = false;
 
@@ -25,6 +26,7 @@ pub enum ChatSection {
     Muted,
     Meeting,
     MessagePreviews,
+    CombinedView,
 }
 
 impl ChatSection {
@@ -33,6 +35,7 @@ impl ChatSection {
             ChatSection::Muted => MUTED_FIELD,
             ChatSection::Meeting => MEETING_FIELD,
             ChatSection::MessagePreviews => PREVIEWS_FIELD,
+            ChatSection::CombinedView => UNIFIED_APP_FIELD,
         }
     }
 }
@@ -43,6 +46,7 @@ pub struct ChatSectionSettings {
     pub meeting: Option<bool>,
     pub message_previews: Option<bool>,
     pub adaptive_rail: Option<bool>,
+    pub combined_view: Option<bool>,
 }
 
 impl ChatSectionSettings {
@@ -51,6 +55,7 @@ impl ChatSectionSettings {
             ChatSection::Muted => self.muted.unwrap_or(MUTED_DEFAULT),
             ChatSection::Meeting => self.meeting.unwrap_or(MEETING_DEFAULT),
             ChatSection::MessagePreviews => self.message_previews.unwrap_or(true),
+            ChatSection::CombinedView => self.combined_view.unwrap_or(self.adaptive_rail()),
         }
     }
 
@@ -63,6 +68,10 @@ impl ChatSectionSettings {
             ChatSection::Muted => self.muted = Some(enabled),
             ChatSection::Meeting => self.meeting = Some(enabled),
             ChatSection::MessagePreviews => self.message_previews = Some(enabled),
+            ChatSection::CombinedView => {
+                self.adaptive_rail = Some(true);
+                self.combined_view = Some(enabled);
+            }
         }
     }
 }
@@ -115,10 +124,8 @@ impl<T: MessageTransport> UserSettings<T> {
     /// Teams' "Mark all as read" for channels: one write, the channel entry of `appConsumptionHorizon` moves to now.
     pub async fn mark_all_channels_read(&self, now_ms: i64) -> Result<AppConsumptionHorizon> {
         let properties = self.properties().await?;
-        let horizon = AppConsumptionHorizon {
-            channel_ms: now_ms,
-            ..parse_app_consumption_horizon(&properties)
-        };
+        let mut horizon = parse_app_consumption_horizon(&properties);
+        horizon.channel_ms = horizon.channel_ms.max(now_ms);
         self.set_property(APP_HORIZON_KEY, Value::String(horizon.property_value()))
             .await?;
         Ok(horizon)
@@ -161,6 +168,7 @@ pub fn parse_chat_sections(properties: &Value) -> ChatSectionSettings {
         meeting: settings.get(MEETING_FIELD).and_then(Value::as_bool),
         message_previews: settings.get(PREVIEWS_FIELD).and_then(Value::as_bool),
         adaptive_rail: settings.get(ADAPTIVE_RAIL_FIELD).and_then(Value::as_bool),
+        combined_view: settings.get(UNIFIED_APP_FIELD).and_then(Value::as_bool),
     }
 }
 
@@ -273,6 +281,9 @@ pub fn merge_chat_section(properties: &Value, section: ChatSection, enabled: boo
     settings
         .entry("id")
         .or_insert_with(|| Value::String(SETTINGS_ID.to_owned()));
+    if section == ChatSection::CombinedView {
+        settings.insert(ADAPTIVE_RAIL_FIELD.to_owned(), Value::Bool(true));
+    }
     settings.insert(section.field().to_owned(), Value::Bool(enabled));
     Value::Object(settings).to_string()
 }
@@ -306,6 +317,18 @@ mod tests {
 
     fn properties(settings: &str) -> Value {
         json!({"other": "kept", SETTINGS_KEY: settings})
+    }
+
+    #[test]
+    fn combined_view_round_trips_without_replacing_other_preferences() {
+        let original = properties(r#"{"hasUserEnabledAdaptiveRailForDesktop":false,"future":7}"#);
+        for enabled in [true, false] {
+            let merged = merge_chat_section(&original, ChatSection::CombinedView, enabled);
+            let preferences = parse_chat_sections(&properties(&merged));
+            assert!(preferences.adaptive_rail());
+            assert_eq!(preferences.enabled(ChatSection::CombinedView), enabled);
+            assert_eq!(serde_json::from_str::<Value>(&merged).unwrap()["future"], 7);
+        }
     }
 
     #[test]
@@ -432,6 +455,7 @@ mod tests {
                 muted: Some(false),
                 meeting: Some(true),
                 adaptive_rail: None,
+                combined_view: None,
                 message_previews: None,
             }
         );

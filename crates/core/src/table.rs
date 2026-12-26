@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 
-use crate::draft::{Draft, Mark};
+use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark, range_within};
 use crate::markdown::escape_html;
 
 pub const TABLE_MARK: char = '\u{FFFB}';
 pub const PICKER_COLUMNS: usize = 7;
 pub const PICKER_ROWS: usize = 5;
 const EMPTY_CELL: &str = "&nbsp;";
+/// The most cells filling short rows may create (`Table::fills_within_budget`).
+const MAX_FILLED_CELLS: usize = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -17,6 +19,69 @@ pub struct Cell {
 impl Cell {
     pub fn new(row: usize, column: usize) -> Cell {
         Cell { row, column }
+    }
+}
+
+/// A cell drawn over several rows or columns. The covered places keep empty cells in the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MergedCell {
+    pub row: usize,
+    pub column: usize,
+    pub rows: usize,
+    pub columns: usize,
+}
+
+impl MergedCell {
+    pub fn covers(&self, cell: Cell) -> bool {
+        (self.row..self.row + self.rows).contains(&cell.row)
+            && (self.column..self.column + self.columns).contains(&cell.column)
+    }
+}
+
+/// What to draw at a place of the grid. `open` says that the cell goes on in the next row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CellPlace {
+    #[default]
+    Single,
+    Start {
+        columns: usize,
+        open: bool,
+    },
+    /// A later row of a merged cell: empty, as wide as the cell.
+    Below {
+        columns: usize,
+        open: bool,
+    },
+    Covered,
+}
+
+impl CellPlace {
+    pub fn of(merged: &[MergedCell], cell: Cell) -> CellPlace {
+        let Some(over) = merged.iter().find(|merged| merged.covers(cell)) else {
+            return CellPlace::Single;
+        };
+        let columns = over.columns;
+        let open = cell.row + 1 < over.row + over.rows;
+        match (cell.row == over.row, cell.column == over.column) {
+            (_, false) => CellPlace::Covered,
+            (true, true) => CellPlace::Start { columns, open },
+            (false, true) => CellPlace::Below { columns, open },
+        }
+    }
+
+    pub fn columns(self) -> usize {
+        match self {
+            CellPlace::Single => 1,
+            CellPlace::Start { columns, .. } | CellPlace::Below { columns, .. } => columns,
+            CellPlace::Covered => 0,
+        }
+    }
+
+    pub fn open(self) -> bool {
+        matches!(
+            self,
+            CellPlace::Start { open: true, .. } | CellPlace::Below { open: true, .. }
+        )
     }
 }
 
@@ -31,6 +96,8 @@ pub struct Table {
     /// header. CKEditor's `headingRows`.
     #[serde(default, skip_serializing_if = "is_zero")]
     header_rows: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merged: Vec<MergedCell>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +143,7 @@ impl Table {
             rows: vec![vec![String::new(); columns.max(1)]; rows.max(1)],
             marks: Vec::new(),
             header_rows: 0,
+            merged: Vec::new(),
         }
     }
 
@@ -87,19 +155,29 @@ impl Table {
             .map(|row| row.into_iter().unzip())
             .unzip();
         let mut table = Table::from_rows(texts);
-        if table.rows.len() == marks.len() {
-            for (row, cells) in marks.into_iter().enumerate() {
-                for (column, cell_marks) in cells.into_iter().enumerate() {
-                    let cell = Cell::new(row, column);
-                    let text = table.cell(cell).unwrap_or_default().to_owned();
-                    table.set_cell_draft(cell, &Draft::inline(&text, &cell_marks));
-                }
-            }
+        let formatted = marks.iter().flatten().any(|cell| !cell.is_empty());
+        if formatted && table.rows.len() == marks.len() {
+            let columns = table.column_count();
+            table.marks = marks
+                .into_iter()
+                .zip(&table.rows)
+                .map(|(cells, texts)| {
+                    let mut row: Vec<Vec<Mark>> = cells
+                        .into_iter()
+                        .zip(texts)
+                        .map(|(cell_marks, text)| Draft::inline(text, &cell_marks).marks().to_vec())
+                        .collect();
+                    row.resize_with(columns, Vec::new);
+                    row
+                })
+                .collect();
+            table.tidy_marks();
         }
         table
     }
 
-    /// Short rows are filled up to the widest one.
+    /// Short rows are filled up to the widest one. Check `fills_within_budget` first for rows
+    /// from outside the app: one very long row would fill every other row up to it.
     pub fn from_rows(mut rows: Vec<Vec<String>>) -> Table {
         rows.retain(|row| !row.is_empty());
         let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
@@ -113,12 +191,117 @@ impl Table {
             rows,
             marks: Vec::new(),
             header_rows: 0,
+            merged: Vec::new(),
         }
+    }
+
+    /// Whether filling these rows up to the widest stays within `MAX_FILLED_CELLS`, or within
+    /// the cells they already have when those are more.
+    pub fn fills_within_budget<Item>(rows: &[Vec<Item>]) -> bool {
+        let rows = rows.iter().filter(|row| !row.is_empty());
+        let given_cells: usize = rows.clone().map(Vec::len).sum();
+        let widest = rows.clone().map(Vec::len).max().unwrap_or(0);
+        widest.saturating_mul(rows.count()) <= MAX_FILLED_CELLS.max(given_cells)
+    }
+
+    /// The rows of a table from outside the draft (clipboard metadata, a stored message) with
+    /// each cell format on whole characters of its cell, and the header rows among them. Rows
+    /// may still differ in width: `from_rich_rows` fills them.
+    pub fn fitted_rows(&self) -> (Vec<Vec<(String, Vec<Mark>)>>, usize) {
+        let rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(row, texts)| {
+                texts
+                    .iter()
+                    .enumerate()
+                    .map(|(column, text)| {
+                        let marks = self
+                            .cell_marks(Cell::new(row, column))
+                            .iter()
+                            .filter_map(|mark| {
+                                Some(Mark {
+                                    range: range_within(text, &mark.range)?,
+                                    kind: mark.kind.clone(),
+                                })
+                            })
+                            .collect();
+                        (text.clone(), marks)
+                    })
+                    .collect()
+            })
+            .collect();
+        // Empty rows are dropped while rebuilding, so only the header rows that stay count.
+        let header_rows = self
+            .rows
+            .iter()
+            .take(self.header_rows)
+            .filter(|row| !row.is_empty())
+            .count();
+        (rows, header_rows)
     }
 
     pub fn with_header_rows(mut self, header_rows: usize) -> Table {
         self.header_rows = header_rows.min(self.rows.len());
         self
+    }
+
+    /// Only merges that lie in the table, do not overlap and cover empty cells: nothing is hidden.
+    pub fn with_merged(mut self, merged: &[MergedCell]) -> Table {
+        self.merged.clear();
+        for merge in merged {
+            let mut places = (merge.row..merge.row.saturating_add(merge.rows))
+                .take(self.row_count() + 1)
+                .flat_map(|row| {
+                    (merge.column..merge.column.saturating_add(merge.columns))
+                        .take(self.column_count() + 1)
+                        .map(move |column| Cell::new(row, column))
+                });
+            let start = Cell::new(merge.row, merge.column);
+            let fits = merge.rows > 0
+                && merge.columns > 0
+                && (merge.rows > 1 || merge.columns > 1)
+                && places.all(|place| {
+                    let free = self.place(place) == CellPlace::Single;
+                    let text = self.cell(place);
+                    free && text.is_some_and(|text| place == start || text.trim().is_empty())
+                });
+            if fits {
+                self.merged.push(*merge);
+            }
+        }
+        self
+    }
+
+    pub fn merged(&self) -> &[MergedCell] {
+        &self.merged
+    }
+
+    pub fn place(&self, cell: Cell) -> CellPlace {
+        CellPlace::of(&self.merged, cell)
+    }
+
+    /// The cell that is drawn at `cell`.
+    pub fn drawn_cell(&self, cell: Cell) -> Cell {
+        self.merged
+            .iter()
+            .find(|merged| merged.covers(cell))
+            .map_or(cell, |merged| Cell::new(merged.row, merged.column))
+    }
+
+    /// The row under the cell that is drawn at `cell`.
+    pub fn row_below(&self, cell: Cell) -> usize {
+        self.merged
+            .iter()
+            .find(|merged| merged.covers(cell))
+            .map_or(cell.row + 1, |merged| merged.row + merged.rows)
+    }
+
+    fn tidy_merged(&mut self) {
+        self.merged.retain(|merged| {
+            merged.rows > 0 && merged.columns > 0 && merged.rows * merged.columns > 1
+        });
     }
 
     pub fn has_header(&self) -> bool {
@@ -200,6 +383,13 @@ impl Table {
         if at < self.header_rows {
             self.header_rows += 1;
         }
+        for merged in &mut self.merged {
+            if at <= merged.row {
+                merged.row += 1;
+            } else if at < merged.row + merged.rows {
+                merged.rows += 1;
+            }
+        }
         self.rows
             .insert(at, vec![String::new(); self.column_count()]);
         if !self.marks.is_empty() {
@@ -209,6 +399,13 @@ impl Table {
     }
 
     fn insert_column(&mut self, at: usize) {
+        for merged in &mut self.merged {
+            if at <= merged.column {
+                merged.column += 1;
+            } else if at < merged.column + merged.columns {
+                merged.columns += 1;
+            }
+        }
         for row in &mut self.rows {
             row.insert(at, String::new());
         }
@@ -223,11 +420,13 @@ impl Table {
 
     /// Tab: the next cell, and past the last one a new row (`true`) like Teams.
     pub fn next_cell(&mut self, cell: Cell) -> (Cell, bool) {
-        if cell.column + 1 < self.column_count() {
-            return (Cell::new(cell.row, cell.column + 1), false);
-        }
-        if cell.row + 1 < self.row_count() {
-            return (Cell::new(cell.row + 1, 0), false);
+        let columns = self.column_count();
+        let places = cell.row * columns + cell.column + 1..self.row_count() * columns;
+        let next = places
+            .map(|place| Cell::new(place / columns, place % columns))
+            .find(|place| self.drawn_cell(*place) == *place);
+        if let Some(next) = next {
+            return (next, false);
         }
         self.insert_row(self.row_count());
         (Cell::new(cell.row + 1, 0), true)
@@ -235,11 +434,12 @@ impl Table {
 
     /// Shift+Tab: the previous cell; the first cell stays.
     pub fn previous_cell(&self, cell: Cell) -> Cell {
-        match (cell.row, cell.column) {
-            (_, column) if column > 0 => Cell::new(cell.row, column - 1),
-            (0, _) => cell,
-            (row, _) => Cell::new(row - 1, self.column_count() - 1),
-        }
+        let columns = self.column_count();
+        (0..cell.row * columns + cell.column)
+            .rev()
+            .map(|place| Cell::new(place / columns, place % columns))
+            .find(|place| self.drawn_cell(*place) == *place)
+            .unwrap_or(cell)
     }
 
     /// The cell to focus afterwards; `None` when the table is gone.
@@ -251,20 +451,29 @@ impl Table {
                 Some(Cell::new(cell.row, cell.column))
             }
             TableEdit::InsertRowBelow => {
-                self.insert_row(cell.row + 1);
-                Some(Cell::new(cell.row + 1, cell.column))
+                let below = self.row_below(cell);
+                self.insert_row(below);
+                Some(Cell::new(below, cell.column))
             }
             TableEdit::InsertColumnLeft => {
                 self.insert_column(cell.column);
                 Some(Cell::new(cell.row, cell.column))
             }
             TableEdit::InsertColumnRight => {
-                self.insert_column(cell.column + 1);
-                Some(Cell::new(cell.row, cell.column + 1))
+                let beside = cell.column + self.place(cell).columns().max(1);
+                self.insert_column(beside);
+                Some(Cell::new(cell.row, beside))
             }
             TableEdit::DeleteRow if self.row_count() > 1 => {
                 if cell.row < self.header_rows {
                     self.header_rows -= 1;
+                }
+                for merged in &mut self.merged {
+                    if cell.row < merged.row {
+                        merged.row -= 1;
+                    } else if cell.row < merged.row + merged.rows {
+                        merged.rows -= 1;
+                    }
                 }
                 self.rows.remove(cell.row);
                 if cell.row < self.marks.len() {
@@ -273,6 +482,13 @@ impl Table {
                 Some(Cell::new(cell.row.min(self.row_count() - 1), cell.column))
             }
             TableEdit::DeleteColumn if columns > 1 => {
+                for merged in &mut self.merged {
+                    if cell.column < merged.column {
+                        merged.column -= 1;
+                    } else if cell.column < merged.column + merged.columns {
+                        merged.columns -= 1;
+                    }
+                }
                 for row in &mut self.rows {
                     row.remove(cell.column);
                 }
@@ -289,6 +505,7 @@ impl Table {
             TableEdit::DeleteRow | TableEdit::DeleteColumn | TableEdit::DeleteTable => None,
         };
         self.tidy_marks();
+        self.tidy_merged();
         target
     }
 
@@ -303,7 +520,17 @@ impl Table {
     pub fn plain_text(&self) -> String {
         self.rows
             .iter()
-            .map(|row| row.join("\t").replace('\n', " "))
+            .enumerate()
+            .map(|(index, row)| {
+                let mut row = std::borrow::Cow::Borrowed(row);
+                for column in 0..row.len() {
+                    if row[column].contains(CUSTOM_EMOJI_MARK) {
+                        row.to_mut()[column] =
+                            self.cell_draft(Cell::new(index, column)).plain_text();
+                    }
+                }
+                row.join("\t").replace('\n', " ")
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -322,7 +549,19 @@ impl Table {
             let head = row_index < self.header_rows;
             html.push_str("<tr>");
             for (column, text) in row.iter().enumerate() {
-                html.push_str(if head { "<th>" } else { "<td>" });
+                let place = Cell::new(row_index, column);
+                if self.drawn_cell(place) != place {
+                    continue;
+                }
+                html.push_str(if head { "<th" } else { "<td" });
+                for merged in self.merged.iter().filter(|merged| merged.covers(place)) {
+                    for (name, count) in [("colspan", merged.columns), ("rowspan", merged.rows)] {
+                        if count > 1 {
+                            html.push_str(&format!(" {name}=\"{count}\""));
+                        }
+                    }
+                }
+                html.push('>');
                 let marks = self.cell_marks(Cell::new(row_index, column));
                 if text.trim().is_empty() {
                     html.push_str(EMPTY_CELL);
@@ -427,6 +666,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn merged_cells_are_sent_and_follow_edits() {
+        let html = "<table><tr><td colspan=\"3\">title</td></tr>\
+            <tr><td rowspan=\"2\">a</td><td>b</td><td>c</td></tr>\
+            <tr><td>d</td><td>e</td></tr></table>";
+        let spans = crate::spans::html_to_spans(html);
+        let [crate::Span::Table { rows, merged, .. }] = &spans[..] else {
+            panic!("one table");
+        };
+        let text = |cell: &Vec<crate::Span>| match &cell[..] {
+            [crate::Span::Text(text)] => text.clone(),
+            _ => String::new(),
+        };
+        let rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| row.iter().map(text).collect())
+            .collect();
+        let mut table = Table::from_rows(rows).with_merged(merged);
+        assert_eq!(table.merged().len(), 2);
+        let sent = |table: &Table| {
+            table
+                .to_html()
+                .replace(
+                    "<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>",
+                    "",
+                )
+                .replace("</tbody></table></figure>", "")
+        };
+        assert_eq!(
+            sent(&table),
+            "<tr><td colspan=\"3\">title</td></tr>\
+             <tr><td rowspan=\"2\">a</td><td>b</td><td>c</td></tr>\
+             <tr><td>d</td><td>e</td></tr>"
+        );
+        assert_eq!(table.next_cell(Cell::new(0, 0)), (Cell::new(1, 0), false));
+        assert_eq!(table.next_cell(Cell::new(1, 2)), (Cell::new(2, 1), false));
+        assert_eq!(table.previous_cell(Cell::new(1, 0)), Cell::new(0, 0));
+
+        table.apply(TableEdit::InsertColumnRight, Cell::new(1, 1));
+        table.apply(TableEdit::DeleteRow, Cell::new(2, 1));
+        assert_eq!(
+            sent(&table),
+            "<tr><td colspan=\"4\">title</td></tr>\
+             <tr><td>a</td><td>b</td><td>&nbsp;</td><td>c</td></tr>"
+        );
+    }
+
+    #[test]
+    fn a_merge_never_hides_text() {
+        let merge = |row, column, rows, columns| MergedCell {
+            row,
+            column,
+            rows,
+            columns,
+        };
+        let table = Table::from_rows(vec![
+            vec!["a".into(), "b".into(), String::new()],
+            vec![String::new(), String::new(), String::new()],
+        ]);
+        for wrong in [
+            merge(0, 0, 1, 2),
+            merge(1, 0, 2, 1),
+            merge(0, 1, 1, 3),
+            merge(0, 0, 1, 1),
+            merge(0, 0, usize::MAX, usize::MAX),
+        ] {
+            assert!(table.clone().with_merged(&[wrong]).merged().is_empty());
+        }
+        let table = table.with_merged(&[merge(0, 1, 2, 2), merge(1, 1, 1, 2)]);
+        assert_eq!(table.merged(), [merge(0, 1, 2, 2)]);
+        assert_eq!(
+            table.place(Cell::new(1, 1)),
+            CellPlace::Below {
+                columns: 2,
+                open: false
+            }
+        );
+    }
+
+    #[test]
     fn tab_walks_the_cells_and_adds_a_row_after_the_last() {
         let mut table = Table::new(2, 2);
         assert_eq!(table.next_cell(Cell::new(0, 0)), (Cell::new(0, 1), false));
@@ -493,5 +811,52 @@ mod tests {
         assert_eq!(rows, [["A", "B"], ["1", "2 | 3"]]);
         assert!(markdown_table(&["a | b", "c | d"]).is_none());
         assert!(markdown_table(&["| a | b |", "|---|"]).is_none());
+    }
+
+    #[test]
+    fn small_ragged_rows_fit_the_budget_but_one_huge_row_does_not() {
+        let small = vec![vec!["a".to_owned()], vec!["b".to_owned(), "c".to_owned()]];
+        assert!(Table::fills_within_budget(&small));
+        assert_eq!(Table::from_rows(small).rows, [["a", ""], ["b", "c"]]);
+
+        let mut huge = vec![vec!["x".to_owned()]; 49_999];
+        huge.push(vec!["y".to_owned(); 50_000]);
+        assert!(!Table::fills_within_budget(&huge));
+        let square = vec![vec!["x".to_owned(); 400]; 400];
+        assert!(Table::fills_within_budget(&square));
+    }
+
+    #[test]
+    fn fitting_keeps_only_the_header_rows_that_survive() {
+        let table = Table {
+            rows: vec![vec!["H".into()], Vec::new(), vec!["B".into()]],
+            marks: Vec::new(),
+            header_rows: 2,
+            merged: Vec::new(),
+        };
+        let (rows, header_rows) = table.fitted_rows();
+        assert_eq!(header_rows, 1);
+        let fitted = Table::from_rich_rows(rows).with_header_rows(header_rows);
+        assert_eq!(fitted.rows, [["H"], ["B"]]);
+        assert_eq!(fitted.header_rows(), 1);
+    }
+
+    #[test]
+    fn rich_rows_keep_each_cell_format_in_a_large_table() {
+        let bold = |end| {
+            vec![Mark {
+                range: 0..end,
+                kind: crate::draft::MarkKind::Bold,
+            }]
+        };
+        let rows: Vec<Vec<(String, Vec<Mark>)>> = (0..300)
+            .map(|_| (0..300).map(|_| ("ab".to_owned(), bold(1))).collect())
+            .collect();
+        let started = std::time::Instant::now();
+        let table = Table::from_rich_rows(rows);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        assert_eq!(table.cell_marks(Cell::new(299, 299)), bold(1));
+        let plain = Table::from_rich_rows(vec![vec![("a".to_owned(), Vec::new())]]);
+        assert_eq!(plain, Table::from_rows(vec![vec!["a".into()]]));
     }
 }

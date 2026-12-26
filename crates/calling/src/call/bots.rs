@@ -9,12 +9,7 @@ pub(super) async fn save_meeting_options(
     target: &MeetingTarget,
     writes: &[OptionWrite],
 ) -> std::result::Result<meeting_options::MeetingOptions, String> {
-    for change in writes {
-        meeting_options::write(session, target, change)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    meeting_options::fetch(session, target)
+    meeting_options::save(session, target, writes)
         .await
         .map_err(|error| error.to_string())
 }
@@ -155,10 +150,7 @@ pub(super) async fn run_bot_steps(
                     continue;
                 }
                 let Some(thread) = meeting_chat else {
-                    return fail(
-                        flow,
-                        "This call has no chat for the captions and the recording",
-                    );
+                    return fail(flow, crate::notices::CAPTIONS_NO_CHAT_NOTICE);
                 };
                 *bot_pending = true;
                 let added = remote

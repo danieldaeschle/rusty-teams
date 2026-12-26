@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use libwebrtc::native::apm::AudioProcessingModule;
 
 use crate::audio::SAMPLE_RATE;
@@ -9,25 +7,34 @@ use crate::noise_stage::NoiseStage;
 use crate::voice_high_pass::VoiceHighPass;
 use crate::wav_dump::StageDumps;
 
-/// Gain control follows `ApmConfig::gain_controller`, with or without noise suppression: an
-/// adaptive AGC2 lifts a quiet mic. DeepFilterNet drops quiet laptop-mic speech as noise and takes
-/// about 6 dB off reverberant speech, so with it the lift runs before it and an output stage after
-/// it restores the level. Without DeepFilterNet there is no output stage: its boost of quiet frames
-/// would lift room noise in speech pauses.
+/// Gain control follows `ApmConfig::gain_controller`, with or without noise suppression. It is the
+/// same single stage as on the device track (`noise_stage`), before DeepFilterNet.
 pub struct MicChain {
     processing: ApmConfig,
     high_pass: Option<VoiceHighPass>,
     front: Option<AudioProcessingModule>,
     ml_noise: Option<NoiseStage>,
-    lift: Option<GainStage>,
-    output_gain: Option<GainStage>,
+    gain: Option<GainStage>,
     dumps: Option<StageDumps>,
 }
 
 impl MicChain {
     pub fn new(processing: ApmConfig, ml_noise: bool, dumps: Option<StageDumps>) -> MicChain {
-        let ml_wanted = ml_noise;
-        let ml_noise = ml_wanted && !crate::noise_stage::overloaded();
+        MicChain::with_overload(
+            processing,
+            ml_noise,
+            crate::noise_stage::overloaded(),
+            dumps,
+        )
+    }
+
+    fn with_overload(
+        processing: ApmConfig,
+        ml_wanted: bool,
+        overloaded: bool,
+        dumps: Option<StageDumps>,
+    ) -> MicChain {
+        let ml_noise = ml_wanted && !overloaded;
         if ml_noise {
             crate::noise_stage::prepare();
         }
@@ -40,8 +47,7 @@ impl MicChain {
             high_pass: processing.high_pass_filter.then(VoiceHighPass::new),
             front: processing.front_module(),
             ml_noise: ml_noise.then(NoiseStage::new),
-            lift: processing.gain_controller.then(GainStage::lift),
-            output_gain: (processing.gain_controller && ml_noise).then(GainStage::output),
+            gain: processing.gain_controller.then(|| GainStage::new(ml_noise)),
             dumps,
         }
     }
@@ -63,18 +69,20 @@ impl MicChain {
             let _ = front.process_stream(frame, SAMPLE_RATE as i32, 1);
         }
         self.dump(2, frame);
-        if let Some(lift) = self.lift.as_mut() {
-            lift.process(frame);
+        if let Some(gain) = self.gain.as_mut() {
+            gain.process(frame);
         }
         self.dump(3, frame);
         let mut over_budget = false;
         if let Some(noise_stage) = self.ml_noise.as_mut() {
-            let started = Instant::now();
-            noise_stage.process_pcm(0, frame);
-            over_budget = noise_stage.over_budget(started.elapsed());
-        }
-        if let Some(output_gain) = self.output_gain.as_mut() {
-            output_gain.process(frame);
+            if noise_stage.in_cooldown() {
+                noise_stage.tick_cooldown();
+                noise_stage.process_fallback_ns_pcm(0, frame);
+            } else if let Some(elapsed) = noise_stage.process_pcm_timed(0, frame) {
+                over_budget = noise_stage.over_budget(elapsed);
+            } else {
+                noise_stage.process_fallback_ns_pcm(0, frame);
+            }
         }
         if over_budget {
             self.fall_back_to_webrtc_noise_suppression();
@@ -82,14 +90,15 @@ impl MicChain {
         self.dump(4, frame);
     }
 
-    /// The output stage leaves with DeepFilterNet (ADR 0027): after the hand-over its pause boost
-    /// would lift the room noise that WebRTC noise suppression leaves in. The lift stays, because
-    /// gain control follows the gain switch alone.
+    /// The gain stays, because it follows the gain switch alone. WebRTC noise suppression runs
+    /// in front of it, so it gets the noise limit for an already cleaned signal.
     fn fall_back_to_webrtc_noise_suppression(&mut self) {
         self.ml_noise = None;
-        self.output_gain = None;
         self.processing.noise_suppression = true;
         self.front = self.processing.front_module();
+        if let Some(gain) = self.gain.as_mut() {
+            gain.set_before_noise_suppression(false);
+        }
     }
 
     fn dump(&mut self, stage_index: usize, frame: &[i16]) {
@@ -102,23 +111,25 @@ impl MicChain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gain_stage::tests::{expects_noise_suppression, speech};
     use crate::mic_processing::MicSettings;
+    use crate::noise_stage::tests::{FRAMES_BEFORE_OVERLOAD, stage_with_model};
 
     #[test]
     fn a_slow_deep_filter_hands_over_to_webrtc_noise_suppression() {
         let auto = MicSettings::default();
-        let mut chain = MicChain::new(auto.apm_config(), true, None);
+        let mut chain = MicChain::with_overload(auto.apm_config(), true, false, None);
+        assert!(chain.gain.as_ref().is_some_and(expects_noise_suppression));
         chain.fall_back_to_webrtc_noise_suppression();
         assert!(chain.ml_noise.is_none());
         assert!(chain.processing.noise_suppression);
         assert!(chain.front.is_some());
         assert!(
-            chain.lift.is_some(),
-            "gain control does not depend on DeepFilterNet"
-        );
-        assert!(
-            chain.output_gain.is_none(),
-            "without DeepFilterNet the pause boost would pump room noise"
+            chain
+                .gain
+                .as_ref()
+                .is_some_and(|gain| !expects_noise_suppression(gain)),
+            "gain control stays, behind WebRTC noise suppression now"
         );
     }
 
@@ -135,21 +146,46 @@ mod tests {
         );
         assert!(chain.ml_noise.is_none());
         assert!(chain.front.is_some());
-        assert!(chain.lift.is_some());
         assert!(
-            chain.output_gain.is_none(),
-            "without DeepFilterNet the pause boost would pump room noise"
+            chain
+                .gain
+                .as_ref()
+                .is_some_and(|gain| !expects_noise_suppression(gain))
         );
     }
 
     #[test]
-    fn auto_gain_off_drops_both_gain_stages() {
+    fn the_voice_is_lifted_before_deep_filter() {
+        let gain_only = ApmConfig {
+            echo_canceller: false,
+            gain_controller: true,
+            high_pass_filter: false,
+            noise_suppression: false,
+        };
+        let mut chain = MicChain::with_overload(gain_only, true, false, None);
+        assert!(chain.front.is_none());
+        assert!(chain.gain.as_ref().is_some_and(expects_noise_suppression));
+        chain.gain = Some(GainStage::starting_at(12.0, true));
+        chain.ml_noise = Some(stage_with_model());
+        let (mut gain, mut noise) = (GainStage::starting_at(12.0, true), stage_with_model());
+        for frame_index in 0..FRAMES_BEFORE_OVERLOAD {
+            let mut frame = speech(frame_index, crate::audio::FRAME_SAMPLES, -42.0);
+            let mut expected = frame.clone();
+            gain.process(&mut expected);
+            noise.process_pcm(0, &mut expected);
+            chain.process(&mut frame);
+            assert_eq!(frame, expected, "frame {frame_index}");
+        }
+    }
+
+    #[test]
+    fn auto_gain_off_drops_the_gain_stage() {
         let fixed = MicSettings {
             auto_gain: false,
             ..MicSettings::default()
         };
         let chain = MicChain::new(fixed.apm_config(), false, None);
-        assert!(chain.lift.is_none() && chain.output_gain.is_none());
+        assert!(chain.gain.is_none());
     }
 
     #[test]
@@ -161,7 +197,7 @@ mod tests {
         };
         let chain = MicChain::new(off.apm_config(), off.ml_noise_suppression(), None);
         assert!(chain.front.is_some());
-        assert!(chain.lift.is_none() && chain.output_gain.is_none());
+        assert!(chain.gain.is_none());
         assert!(chain.high_pass.is_none() && chain.ml_noise.is_none());
     }
 }

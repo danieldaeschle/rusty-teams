@@ -168,11 +168,7 @@ impl CaptureBackendTrait for MediaFoundationCaptureDevice {
             if !frame_format_list.contains(&camera_format.format()) {
                 frame_format_list.push(camera_format.format());
             }
-
-            // TODO: Update as we get more frame formats!
-            if frame_format_list.len() == 2 {
-                break;
-            }
+            // rusty-teams patch: upstream stopped after two formats, which hid the others.
         }
         Ok(frame_format_list)
     }
@@ -250,7 +246,8 @@ impl CaptureBackendTrait for MediaFoundationCaptureDevice {
             &bytes,
             self_ctrl.format(),
             capture_ts,
-        ))
+        )
+        .with_person_mask(self.inner.take_person_mask()))
     }
 
     fn frame_raw(&mut self) -> Result<Cow<'_, [u8]>, NokhwaError> {

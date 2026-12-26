@@ -29,9 +29,11 @@ async fn main() {
     let transport = webview::start(webview::HostConfig {
         user_data_folder: folder,
         os_sso: true,
+        login_hint: std::sync::Arc::new(|| None),
         window_title: "Rusty Teams engine probe - Sign in".into(),
         log: |line| println!("{line}"),
         apps: &session::App::ALL,
+        runtime: tokio::runtime::Handle::current(),
     });
     let sessions = async {
         let session = Session::with_transport(transport.clone(), SessionConfig::default()).await?;

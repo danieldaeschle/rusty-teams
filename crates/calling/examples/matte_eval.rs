@@ -1,5 +1,5 @@
 //! Scores the person matte against a portrait matting set with true alphas (PPM-100 layout: `<dir>/fg/*.jpg`, `<dir>/alpha/*.png`).
-//! Usage: matte_eval <out_dir> <set_dir>... [--model mediapipe-256x144|modnet-320x192|modnet-512x288] [--gpu] [--shots N] [--limit N] [--motion]
+//! Usage: matte_eval <out_dir> <set_dir>... [--model mediapipe-256x144|pp-portrait-320x192] [--gpu] [--shots N] [--limit N] [--motion]
 //! `--motion` moves the person over a room backdrop and scores a mask that arrives K frames late, stale and propagated.
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -9,10 +9,10 @@ use calling::blur::{MaskInference, compose_image};
 use calling::camera::i420_from_rgba;
 use calling::composite::{Backdrop, PicturePlanes, composite};
 use calling::mask::Mask;
-use calling::matte::{Matte, Planes, RefineSettings, refine_with};
-use calling::motion::{LumaGrid, propagate_for_display};
+use calling::matte::{Matte, Planes, RefineSettings, refine_with, tighten_edges};
+use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
-use calling::segmentation::model::{MEDIAPIPE, MODNET_LARGE, MODNET_SMALL, ModelSpec};
+use calling::segmentation::model::{MEDIAPIPE, ModelSpec, PP_HUMANSEG};
 use calling::segmentation::runtime::Device;
 use image::imageops::FilterType;
 use libwebrtc::native::yuv_helper::i420_to_abgr;
@@ -175,11 +175,13 @@ fn settings() -> RefineSettings {
 fn matte_of(segmenter: &mut FixedSegmenter, rgba: &[u8]) -> (Matte, f64, f64) {
     let camera = i420_from_rgba(rgba, WIDTH, HEIGHT);
     let started = Instant::now();
-    let mask = segmenter
+    let mut mask = segmenter
         .infer(i420_from_rgba(rgba, WIDTH, HEIGHT))
         .expect("mask");
     let infer_ms = started.elapsed().as_secs_f64() * 1000.;
     let started = Instant::now();
+    mask.clean_shape();
+    tighten_edges(&mut mask);
     let matte = refine_with(&mask, Planes::of(&camera), settings());
     (matte, infer_ms, started.elapsed().as_secs_f64() * 1000.)
 }
@@ -403,14 +405,11 @@ fn motion_eval(segmenter: &mut FixedSegmenter, spec: ModelSpec, all: &[Sample]) 
                     .map(|(now, before)| *now || *before)
                     .collect();
                 let started = Instant::now();
-                let (propagated, moved) =
-                    propagate_for_display(&mask, &reference, &LumaGrid::of(&current));
+                let propagated = propagate(&mask, &reference, &LumaGrid::of(&current));
                 propagate_ms += started.elapsed().as_secs_f64() * 1000.;
                 propagations += 1;
-                let shipped = Mask {
-                    matte: propagated.matte && !moved,
-                    ..propagated.clone()
-                };
+                let mut shipped = propagated.clone();
+                tighten_edges(&mut shipped);
                 let candidates = [
                     mask.clone(),
                     guided(&mask),
@@ -464,7 +463,7 @@ fn main() {
             arguments.remove(position);
             name
         });
-    let spec: ModelSpec = [MEDIAPIPE, MODNET_SMALL, MODNET_LARGE]
+    let spec: ModelSpec = [MEDIAPIPE, PP_HUMANSEG]
         .into_iter()
         .find(|spec| Some(spec.name) == model.as_deref())
         .unwrap_or(MEDIAPIPE);

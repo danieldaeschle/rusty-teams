@@ -45,7 +45,7 @@ fn enter_in_a_quote_adds_a_quote_line_and_enter_on_the_empty_one_leaves() {
     assert_eq!(draft.lines(), [LineKind::Quote, LineKind::Text]);
     assert_eq!(cursor, 4);
     assert_eq!(enter(&mut draft, cursor, false), None);
-    assert_eq!(draft.to_html(), "<blockquote>abc</blockquote>");
+    assert_eq!(draft.to_html(), "<blockquote><p>abc</p></blockquote>");
 }
 
 #[test]
@@ -159,8 +159,7 @@ fn a_table_is_sent_as_teams_html_between_the_text() {
     draft.apply_edit(&text, end + 5, None);
     assert_eq!(
         draft.trimmed().to_html(),
-        "before<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
-         <tr><td>a</td><td>b</td></tr></tbody></table></figure>after"
+        "<p>before</p><figure class=\"table\"><table class=\"copy-paste-table\"><tbody><tr><td>a</td><td>b</td></tr></tbody></table></figure><p>after</p>"
     );
     assert_eq!(draft.plain_text(), "before\na\tb\nafter");
     assert!(
@@ -214,6 +213,21 @@ fn delete_before_a_table_and_backspace_after_it_find_the_table() {
     let after = draft.text().len();
     assert_eq!(draft.table_before(after), Some(index));
     assert_eq!(draft.table_before(0), None);
+}
+
+#[test]
+fn delete_in_an_empty_item_keeps_the_table_below() {
+    let mut draft = Draft::from_markdown("- a");
+    let emptied = draft.text().replace('a', "");
+    draft.apply_edit(&emptied, emptied.len(), None);
+    assert_eq!(draft.lines(), [LineKind::Bullet(0)]);
+    let index = draft.insert_table(emptied.len(), Table::new(1, 1));
+    let text = draft.text().to_owned();
+    for cursor in [0, emptied.len()] {
+        assert_eq!(draft.delete_forward(cursor), Some(emptied.len()));
+        assert_eq!(draft.text(), text);
+        assert!(draft.lines()[index].is_table());
+    }
 }
 
 #[test]
@@ -306,7 +320,7 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
     assert!(html.starts_with("<h1>Title</h1>"), "{html}");
     assert!(html.contains("<b>bold</b>, <i>it</i>, <s>gone</s>, <code>code</code>"));
     assert!(html.contains("<a href=\"https://x.de\">docs</a>"));
-    assert!(html.contains("<blockquote>quoted</blockquote>"));
+    assert!(html.contains("<blockquote><p>quoted</p></blockquote>"));
     assert!(html.contains("<pre class=\"language-rust skipProofing\" spellcheck=\"false\"><code>fn x() {}</code></pre>"));
     assert!(
         html.ends_with("<td><b>1</b></td><td>2</td></tr></tbody></table></figure>"),
@@ -534,8 +548,7 @@ fn font_colour_and_highlight_send_teams_spans() {
     draft.set_highlight(8..14, Some(0xFDD472));
     assert_eq!(
         draft.to_html(),
-        "<span style=\"color:#B6424C;\">red</span> and \
-         <span style=\"background-color:#FDD472;\">marked</span>"
+        "<p><span style=\"color:#B6424C;\">red</span> and <span style=\"background-color:#FDD472;\">marked</span></p>"
     );
     draft.set_color(1..3, Some(0x1E53A3));
     assert_eq!(draft.color_in(0..1, &MarkKind::Color(0)), Some(0xB6424C));
@@ -619,6 +632,13 @@ fn shift_enter_keeps_the_indent_and_enter_is_left_to_send() {
     assert_eq!(enter(&mut draft, 1, false), None);
     assert_eq!(enter(&mut draft, 1, true), Some(2));
     assert_eq!(draft.lines(), [LineKind::Indent(1), LineKind::Indent(1)]);
+    assert_eq!(enter(&mut draft, 0, true), Some(1));
+    assert_eq!(draft.text(), "\na\n");
+    assert_eq!(draft.lines(), vec![LineKind::Indent(1); 3]);
+    assert_eq!(
+        draft.trimmed().to_html(),
+        Draft::from_spans(&html_to_spans("<p style=\"margin-left:40px\">a</p>")).to_html()
+    );
 }
 
 #[test]
@@ -644,7 +664,7 @@ fn a_rule_is_its_own_line_sent_as_hr() {
         draft.lines(),
         [LineKind::Text, LineKind::Rule, LineKind::Text]
     );
-    assert_eq!(draft.trimmed().to_html(), "a<hr>");
+    assert_eq!(draft.trimmed().to_html(), "<p>a</p><hr>");
     assert_eq!(draft.plain_text(), "a\n\n");
     assert_eq!(draft.backspace_at_start(cursor), Some(2));
     assert_eq!(draft.text(), "a\n");
@@ -669,7 +689,7 @@ fn received_rules_come_back_as_rule_lines() {
         draft.lines(),
         [LineKind::Text, LineKind::Rule, LineKind::Text]
     );
-    assert_eq!(draft.to_html(), "a<hr>b");
+    assert_eq!(draft.to_html(), "<p>a</p><hr><p>b</p>");
 }
 
 #[test]
@@ -677,7 +697,7 @@ fn paragraph_style_sets_and_clears_headings() {
     let mut draft = Draft::plain("title\nbody");
     draft.set_heading(0..0, Some(2));
     assert_eq!(draft.heading_at(0), Some(2));
-    assert_eq!(draft.to_html(), "<h2>title</h2>body");
+    assert_eq!(draft.to_html(), "<h2>title</h2><p>body</p>");
     draft.set_heading(0..8, Some(1));
     assert_eq!(draft.lines(), [LineKind::Heading(1), LineKind::Heading(1)]);
     draft.set_heading(0..0, None);
@@ -737,7 +757,7 @@ fn a_google_docs_paste_is_not_all_bold() {
     let pasted = Draft::from_pasted_html(html).unwrap();
     assert_eq!(
         pasted.draft().to_html(),
-        "Plain words and <a href=\"https://example.com\">a link</a>"
+        "<p>Plain words and <a href=\"https://example.com\">a link</a></p>"
     );
 }
 
@@ -789,7 +809,7 @@ fn pasted_paragraph_and_link_styles_end_with_their_elements() {
     assert_eq!(draft.text(), "title\n\nlink plain");
     assert_eq!(
         draft.to_html(),
-        "<b>title</b><br><br><a href=\"https://example.com\"><i><u>link</u></i></a> plain"
+        "<p><b>title</b></p><p>&nbsp;</p><p><a href=\"https://example.com\"><i><u>link</u></i></a> plain</p>"
     );
 }
 
@@ -801,7 +821,7 @@ fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
     );
     assert_eq!(
         draft.to_html(),
-        "<i>a</i><br><br><a href=\"https://example.com\"><u>b</u></a>"
+        "<p><i>a</i></p><p>&nbsp;</p><p><a href=\"https://example.com\"><u>b</u></a></p>"
     );
 }
 
@@ -844,7 +864,7 @@ fn word_list_paragraphs_paste_as_nested_lists_without_marker_text() {
     assert_eq!(draft.text(), "3. Parent\n◦ Child\nDetail\n4. Next\nEnd");
     assert_eq!(
         draft.to_html(),
-        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol>End"
+        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol><p>End</p>"
     );
 }
 
@@ -857,7 +877,7 @@ fn word_list_class_with_a_marker_does_not_capture_ordinary_paragraphs() {
     );
     assert_eq!(
         draft.to_html(),
-        "<ul><li>One</li><li>Two</li></ul>1. Text<br>• Text"
+        "<ul><li>One</li><li>Two</li></ul><p>1. Text</p><p>• Text</p>"
     );
 }
 
@@ -867,7 +887,7 @@ fn styled_spans_keep_their_formats_like_in_teams() {
     let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
     assert_eq!(
         draft.to_html(),
-        "<b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain"
+        "<p><b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain</p>"
     );
 }
 
@@ -1070,7 +1090,7 @@ fn a_pasted_quote_keeps_its_spaced_intro_and_nested_list_inside() {
     );
     assert_eq!(
         draft.to_html(),
-        "<blockquote>Intro<p>&nbsp;</p><ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>"
+        "<blockquote><p>Intro</p><p>&nbsp;</p><ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>"
     );
     assert_round_trip(&draft);
 }
@@ -1082,7 +1102,7 @@ fn a_quote_that_starts_with_a_list_has_no_empty_line_before_it() {
     assert_eq!(draft.lines(), [quoted_bullet(0), LineKind::Text]);
     assert_eq!(
         draft.to_html(),
-        "<blockquote><ul><li><b>a</b></li></ul></blockquote>b"
+        "<blockquote><ul><li><b>a</b></li></ul></blockquote><p>b</p>"
     );
 }
 
@@ -1094,7 +1114,7 @@ fn spaced_paragraphs_keep_a_blank_line_up_to_the_next_block() {
     assert_eq!(draft.text(), "a\n\nb\n\n1. one");
     assert_eq!(
         draft.to_html(),
-        "<b>a</b><br><br>b<p>&nbsp;</p><ol><li>one</li></ol>"
+        "<p><b>a</b></p><p>&nbsp;</p><p>b</p><p>&nbsp;</p><ol><li>one</li></ol>"
     );
     assert_round_trip(&draft);
 }
@@ -1211,7 +1231,7 @@ fn blank_lines_next_to_blocks_are_sent_as_empty_paragraphs() {
     ]);
     assert_eq!(
         after.to_html(),
-        "<blockquote>q</blockquote><p>&nbsp;</p>x<p>&nbsp;</p><ul><li>y</li></ul>"
+        "<blockquote><p>q</p></blockquote><p>&nbsp;</p><p>x</p><p>&nbsp;</p><ul><li>y</li></ul>"
     );
     assert_round_trip(&after);
 
@@ -1220,7 +1240,7 @@ fn blank_lines_next_to_blocks_are_sent_as_empty_paragraphs() {
         draft_line(LineKind::Text, ""),
         draft_line(LineKind::Text, "b"),
     ]);
-    assert_eq!(inline.to_html(), "a<br><br>b");
+    assert_eq!(inline.to_html(), "<p>a</p><p>&nbsp;</p><p>b</p>");
 }
 
 #[test]
@@ -1281,7 +1301,10 @@ fn backspace_joins_a_continuation_and_lifts_a_quoted_item_into_the_quote() {
     lifted.backspace_at_start(after_marker).unwrap();
     assert_eq!(lifted.text(), "q\na");
     assert_eq!(lifted.lines(), [LineKind::Quote, LineKind::Quote]);
-    assert_eq!(lifted.to_html(), "<blockquote>q<br>a</blockquote>");
+    assert_eq!(
+        lifted.to_html(),
+        "<blockquote><p>q</p><p>a</p></blockquote>"
+    );
 
     let mut orphaned = Draft::from_lines(&[
         draft_line(LineKind::Text, "p"),
@@ -1529,18 +1552,18 @@ fn structured_paste_keeps_paragraph_gaps_numbered_continuations_and_quoted_lists
     assert_eq!(
         sent,
         concat!(
-            "Intro with <code>tag</code>.<p>&nbsp;</p>",
+            "<p>Intro with <code>tag</code>.</p><p>&nbsp;</p>",
             "<ol>",
             "<li><a href=\"https://example.com/1\"><b>Item 1</b></a><b> summary</b><br>First detail line.</li>",
             "<li><a href=\"https://example.com/2\"><b>Item 2</b></a><b> summary</b><br>Second detail line.</li>",
             "</ol>",
-            "First follow-up paragraph.<br><br>",
-            "Second follow-up paragraph.<br><br>",
-            "<b>Draft A:</b><p>&nbsp;</p>",
-            "<blockquote>Quote intro A.<p>&nbsp;</p><ul><li><b>Point:</b> details<ul><li>Sub A</li><li>Sub B</li></ul></li><li><b>End:</b> summary</li></ul></blockquote>",
-            "<b>Draft B:</b><p>&nbsp;</p>",
-            "<blockquote>Quote intro B.<p>&nbsp;</p><ul><li>Only item</li></ul></blockquote>",
-            "Closing line."
+            "<p>First follow-up paragraph.</p><p>&nbsp;</p>",
+            "<p>Second follow-up paragraph.</p><p>&nbsp;</p>",
+            "<p><b>Draft A:</b></p><p>&nbsp;</p>",
+            "<blockquote><p>Quote intro A.</p><p>&nbsp;</p><ul><li><b>Point:</b> details<ul><li>Sub A</li><li>Sub B</li></ul></li><li><b>End:</b> summary</li></ul></blockquote>",
+            "<p><b>Draft B:</b></p><p>&nbsp;</p>",
+            "<blockquote><p>Quote intro B.</p><p>&nbsp;</p><ul><li>Only item</li></ul></blockquote>",
+            "<p>Closing line.</p>"
         )
     );
     assert_round_trip(&draft);
@@ -1610,4 +1633,233 @@ fn indented_list_continuation_closes_nested_children_by_raw_depth() {
         draft.to_html(),
         "<ul><li>parent<ul><li>child</li></ul>after</li></ul>"
     );
+}
+
+/// What Windows hands over for cells copied from Excel: the part between `StartFragment` and
+/// `EndFragment`, which leaves the `<table>` tag out.
+const EXCEL_FRAGMENT: &str = "\r\n <col width=64 style='width:48pt'>\r\n \
+    <col width=88 style='mso-width-source:userset;mso-width-alt:3128;width:66pt'>\r\n \
+    <tr height=20 style='height:15.0pt'>\r\n  \
+    <td height=20 class=xl65 width=64 style='height:15.0pt;width:48pt'>Item</td>\r\n  \
+    <td class=xl65 width=88 style='border-left:none;width:66pt'>Price</td>\r\n </tr>\r\n \
+    <tr height=20 style='height:15.0pt'>\r\n  \
+    <td height=20 style='height:15.0pt'>Laptop</td>\r\n  \
+    <td align=right x:num=\"1234.5\">1 234,50</td>\r\n </tr>\r\n";
+
+fn only_table(html: &str) -> Table {
+    let draft = pasted(html);
+    let tables: Vec<_> = (0..draft.lines().len())
+        .filter_map(|line| draft.table(line))
+        .collect();
+    assert_eq!((tables.len(), draft.lines().len()), (1, 1), "{html}");
+    tables[0].clone()
+}
+
+#[test]
+fn cells_copied_from_excel_on_windows_paste_as_a_table() {
+    let table = only_table(EXCEL_FRAGMENT);
+    assert_eq!(table.rows, [["Item", "Price"], ["Laptop", "1 234,50"]]);
+    assert!(!table.has_header());
+}
+
+#[test]
+fn a_table_fragment_pastes_like_the_whole_table_wherever_it_starts() {
+    let starts = [
+        "<col width=64><col width=64>",
+        "<colgroup><col span=2></colgroup>",
+        "<colgroup><col span=2></colgroup><tbody>",
+        "<thead><tr><th>H1</th><th>H2</th></tr></thead><tbody>",
+        "<tbody>",
+        "",
+    ];
+    let rows = [
+        "<tr><td>a</td><td>b</td><td>c</td></tr>",
+        "<tr><td>a</td></tr><tr><td>b</td></tr><tr><td>c</td></tr>",
+        "<tr><td></td><td>&nbsp;</td></tr><tr><td>x</td><td></td></tr>",
+        "<tr><td>a|b</td><td>| c |</td></tr><tr><td>---</td><td>\\|</td></tr>",
+        "<tr><td>one<br style='mso-data-placement:same-cell;'>\r\n    two</td><td>x</td></tr>",
+        "<tr><td><b>bold</b> <i>it</i></td><td><a href=\"https://example.com/a\">link</a></td></tr>",
+        "<tr><td align=right>1,5</td><td align=right>-0,25</td></tr>",
+        "<tr><td dir=RTL>שלום עולם</td><td>مرحبا</td></tr><tr><td>日本語</td><td>é😀</td></tr>",
+        "<tr><td colspan=2>merged</td></tr><tr><td>a</td><td>b</td></tr>",
+        "<tr><td><table><tr><td>inner</td></tr></table></td><td>x</td></tr>",
+    ];
+    let leads = [
+        "",
+        "\r\n ",
+        "<!--StartFragment-->",
+        " <!-- <table> --> \n<!---->\t",
+    ];
+    for start in starts {
+        for row in rows {
+            let whole = only_table(&format!("<table>{start}{row}</table>"));
+            for lead in leads {
+                let fragment = format!("{lead}{start}{row}<!--EndFragment-->");
+                assert_eq!(only_table(&fragment), whole, "{fragment}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_cells_paste_as_one_row() {
+    for (html, cells) in [
+        ("<td>a</td>\r\n  <td></td><td>c</td>", vec!["a", "", "c"]),
+        ("<TD>a</TD><TD>b</TD>", vec!["a", "b"]),
+        ("<td\nwidth=64>a</td><td>b</td>", vec!["a", "b"]),
+    ] {
+        assert_eq!(only_table(html).rows, [cells], "{html}");
+    }
+    let rows = only_table("<td>a</td><td>b</td></tr><tr><td>c</td><td>d</td>").rows;
+    assert_eq!(rows, [["a", "b"], ["c", "d"]]);
+}
+
+#[test]
+fn merged_cells_leave_the_other_cells_in_their_columns() {
+    for (html, rows) in [
+        (
+            "<tr><td colspan=2>Q1</td><td colspan=2>Q2</td></tr>\
+             <tr><td>a</td><td>b</td><td>c</td><td>d</td></tr>",
+            vec![vec!["Q1", "", "Q2", ""], vec!["a", "b", "c", "d"]],
+        ),
+        (
+            "<tr><td rowspan=2>Team</td><td>a</td></tr><tr><td>b</td></tr>\
+             <tr><td>c</td><td>d</td></tr>",
+            vec![vec!["Team", "a"], vec!["", "b"], vec!["c", "d"]],
+        ),
+        (
+            "<tr><td>a</td><td rowspan=3 colspan=2>x</td><td>b</td></tr>\
+             <tr><td>c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr>",
+            vec![vec!["a", "x", "b"], vec!["c", "", "d"], vec!["e", "", "f"]],
+        ),
+        (
+            "<tr><td rowspan=2>a</td><td>b</td><td rowspan=2>c</td><td>d</td></tr>\
+             <tr><td>e</td><td>f</td></tr>",
+            vec![vec!["a", "b", "c", "d"], vec!["", "e", "", "f"]],
+        ),
+        (
+            "<tr><td colspan=0 rowspan=x>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr>",
+            vec![vec!["a", "b"], vec!["c", "d"]],
+        ),
+        (
+            // No cell starts in the covered columns.
+            "<tr><td colspan=6>L</td><td colspan=6>R</td></tr><tr><td colspan=6>l</td><td>r</td></tr>",
+            vec![vec!["L", "R"], vec!["l", "r"]],
+        ),
+        (
+            "<thead><tr><th rowspan=9>H</th><th>I</th></tr></thead>\
+             <tbody><tr><td>a</td><td>b</td></tr></tbody>",
+            vec![vec!["H", "I"], vec!["a", "b"]],
+        ),
+        (
+            "<tr><td colspan=2>a</td><td>b</td></tr><tr><td>c</td><td>d</td><td>e</td></tr>\
+             <tr height=0 style='display:none'><td width=64></td><td width=64></td><td></td></tr>",
+            vec![vec!["a", "", "b"], vec!["c", "d", "e"]],
+        ),
+        (
+            // The blank hidden row still counts for the cell merged over it.
+            "<tr><td rowspan=3>A</td><td>1</td></tr><tr style='display:none'><td></td></tr>\
+             <tr><td>3</td></tr><tr><td>B</td><td>4</td></tr>",
+            vec![vec!["A", "1"], vec!["", "3"], vec!["B", "4"]],
+        ),
+        (
+            "<tr style='display:none'><td>hidden by the user</td></tr><tr><td>a</td></tr>",
+            vec![vec!["hidden by the user"], vec!["a"]],
+        ),
+    ] {
+        assert_eq!(only_table(html).rows, rows, "{html}");
+        assert_eq!(only_table(&format!("<table>{html}</table>")).rows, rows);
+    }
+}
+
+#[test]
+fn huge_merged_cells_add_a_limited_number_of_cells() {
+    let row = "<tr><td colspan=60000 rowspan=60000>a</td><td>b</td></tr>";
+    let table = only_table(&row.repeat(50));
+    assert_eq!(table.rows.len(), 50);
+    assert_eq!(table.rows[0].len(), 3);
+    let full = format!("<tr>{}</tr>", "<td>x</td>".repeat(300));
+    let wide = format!("{full}{}", row.repeat(5));
+    assert_eq!(only_table(&wide).rows[1].len(), 300);
+    let hostile = format!("{full}{}", row.repeat(50));
+    assert!(Draft::from_pasted_html(&hostile).is_none());
+}
+
+#[test]
+fn a_cell_of_a_table_fragment_keeps_its_lines_and_formats() {
+    let table = only_table(
+        "<tr><td>one<br style='mso-data-placement:same-cell;'>\r\n    two</td>\
+         <td><b>bold</b> <a href=\"https://example.com/a\">link</a></td></tr>",
+    );
+    assert_eq!(table.cell(Cell::new(0, 0)), Some("one\ntwo"));
+    let html = table.to_html();
+    assert!(html.contains("<b>bold</b>"), "{html}");
+    assert!(html.contains("href=\"https://example.com/a\""), "{html}");
+}
+
+#[test]
+fn more_cells_than_the_composer_can_show_stay_plain_text() {
+    let fragment = |rows: usize| {
+        let row = |row| format!("<tr><td><b>{row}</b></td><td>value {row}</td></tr>");
+        format!(
+            "<col width=64 span=2>{}",
+            (0..rows).map(row).collect::<String>()
+        )
+    };
+    let table = only_table(&fragment(1000));
+    assert_eq!(table.rows.len(), 1000);
+    assert_eq!(table.rows[999], ["999", "value 999"]);
+    let whole = |rows| format!("<p>Prices</p><table>{}</table>", fragment(rows));
+    assert!(Draft::from_pasted_html(&whole(1000)).is_some());
+    for too_large in [fragment(1001), whole(1001)] {
+        assert!(Draft::from_pasted_html(&too_large).is_none());
+    }
+}
+
+#[test]
+fn one_copied_cell_pastes_as_text() {
+    for html in ["<tr><td>one</td></tr>", "<td height=20>one</td>"] {
+        assert!(Draft::from_pasted_html(html).is_none(), "{html}");
+    }
+    for html in [
+        "<col width=64><tr><td><b>one</b></td></tr>",
+        "<td><a href=\"https://example.com/a\">one</a></td>",
+    ] {
+        let draft = pasted(html);
+        assert_eq!(
+            (draft.text(), draft.lines()),
+            ("one", &[LineKind::Text][..])
+        );
+    }
+}
+
+#[test]
+fn whole_tables_of_other_spreadsheets_still_paste_as_one_table() {
+    for html in [
+        "<meta charset='utf-8'><google-sheets-html-origin><style type=\"text/css\"><!--td {border: 1px solid #ccc;}--></style><table xmlns=\"http://www.w3.org/1999/xhtml\" data-sheets-root=\"1\"><colgroup><col width=\"100\"/><col width=\"100\"/></colgroup><tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+        "<!DOCTYPE html><html><head><meta name=\"generator\" content=\"LibreOffice 25.2 (Linux)\"/></head><body><table cellspacing=\"0\" border=\"0\"><colgroup span=\"2\" width=\"85\"></colgroup><tr><td height=\"17\" align=\"left\">a</td><td>b</td></tr></table></body></html>",
+        "<html xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><body><table><!--StartFragment--><col width=64><tr><td>a</td><td>b</td></tr><!--EndFragment--></table></body></html>",
+    ] {
+        assert_eq!(only_table(html).rows, [["a", "b"]], "{html}");
+    }
+}
+
+#[test]
+fn html_that_does_not_start_inside_a_table_gets_no_table() {
+    for (html, text) in [
+        ("<b>bold</b> and <i>it</i>", "bold and it"),
+        ("<b>&lt;td&gt;</b>", "<td>"),
+        ("a <b>b</b><td>c</td>", "a bc"),
+        ("<!-- <tr><td> --><b>x</b>", "x"),
+        ("<td-card><b>x</b></td-card>", "x"),
+        ("<column><b>x</b></column>", "x"),
+        ("<track><b>x</b>", "x"),
+    ] {
+        let draft = pasted(html);
+        assert_eq!(draft.text(), text, "{html}");
+        assert_eq!(draft.lines(), [LineKind::Text], "{html}");
+    }
+    for html in ["", "  ", "<", "<!-- <tr>", "a\tb\nc\td", "<!---->"] {
+        assert!(Draft::from_pasted_html(html).is_none(), "{html}");
+    }
 }

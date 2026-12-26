@@ -92,6 +92,34 @@ async fn main() {
             Err(error) => println!("# query {scope:?}: {error}"),
         }
     }
+    let now = chrono::Utc::now();
+    for (label, filter) in [
+        ("only chats", MessageFilter::ChatsOnly),
+        ("only channels", MessageFilter::ChannelsOnly),
+        (
+            "last 30 days",
+            MessageFilter::Sent {
+                from: now - chrono::Duration::days(30),
+                before: now,
+            },
+        ),
+    ] {
+        let request = QueryRequest::new(&text, QueryScope::Messages).with_filters(vec![filter]);
+        match search.query(&search_session, &request).await {
+            Ok(results) => {
+                let dates = results.messages.items.iter().filter_map(|hit| hit.sent_at);
+                let threads: std::collections::BTreeSet<_> = results
+                    .messages
+                    .items
+                    .iter()
+                    .map(|hit| hit.thread_type.clone())
+                    .collect();
+                print_results(label, &results);
+                println!("  oldest {:?}, thread types {threads:?}", dates.min());
+            }
+            Err(error) => println!("# {label}: {error}"),
+        }
+    }
     let chat_thread = typeahead.ok().and_then(|suggestions| {
         suggestions
             .messages

@@ -102,6 +102,8 @@ mod macos {
 
     pub fn thread_cpu() -> Vec<ThreadCpu> {
         unsafe {
+            // libc points at the `mach2` crate; this one call does not justify the extra dependency.
+            #[allow(deprecated)]
             let task = libc::mach_task_self();
             let mut threads: libc::thread_act_array_t = std::ptr::null_mut();
             let mut count: libc::mach_msg_type_number_t = 0;

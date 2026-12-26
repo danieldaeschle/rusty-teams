@@ -17,7 +17,9 @@ use crate::tools::TeamsTools;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    #[error("port {port} is already in use, choose another port in rusty-teams Settings > MCP")]
+    #[error(
+        "port {port} is already in use, choose another port in rusty-teams Settings > MCP and CLI"
+    )]
     PortInUse { port: u16 },
     #[error("cannot start the MCP server on port {port}: {source}")]
     Bind { port: u16, source: std::io::Error },
@@ -54,6 +56,7 @@ pub async fn start(
     let auth = AuthState {
         port: addr.port(),
         token,
+        hub: hub.clone(),
     };
     let shutdown = CancellationToken::new();
     let mut config = StreamableHttpServerConfig::default()
@@ -61,6 +64,7 @@ pub async fn start(
         .with_allowed_origins(auth.allowed_origins());
     config.cancellation_token = shutdown.child_token();
     config.max_request_body_bytes = MAX_BODY_BYTES;
+    let commands = crate::command::router(hub.clone(), source.clone());
     let service: StreamableHttpService<TeamsTools, LocalSessionManager> =
         StreamableHttpService::new(
             move || Ok(TeamsTools::new(hub.clone(), source.clone())),
@@ -69,6 +73,7 @@ pub async fn start(
         );
     let router = Router::new()
         .nest_service("/mcp", service)
+        .nest(crate::command::COMMAND_ROUTE, commands)
         .layer(from_fn_with_state(auth, require_auth))
         .route("/healthz", get(healthz));
     let graceful = shutdown.clone();

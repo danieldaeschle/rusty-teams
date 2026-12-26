@@ -4,7 +4,8 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::notice::Notice;
+use crate::i18n::{tr, tr_with};
+use crate::notice::{Notice, error_details};
 
 struct NoticeToast;
 struct UpdateFailedToast;
@@ -58,6 +59,15 @@ impl NoticeToasts {
                         app.update(cx, |state, cx| state.run_notice_action(cx))
                     })
             });
+        } else if let Some(details) = error_details(&notice.text) {
+            toast = toast.action(move |_, _, _| {
+                let details = details.clone();
+                Button::new("notice-toast-copy")
+                    .label(tr("common.copy"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
+                    })
+            });
         }
         let dismiss = app.clone();
         let notice_id = notice.id;
@@ -83,9 +93,12 @@ impl NoticeToasts {
         let Some(message) = message else {
             return;
         };
-        let toast = Notification::error(format!("Update failed: {message}"))
-            .id::<UpdateFailedToast>()
-            .placement(toast_placement());
+        let toast = Notification::error(tr_with(
+            "notice_toast.update_failed",
+            &[("message", message)],
+        ))
+        .id::<UpdateFailedToast>()
+        .placement(toast_placement());
         window.defer(cx, move |window, cx| window.push_notification(toast, cx));
     }
 }

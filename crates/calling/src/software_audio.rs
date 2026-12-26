@@ -80,7 +80,9 @@ impl Feeder {
             if let Some(mut far_end) = self.far_end.next_frame() {
                 chain.process_far_end(&mut far_end);
             }
-            let muted = self.microphone_muted.load(Ordering::SeqCst);
+            // In this order: the call loop mutes first and ends the silence after that.
+            let muted = crate::noise_stage::microphone_silenced()
+                || self.microphone_muted.load(Ordering::SeqCst);
             let captured = self.microphone.next_frame().or_else(|| {
                 // Small 2 ms cushion for WASAPI/CPAL callback cadence jitter before emitting silence.
                 sleeper.sleep(Duration::from_millis(2));
@@ -113,10 +115,8 @@ impl Feeder {
     }
 }
 
-const DEFAULT_MICROPHONE_NOTICE: &str =
-    "The picked microphone could not be captured while sharing sound, using the default one";
-const NO_MICROPHONE_NOTICE: &str =
-    "The microphone could not be captured while sharing sound, others cannot hear you";
+const DEFAULT_MICROPHONE_NOTICE: &str = crate::notices::MIC_DEFAULT_FALLBACK_NOTICE;
+const NO_MICROPHONE_NOTICE: &str = crate::notices::MIC_UNAVAILABLE_SHARING_NOTICE;
 
 /// Mic through our own processing, plus computer sound when planned, as one track that replaces the device track.
 pub struct SoftwareAudio {
@@ -139,12 +139,22 @@ impl SoftwareAudioPlan {
     }
 
     pub fn wanted_on(mic: MicSettings, sharing_sound: bool, uses_devices: bool) -> Option<Self> {
-        (sharing_sound || (uses_devices && !mic.uses_device_track())).then(|| SoftwareAudioPlan {
+        (sharing_sound || (uses_devices && !mic.uses_device_track()))
+            .then(|| Self::with(mic, sharing_sound))
+    }
+
+    /// The microphone alone, for a call where WebRTC cannot record it.
+    pub fn microphone(mic: MicSettings) -> Self {
+        Self::with(mic, false)
+    }
+
+    fn with(mic: MicSettings, computer_sound: bool) -> Self {
+        SoftwareAudioPlan {
             processing: mic.apm_config(),
             ml_noise: mic.ml_noise_suppression(),
-            computer_sound: sharing_sound,
+            computer_sound,
             music_mode: mic.music_mode,
-        })
+        }
     }
 
     /// Music mode keeps every input channel, like stereo instruments; otherwise the cpal capture
@@ -160,6 +170,8 @@ impl SoftwareAudioPlan {
 }
 
 impl SoftwareAudio {
+    /// `running` ends the mix when it is cleared, also from outside and before the first frame.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         factory: &PeerConnectionFactory,
         mode: AudioMode,
@@ -168,6 +180,7 @@ impl SoftwareAudio {
         plan: SoftwareAudioPlan,
         microphone_muted: bool,
         remote: Option<RtcAudioTrack>,
+        running: Arc<AtomicBool>,
     ) -> Result<Self> {
         let mut captures = Vec::new();
         let mut warning = None;
@@ -261,7 +274,6 @@ impl SoftwareAudio {
         );
         let track = factory.create_audio_track("microphone", source.clone());
         let far_end = SampleQueue::default();
-        let running = Arc::new(AtomicBool::new(true));
         let far_end_task = remote
             .map(|remote| tokio::spawn(feed_far_end(remote, far_end.clone(), running.clone())));
         let microphone_muted = Arc::new(AtomicBool::new(microphone_muted));
@@ -275,6 +287,11 @@ impl SoftwareAudio {
             microphone_muted: microphone_muted.clone(),
             running: running.clone(),
         };
+        for source in [&feeder.microphone, &feeder.computer] {
+            if let FrameSource::Captured(queue) = source {
+                queue.drop_backlog();
+            }
+        }
         let thread = std::thread::Builder::new()
             .name("share-audio".into())
             .spawn(move || feeder.run())
@@ -305,6 +322,8 @@ impl Drop for SoftwareAudio {
         // workers. Joining the feeder on a Tokio worker used to hang when capture_frame waited on a
         // drained queue; aborting the far-end mid-OnData raced with remove_sink.
         self.running.store(false, Ordering::SeqCst);
+        // Until another track replaces it, WebRTC may still send its own recording through this one.
+        self.track.set_enabled(false);
         drop(self.far_end_task.take());
         drop(self.feeder.take());
     }
@@ -352,6 +371,7 @@ mod tests {
             plan,
             true,
             None,
+            Arc::new(AtomicBool::new(true)),
         )
         .unwrap();
         assert_eq!(audio.loopback, Some(LoopbackKind::Synthetic));
@@ -456,6 +476,7 @@ mod tests {
             plan,
             false,
             None,
+            Arc::new(AtomicBool::new(true)),
         )
         .unwrap();
         assert_eq!(audio.loopback, None);

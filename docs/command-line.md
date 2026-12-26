@@ -1,0 +1,92 @@
+# The `teams` command
+
+The Rusty Teams program is also a command line client. It asks the running app, so the app has to be open.
+
+```bash
+teams conversation list --kind meeting
+teams message list "19:abc@thread.v2" --since 7d
+teams message search "release notes" --from Mara
+```
+
+`teams --help` lists all commands, `teams message list --help` explains one.
+
+## Before the first use
+
+1. Turn on **Settings > MCP and CLI > Local access**.
+2. Choose there which chats and channels may be read. The same choice holds for agents.
+3. Check it: `teams app status`.
+
+| System | Command |
+|---|---|
+| Linux package | `teams` |
+| Linux, installed from the app | `~/.local/bin/teams`, or the file you downloaded |
+| macOS | `"/Applications/Rusty Teams.app/Contents/MacOS/teams"` |
+| Windows, PowerShell | `& "C:\path\to\teams.com" app status` |
+| Windows, cmd | `"C:\path\to\teams.com" app status` |
+
+On Windows the app puts a small `teams.com` beside its `teams.exe` when it starts. Shells wait for it and read its output, which they do not do for the windowed `teams.exe`. With the folder in `PATH`, `teams` finds it by itself.
+
+## Output
+
+| `--output` | For | List | Single result |
+|---|---|---|---|
+| `text` (default) | people, can change at any time | one line per item | `name: value` |
+| `json` | scripts | `{"items": [...], "next_cursor": ...}` | the object |
+| `jsonl` | scripts, long lists | one item per line, as it arrives | the object on one line |
+
+Lists show 50 items, newest first. `--limit N` changes that, `--all` gets everything, `--cursor C` goes on where a list ended.
+
+Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
+
+## Exit codes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Done | |
+| 1 | Unexpected error | Report it |
+| 2 | Wrong arguments, or the target file exists | Fix the command |
+| 3 | App closed, local access off, or an older version still runs | `teams app status` |
+| 4 | Not found or not allowed | Check the id and the settings |
+| 5 | Teams or the network failed | Try again |
+| 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |
+| 7 | Handed over, but not decided yet | Do not repeat it, look in the app |
+
+With `json` and `jsonl` an error is one object on the error output: `{"error": {"code": "not_found", "message": "..."}}`. If `--all` stops halfway, it also has the `next_cursor`.
+
+## Write
+
+```bash
+teams message send "19:abc@thread.v2" "The build is **green**"
+tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
+teams reaction add "19:abc@thread.v2" 1700000000000 👍
+```
+
+Turn on **Write messages and reactions** in Settings first. With **Review before sending** on, the command shows a draft in the app and waits for your decision. `--timeout 10m` stops waiting, `--no-wait` does not wait at all. The draft stays in the app in both cases.
+
+Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
+
+`@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
+
+## Calendar and events
+
+```bash
+teams meeting list --until +2d
+teams availability list mara@example.com jonas@example.com --since 2026-12-28 --until 2026-12-29
+teams meeting create "Release sync" --start 2026-12-28T10:00:00+01:00 --end 2026-12-28T10:30:00+01:00 --invite mara@example.com
+teams transcript get "19:meeting_abc@thread.v2"
+teams event watch -o jsonl --type new_message | jq -r '.preview'
+```
+
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
+
+## Export a chat with its pictures and files
+
+```bash
+chat="19:abc@thread.v2"
+teams message list "$chat" --all -o jsonl > newest-first.jsonl
+jq -s 'reverse' newest-first.jsonl > chat.json
+teams file list "$chat" --all -o jsonl | jq -r '.id' |
+while IFS= read -r file; do teams file get "$chat" "$file" --to ./files/; done
+```
+
+Older messages of a chat are loaded from Teams. A channel ends with what the app has stored, so open it in the app first. Files over 50 MB are refused.

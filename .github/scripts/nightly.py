@@ -41,6 +41,19 @@ def gh_api(method: str, path: str, *fields: str) -> str:
     return run("gh", "api", "-X", method, path, *fields)
 
 
+def has_build_run(repository: str, tag: str, sha: str) -> bool:
+    # GitHub exposes the short tag name as head_branch for tag runs.
+    query = urllib.parse.urlencode({"branch": tag, "head_sha": sha, "per_page": 100})
+    runs = gh_api(
+        "GET",
+        f"repos/{repository}/actions/runs?{query}",
+        "--paginate",
+        "--jq",
+        ".workflow_runs[] | [.path, .head_branch, .head_sha] | @tsv",
+    )
+    return f".github/workflows/{BUILD_WORKFLOW}\t{tag}\t{sha}" in runs.splitlines()
+
+
 def delete_nightly(repository: str, tag: str) -> None:
     try:
         release = json.loads(gh_api("GET", f"repos/{repository}/releases/tags/{urllib.parse.quote(tag)}"))
@@ -52,9 +65,21 @@ def delete_nightly(repository: str, tag: str) -> None:
 
 def main() -> int:
     repository = run("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-    if any(NIGHTLY_TAG.match(tag) for tag in run("git", "tag", "--points-at", "HEAD").split()):
-        print("main has not moved since the last nightly")
-        return 0
+    existing = [tag for tag in run("git", "tag", "--points-at", "HEAD").split() if NIGHTLY_TAG.match(tag)]
+    if existing:
+        sha = run("git", "rev-parse", "HEAD")
+        for tag in existing:
+            if has_build_run(repository, tag, sha):
+                print(f"main has not moved; found a {BUILD_WORKFLOW} run for {tag}")
+                return 0
+        tag = max(existing, key=lambda tag: tag.rsplit(".", 1)[1])
+        print(f"No {BUILD_WORKFLOW} run found for nightly tag {tag}.", file=sys.stderr)
+        print(
+            "Check Actions and Releases for this tag. If neither lists it, dispatch manually:\n"
+            f"gh workflow run {BUILD_WORKFLOW} --repo {repository} --ref {tag}",
+            file=sys.stderr,
+        )
+        return 1
     tags = run("git", "tag", "--list", "v*").split()
     tag = nightly_tag(tags, datetime.datetime.now(datetime.timezone.utc))
     run("git", "tag", tag)

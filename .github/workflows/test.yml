@@ -1,32 +1,105 @@
 # Tests per README "Quick start": `cargo test`. Linux and Windows are the supported
-# targets (README "Status"); macOS runs no tests here (its Ctrl/Cmd bindings fail the
-# key tests), it only type-checks, so a break shows before a release tag.
+# targets (README "Status"); macOS type-checks and runs only the loaded org tests, which
+# cover code every launch runs. The rest stay off there: the Ctrl/Cmd bindings fail the key tests.
 name: Test
 
 # Tests gate pushes to main and pull requests; releases build from tags in build.yml.
 on:
   push:
     branches: [main]
+  # ready_for_review: a draft runs no Rust jobs (see `changes` below), so it is tested once it is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A pull request cancels its older runs. On main the groups sit on the Linux, Windows and macOS
+# jobs below: a running job always finishes (it also saves the build cache), and of the waiting
+# ones only the newest push stays. The skipped commits are not lost: a push to main tests
+# everything since the last commit that really passed (.github/scripts/main_changed.py, #1141).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.1
 
 jobs:
+  # A draft pull request skips the Rust jobs: drafts are unfinished, and the PR gate turns a PR that
+  # misses something back into a draft (CONTRIBUTING.md). Marking it ready runs them.
+  # Skips the Rust jobs when only docs, the site, the cask, packaging or other workflows
+  # changed (.github/scripts/code_changed.py). Skipped jobs report as skipped, which a
+  # required check accepts. Manual runs test all,
+  # and so does a failure here: the Rust jobs skip only on an explicit code=false.
+  # On a pull request the macOS check also needs a change that looks like macOS code (macos=,
+  # see code_changed.py), because hosted macOS runners are often out of capacity; main checks
+  # macOS on every code change, and macos-retry.yml reruns once a check that never got a runner.
+  changes:
+    name: Code changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+      macos: ${{ steps.check.outputs.macos }}
+    steps:
+      # The code for code_changed.py to read the changed files (all blobs below these paths
+      # download); vendor/ counts as macOS unread, and so does any file not checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts
+            crates
+            scripts
+            tools
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/changed.txt"
+          : > "$files"
+          # A rename lists its old path too, so moving code out of crates/ still tests.
+          case "$EVENT" in
+            pull_request)
+              # The API lists at most 3000 files; a list that long just runs everything.
+              for page in $(seq 1 30); do
+                batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)')" || { : > "$files"; break; }
+                [ -n "$batch" ] || break
+                printf '%s\n' "$batch" >> "$files"
+              done
+              [ "$(wc -l < "$files")" -lt 3000 ] || : > "$files"
+              ;;
+            push)
+              python3 .github/scripts/main_changed.py | tee -a "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          platforms=--all-platforms
+          [ "$EVENT" != pull_request ] || platforms=
+          python3 .github/scripts/code_changed.py $platforms < "$files" | tee -a "$GITHUB_OUTPUT"
+
   pr-gate:
     name: PR gate rules
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
 
@@ -35,8 +108,14 @@ jobs:
 
   linux:
     name: Linux
+    needs: changes
+    # A rerun and any run off main get a group of their own.
+    concurrency:
+      group: test-linux-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
     # artifact, which needs a clang as new as that libc++ (clang 21 today, see
     # check_clang_version in vendor/webrtc-sys/build.rs). The distro clang is older
@@ -47,34 +126,51 @@ jobs:
       CXX: clang++-21
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang-21
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-linux
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Fetch the embedded libonnxruntime.so
+        run: |
+          so="$(scripts/fetch-onnxruntime.sh)"
+          echo "CALLING_ONNXRUNTIME_SO=$so" >> "$GITHUB_ENV"
 
       - name: Tests
         run: cargo test
 
   windows:
     name: Windows
+    needs: changes
+    # A rerun and any run off main get a group of their own.
+    concurrency:
+      group: test-windows-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # After the toolchain: staging runs `cargo metadata`.
       - uses: ./.github/actions/setup-windows
@@ -84,16 +180,32 @@ jobs:
 
   macos:
     name: macOS check
+    needs: changes
+    # On main macOS has its own last tested commit, so it can be due when Linux and Windows are not.
+    concurrency:
+      group: test-macos-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.macos != 'false' }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          key: test
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: test-run
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check -p app --all-targets
+        run: >-
+          cargo check --all-targets -p app -p app-base -p app-desktop -p app-demo -p app-ui-kit
+          -p app-widgets -p app-viewers -p app-cards -p app-people
+          -p app-agents -p app-agents-state -p app-calendar -p app-calendar-state -p app-composer -p app-conversation
+          -p app-call -p app-notify -p app-sidebar -p app-settings
+
+      - name: Loaded org tests
+        run: cargo test -p app loaded_orgs
