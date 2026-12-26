@@ -1162,12 +1162,23 @@ impl NotificationCenter {
             self.withdraw_native(Some((&model.conversation_id, &source)), cx);
             let text = describe(&model, shows_preview(&self.settings));
             let model_kind = model.kind.clone();
+            // The message the alert shows and answers, which a late older one does not replace.
+            let shown = cfg!(target_os = "macos").then(|| {
+                Box::new(Incoming {
+                    message_id: model.message_id.clone(),
+                    sender_id: model.sender_id.clone(),
+                    sender_name: model.sender_name.clone(),
+                    preview: model.preview.clone(),
+                    created_at: model.message_at.unwrap_or(incoming.created_at),
+                    ..incoming.clone()
+                })
+            });
             if let Some(evicted) = self.desktop_targets.remember(
                 model.id,
                 super::desktop_targets::DesktopTarget {
                     pending: cfg!(any(target_os = "macos", windows))
                         .then(|| Box::new(incoming.clone())),
-                    message: cfg!(target_os = "macos").then(|| Box::new(incoming.clone())),
+                    message: shown,
                     mention: model.mentions_me,
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),
@@ -3008,18 +3019,19 @@ impl NotificationCenter {
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        let submitted = toast.clone();
         let source = self.toast_state(id);
-        let typed = text.clone();
         self.send_reply(
             &source,
             (conversation_id, message_id, is_channel),
             text,
             move |center, sent, cx| {
-                // Closing the field while the reply is on its way empties it.
-                if !sent && let Some(toast) = center.stack.get_mut(id) {
-                    toast.reply_text = typed;
+                if sent {
+                    center.finish_reply(id, cx);
+                } else {
+                    center.stack.keep_unsent_reply(submitted, Instant::now());
+                    cx.notify();
                 }
-                center.finish_reply(id, sent, cx);
             },
             cx,
         );
@@ -3085,34 +3097,28 @@ impl NotificationCenter {
         .detach();
     }
 
-    fn finish_reply(&mut self, id: u64, sent: bool, cx: &mut Context<Self>) {
+    fn finish_reply(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(toast) = self.stack.get_mut(id) else {
             return;
         };
-        toast.reply = if sent {
-            ReplyState::Sent
-        } else {
-            ReplyState::Failed
-        };
+        toast.reply = ReplyState::Sent;
         let conversation_id = toast.conversation_id.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         cx.notify();
-        if sent {
-            let source = self.toast_state(id);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SENT_DURATION).await;
-                this.update(cx, |center, cx| {
-                    // Without its card nothing tells whether newer posts came to the channel.
-                    let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
-                    if !newer_posts {
-                        center.mark_conversation_read(&conversation_id, &source, cx);
-                    }
-                    center.drop_toast(id, cx);
-                })
-                .ok();
+        let source = self.toast_state(id);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT_DURATION).await;
+            this.update(cx, |center, cx| {
+                // Without its card nothing tells whether newer posts came to the channel.
+                let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
+                if !newer_posts {
+                    center.mark_conversation_read(&conversation_id, &source, cx);
+                }
+                center.drop_toast(id, cx);
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
     }
 
     /// Newer posts than the answered one came: the channel stays unread. `None` when the card is gone.
@@ -4260,7 +4266,7 @@ mod tests {
                         center.dismiss(newer, cx);
                     }
                 }
-                center.finish_reply(id, true, cx);
+                center.finish_reply(id, cx);
                 if newer_post == "cards hidden" {
                     center.drop_toast(id, cx);
                 }

@@ -358,6 +358,38 @@ impl ToastStack {
         id
     }
 
+    /// The reply submitted on `sent` did not go out. Its text goes back to the card, or to a card of
+    /// its own when the field was closed meanwhile and a newer post took the card.
+    pub fn keep_unsent_reply(&mut self, sent: ToastModel, now: Instant) {
+        let is_channel = matches!(sent.kind, ChatKind::Channel { .. });
+        let Some(card) = self.get_mut(sent.id) else {
+            return;
+        };
+        if !is_channel || card.message_id == sent.message_id {
+            card.reply = ReplyState::Failed;
+            card.reply_text = sent.reply_text;
+            if is_channel {
+                // Posts that came while the field was closed were not counted.
+                card.answering
+                    .get_or_insert(Answering { newer_posts: true });
+            }
+            return;
+        }
+        self.next_id += 1;
+        let queued = self.toasts.len() >= MAX_VISIBLE;
+        self.add(ToastModel {
+            id: self.next_id,
+            timer: ToastTimer::new(now, sent.mentions_me),
+            reply: ReplyState::Failed,
+            answering: Some(Answering { newer_posts: true }),
+            hovered: false,
+            queued,
+            dismissed: false,
+            fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
+            ..sent
+        });
+    }
+
     fn push_card(&mut self, incoming: &Incoming, now: Instant) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
@@ -952,6 +984,32 @@ mod tests {
                 (card.message_id.as_str(), card.reply_text.as_str()),
                 (post, text)
             );
+        }
+    }
+
+    #[test]
+    fn a_reply_that_fails_after_its_field_was_closed_stays_with_its_post() {
+        for newer_post in [false, true] {
+            let mut stack = ToastStack::default();
+            let now = Instant::now();
+            let id = stack.push(&channel_post("a"), now).id;
+            let card = stack.get_mut(id).unwrap();
+            card.open_reply(now);
+            card.reply_text = "To a".into();
+            let sent = card.clone();
+            card.close_reply();
+            if newer_post {
+                assert_eq!(stack.push(&channel_post("b"), now).id, id);
+            }
+            stack.keep_unsent_reply(sent, now);
+            stack.push(&channel_post("c"), now);
+            let failed: Vec<_> = stack
+                .visible()
+                .iter()
+                .filter(|card| card.reply == ReplyState::Failed)
+                .map(|card| (card.message_id.as_str(), card.reply_text.as_str()))
+                .collect();
+            assert_eq!(failed, [("a", "To a")], "newer post: {newer_post}");
         }
     }
 
