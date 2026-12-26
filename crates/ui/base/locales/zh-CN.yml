@@ -1547,6 +1547,7 @@ agents:
     output: "输出"
     output_claude: "Claude stream-json（实时步骤）"
     output_copilot: "Copilot JSON（实时步骤）"
+    output_opencode: "OpenCode JSON"
     output_hint: "纯文本只显示时间和最后一行。"
     output_text: "纯文本（时间和最后一行）"
     prompt: "提示词"

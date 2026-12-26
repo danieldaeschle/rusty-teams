@@ -1547,6 +1547,7 @@ agents:
     output: "Вивід"
     output_claude: "Claude stream-json — кроки наживо"
     output_copilot: "Copilot JSON — кроки наживо"
+    output_opencode: "OpenCode JSON"
     output_hint: "Звичайний текст показує лише час і останній рядок."
     output_text: "Звичайний текст — час і останній рядок"
     prompt: "Промпт"

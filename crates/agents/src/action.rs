@@ -58,15 +58,15 @@ const CODEX_ANSWER_ARGS: &str = "--sandbox read-only";
 fn rejects_claude_flags(command: &str) -> bool {
     matches!(
         program_name(command).as_str(),
-        "codex" | "cursor-agent" | "agent" | "agy" | "dsh" | "hermes"
+        "codex" | "cursor-agent" | "agent" | "agy" | "dsh" | "hermes" | "opencode"
     )
 }
 
-/// Cursor, Antigravity, DeepSeek Harness and Hermes have no flag that limits "Answer this" to the `teams` MCP server.
+/// Cursor, Antigravity, DeepSeek Harness, Hermes and OpenCode have no flag that limits "Answer this" to the `teams` MCP server.
 pub fn answers_without_tool_limit(command: &str) -> bool {
     matches!(
         program_name(command).as_str(),
-        "cursor-agent" | "agent" | "agy" | "dsh" | "hermes"
+        "cursor-agent" | "agent" | "agy" | "dsh" | "hermes" | "opencode"
     )
 }
 

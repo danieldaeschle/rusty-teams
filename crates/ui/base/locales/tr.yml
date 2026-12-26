@@ -1547,6 +1547,7 @@ agents:
     output: Çıktı
     output_claude: Claude stream-json - canlı adımlar
     output_copilot: Copilot JSON - canlı adımlar
+    output_opencode: "OpenCode JSON"
     output_hint: Düz metin yalnızca zamanı ve son satırı gösterir.
     output_text: Düz metin - zaman ve son satır
     prompt: İstem

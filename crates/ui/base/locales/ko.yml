@@ -1547,6 +1547,7 @@ agents:
     output: "출력"
     output_claude: "Claude stream-json - 실시간 단계"
     output_copilot: "Copilot JSON - 실시간 단계"
+    output_opencode: "OpenCode JSON"
     output_hint: "일반 텍스트는 시간과 마지막 줄만 표시합니다."
     output_text: "일반 텍스트 - 시간 및 마지막 줄"
     prompt: "프롬프트"

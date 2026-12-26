@@ -1543,6 +1543,7 @@ agents:
     output: "Saída"
     output_claude: "Claude stream-json - etapas ao vivo"
     output_copilot: "Copilot JSON - etapas ao vivo"
+    output_opencode: "OpenCode JSON"
     output_hint: "Texto simples mostra apenas o tempo e a última linha."
     output_text: "Texto simples - tempo e última linha"
     prompt: "Prompt"

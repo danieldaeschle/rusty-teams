@@ -1547,6 +1547,7 @@ agents:
     output: "Výstup"
     output_claude: "Claude stream-json – priebežné kroky"
     output_copilot: "Copilot JSON – priebežné kroky"
+    output_opencode: "OpenCode JSON"
     output_hint: "Obyčajný text zobrazuje iba čas a posledný riadok."
     output_text: "Obyčajný text – čas a posledný riadok"
     prompt: "Zadanie"
