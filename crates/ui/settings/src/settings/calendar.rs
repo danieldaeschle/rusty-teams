@@ -14,7 +14,8 @@ use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, Weekend
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_group, control_row, select, select_with_width, text_button, toggle_row,
+    Choice, caption, control_group, control_row, locked_toggle_row, select, select_with_width,
+    text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -28,7 +29,104 @@ pub fn render_view(calendar_state: &Entity<CalendarState>, cx: &App) -> Div {
             &prefs,
             calendar_state.read(cx).calendar_layout().first_day,
         ))
+        .child(secondary_time_zone_row(calendar_state, &prefs))
+        .child(show_secondary_time_zone_row(calendar_state, &prefs))
         .child(open_expanded_row(calendar_state, prefs.open_expanded))
+}
+
+const TIME_ZONE_SELECT_WIDTH: f32 = 260.;
+
+fn secondary_time_zone_row(
+    calendar_state: &Entity<CalendarState>,
+    prefs: &CalendarPrefs,
+) -> impl IntoElement {
+    let zones = chatsvc::ical::time_zone_choices();
+    let current = prefs
+        .secondary_time_zone
+        .as_deref()
+        .and_then(|name| zones.iter().find(|choice| choice.name == name).copied());
+    let label = current.map_or_else(
+        || tr("settings.calendar.secondary_time_zone_none"),
+        |choice| choice.label(),
+    );
+    let mut choices = Vec::with_capacity(zones.len() + 1);
+    let clear_state = calendar_state.clone();
+    choices.push(Choice::new(
+        tr("settings.calendar.secondary_time_zone_none"),
+        current.is_none(),
+        move |cx| {
+            clear_state.update(cx, |state, cx| {
+                state.update_calendar_behaviour(
+                    |prefs| {
+                        prefs.secondary_time_zone = None;
+                        prefs.show_secondary_time_zone = false;
+                    },
+                    cx,
+                )
+            });
+        },
+    ));
+    for choice in zones {
+        let pick_state = calendar_state.clone();
+        let selected = current == Some(choice);
+        choices.push(Choice::new(choice.label(), selected, move |cx| {
+            pick_state.update(cx, |state, cx| {
+                state.update_calendar_behaviour(
+                    |prefs| {
+                        prefs.secondary_time_zone = Some(choice.name.to_owned());
+                        prefs.show_secondary_time_zone = true;
+                    },
+                    cx,
+                )
+            });
+        }));
+    }
+    control_row(
+        tr("settings.calendar.secondary_time_zone"),
+        tr("settings.calendar.secondary_time_zone_detail"),
+        select_with_width(
+            "settings-calendar-secondary-time-zone",
+            label,
+            TIME_ZONE_SELECT_WIDTH,
+            false,
+            choices,
+        ),
+    )
+}
+
+fn show_secondary_time_zone_row(
+    calendar_state: &Entity<CalendarState>,
+    prefs: &CalendarPrefs,
+) -> impl IntoElement {
+    let has_zone = prefs.secondary_time_zone.is_some();
+    if !has_zone {
+        return locked_toggle_row(
+            "settings-calendar-show-secondary-time-zone",
+            tr("settings.calendar.show_secondary_time_zone"),
+            tr("settings.calendar.show_secondary_time_zone_detail"),
+            theme::text_muted(),
+            false,
+        )
+        .into_any_element();
+    }
+    let on = prefs.show_secondary_time_zone;
+    let calendar_state = calendar_state.clone();
+    toggle_row(
+        "settings-calendar-show-secondary-time-zone",
+        tr("settings.calendar.show_secondary_time_zone"),
+        tr("settings.calendar.show_secondary_time_zone_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        calendar_state.update(cx, |state, cx| {
+            state.update_calendar_behaviour(
+                |prefs| prefs.show_secondary_time_zone = !prefs.show_secondary_time_zone,
+                cx,
+            )
+        })
+    })
+    .into_any_element()
 }
 
 /// Not in Teams, whose card always comes first: for people who always want the full details.

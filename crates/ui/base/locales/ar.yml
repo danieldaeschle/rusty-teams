@@ -260,6 +260,11 @@ settings:
     weekend_detail: ما يعرضه اليوم في أسبوع العمل عندما لا يكون اليوم الحالي يوم عمل
     weekend_next: عرض الأسبوع القادم
     weekend_this: عرض هذا الأسبوع
+    secondary_time_zone: منطقة زمنية أخرى
+    secondary_time_zone_detail: إظهار عمود ساعات ثانٍ بجانب التوقيت المحلي في عروض اليوم والأسبوع
+    secondary_time_zone_none: بلا
+    show_secondary_time_zone: إظهار في التقويم
+    show_secondary_time_zone_detail: عرض المنطقة الزمنية الثانية في شريط وقت التقويم
     open_expanded: فتح تفاصيل الاجتماع في العرض الكامل
     open_expanded_detail: النقر على اجتماع يتخطى البطاقة الصغيرة
     work_hours_not_saved: لم يتم حفظ ساعات العمل في صندوق بريدك.

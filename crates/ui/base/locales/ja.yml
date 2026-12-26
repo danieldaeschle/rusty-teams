@@ -247,6 +247,11 @@ settings:
     weekend_detail: 今日が勤務日でないときに、稼働日ビューの [今日] で表示する週
     weekend_next: 来週を表示
     weekend_this: 今週を表示
+    secondary_time_zone: 別のタイムゾーン
+    secondary_time_zone_detail: 日・週表示で現地時間の横に2つ目の時間列を表示する
+    secondary_time_zone_none: なし
+    show_secondary_time_zone: カレンダーに表示
+    show_secondary_time_zone_detail: カレンダーの時間帯に2つ目のタイムゾーンを表示する
     open_expanded: 会議の詳細を全画面ビューで開く
     open_expanded_detail: 会議をクリックすると小さなカードを表示せずに開きます
     work_hours_not_saved: 勤務時間をメールボックスに保存できませんでした。

@@ -260,6 +260,11 @@ settings:
     weekend_detail: Bugün iş günü değilse Bugün düğmesinin İş haftası görünümünde ne göstereceği
     weekend_next: Sonraki haftayı göster
     weekend_this: Bu haftayı göster
+    secondary_time_zone: Diğer saat dilimi
+    secondary_time_zone_detail: Gün ve hafta görünümlerinde yerel saatin yanında ikinci bir saat sütunu göster
+    secondary_time_zone_none: Yok
+    show_secondary_time_zone: Takvimde göster
+    show_secondary_time_zone_detail: Takvim zaman şeridinde ikinci saat dilimini görüntüle
     open_expanded: Toplantı ayrıntılarını tam görünümde aç
     open_expanded_detail: Bir toplantıya tıklamak küçük kartı atlar
     work_hours_not_saved: Çalışma saatleri posta kutunuza kaydedilmedi.

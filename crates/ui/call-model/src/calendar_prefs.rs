@@ -143,6 +143,10 @@ pub struct CalendarPrefs {
     pub merge_people: bool,
     /// The grid leaves the own calendars out: closed with X, or "Show this only".
     pub own_hidden: bool,
+    /// Optional second time zone (Windows zone name or IANA ID) shown beside the local hours.
+    pub secondary_time_zone: Option<String>,
+    /// Whether the second time zone column is shown in the day/week time strip.
+    pub show_secondary_time_zone: bool,
 }
 
 impl CalendarPrefs {
@@ -226,6 +230,25 @@ mod tests {
         };
         assert!(CalendarPrefs::from_json(&prefs.to_json()).open_expanded);
         assert!(!CalendarPrefs::from_json(r#"{"time_scale":"min15"}"#).open_expanded);
+    }
+
+    #[test]
+    fn secondary_time_zone_roundtrips_and_defaults_off() {
+        let default_prefs = CalendarPrefs::from_json(r#"{"time_scale":"min15"}"#);
+        assert_eq!(default_prefs.secondary_time_zone, None);
+        assert!(!default_prefs.show_secondary_time_zone);
+
+        let prefs = CalendarPrefs {
+            secondary_time_zone: Some("Tokyo Standard Time".to_owned()),
+            show_secondary_time_zone: true,
+            ..CalendarPrefs::default()
+        };
+        let restored = CalendarPrefs::from_json(&prefs.to_json());
+        assert_eq!(
+            restored.secondary_time_zone.as_deref(),
+            Some("Tokyo Standard Time")
+        );
+        assert!(restored.show_secondary_time_zone);
     }
 
     #[test]

@@ -564,6 +564,22 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     }
 }
 
+/// Formats an hour/minute pair for a secondary time zone strip; omits `:00` for whole hours.
+pub fn secondary_hour_label(hour: u32, minute: u32, twelve_hour: bool) -> String {
+    if minute == 0 {
+        return hour_label(hour, twelve_hour);
+    }
+    if !twelve_hour {
+        return format!("{hour:02}:{minute:02}");
+    }
+    match hour {
+        0 => format!("12:{minute:02} AM"),
+        12 => format!("12:{minute:02} PM"),
+        hour if hour < 12 => format!("{hour}:{minute:02} AM"),
+        hour => format!("{}:{minute:02} PM", hour - 12),
+    }
+}
+
 /// One all-day event, or timed event of a day or longer, drawn as a single bar across the days
 /// of a row, as Outlook does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1342,5 +1358,14 @@ mod tests {
         let jump = Utc.with_ymd_and_hms(2011, 12, 30, 10, 0, 0).unwrap();
         assert_eq!(local_midnight(date(2011, 12, 30), apia), jump);
         assert_eq!(local_midnight(date(2011, 12, 31), apia), jump);
+    }
+
+    #[test]
+    fn secondary_hour_label_formats_whole_and_fractional_offsets() {
+        assert_eq!(secondary_hour_label(9, 0, false), "09:00");
+        assert_eq!(secondary_hour_label(14, 30, false), "14:30");
+        assert_eq!(secondary_hour_label(0, 30, true), "12:30 AM");
+        assert_eq!(secondary_hour_label(12, 45, true), "12:45 PM");
+        assert_eq!(secondary_hour_label(17, 30, true), "5:30 PM");
     }
 }

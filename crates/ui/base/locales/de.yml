@@ -260,6 +260,11 @@ settings:
     weekend_detail: "Was Heute in der Arbeitswoche zeigt, wenn heute kein Arbeitstag ist"
     weekend_next: Nächste Woche zeigen
     weekend_this: Diese Woche zeigen
+    secondary_time_zone: Andere Zeitzone
+    secondary_time_zone_detail: Zweite Stundenspalte neben der Ortszeit in der Tages- und Wochenansicht anzeigen
+    secondary_time_zone_none: Keine
+    show_secondary_time_zone: Im Kalender anzeigen
+    show_secondary_time_zone_detail: Zweite Zeitzone in der Zeitleiste des Kalenders anzeigen
     open_expanded: Besprechungsdetails in der vollen Ansicht öffnen
     open_expanded_detail: Ein Klick auf eine Besprechung überspringt die kleine Karte
     work_hours_not_saved: Die Arbeitszeit wurde nicht im Postfach gespeichert.

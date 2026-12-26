@@ -260,6 +260,11 @@ settings:
     weekend_detail: 在非工作日的“工作周”视图中选择“今天”时，显示哪一周
     weekend_next: 显示下周
     weekend_this: 显示本周
+    secondary_time_zone: 其他时区
+    secondary_time_zone_detail: 在日视图和周视图的本地时间旁显示第二个时间列
+    secondary_time_zone_none: 无
+    show_secondary_time_zone: 在日历中显示
+    show_secondary_time_zone_detail: 在日历时间栏中显示第二个时区
     open_expanded: 以完整视图打开会议详细信息
     open_expanded_detail: 单击会议时跳过小卡片
     work_hours_not_saved: 未能将工作时间保存到你的邮箱。

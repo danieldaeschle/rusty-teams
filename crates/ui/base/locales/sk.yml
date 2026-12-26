@@ -260,6 +260,11 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    secondary_time_zone: Iné časové pásmo
+    secondary_time_zone_detail: Zobraziť druhý stĺpec hodín vedľa miestneho času v dennom a týždennom zobrazení
+    secondary_time_zone_none: Žiadne
+    show_secondary_time_zone: Zobraziť v kalendári
+    show_secondary_time_zone_detail: Zobraziť druhé časové pásmo v časovom páse kalendára
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
