@@ -22,7 +22,7 @@ use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
-use crate::source::{DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource};
+use crate::source::{ActivityInfo, DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
@@ -45,6 +45,8 @@ const AGENT: &str = "command-line";
 const FAVORITES_KIND: &str = "favorite";
 /// The kinds of the sections Teams makes itself. Every other section is the user's own.
 const BUILT_IN_KINDS: [&str; 4] = [FAVORITES_KIND, "recent", "meeting", "muted"];
+const READ_IN_APP: &str =
+    "marking a chat as read can show others that you read it, open it in the app instead";
 /// Takes a conversation out of its section.
 const NO_FOLDER: &str = "none";
 const ORGANIZE_DISABLED: &str =
@@ -209,6 +211,11 @@ async fn answer(
             Ok(asked) => commands.members(asked).await,
             Err(error) => Err(error),
         },
+        ("activity", "list") => parse(&body).and_then(|asked| commands.activities(asked)),
+        ("activity", "set") => match parse(&body) {
+            Ok(asked) => commands.read_activity(asked).await,
+            Err(error) => Err(error),
+        },
         ("person", "search") => parse(&body).and_then(|asked| commands.people(asked)),
         ("presence", "get") => match parse(&body) {
             Ok(asked) => commands.presence(asked).await,
@@ -223,7 +230,7 @@ async fn answer(
             Err(error) => Err(error),
         },
         ("message", "set") => match parse(&body) {
-            Ok(asked) => commands.save_message(asked).await,
+            Ok(asked) => commands.change_message(asked).await,
             Err(error) => Err(error),
         },
         ("message", "search") => parse(&body).and_then(|asked| commands.search(asked)),
@@ -348,7 +355,21 @@ struct ListChangeAsked {
     pinned: Option<bool>,
     muted: Option<bool>,
     hidden: Option<bool>,
+    read: Option<bool>,
     folder: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ActivitiesAsked {
+    #[serde(default)]
+    unread: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct ActivityAsked {
+    activity: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -432,10 +453,11 @@ struct MessageAsked {
 }
 
 #[derive(Debug, Deserialize)]
-struct SaveAsked {
+struct MessageChangeAsked {
     conversation: String,
     message: String,
-    saved: bool,
+    saved: Option<bool>,
+    read: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -937,12 +959,19 @@ impl Commands {
                 ));
             }
         }
+        if !channel && asked.read == Some(true) {
+            return Err(Failure::argument(READ_IN_APP));
+        }
+        if channel && asked.read == Some(false) {
+            return Err(Failure::argument("a channel cannot be marked as unread"));
+        }
         // Shown again first and hidden last: the other two need the chat in the list.
         let changes = [
             (asked.hidden == Some(false)).then_some(ListChange::Hidden(false)),
             asked.pinned.map(ListChange::Pinned),
             folder.map(ListChange::Folder),
             asked.muted.map(ListChange::Muted),
+            asked.read.map(ListChange::Read),
             (asked.hidden == Some(true)).then_some(ListChange::Hidden(true)),
         ];
         let mut done = json!({"id": id});
@@ -951,6 +980,7 @@ impl Commands {
                 ListChange::Pinned(on) => ("pinned", json!(on)),
                 ListChange::Muted(on) => ("muted", json!(on)),
                 ListChange::Hidden(on) => ("hidden", json!(on)),
+                ListChange::Read(on) => ("read", json!(on)),
                 ListChange::Folder(folder) => ("folder", json!(folder)),
             };
             self.source
@@ -1263,11 +1293,7 @@ impl Commands {
             .saved_messages()
             .await
             .map_err(Failure::from_source)?;
-        let titles: std::collections::HashMap<String, Value> = self
-            .all_conversations(&store)?
-            .into_iter()
-            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
-            .collect();
+        let titles = self.titles(&store)?;
         let items = saved
             .into_iter()
             .filter(|message| {
@@ -1315,11 +1341,7 @@ impl Commands {
             .await
             .map_err(Failure::from_source)?;
         scheduled.sort_by_key(|message| message.send_at);
-        let titles: std::collections::HashMap<String, Value> = self
-            .all_conversations(&store)?
-            .into_iter()
-            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
-            .collect();
+        let titles = self.titles(&store)?;
         let items = scheduled
             .into_iter()
             .filter(|message| {
@@ -1417,9 +1439,110 @@ impl Commands {
         Ok(item)
     }
 
-    /// Saves a message for later, or takes it off that list. Only the user sees it.
-    async fn save_message(&self, asked: SaveAsked) -> Answer {
+    fn titles(&self, store: &Store) -> Result<std::collections::HashMap<String, Value>, Failure> {
+        Ok(self
+            .all_conversations(store)?
+            .into_iter()
+            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
+            .collect())
+    }
+
+    /// The user's Activity, as far as it is about allowed conversations.
+    fn allowed_activity(&self) -> Result<Vec<(ActivityInfo, Value)>, Failure> {
+        let store = self.store()?;
+        let titles = self.titles(&store)?;
+        Ok(self
+            .source
+            .activity()
+            .map_err(Failure::from_source)?
+            .into_iter()
+            .filter_map(|entry| {
+                let title = titles.get(&entry.conversation_id)?.clone();
+                Some((entry, title))
+            })
+            .collect())
+    }
+
+    fn activities(&self, asked: ActivitiesAsked) -> Answer {
+        let items = self
+            .allowed_activity()?
+            .into_iter()
+            .filter(|(entry, _)| !asked.unread || !entry.read)
+            .map(|(entry, title)| {
+                json!({
+                    "id": entry.id,
+                    "kind": entry.kind,
+                    "conversation_id": entry.conversation_id,
+                    "conversation": title,
+                    "message_id": entry.message_id,
+                    "sender": entry.sender,
+                    "sender_id": entry.sender_id,
+                    "time": timestamp(entry.time),
+                    "snippet": entry.preview,
+                    "emojis": entry.emojis,
+                    "count": entry.count,
+                    "read": entry.read,
+                })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    async fn read_activity(&self, asked: ActivityAsked) -> Answer {
         self.may_organize()?;
+        let id = asked.activity.as_str();
+        if !(self.allowed_activity()?.iter()).any(|(entry, _)| entry.id == id) {
+            return Err(Failure::not_found(format!("no activity {id}")));
+        }
+        self.source
+            .mark_activity_read(id)
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": id, "read": true}))
+    }
+
+    async fn change_message(&self, asked: MessageChangeAsked) -> Answer {
+        self.may_organize()?;
+        if asked.read == Some(true) {
+            return Err(Failure::argument(READ_IN_APP));
+        }
+        let mut done = json!({"id": asked.message, "conversation_id": asked.conversation});
+        if asked.read == Some(false) {
+            self.unread_from(&asked.conversation, &asked.message)
+                .await?;
+            done["read"] = json!(false);
+        }
+        if let Some(saved) = asked.saved {
+            self.save_message(&asked, saved).await?;
+            done["saved"] = json!(saved);
+        }
+        if asked.read.is_none() && asked.saved.is_none() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        Ok(done)
+    }
+
+    async fn unread_from(&self, conversation: &str, message: &str) -> Result<(), Failure> {
+        let store = self.store()?;
+        if self.readable(&store, conversation)? == ConversationKind::Channel {
+            return Err(Failure::argument("a channel cannot be marked as unread"));
+        }
+        let ids = [message.to_owned()];
+        let time = store
+            .messages_by_id(conversation, &ids)
+            .map_err(Failure::internal)?
+            .remove(message)
+            .filter(|message| !message.deleted)
+            .ok_or_else(|| Failure::not_found(format!("no message {message}")))?
+            .created_at;
+        self.source
+            .mark_unread_from(conversation, time)
+            .await
+            .map_err(Failure::from_source)
+    }
+
+    /// Saves a message for later, or takes it off that list. Only the user sees it.
+    async fn save_message(&self, asked: &MessageChangeAsked, saved: bool) -> Result<(), Failure> {
         let store = self.store()?;
         let kind = self.readable(&store, &asked.conversation)?;
         let stored = store
@@ -1452,15 +1575,10 @@ impl Commands {
                 &asked.conversation,
                 &asked.message,
                 root_id.as_deref(),
-                asked.saved,
+                saved,
             )
             .await
-            .map_err(Failure::from_source)?;
-        Ok(json!({
-            "id": asked.message,
-            "conversation_id": asked.conversation,
-            "saved": asked.saved,
-        }))
+            .map_err(Failure::from_source)
     }
 
     fn message(&self, asked: MessageAsked) -> Answer {

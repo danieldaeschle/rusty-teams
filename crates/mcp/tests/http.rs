@@ -201,6 +201,42 @@ impl TeamsSource for FakeSource {
         Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
     }
 
+    fn activity(&self) -> Result<Vec<mcp::ActivityInfo>, SourceError> {
+        let entry = |id: &str, conversation: &str, read: bool| mcp::ActivityInfo {
+            id: id.to_owned(),
+            kind: "mention",
+            conversation_id: conversation.to_owned(),
+            message_id: "1".to_owned(),
+            sender: Some("Ada Example".to_owned()),
+            sender_id: Some("user-ada".to_owned()),
+            preview: format!("about {conversation}"),
+            emojis: Vec::new(),
+            count: 1,
+            time: Utc.with_ymd_and_hms(2026, 10, 6, 9, 0, 0).unwrap(),
+            read,
+        };
+        Ok(vec![
+            entry("a1", ALLOWED_CHAT, false),
+            entry("a2", HIDDEN_CHAT, false),
+            entry("a3", ALLOWED_CHAT, true),
+            entry("a4", "", false),
+        ])
+    }
+
+    fn mark_activity_read<'a>(&'a self, id: &'a str) -> SourceFuture<'a, ()> {
+        assert_eq!(id, "a1");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mark_unread_from<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        time: DateTime<Utc>,
+    ) -> SourceFuture<'a, ()> {
+        self.store.mark_chat_unread(conversation_id, time).unwrap();
+        Box::pin(async { Ok(()) })
+    }
+
     fn draft(&self, conversation_id: &str) -> Result<Option<mcp::DraftInfo>, SourceError> {
         let draft = self.store.draft(conversation_id).unwrap();
         Ok(draft.map(|draft| mcp::DraftInfo {
@@ -3036,6 +3072,72 @@ async fn the_command_lists_scheduled_messages_of_allowed_conversations() {
         let (status, answer) = command(&harness, "message/list", asked).await;
         assert_eq!(status, expected, "{answer}");
     }
+}
+
+#[tokio::test]
+async fn the_command_shows_activity_of_allowed_chats_and_never_sends_a_receipt() {
+    let harness = Harness::start(true).await;
+    let ids = |list: &Value| -> Vec<String> {
+        let items = list["items"].as_array().unwrap().iter();
+        items
+            .map(|it| it["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (status, list) = command(&harness, "activity/list", json!({})).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(ids(&list), ["a1", "a3"]);
+    let (_, list) = command(&harness, "activity/list", json!({"unread": true})).await;
+    assert_eq!(ids(&list), ["a1"]);
+    let (status, _) = command(&harness, "activity/set", json!({"activity": "a1"})).await;
+    assert_eq!(status, 403);
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    let message = {
+        let mut found = harness.store.messages(ALLOWED_CHAT, None, 1).unwrap();
+        found.pop().unwrap().message_id
+    };
+    let unread = |conversation: &str, message: &str, read: bool| json!({"conversation": conversation, "message": message, "read": read});
+    for (path, asked, expected) in [
+        ("activity/set", json!({"activity": "a1"}), 200),
+        ("activity/set", json!({"activity": "a2"}), 404),
+        ("message/set", unread(ALLOWED_CHAT, &message, false), 200),
+        ("message/set", unread(ALLOWED_CHAT, &message, true), 400),
+        ("message/set", unread(ALLOWED_CHAT, "unknown", false), 404),
+        ("message/set", unread(HIDDEN_CHAT, "1", false), 404),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "read": true}),
+            400,
+        ),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "read": false}),
+            200,
+        ),
+        (
+            "conversation/set",
+            json!({"conversation": CHANNEL, "read": false}),
+            400,
+        ),
+        (
+            "conversation/set",
+            json!({"conversation": CHANNEL, "read": true}),
+            200,
+        ),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    let changes = harness.list_changes.lock().unwrap();
+    let kinds: Vec<_> = changes.iter().map(|(_, change)| change.clone()).collect();
+    assert_eq!(
+        kinds,
+        [mcp::ListChange::Read(false), mcp::ListChange::Read(true)]
+    );
 }
 
 #[tokio::test]

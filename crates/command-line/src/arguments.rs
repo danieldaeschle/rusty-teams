@@ -60,6 +60,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: MemberVerb,
     },
+    /// Mentions, reactions and calls: what the bell in the app shows.
+    Activity {
+        #[command(subcommand)]
+        verb: ActivityVerb,
+    },
     /// People in the chats you allowed.
     Person {
         #[command(subcommand)]
@@ -167,7 +172,7 @@ pub enum ConversationVerb {
     Get {
         conversation: String,
     },
-    /// Pin, mute or hide it in your own list. Nobody else notices.
+    /// Changes it in your own list. Nobody else notices.
     #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
     Set {
         conversation: String,
@@ -178,6 +183,9 @@ pub enum ConversationVerb {
         muted: Option<Switch>,
         #[arg(long, value_name = "on|off", group = "change")]
         hidden: Option<Switch>,
+        /// On only for channels: in a chat others could see that you read it. Off only for chats.
+        #[arg(long, value_name = "on|off", group = "change")]
+        read: Option<Switch>,
         /// Into this section of yours, or none to take it out.
         #[arg(long, group = "change")]
         folder: Option<String>,
@@ -250,6 +258,29 @@ pub enum MemberVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ActivityVerb {
+    /// Newest first, of the conversations you allowed.
+    List {
+        #[arg(long)]
+        unread: bool,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Marks an entry as read.
+    Set {
+        activity: String,
+        #[arg(long, value_name = "on")]
+        read: On,
+    },
+}
+
+/// For what cannot be taken back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum On {
+    On,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum PersonVerb {
     /// By a part of the name.
     Search {
@@ -263,6 +294,12 @@ pub enum PersonVerb {
 pub enum PresenceVerb {
     /// Of up to 20 people by their id, without one your own.
     Get { people: Vec<String> },
+}
+
+/// For what others would notice when it is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Off {
+    Off,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -305,12 +342,17 @@ pub enum MessageVerb {
         conversation: String,
         message: String,
     },
-    /// Saves a message for later, or takes it off your saved ones. Nobody else notices.
+    /// Changes only what you see. Nobody else notices.
+    #[command(group = clap::ArgGroup::new("mark").required(true).multiple(true))]
     Set {
         conversation: String,
         message: String,
-        #[arg(long, value_name = "on|off")]
-        saved: Switch,
+        /// Among the messages you saved for later.
+        #[arg(long, value_name = "on|off", group = "mark")]
+        saved: Option<Switch>,
+        /// Marks the chat as unread from this message on.
+        #[arg(long, value_name = "off", group = "mark")]
+        read: Option<Off>,
     },
     /// Sends a message, or a new post in a channel.
     Send {
@@ -531,6 +573,7 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
             pinned,
             muted,
             hidden,
+            read,
             folder,
         } => {
             let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
@@ -539,6 +582,7 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 "pinned": on(pinned),
                 "muted": on(muted),
                 "hidden": on(hidden),
+                "read": on(read),
                 "folder": folder,
             });
             let done = client.ask("conversation", "set", &asked).await?;
@@ -607,6 +651,45 @@ fn person_line(item: &Value) -> String {
     };
     let (name, id) = (text_of(item, "name"), text_of(item, "id"));
     format!("{name}{own}{state}  {id}")
+}
+
+pub async fn activity(verb: ActivityVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ActivityVerb::List { unread, extents } => {
+            let asked = asked([("unread", json!(unread))]);
+            list(
+                &client,
+                ["activity", "list"],
+                asked,
+                &extents,
+                printer,
+                |item| {
+                    let mark = if item["read"] == true { " " } else { "*" };
+                    let part = |field| text_of(item, field);
+                    format!(
+                        "{mark} {}  {}  {}  {}: {}  {}",
+                        part("time"),
+                        part("kind"),
+                        part("conversation"),
+                        part("sender"),
+                        part("snippet"),
+                        part("id"),
+                    )
+                },
+            )
+            .await
+        }
+        ActivityVerb::Set {
+            activity,
+            read: On::On,
+        } => {
+            let done = client
+                .ask("activity", "set", &json!({"activity": activity}))
+                .await?;
+            printer.single(&done, fields)
+        }
+    }
 }
 
 pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -712,11 +795,13 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             conversation,
             message,
             saved,
+            read,
         } => {
             let asked = json!({
                 "conversation": conversation,
                 "message": message,
-                "saved": saved == Switch::On,
+                "saved": saved.map(|saved| saved == Switch::On),
+                "read": read.map(|Off::Off| false),
             });
             let done = client.ask("message", "set", &asked).await?;
             printer.single(&done, fields)
@@ -965,6 +1050,12 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams message set 19:x 1 --read off"));
+        assert!(!parses("teams message set 19:x 1 --read on"));
+        assert!(parses("teams conversation set 19:x --read off"));
+        assert!(parses("teams activity list --unread"));
+        assert!(!parses("teams activity set 1"));
+        assert!(!parses("teams activity set 1 --read off"));
         assert!(parses("teams person search ada --limit 5"));
         assert!(!parses("teams person search"));
         assert!(parses("teams presence get"));

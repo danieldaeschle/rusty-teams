@@ -4,6 +4,7 @@
 const WITH_VALUE: &[&str] = &["--account", "--output", "-o"];
 
 const NOUNS: &[&str] = &[
+    "activity",
     "app",
     "availability",
     "conversation",

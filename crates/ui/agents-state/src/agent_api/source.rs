@@ -10,8 +10,8 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage,
-    FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
+    ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo,
+    EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
     PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
     SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript,
     TranscriptTurn,
@@ -22,6 +22,7 @@ use teams_core::{CoreEvent, FolderChange, MentionInput};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
+use crate::activity::{Kind, server::feed_of};
 use crate::backend::Engine;
 use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
@@ -36,6 +37,20 @@ pub struct AppSource {
     engine: OnceLock<Arc<Engine>>,
     personal: Mutex<Option<session::Session>>,
     files_folder: OnceLock<PathBuf>,
+}
+
+fn activity_kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Mention => "mention",
+        Kind::Reply => "reply",
+        Kind::Reaction => "reaction",
+        Kind::MissedCall => "missed_call",
+        Kind::Call => "call",
+        Kind::Posted => "post",
+        Kind::Team => "team",
+        Kind::App => "app",
+        Kind::Other => "other",
+    }
 }
 
 impl AppSource {
@@ -606,6 +621,59 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn activity(&self) -> Result<Vec<ActivityInfo>, SourceError> {
+        let Some(snapshot) = teams_core::stored_activity_feed(&self.store) else {
+            return Ok(Vec::new());
+        };
+        let feed = feed_of(&snapshot, 0);
+        let mut entries: Vec<ActivityInfo> = feed
+            .entries()
+            .iter()
+            .map(|entry| {
+                let sender = entry.latest_actor();
+                ActivityInfo {
+                    id: entry.id.clone(),
+                    kind: activity_kind(entry.kind),
+                    conversation_id: entry.conversation_id.clone(),
+                    message_id: entry.source_message_id().to_owned(),
+                    sender: sender
+                        .filter(|sender| !sender.is_unresolved())
+                        .map(|sender| sender.name.clone()),
+                    sender_id: sender.and_then(|sender| sender.user_id.clone()),
+                    preview: entry.preview.clone(),
+                    emojis: entry.glyphs.clone(),
+                    count: entry.count,
+                    time: entry.updated_at,
+                    read: entry.read,
+                }
+            })
+            .collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
+        Ok(entries)
+    }
+
+    fn mark_activity_read<'a>(&'a self, id: &'a str) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .mark_activity_read(id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn mark_unread_from<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        time: DateTime<Utc>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .mark_unread_from(conversation_id, time)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
     fn draft(&self, conversation_id: &str) -> Result<Option<DraftInfo>, SourceError> {
         let failed = |error: store::Error| SourceError::Failed(error.to_string());
         let Some(record) = self.store.draft(conversation_id).map_err(failed)? else {
@@ -663,6 +731,8 @@ impl TeamsSource for AppSource {
                 ListChange::Hidden(hidden) if channel => {
                     engine.set_channel_shown(conversation_id, !hidden).await
                 }
+                ListChange::Read(true) => engine.mark_read(conversation_id).await,
+                ListChange::Read(false) => engine.mark_unread(conversation_id).await,
                 ListChange::Hidden(true) => engine.hide_chat(conversation_id).await,
                 ListChange::Hidden(false) => engine.unhide_chat(conversation_id).await,
                 ListChange::Folder(Some(folder)) => {

@@ -280,6 +280,24 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// An entry of the user's Activity: somebody mentioned them, reacted, called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityInfo {
+    pub id: String,
+    pub kind: &'static str,
+    /// Empty when it is about no conversation, as from an app.
+    pub conversation_id: String,
+    pub message_id: String,
+    pub sender: Option<String>,
+    pub sender_id: Option<String>,
+    pub preview: String,
+    pub emojis: Vec<String>,
+    /// How many of the same it stands for.
+    pub count: u32,
+    pub time: DateTime<Utc>,
+    pub read: bool,
+}
+
 /// What the user typed in a conversation and did not send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftInfo {
@@ -295,6 +313,8 @@ pub enum ListChange {
     Pinned(bool),
     Muted(bool),
     Hidden(bool),
+    /// On works for channels only: in a chat the others would see it.
+    Read(bool),
     /// Into a section, or out of the one the user made.
     Folder(Option<String>),
 }
@@ -473,6 +493,24 @@ pub trait TeamsSource: Send + Sync + 'static {
         _change: ListChange,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
+    }
+
+    /// Newest first, as the app last got it.
+    fn activity(&self) -> Result<Vec<ActivityInfo>, SourceError> {
+        Err(SourceError::Unsupported("the activity"))
+    }
+
+    fn mark_activity_read<'a>(&'a self, _id: &'a str) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("the activity")) })
+    }
+
+    /// The chat counts as unread from the message of this time on.
+    fn mark_unread_from<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _time: DateTime<Utc>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("marking as unread")) })
     }
 
     fn draft(&self, _conversation_id: &str) -> Result<Option<DraftInfo>, SourceError> {
