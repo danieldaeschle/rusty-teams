@@ -130,10 +130,7 @@ unsafe fn build_classes() {
         VIEW_CLASS = {
             let mut decl = ClassDecl::new("GPUIView", class!(NSView)).unwrap();
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
-            decl.add_method(
-                sel!(dealloc),
-                dealloc_view as extern "C" fn(&mut Object, Sel),
-            );
+            decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&mut Object, Sel));
 
             decl.add_method(
                 sel!(performKeyEquivalent:),
@@ -445,10 +442,7 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
     unsafe {
         let mut decl = ClassDecl::new(name, superclass).unwrap();
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
-        decl.add_method(
-            sel!(dealloc),
-            dealloc_window as extern "C" fn(&mut Object, Sel),
-        );
+        decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&mut Object, Sel));
 
         decl.add_method(
             sel!(canBecomeMainWindow),
