@@ -591,6 +591,22 @@ mod tests {
     }
 
     #[test]
+    fn a_lobby_admission_after_a_drop_counts_as_an_arrival() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":10,"participants":{
+            "a":{"state":"active"},"b":{"state":"active"},"c":{"state":"active"},
+            "d":{"state":"lobby","version":2}}});
+        assert_eq!(roster.update(&list, true, ME).unwrap().count, 3);
+        let lower = json!({"sequenceNumber":11,
+            "participantCounts":{"totalParticipants":3,"lobbyParticipants":1},
+            "participants":{"a":{"state":"active"}}});
+        assert_eq!(roster.update(&lower, false, ME).unwrap().count, 2);
+        let admitted = json!({"sequenceNumber":12,"participants":{
+            "d":{"state":"active","version":3}}});
+        assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
+    }
+
+    #[test]
     fn a_repeated_total_does_not_prevent_counting_departures_after_recovery() {
         let mut roster = PreviewRoster::default();
         let list = json!({"sequenceNumber":5,"participants":{

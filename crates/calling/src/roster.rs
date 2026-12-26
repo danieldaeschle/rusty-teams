@@ -383,7 +383,8 @@ impl Roster {
             if self.preview {
                 member.confirmed_at = member.confirmed_at.max(sequence);
                 // Only a complete roster makes a first sighting a known join.
-                if complete_before_delta && known.is_none() {
+                let was_joined = known.is_some_and(|index| self.members[index].joined);
+                if complete_before_delta && member.joined && !was_joined {
                     member.membership_since = sequence;
                 }
             }
