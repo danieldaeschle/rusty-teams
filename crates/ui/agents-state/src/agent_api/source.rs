@@ -12,7 +12,7 @@ use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, ConversationKind, CreatedMeeting, EncodedImage, ListChange, Meeting, MeetingAttendee,
     MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ReadReceiptInfo,
-    ReceiptReaderInfo, SavedFile, SourceError, SourceFuture, TeamsSource, Transcript,
+    ReceiptReaderInfo, SavedFile, SavedInfo, SourceError, SourceFuture, TeamsSource, Transcript,
     TranscriptTurn,
 };
 use serde_json::Value;
@@ -459,6 +459,50 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(meeting_transcript(transcript))
+        })
+    }
+
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
+        Box::pin(async move {
+            let saved = self
+                .engine()?
+                .list_saved()
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(saved
+                .into_iter()
+                .map(|entry| SavedInfo {
+                    conversation_id: entry.conversation_id,
+                    message_id: entry.message_id,
+                    root_id: entry.root_id,
+                    sender: entry.author_name,
+                    sender_id: entry.author_id,
+                    preview: entry.preview,
+                    saved_at: entry.saved_at,
+                })
+                .collect())
+        })
+    }
+
+    fn pinned_messages<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let ids: Vec<String> = engine
+                .pinbar(conversation_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?
+                .messages
+                .into_iter()
+                .map(|pin| pin.message_id)
+                .collect();
+            for id in &ids {
+                // A pinned message that Teams no longer gives out must not hide the others.
+                engine
+                    .load_missing_messages(conversation_id, std::slice::from_ref(id))
+                    .await
+                    .ok();
+            }
+            Ok(ids)
         })
     }
 

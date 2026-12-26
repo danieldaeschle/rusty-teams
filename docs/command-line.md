@@ -38,6 +38,15 @@ Lists show 50 items, newest first. `--limit N` changes that, `--all` gets everyt
 
 Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
 
+## Saved and pinned messages
+
+```bash
+teams message list --saved
+teams message list "19:abc@thread.v2" --pinned -o json
+```
+
+`--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
+
 ## Exit codes
 
 | Code | Meaning | What to do |

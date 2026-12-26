@@ -217,6 +217,12 @@ pub enum MessageVerb {
         /// Only unread ones, without a conversation.
         #[arg(long, conflicts_with = "conversation")]
         unread: bool,
+        /// Only what you saved, the last saved first. Of all allowed conversations or of one.
+        #[arg(long, conflicts_with_all = ["thread", "unread", "pinned"])]
+        saved: bool,
+        /// Only what is pinned in this conversation.
+        #[arg(long, requires = "conversation", conflicts_with_all = ["thread", "unread"])]
+        pinned: bool,
         #[command(flatten)]
         extents: Extents,
     },
@@ -498,6 +504,8 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             since,
             until,
             unread,
+            saved,
+            pinned,
             extents,
         } => {
             let asked = asked([
@@ -506,6 +514,8 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("since", json!(since)),
                 ("until", json!(until)),
                 ("unread", json!(unread)),
+                ("saved", json!(saved)),
+                ("pinned", json!(pinned)),
             ]);
             list(
                 &client,
@@ -730,6 +740,16 @@ mod tests {
             assert_eq!(arguments.output, crate::output::Format::Json);
         }
         assert!(Arguments::try_parse_from(["teams", "message", "list", "--limit", "0"]).is_err());
+    }
+
+    #[test]
+    fn pinned_messages_need_a_conversation_and_saved_ones_do_not() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams message list --saved"));
+        assert!(parses("teams message list 19:x --saved --since 7d"));
+        assert!(parses("teams message list 19:x --pinned"));
+        assert!(!parses("teams message list --pinned"));
+        assert!(!parses("teams message list 19:x --pinned --saved"));
     }
 
     #[test]

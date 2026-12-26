@@ -329,6 +329,10 @@ struct MessagesAsked {
     until: Option<DateTime<Utc>>,
     #[serde(default)]
     unread: bool,
+    #[serde(default)]
+    saved: bool,
+    #[serde(default)]
+    pinned: bool,
     #[serde(flatten)]
     page: Page,
 }
@@ -750,6 +754,18 @@ impl Commands {
     }
 
     async fn messages(&self, asked: MessagesAsked) -> Answer {
+        if asked.saved || asked.pinned {
+            if (asked.saved && asked.pinned) || asked.thread.is_some() || asked.unread {
+                return Err(Failure::argument(
+                    "--saved and --pinned cannot be combined with each other, --thread or --unread",
+                ));
+            }
+            return if asked.saved {
+                self.saved(asked).await
+            } else {
+                self.pinned(asked).await
+            };
+        }
         let Some(conversation) = asked.conversation.clone() else {
             return self.recent(asked).await;
         };
@@ -792,6 +808,90 @@ impl Commands {
             .map(renamed)
             .collect();
         Ok(json!({"items": items, "next_cursor": next}))
+    }
+
+    async fn saved(&self, asked: MessagesAsked) -> Answer {
+        let store = self.store()?;
+        if let Some(conversation) = &asked.conversation {
+            self.readable(&store, conversation)?;
+        }
+        let saved = self
+            .source
+            .saved_messages()
+            .await
+            .map_err(Failure::from_source)?;
+        let titles: std::collections::HashMap<String, Value> = self
+            .all_conversations(&store)?
+            .into_iter()
+            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
+            .collect();
+        let items = saved
+            .into_iter()
+            .filter(|message| {
+                asked
+                    .conversation
+                    .as_ref()
+                    .is_none_or(|asked| *asked == message.conversation_id)
+            })
+            .filter_map(|message| {
+                let title = titles.get(&message.conversation_id)?;
+                // Teams names a message by the milliseconds of its time.
+                let time = message
+                    .message_id
+                    .parse()
+                    .ok()
+                    .and_then(DateTime::from_timestamp_millis);
+                time.is_none_or(|time| in_window(time, asked.since, asked.until))
+                    .then(|| {
+                        json!({
+                            "id": message.message_id,
+                            "conversation_id": message.conversation_id,
+                            "conversation": title,
+                            "thread_root_id": message.root_id,
+                            "sender": message.sender,
+                            "sender_id": message.sender_id,
+                            "time": time.map(timestamp),
+                            "saved_at": timestamp(message.saved_at),
+                            "snippet": message.preview,
+                        })
+                    })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    async fn pinned(&self, asked: MessagesAsked) -> Answer {
+        let Some(conversation) = &asked.conversation else {
+            return Err(Failure::argument("--pinned needs a conversation"));
+        };
+        let store = self.store()?;
+        self.readable(&store, conversation)?;
+        let ids = self
+            .source
+            .pinned_messages(conversation)
+            .await
+            .map_err(Failure::from_source)?;
+        // Asked again: the access can change while Teams answers.
+        let kind = self.readable(&store, conversation)?;
+        let mut messages: Vec<_> = store
+            .messages_by_id(conversation, &ids)
+            .map_err(Failure::internal)?
+            .into_values()
+            .filter(|message| !message.deleted)
+            .filter(|message| in_window(message.created_at, asked.since, asked.until))
+            .collect();
+        messages.sort_by_key(|message| std::cmp::Reverse(message.created_at));
+        let me = self.source.me_id();
+        let items = messages
+            .into_iter()
+            .map(|message| {
+                let view = message_view(self.source.as_ref(), me.as_deref(), message, kind);
+                serde_json::to_value(view)
+                    .map(renamed)
+                    .map_err(Failure::internal)
+            })
+            .collect::<Result<_, _>>()?;
+        asked.page.cut(items)
     }
 
     async fn recent(&self, asked: MessagesAsked) -> Answer {
@@ -918,6 +1018,8 @@ impl Commands {
                         since: None,
                         until: None,
                         unread: false,
+                        saved: false,
+                        pinned: false,
                         page: asked.page,
                     })
                     .await?;

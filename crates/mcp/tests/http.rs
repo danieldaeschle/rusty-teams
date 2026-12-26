@@ -108,6 +108,32 @@ impl TeamsSource for FakeSource {
         })
     }
 
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<mcp::SavedInfo>> {
+        let saved = |conversation: &str, message: &str| mcp::SavedInfo {
+            conversation_id: conversation.to_owned(),
+            message_id: message.to_owned(),
+            root_id: message.to_owned(),
+            sender: Some("Ada".to_owned()),
+            sender_id: Some("user-ada".to_owned()),
+            preview: "keep this".to_owned(),
+            saved_at: Utc::now(),
+        };
+        let list = vec![
+            saved(ALLOWED_CHAT, "1700000000000"),
+            saved(HIDDEN_CHAT, "1700000000001"),
+            saved("19:gone@thread.v2", "1700000000002"),
+        ];
+        Box::pin(async { Ok(list) })
+    }
+
+    fn pinned_messages<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        assert_eq!(conversation_id, ALLOWED_CHAT);
+        let ids = self.store.messages(conversation_id, None, 1).unwrap();
+        let mut ids: Vec<String> = ids.into_iter().map(|message| message.message_id).collect();
+        ids.push("not-stored".to_owned());
+        Box::pin(async { Ok(ids) })
+    }
+
     fn change_list<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -2805,6 +2831,39 @@ async fn the_command_lists_the_sections_of_the_chat_list() {
     let asked = json!({"conversation": ALLOWED_CHAT});
     let (_, chat) = command(&harness, "conversation/get", asked).await;
     assert_eq!(chat["pinned"], json!(true));
+}
+
+#[tokio::test]
+async fn the_command_lists_saved_and_pinned_messages_of_allowed_conversations() {
+    let harness = Harness::start(false).await;
+    let (status, saved) = command(&harness, "message/list", json!({"saved": true})).await;
+    assert_eq!(status, 200, "{saved}");
+    let items = saved["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{saved}");
+    assert_eq!(items[0]["conversation_id"], ALLOWED_CHAT);
+    assert_eq!(items[0]["snippet"], "keep this");
+    let asked = json!({"saved": true, "since": "2024-01-01T00:00:00Z"});
+    let (_, none) = command(&harness, "message/list", asked).await;
+    assert_eq!(none["items"], json!([]));
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "pinned": true});
+    let (status, pinned) = command(&harness, "message/list", asked).await;
+    assert_eq!(status, 200, "{pinned}");
+    assert_eq!(pinned["items"].as_array().unwrap().len(), 1, "{pinned}");
+    assert!(pinned["items"][0]["id"].is_string());
+
+    for (asked, expected) in [
+        (json!({"pinned": true}), 400),
+        (json!({"conversation": HIDDEN_CHAT, "pinned": true}), 404),
+        (json!({"conversation": HIDDEN_CHAT, "saved": true}), 404),
+        (
+            json!({"conversation": ALLOWED_CHAT, "pinned": true, "saved": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, "message/list", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
 }
 
 #[tokio::test]

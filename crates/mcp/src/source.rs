@@ -247,6 +247,18 @@ pub struct FilePicture {
     pub height: u32,
 }
 
+/// A message the user saved for later. `preview` is what Teams keeps of it in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedInfo {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub root_id: String,
+    pub sender: Option<String>,
+    pub sender_id: Option<String>,
+    pub preview: String,
+    pub saved_at: DateTime<Utc>,
+}
+
 /// A change of the user's own chat list. Nobody else notices it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListChange {
@@ -369,6 +381,16 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    /// The messages the user saved, newest first, of all conversations.
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading saved messages")) })
+    }
+
+    /// The ids of the messages pinned in a conversation. Loads those that are not stored yet.
+    fn pinned_messages<'a>(&'a self, _conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading pinned messages")) })
     }
 
     fn change_list<'a>(
