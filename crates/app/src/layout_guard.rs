@@ -3813,10 +3813,10 @@ pub(crate) mod frames {
             .count();
         assert!(above >= 4, "the level row sits under the microphones");
         assert!(found.is_empty(), "{}", found.join("\n"));
-        // The speaker label, Default device, the headset and the volume row. Then the
-        // microphone label, Default device, the two microphones, and past the level row the
-        // automatic sensitivity switch.
-        for _ in 0..9 {
+        // The first key stops at the speaker label, the later ones pass over labels: Default
+        // device, the headset, the volume, Default device, the two microphones, and past the
+        // level row the automatic sensitivity switch.
+        for _ in 0..8 {
             call_visual.simulate_keystrokes("down");
         }
         // The pointer resting on the level row does not take the pick away.
