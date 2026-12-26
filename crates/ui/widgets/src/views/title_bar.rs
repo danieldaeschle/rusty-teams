@@ -10,7 +10,7 @@ use super::widgets::icon;
 use crate::app_state::Mode;
 use crate::appearance::AppIcon;
 use crate::i18n::tr;
-use crate::loaded_accounts::{account_tabs_on, expanded_tabs_on};
+use crate::loaded_accounts::{account_tabs_on, expanded_tabs_on, rows};
 use crate::theme;
 use crate::updater::UpdateStatus;
 
@@ -20,12 +20,28 @@ pub const TITLE_BAR_HEIGHT: f32 = 48.;
 pub const EXPANDED_TITLE_BAR_HEIGHT: f32 = 96.;
 
 /// The height of the main window's top chrome: the double height while the expanded account
-/// tabs show, else the Teams 48 px. Every other window keeps [`TITLE_BAR_HEIGHT`].
+/// tabs show for more than one loaded account — the tab bar itself only renders then — else
+/// the Teams 48 px. Every other window keeps [`TITLE_BAR_HEIGHT`].
 pub fn title_bar_height(cx: &App) -> f32 {
-    if expanded_tabs_on(cx) && account_tabs_on(cx) {
+    if expanded_tabs_on(cx) && account_tabs_on(cx) && rows(cx).len() > 1 {
         EXPANDED_TITLE_BAR_HEIGHT
     } else {
         TITLE_BAR_HEIGHT
+    }
+}
+
+/// Moves the macOS traffic lights to the center of the live chrome height: they otherwise keep
+/// the position the window was created with, which the expanded account tabs change while the
+/// window stays open. Nothing to move where the app draws its own controls.
+pub fn update_traffic_light_position(window: &mut Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    window.set_traffic_light_position(point(
+        px(TRAFFIC_LIGHT_LEFT),
+        px((title_bar_height(cx) - TRAFFIC_LIGHT_SIZE) / 2.),
+    ));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, cx);
     }
 }
 const SEARCH_WIDTH: f32 = 470.;
@@ -336,6 +352,13 @@ impl RenderOnce for TitleBarRow {
         // The expanded account tabs grow the chrome; the search and the controls stay centered
         // in it.
         let bar_height = title_bar_height(cx);
+        // The macOS traffic lights follow the chrome when it changes while the window stays
+        // open; `window_options` only sets the position for the creation-time height.
+        let applied_height = window.use_keyed_state("title-bar-chrome-height", cx, |_, _| 0.);
+        if *applied_height.read(cx) != bar_height {
+            applied_height.update(cx, |height, _| *height = bar_height);
+            update_traffic_light_position(window, cx);
+        }
         let bar = TitleBar::new()
             .on_close_window(move |event, window, cx| on_close(event, window, cx))
             .h(px(bar_height))

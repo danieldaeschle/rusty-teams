@@ -4,7 +4,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
+use super::title_bar::{app_icon_image, title_bar_height};
 use crate::backend::ConnectionState;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::i18n::tr;
@@ -199,7 +199,7 @@ impl Splash {
             .debug_selector(|| "shell/splash".into())
             .occlude()
             .absolute()
-            .top(px(TITLE_BAR_HEIGHT))
+            .top(px(title_bar_height(cx)))
             .left_0()
             .right_0()
             .bottom_0()

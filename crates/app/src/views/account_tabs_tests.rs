@@ -150,6 +150,32 @@ fn a_single_account_shows_no_tabs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_single_account_keeps_the_slim_chrome_even_expanded(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let accounts = cx.update(|cx| loaded_accounts::install(loaded_accounts::OnExit::default(), cx));
+    let first = tests::open(&accounts, tests::FIRST, cx);
+    cx.run_until_parked();
+    let mut visual = context(main_window(&first, cx), cx);
+
+    cx.update(|cx| {
+        loaded_accounts::set_account_tabs(true, cx);
+        loaded_accounts::set_expanded_tabs(true, cx);
+    });
+    visual.run_until_parked();
+    for _ in 0..3 {
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+    let bar = visual
+        .debug_bounds("shell/title-bar")
+        .expect("the title bar renders");
+    assert!(
+        (f32::from(bar.size.height) - 48.).abs() < 0.5,
+        "the chrome grows only when the tab bar renders: {}",
+        bar.size.height
+    );
+}
+
+#[gpui_kit::test]
 fn four_account_tabs_leave_room_for_the_search_and_the_controls(cx: &mut TestAppContext) {
     let (_accounts, homes) = tests::demo_accounts("account-tabs-demo", cx);
     let mut visual = context(main_window(&homes[0], cx), cx);
@@ -558,6 +584,9 @@ fn the_expanded_tabs_keep_the_controls_inside_the_window(cx: &mut TestAppContext
         loaded_accounts::set_expanded_tabs(true, cx);
     });
     visual.run_until_parked();
+    // At the default test width the search still fits between the tabs and the controls;
+    // at 1280 the four expanded tabs take its room, like on a small screen.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
     assert_eq!(tab_count(&mut visual), 4, "one tab per demo account");
     let width = visual.update(|window, _| f32::from(window.viewport_size().width));
     let mut trailing = None;
@@ -576,6 +605,10 @@ fn the_expanded_tabs_keep_the_controls_inside_the_window(cx: &mut TestAppContext
     assert!(
         f32::from(trailing.right()) <= width,
         "the controls leave the window: {trailing:?}"
+    );
+    assert!(
+        visual.debug_bounds("shell/title-bar/search").is_none(),
+        "four expanded tabs take the search's room, so it hides"
     );
 }
 

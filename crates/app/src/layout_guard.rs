@@ -1348,6 +1348,43 @@ pub(crate) mod frames {
         );
     }
 
+    /// With the rail group, the tabs and the expanded tabs all on, the group's budget must
+    /// follow the taller chrome: the icons keep the bottom gap and none of them is clipped
+    /// by the group's top edge.
+    #[gpui_kit::test]
+    fn the_account_rail_fits_below_the_expanded_tabs(cx: &mut TestAppContext) {
+        let names = ["layout-guard-rail-one", "layout-guard-rail-two"];
+        let handle = mount_accounts_with(cx, &names, false, (0, 0), true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(800.), px(560.)));
+        cx.update(|cx| {
+            loaded_accounts::set_account_tabs(true, cx);
+            loaded_accounts::set_expanded_tabs(true, cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let window_height = visual.update(|window, _| f32::from(window.viewport_size().height));
+        let gap = app_ui_kit::layout::ISLAND_GAP;
+        let group = visual
+            .debug_bounds(rail::ACCOUNTS_TAG)
+            .expect("the account group renders");
+        assert!(
+            f32::from(group.bottom()) <= f32::from(px(window_height - gap)) + TOLERANCE,
+            "the account group {} eats the bottom gap of the {} px window",
+            describe(group),
+            window_height
+        );
+        let icons = visual
+            .debug_bounds(rail::ACCOUNTS_ICONS_TAG)
+            .expect("the account icons render");
+        assert!(
+            f32::from(icons.top()) >= f32::from(group.top()) - TOLERANCE,
+            "the icons {} leave the group {} at the top: the budget ignored the taller chrome",
+            describe(icons),
+            describe(group)
+        );
+    }
+
     #[gpui_kit::test]
     fn many_accounts_and_orgs_go_behind_more_and_keep_the_shown_org(cx: &mut TestAppContext) {
         let names = [

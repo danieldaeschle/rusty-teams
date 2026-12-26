@@ -177,7 +177,8 @@ fn tabs_row(cx: &App) -> Stateful<Div> {
 }
 
 /// The expanded account tabs: the tab grows to double height and shows the account's
-/// per-module unread. Only visible while the account tabs are on at all.
+/// per-module unread. The taller chrome only shows while the account tabs show at all,
+/// which needs more than one loaded account.
 fn expanded_row(cx: &App) -> Stateful<Div> {
     if expanded_tabs_forced(cx) {
         return locked_toggle_row(

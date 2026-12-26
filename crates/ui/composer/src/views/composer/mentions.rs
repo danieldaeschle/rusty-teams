@@ -20,7 +20,7 @@ use crate::data::Directory;
 use crate::i18n::tr;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
-use crate::views::title_bar::TITLE_BAR_HEIGHT;
+use crate::views::title_bar::title_bar_height;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, input::InlineToken, v_flex};
 use std::ops::Range;
@@ -641,7 +641,8 @@ impl Composer {
                     .into_any_element(),
             );
         };
-        let room_above = f32::from(anchor.top()) - POPUP_GAP - TITLE_BAR_HEIGHT;
+        // The popup opens in the main window, whose chrome the expanded account tabs grow.
+        let room_above = f32::from(anchor.top()) - POPUP_GAP - title_bar_height(cx);
         let (position, corner) = if room_above >= popup_height {
             (
                 point(anchor.left(), anchor.top() - px(POPUP_GAP)),

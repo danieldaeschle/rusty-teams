@@ -12,7 +12,7 @@ use super::avatar::person_avatar;
 use super::shortcuts::keys_for_label;
 use super::sidebar::{SidebarTab, SidebarView};
 use super::status_menu::{MENU_WIDTH, switch_row};
-use super::title_bar::TITLE_BAR_HEIGHT;
+use super::title_bar::title_bar_height;
 use super::widgets::{RAIL_BADGE, badge_pill, filled_icon, icon};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRuns, runs_handle};
@@ -283,13 +283,19 @@ fn org_label(org: &Org) -> String {
     }
 }
 
-/// The room the account group has: the rail below the title bar and the banners `above` the
-/// islands, above the islands' bottom gap, less the app items. A `folded` rail sits in the
-/// title bar menu's flyout, which keeps a gap above it too. Known before layout, so the group
-/// needs no measuring frame.
-fn group_height(window_height: f32, above: f32, folded: bool, app_items: usize) -> f32 {
+/// The room the account group has: the rail below the title bar (`bar_height`, the expanded
+/// account tabs grow it) and the banners `above` the islands, above the islands' bottom gap,
+/// less the app items. A `folded` rail sits in the title bar menu's flyout, which keeps a gap
+/// above it too. Known before layout, so the group needs no measuring frame.
+fn group_height(
+    bar_height: f32,
+    window_height: f32,
+    above: f32,
+    folded: bool,
+    app_items: usize,
+) -> f32 {
     let flyout = if folded { ISLAND_GAP } else { 0. };
-    let rail = window_height - TITLE_BAR_HEIGHT - above - ISLAND_GAP - flyout;
+    let rail = window_height - bar_height - above - ISLAND_GAP - flyout;
     let apps = app_items as f32 * ITEM_HEIGHT + app_items.saturating_sub(1) as f32 * ITEM_GAP;
     rail - apps
 }
@@ -822,6 +828,7 @@ impl Render for RailView {
             .pt(px(0.));
         let viewport = window.viewport_size();
         let height = group_height(
+            title_bar_height(cx),
             f32::from(viewport.height),
             above,
             rail_collapsed(f32::from(viewport.width)),
@@ -859,6 +866,7 @@ mod tests {
     use crate::i18n::tr;
     use crate::loaded_accounts::{AccountOrgs, AccountRow, OrgRow};
     use crate::views::sidebar::SidebarTab;
+    use crate::views::title_bar::{EXPANDED_TITLE_BAR_HEIGHT, TITLE_BAR_HEIGHT};
     use gpui_kit::Hsla;
 
     #[test]
@@ -1256,24 +1264,41 @@ mod tests {
     #[test]
     fn the_group_gets_the_rail_height_the_app_items_leave() {
         // 480 high: 48 title bar, 6 bottom gap, five items of 52 with four gaps of 2.
-        assert_eq!(group_height(480., 0., false, 5), 158.);
+        assert_eq!(group_height(TITLE_BAR_HEIGHT, 480., 0., false, 5), 158.);
         // The connection banner takes its 32 and the gap below it.
-        assert_eq!(group_height(480., BANNER_SPACE, false, 5), 120.);
+        assert_eq!(
+            group_height(TITLE_BAR_HEIGHT, 480., BANNER_SPACE, false, 5),
+            120.
+        );
         // The live meeting strip takes its 34.
-        assert_eq!(group_height(480., MEETING_BANNER_HEIGHT, false, 5), 124.);
+        assert_eq!(
+            group_height(TITLE_BAR_HEIGHT, 480., MEETING_BANNER_HEIGHT, false, 5),
+            124.
+        );
         // The folded rail's flyout keeps a gap above the rail.
-        assert_eq!(group_height(480., 0., true, 5), 152.);
+        assert_eq!(group_height(TITLE_BAR_HEIGHT, 480., 0., true, 5), 152.);
+        // The expanded account tabs grow the chrome, and the budget follows.
+        assert_eq!(
+            group_height(EXPANDED_TITLE_BAR_HEIGHT, 480., 0., false, 5),
+            110.
+        );
         // 158 holds three icons of one account; 120 two.
         assert_eq!(
-            fit_icons(&icons(3, 3, 0), group_height(480., 0., false, 5))
-                .0
-                .len(),
+            fit_icons(
+                &icons(3, 3, 0),
+                group_height(TITLE_BAR_HEIGHT, 480., 0., false, 5)
+            )
+            .0
+            .len(),
             3
         );
         assert_eq!(
-            fit_icons(&icons(3, 3, 0), group_height(480., BANNER_SPACE, false, 5))
-                .0
-                .len(),
+            fit_icons(
+                &icons(3, 3, 0),
+                group_height(TITLE_BAR_HEIGHT, 480., BANNER_SPACE, false, 5)
+            )
+            .0
+            .len(),
             1
         );
     }

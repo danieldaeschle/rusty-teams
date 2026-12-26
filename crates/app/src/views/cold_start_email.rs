@@ -26,7 +26,7 @@ use app_base::accounts::Slot;
 use session::RealmKind;
 use state::account_context::TeamsContext;
 
-use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
+use super::title_bar::{app_icon_image, title_bar_height};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -219,7 +219,7 @@ impl Render for ColdStartEmailPrompt {
             .debug_selector(|| "shell/email-prompt".into())
             .occlude()
             .absolute()
-            .top(px(TITLE_BAR_HEIGHT))
+            .top(px(title_bar_height(cx)))
             .left_0()
             .right_0()
             .bottom_0()
