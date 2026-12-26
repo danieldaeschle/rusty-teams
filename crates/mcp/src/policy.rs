@@ -46,6 +46,8 @@ pub struct AgentPolicy {
     pub manage: bool,
     /// Set the user's own status. Always with a review.
     pub status: bool,
+    /// See the call list and the running call, hang up, turn the microphone and camera off.
+    pub calls: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -66,6 +68,7 @@ impl Default for AgentPolicy {
             organize: false,
             manage: false,
             status: false,
+            calls: false,
             granted: BTreeSet::new(),
         }
     }
@@ -261,6 +264,7 @@ mod tests {
                 && !policy.organize
                 && !policy.manage
                 && !policy.status
+                && !policy.calls
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);

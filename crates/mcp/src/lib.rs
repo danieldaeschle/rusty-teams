@@ -17,12 +17,12 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AbsenceChange, AgentHub, AppSession, CaptionLine, ChangeOutcome, ChangeProposal,
-    DeliveryResult, DraftPerson, Event, EventKind, FollowUp, ForwardedFrom, FreeWriting,
-    FreeWritingAsk, MeetingAnswer, MeetingOutcome, MeetingProposal, MeetingResponse, MessageAction,
-    NewChatDraft, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage,
-    ProposalMention, ReactionOutcome, ReactionProposal, ReviewedChange, Revision, StatusChange,
-    StatusChoice, UiEvent, Wakeup, stored_attachments,
+    AbsenceChange, AgentHub, AppSession, CallAnswer, CallNow, CallRequest, CaptionLine,
+    ChangeOutcome, ChangeProposal, DeliveryResult, DraftPerson, Event, EventKind, FollowUp,
+    ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingAnswer, MeetingOutcome, MeetingProposal,
+    MeetingResponse, MessageAction, NewChatDraft, NewProposal, NewReactionProposal, Outcome,
+    Proposal, ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal,
+    ReviewedChange, Revision, StatusChange, StatusChoice, UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
@@ -33,7 +33,7 @@ pub use settings::{
     save as save_policy,
 };
 pub use source::{
-    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CreatedMeeting, DirectoryPerson,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, CreatedMeeting, DirectoryPerson,
     DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo, ImageInfo,
     ImageKind, Invitation, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
     MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,

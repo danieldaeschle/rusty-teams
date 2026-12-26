@@ -172,6 +172,17 @@ Each needs its switch in Settings: **Calendar** for the list, **Organize meeting
 
 `event watch` runs until you stop it and shows only what happens from then on.
 
+## Calls
+
+```bash
+teams call list --missed
+teams call get
+teams call set --mic off --camera off
+teams call leave
+```
+
+Turn on **Calls** in Settings first. These run at once, because they only make you less visible. Turning the microphone or the camera on, and starting or joining a call, is only possible in the app for now. `call get` answers with exit code 4 when there is no call.
+
 ## Export a chat with its pictures and files
 
 ```bash

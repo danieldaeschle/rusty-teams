@@ -524,6 +524,8 @@ settings:
     manage_detail: "The \"teams\" command can rename group chats, add and remove people, and leave chats. You confirm every change on a card in the chat"
     status: "Set my status"
     status_detail: "The \"teams\" command can set your status, status message and work location. You confirm every change on a card above the chat list"
+    calls: "Calls"
+    calls_detail: "The \"teams\" command can read your call list and the running call, hang up, and turn the microphone and camera off. It cannot turn them on"
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"

@@ -2,7 +2,7 @@ use chrono::{DateTime, Local, NaiveTime, Utc};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::arguments::{Extents, asked, list, word};
+use crate::arguments::{Extents, Off, asked, list, word};
 use crate::client::Client;
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
@@ -70,6 +70,29 @@ pub enum AvailabilityVerb {
         /// At most 14 days after --since.
         #[arg(long, value_name = "T", value_parser = time::parse)]
         until: DateTime<Utc>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CallVerb {
+    /// The newest first.
+    List {
+        #[arg(long)]
+        missed: bool,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// The call that runs now.
+    Get,
+    /// Hangs up.
+    Leave,
+    /// Turns the microphone or the camera off. On is only possible in the app.
+    #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
+    Set {
+        #[arg(long, value_name = "off", group = "part")]
+        mic: Option<Off>,
+        #[arg(long, value_name = "off", group = "part")]
+        camera: Option<Off>,
     },
 }
 
@@ -210,6 +233,47 @@ pub async fn availability(verb: AvailabilityVerb, printer: &mut Printer) -> Resu
         lines.join("\n")
     })?;
     printer.end(None)
+}
+
+pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let (verb, request) = match verb {
+        CallVerb::List { missed, extents } => {
+            return calls(&client, missed, &extents, printer).await;
+        }
+        CallVerb::Get => ("get", json!({})),
+        CallVerb::Leave => ("leave", json!({})),
+        CallVerb::Set { mic, camera } => {
+            let off = |part: Option<Off>| part.map(|Off::Off| false);
+            ("set", json!({"mic": off(mic), "camera": off(camera)}))
+        }
+    };
+    let call = client.ask("call", verb, &request).await?;
+    printer.single(&call, fields)
+}
+
+async fn calls(
+    client: &Client,
+    missed: bool,
+    extents: &Extents,
+    printer: &mut Printer,
+) -> Result<(), Failure> {
+    let asked = asked([("missed", json!(missed))]);
+    list(client, ["call", "list"], asked, extents, printer, |item| {
+        let part = |field| text_of(item, field);
+        let way = if item["incoming"] == true {
+            "in"
+        } else {
+            "out"
+        };
+        format!(
+            "{}  {way}  {}  {}",
+            part("time"),
+            part("outcome"),
+            part("person")
+        )
+    })
+    .await
 }
 
 pub async fn recording(verb: RecordingVerb, printer: &mut Printer) -> Result<(), Failure> {

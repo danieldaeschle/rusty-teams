@@ -114,6 +114,7 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("organize", policy.organize.to_string()),
         ("manage", policy.manage.to_string()),
         ("status", policy.status.to_string()),
+        ("calls", policy.calls.to_string()),
     ]
     .iter()
     .map(|(key, value)| format!("{key}={value}"))
@@ -142,6 +143,7 @@ fn parse(text: &str) -> AgentPolicy {
             "organize" => policy.organize = flag,
             "manage" => policy.manage = flag,
             "status" => policy.status = flag,
+            "calls" => policy.calls = flag,
             _ => {}
         }
     }
@@ -176,6 +178,7 @@ mod tests {
             organize: true,
             manage: true,
             status: true,
+            calls: true,
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);

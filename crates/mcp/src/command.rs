@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, EventKind, ForwardedFrom, MeetingAnswer, MeetingResponse,
+    AbsenceChange, AgentHub, CallRequest, EventKind, ForwardedFrom, MeetingAnswer, MeetingResponse,
     ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
@@ -51,6 +51,8 @@ const FAVORITES_KIND: &str = "favorite";
 const BUILT_IN_KINDS: [&str; 4] = [FAVORITES_KIND, "recent", "meeting", "muted"];
 const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
+const CALLS_DISABLED: &str =
+    "calls are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const STATUS_DISABLED: &str =
     "setting the status is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 /// As in Teams.
@@ -301,6 +303,16 @@ async fn answer(
             Ok(asked) => commands.availability(asked).await,
             Err(error) => Err(error),
         },
+        ("call", "list") => match parse(&body) {
+            Ok(asked) => commands.calls(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "get") => commands.call(CallRequest::Get).await,
+        ("call", "leave") => commands.call(CallRequest::Leave).await,
+        ("call", "set") => match parse(&body) {
+            Ok(asked) => commands.set_call(asked).await,
+            Err(error) => Err(error),
+        },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
@@ -475,6 +487,20 @@ struct SetPresenceAsked {
     message: Option<String>,
     location: Option<Place>,
     for_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CallsAsked {
+    #[serde(default)]
+    missed: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetCallAsked {
+    mic: Option<bool>,
+    camera: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -750,6 +776,7 @@ impl Commands {
                 "organize": policy.organize,
                 "manage": policy.manage,
                 "status": policy.status,
+                "calls": policy.calls,
             },
         }))
     }
@@ -2217,6 +2244,63 @@ impl Commands {
         let answer = self.tools.list_meetings(Parameters(params)).await;
         let items = items_of(answer, "meetings")?.into_iter().map(own_names);
         asked.page.cut(items.collect())
+    }
+
+    fn may_use_calls(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.calls {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", CALLS_DISABLED))
+        }
+    }
+
+    async fn calls(&self, asked: CallsAsked) -> Answer {
+        self.may_use_calls()?;
+        let calls = self.source.call_log().await.map_err(Failure::from_source)?;
+        let items = calls
+            .into_iter()
+            .filter(|call| !asked.missed || (call.incoming && call.outcome == "missed"))
+            .map(|call| {
+                json!({
+                    "id": call.id,
+                    "time": timestamp(call.started_at),
+                    "duration_seconds": call.duration_seconds,
+                    "incoming": call.incoming,
+                    "outcome": call.outcome,
+                    "meeting": call.meeting,
+                    "person": call.person,
+                    "person_id": call.person_id,
+                    "conversation_id": call.conversation_id,
+                })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    async fn call(&self, request: CallRequest) -> Answer {
+        self.may_use_calls()?;
+        let call = self
+            .hub
+            .ask_call(request)
+            .await
+            .map_err(|error| Failure::new("unavailable", error))?
+            .ok_or_else(|| Failure::not_found("there is no call"))?;
+        serde_json::to_value(call).map_err(Failure::internal)
+    }
+
+    /// Turning them on would let others hear or see the user, so that stays in the app.
+    async fn set_call(&self, asked: SetCallAsked) -> Answer {
+        if asked.mic == Some(true) || asked.camera == Some(true) {
+            return Err(Failure::argument(
+                "turn the microphone and the camera on in the app",
+            ));
+        }
+        let (microphone, camera) = (asked.mic.is_some(), asked.camera.is_some());
+        if !microphone && !camera {
+            return Err(Failure::argument("nothing to change"));
+        }
+        self.call(CallRequest::TurnOff { microphone, camera }).await
     }
 
     async fn respond(&self, asked: RespondAsked) -> Answer {

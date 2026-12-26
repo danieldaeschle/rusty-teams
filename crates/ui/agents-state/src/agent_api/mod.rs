@@ -1,5 +1,6 @@
 pub mod body;
 pub mod bridge;
+mod calls;
 pub mod changes;
 mod demo;
 pub mod extras;
@@ -1067,6 +1068,12 @@ impl AgentApi {
                 Err("writing is turned off".to_owned())
             };
             self.hub.new_chat_answered(&id, answer);
+            return;
+        }
+        if let mcp::UiEvent::CallAsked { id, request } = event {
+            // The answer reads the app state, which can be reading this entity.
+            let hub = self.hub.clone();
+            cx.defer(move |cx| hub.call_answered(id, calls::answer(request, cx)));
             return;
         }
         if matches!(event, mcp::UiEvent::TypedDraftChanged) {

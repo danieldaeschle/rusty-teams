@@ -3035,6 +3035,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_command_turns_things_off_and_never_on(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::Muted(false), cx);
+            assert!(!state.call_summary().unwrap().muted);
+            assert!(state.quiet_call(true, true, cx).unwrap().muted);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute))
+            );
+            assert!(control.try_recv_command().is_none(), "the camera was off");
+            state.apply_call_update(7, CallUpdate::Muted(true), cx);
+            assert!(state.quiet_call(true, false, cx).unwrap().muted);
+            assert!(control.try_recv_command().is_none(), "it is muted already");
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_mute_button_does_what_it_shows(cx: &mut TestAppContext) {
         use calling::MuteCommand;
 

@@ -80,6 +80,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Reaction { verb } => arguments::reaction(verb, &mut printer).await,
         Noun::Meeting { verb } => meeting::meeting(verb, &mut printer).await,
         Noun::Availability { verb } => meeting::availability(verb, &mut printer).await,
+        Noun::Call { verb } => meeting::call(verb, &mut printer).await,
         Noun::Recording { verb } => meeting::recording(verb, &mut printer).await,
         Noun::Attendance { verb } => meeting::attendance(verb, &mut printer).await,
         Noun::Transcript { verb } => meeting::transcript(verb, &mut printer).await,

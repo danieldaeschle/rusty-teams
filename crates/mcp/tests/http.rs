@@ -201,6 +201,26 @@ impl TeamsSource for FakeSource {
         Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
     }
 
+    fn call_log(&self) -> SourceFuture<'_, Vec<mcp::CallInfo>> {
+        let call = |id: &str, incoming: bool, outcome: &'static str| mcp::CallInfo {
+            id: id.to_owned(),
+            started_at: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
+            duration_seconds: None,
+            incoming,
+            outcome,
+            meeting: false,
+            person_id: None,
+            person: Some("Ada Example".to_owned()),
+            conversation_id: None,
+        };
+        let calls = vec![
+            call("c1", true, "missed"),
+            call("c2", false, "missed"),
+            call("c3", true, "accepted"),
+        ];
+        Box::pin(async { Ok(calls) })
+    }
+
     fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<mcp::Invitation>> {
         let found = ["invited", "own"].contains(&meeting_id);
         let invitation = found.then(|| mcp::Invitation {
@@ -3406,6 +3426,31 @@ async fn an_answer_to_an_invitation_waits_for_the_user() {
         ("Sprint review", "Later")
     );
     assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+}
+
+#[tokio::test]
+async fn calls_need_their_own_right_and_nothing_is_turned_on() {
+    let harness = Harness::start(true).await;
+    for path in ["call/list", "call/get", "call/leave"] {
+        let (status, _) = command(&harness, path, json!({})).await;
+        assert_eq!(status, 403, "{path}");
+    }
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        ..policy
+    });
+    let (_, list) = command(&harness, "call/list", json!({"missed": true})).await;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!((items.len(), &items[0]["id"]), (1, &json!("c1")), "{list}");
+    for asked in [
+        json!({}),
+        json!({"mic": true}),
+        json!({"mic": false, "camera": true}),
+    ] {
+        let (status, _) = command(&harness, "call/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
 }
 
 #[tokio::test]

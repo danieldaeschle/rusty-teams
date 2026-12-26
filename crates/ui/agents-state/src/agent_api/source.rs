@@ -10,15 +10,15 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, ConversationKind, CreatedMeeting,
-    DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange, Meeting,
-    MeetingAnswer, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo,
-    ProposalMention, ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo,
-    ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, ConversationKind,
+    CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
+    Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
+    PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile,
+    SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::{CoreEvent, FolderChange, MentionInput};
+use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
@@ -718,6 +718,33 @@ impl TeamsSource for AppSource {
                     })
                     .collect(),
             ))
+        })
+    }
+
+    fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
+        Box::pin(async move {
+            let entries = (self.engine()?.list_call_logs().await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            let mut calls: Vec<CallInfo> = entries
+                .into_iter()
+                .map(|entry| CallInfo {
+                    id: entry.call_id,
+                    started_at: entry.started_at,
+                    duration_seconds: entry.duration_seconds,
+                    incoming: entry.direction == CallDirection::Incoming,
+                    outcome: match entry.outcome {
+                        CallOutcome::Accepted => "accepted",
+                        CallOutcome::Missed => "missed",
+                        CallOutcome::Declined => "declined",
+                    },
+                    meeting: entry.is_meeting,
+                    person_id: entry.peer_id,
+                    person: entry.peer_name,
+                    conversation_id: entry.thread_id,
+                })
+                .collect();
+            calls.sort_by_key(|call| std::cmp::Reverse(call.started_at));
+            Ok(calls)
         })
     }
 

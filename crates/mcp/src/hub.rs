@@ -24,6 +24,7 @@ const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 const MAX_PENDING_CHANGES: usize = 5;
+const CALL_ANSWER: Duration = Duration::from_secs(5);
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
@@ -314,6 +315,31 @@ pub struct StatusChange {
     /// For the availability and the message, from the moment the user accepts.
     pub for_seconds: Option<u64>,
 }
+
+/// What the command wants to know of the running call, or do to it. Only what makes the user
+/// less visible, so it runs at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallRequest {
+    Get,
+    Leave,
+    TurnOff { microphone: bool, camera: bool },
+}
+
+/// The running call. None in an answer: there is no call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallNow {
+    pub title: String,
+    pub state: &'static str,
+    pub conversation_id: Option<String>,
+    pub incoming: bool,
+    pub muted: bool,
+    pub camera_on: bool,
+    pub sharing: bool,
+    pub on_hold: bool,
+    pub recording: bool,
+}
+
+pub type CallAnswer = Result<Option<CallNow>, String>;
 
 /// The answer to a meeting invitation. The organizer gets it as a mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -776,6 +802,11 @@ pub enum UiEvent {
     NewChatDrafted(NewChatDraft),
     /// The command wrote or removed what the user typed in a conversation.
     TypedDraftChanged,
+    /// Answer with [`AgentHub::call_answered`].
+    CallAsked {
+        id: u64,
+        request: CallRequest,
+    },
 }
 
 #[derive(Default)]
@@ -794,6 +825,8 @@ struct HubState {
     pending_changes: Vec<ChangeProposal>,
     /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
+    call_answers: HashMap<u64, oneshot::Sender<CallAnswer>>,
+    calls_asked: u64,
     app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
@@ -2301,6 +2334,30 @@ impl AgentHub {
     /// Forgets a draft whose caller stopped waiting.
     pub(crate) fn forget_new_chat(&self, id: &str) {
         self.lock().new_chat_answers.remove(id);
+    }
+
+    pub(crate) async fn ask_call(&self, request: CallRequest) -> CallAnswer {
+        let (sender, answer) = oneshot::channel();
+        let id = {
+            let mut state = self.lock();
+            state.calls_asked += 1;
+            let id = state.calls_asked;
+            state.call_answers.insert(id, sender);
+            id
+        };
+        let _ = self.ui.send(UiEvent::CallAsked { id, request });
+        let answer = tokio::time::timeout(CALL_ANSWER, answer).await;
+        self.lock().call_answers.remove(&id);
+        match answer {
+            Ok(Ok(answer)) => answer,
+            _ => Err("rusty-teams did not answer".to_owned()),
+        }
+    }
+
+    pub fn call_answered(&self, id: u64, answer: CallAnswer) {
+        if let Some(sender) = self.lock().call_answers.remove(&id) {
+            sender.send(answer).ok();
+        }
     }
 
     pub(crate) fn propose_change(

@@ -26,6 +26,7 @@ pub mod second_ringer;
 pub mod share_actions;
 pub mod speaker_level;
 pub mod speed_dial;
+pub mod summary;
 pub mod system_mic;
 pub mod target;
 pub mod view_actions;

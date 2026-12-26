@@ -225,7 +225,7 @@ pub fn pending_in(conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
 }
 
 /// The home org, whose chats these are.
-fn home(cx: &App) -> Option<Entity<AppState>> {
+pub(super) fn home(cx: &App) -> Option<Entity<AppState>> {
     let store = handle(cx)?.read(cx).store.clone();
     let app = cx.try_global::<AppHandle>()?.0.clone();
     Arc::ptr_eq(&app.read(cx).store, &store).then_some(app)

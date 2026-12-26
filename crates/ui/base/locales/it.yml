@@ -524,6 +524,8 @@ settings:
     manage_detail: "Il comando \"teams\" può rinominare chat di gruppo, aggiungere e rimuovere persone e abbandonare chat. Confermi ogni modifica su una scheda nella chat"
     status: "Impostare il mio stato"
     status_detail: "Il comando \"teams\" può impostare stato, messaggio di stato e luogo di lavoro. Confermi ogni modifica su una scheda sopra l'elenco delle chat"
+    calls: "Chiamate"
+    calls_detail: "Il comando \"teams\" può leggere l'elenco chiamate e la chiamata in corso, riagganciare e disattivare microfono e videocamera. Non può attivarli"
     review: Controlla prima di inviare
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"

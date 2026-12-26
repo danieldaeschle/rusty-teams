@@ -8,7 +8,7 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, MeetingVerb, RecordingVerb, TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CallVerb, MeetingVerb, RecordingVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -106,6 +106,11 @@ pub enum Noun {
     Availability {
         #[command(subcommand)]
         verb: AvailabilityVerb,
+    },
+    /// Your calls and the one that runs now.
+    Call {
+        #[command(subcommand)]
+        verb: CallVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -418,7 +423,7 @@ pub enum PresenceVerb {
     },
 }
 
-/// For what others would notice when it is on.
+/// For what is only turned on in the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Off {
     Off,
@@ -1266,6 +1271,11 @@ mod tests {
         assert!(!parses("teams message forward 19:x 1"));
         assert!(parses("teams recording list 19:meeting_x --limit 3"));
         assert!(parses("teams attendance get 19:meeting_x"));
+        assert!(parses("teams call list --missed"));
+        assert!(parses("teams call set --mic off"));
+        assert!(!parses("teams call set --mic on"));
+        assert!(!parses("teams call set"));
+        assert!(parses("teams call leave"));
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses(

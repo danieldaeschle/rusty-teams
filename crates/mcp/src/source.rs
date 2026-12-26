@@ -280,6 +280,21 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// An entry of the user's call list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallInfo {
+    pub id: String,
+    pub started_at: DateTime<Utc>,
+    pub duration_seconds: Option<i64>,
+    pub incoming: bool,
+    /// accepted, missed or declined.
+    pub outcome: &'static str,
+    pub meeting: bool,
+    pub person_id: Option<String>,
+    pub person: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
 /// A meeting in the calendar that can be answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {
@@ -550,6 +565,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _meeting_chat_id: &'a str,
     ) -> SourceFuture<'a, Option<Vec<AttendanceInfo>>> {
         Box::pin(async { Err(SourceError::Unsupported("attendance reports")) })
+    }
+
+    /// The newest first.
+    fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("the call list")) })
     }
 
     /// The meeting with this id from `calendar`, of yesterday or the next two months.

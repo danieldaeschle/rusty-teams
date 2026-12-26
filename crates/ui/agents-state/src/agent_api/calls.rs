@@ -1,0 +1,38 @@
+//! What the `teams` command asks about the running call.
+
+use gpui_kit::App;
+use mcp::{CallAnswer, CallNow, CallRequest};
+use state::call::summary::CallSummary;
+
+pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
+    let Some(app) = super::changes::home(cx) else {
+        return Err("another organization is open in Rusty Teams".to_owned());
+    };
+    Ok(app
+        .update(cx, |state, cx| match request {
+            CallRequest::Get => state.call_summary(),
+            CallRequest::Leave => {
+                let summary = state.call_summary();
+                if summary.is_some() {
+                    state.leave_call(cx);
+                }
+                summary
+            }
+            CallRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
+        })
+        .map(call_now))
+}
+
+fn call_now(call: CallSummary) -> CallNow {
+    CallNow {
+        title: call.title,
+        state: call.state,
+        conversation_id: call.conversation_id,
+        incoming: call.incoming,
+        muted: call.muted,
+        camera_on: call.camera_on,
+        sharing: call.sharing,
+        on_hold: call.on_hold,
+        recording: call.recording,
+    }
+}
