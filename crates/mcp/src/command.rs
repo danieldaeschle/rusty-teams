@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, CallRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
+    AbsenceChange, AgentHub, AppRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
     MeetingEdit, MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange,
     StatusChoice,
 };
@@ -204,6 +204,11 @@ async fn answer(
 ) -> Response {
     let result = match (noun.as_str(), verb.as_str()) {
         ("app", "status") => commands.status(),
+        ("app", "report") => commands.ask_app(AppRequest::Report).await,
+        ("org", "list") => match parse(&body) {
+            Ok(asked) => commands.orgs(asked).await,
+            Err(error) => Err(error),
+        },
         ("app", "open") => match parse(&body) {
             Ok(asked) => commands.open(asked).await,
             Err(error) => Err(error),
@@ -345,9 +350,9 @@ async fn answer(
             Ok(asked) => commands.calls(asked).await,
             Err(error) => Err(error),
         },
-        ("call", "get") => commands.call(CallRequest::Get).await,
-        ("call", "leave") => commands.call(CallRequest::Leave).await,
-        ("call", "decline") => commands.call(CallRequest::Decline).await,
+        ("call", "get") => commands.call(AppRequest::Get).await,
+        ("call", "leave") => commands.call(AppRequest::Leave).await,
+        ("call", "decline") => commands.call(AppRequest::Decline).await,
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
             Err(error) => Err(error),
@@ -945,6 +950,15 @@ impl Commands {
         }))
     }
 
+    async fn ask_app(&self, request: AppRequest) -> Answer {
+        (self.hub.ask_app(request).await).map_err(|error| Failure::new("unavailable", error))
+    }
+
+    async fn orgs(&self, asked: Page) -> Answer {
+        let orgs = self.ask_app(AppRequest::Orgs).await?;
+        asked.cut(orgs.as_array().cloned().unwrap_or_default())
+    }
+
     async fn open(&self, asked: OpenAsked) -> Answer {
         let store = self.store()?;
         self.readable(&store, &asked.conversation)?;
@@ -956,11 +970,11 @@ impl Commands {
                 .filter(|message| !message.deleted)
                 .ok_or_else(|| Failure::not_found(format!("no message {message}")))?;
         }
-        let show = CallRequest::Show {
+        let show = AppRequest::Show {
             conversation_id: asked.conversation,
             message_id: asked.message,
         };
-        (self.hub.ask_call(show).await).map_err(|error| Failure::new("unavailable", error))?;
+        self.ask_app(show).await?;
         Ok(json!({"state": "opened"}))
     }
 
@@ -1680,13 +1694,13 @@ impl Commands {
         }
         let person =
             person.ok_or_else(|| Failure::not_found(format!("no person {}", asked.person)))?;
-        let keep = CallRequest::KeepPerson {
+        let keep = AppRequest::KeepPerson {
             user_id: asked.person.clone(),
             name: person.name,
             followed: asked.followed,
             speed_dial: asked.speed_dial,
         };
-        (self.hub.ask_call(keep).await).map_err(|error| Failure::new("unavailable", error))?;
+        self.ask_app(keep).await?;
         Ok(json!({
             "id": asked.person,
             "followed": asked.followed,
@@ -2694,15 +2708,13 @@ impl Commands {
         asked.page.cut(items)
     }
 
-    async fn call(&self, request: CallRequest) -> Answer {
+    async fn call(&self, request: AppRequest) -> Answer {
         self.may_use_calls()?;
-        let call = self
-            .hub
-            .ask_call(request)
-            .await
-            .map_err(|error| Failure::new("unavailable", error))?
-            .ok_or_else(|| Failure::not_found("there is no call"))?;
-        serde_json::to_value(call).map_err(Failure::internal)
+        let call = self.ask_app(request).await?;
+        if call.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        Ok(call)
     }
 
     /// Nobody notices anything before the user joins on that screen.
@@ -2716,10 +2728,7 @@ impl Commands {
                 ));
             }
         }
-        self.hub
-            .ask_call(CallRequest::Join(asked.target))
-            .await
-            .map_err(|error| Failure::new("unavailable", error))?;
+        self.ask_app(AppRequest::Join(asked.target)).await?;
         Ok(json!({"state": "opened"}))
     }
 
@@ -2746,7 +2755,7 @@ impl Commands {
         if !microphone && !camera {
             return Err(Failure::argument("nothing to change"));
         }
-        self.call(CallRequest::TurnOff { microphone, camera }).await
+        self.call(AppRequest::TurnOff { microphone, camera }).await
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {

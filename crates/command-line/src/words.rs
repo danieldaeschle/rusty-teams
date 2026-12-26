@@ -20,6 +20,7 @@ const NOUNS: &[&str] = &[
     "meeting",
     "member",
     "message",
+    "org",
     "person",
     "presence",
     "reaction",

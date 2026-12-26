@@ -38,6 +38,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: AppVerb,
     },
+    /// The organizations of your account.
+    Org {
+        #[command(subcommand)]
+        verb: OrgVerb,
+    },
     /// Chats, meeting chats and channels.
     Conversation {
         #[command(subcommand)]
@@ -186,6 +191,9 @@ pub enum AppVerb {
         /// Goes to this message.
         message: Option<String>,
     },
+    /// Writes the files for a bug report on this computer and shows where. Look through them
+    /// before you send them.
+    Report,
     /// The script that completes commands in your shell.
     Completion { shell: clap_complete::Shell },
 }
@@ -315,6 +323,14 @@ pub enum DraftVerb {
 
 #[derive(Debug, Subcommand)]
 pub enum TeamVerb {
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OrgVerb {
     List {
         #[command(flatten)]
         extents: Extents,
@@ -687,6 +703,10 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
             std::io::Write::write_all(&mut std::io::stdout(), &script)?;
             Ok(())
         }
+        AppVerb::Report => {
+            let done = Client::new()?.ask("app", "report", &json!({})).await?;
+            printer.single(&done, |item| text_of(item, "path"))
+        }
         AppVerb::Open {
             conversation,
             message,
@@ -893,6 +913,22 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
         &extents,
         printer,
         |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+    )
+    .await
+}
+
+pub async fn org(verb: OrgVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let OrgVerb::List { extents } = verb;
+    list(
+        &Client::new()?,
+        ["org", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| {
+            let mark = if item["shown"] == true { "*" } else { " " };
+            format!("{mark} {}  {}", text_of(item, "name"), text_of(item, "id"))
+        },
     )
     .await
 }
@@ -1452,6 +1488,8 @@ mod tests {
         assert!(parses("teams calendar list"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
+        assert!(parses("teams app report"));
+        assert!(parses("teams org list"));
         assert!(parses("teams file add 19:x a.txt b.txt --no-wait"));
         assert!(!parses("teams file add 19:x"));
         assert!(!parses("teams app open"));

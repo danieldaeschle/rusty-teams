@@ -1,35 +1,45 @@
-//! What the `teams` command asks about the running call.
+//! What the `teams` command asks the app itself, mostly about the running call.
 
 use gpui_kit::App;
-use mcp::{CallAnswer, CallNow, CallRequest};
+use mcp::{AppAnswer, AppRequest, CallNow};
+use serde_json::{Value, json};
 use state::call::summary::CallSummary;
 
-pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
+pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
-    if let CallRequest::Join(target) = &request
+    if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
     {
         return Err("this is not the link of a meeting".to_owned());
     }
-    Ok(app
+    match &request {
+        AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
+        AppRequest::Report => {
+            let written = app.read(cx).create_support_bundle()?;
+            return Ok(json!({"path": written.directory.to_string_lossy()}));
+        }
+        _ => {}
+    }
+    let call = app
         .update(cx, |state, cx| match request {
-            CallRequest::Get => state.call_summary(),
-            CallRequest::Leave => {
+            AppRequest::Orgs | AppRequest::Report => None,
+            AppRequest::Get => state.call_summary(),
+            AppRequest::Leave => {
                 let summary = state.call_summary();
                 if summary.is_some() {
                     state.leave_call(cx);
                 }
                 summary
             }
-            CallRequest::Decline => {
+            AppRequest::Decline => {
                 let ringing = state.ringing_summary();
                 state.decline_ringing_call(cx);
                 ringing
             }
-            CallRequest::Join(target) => {
+            AppRequest::Join(target) => {
                 if target.starts_with("https://") {
                     state.join_meeting_link(&target, cx);
                 } else {
@@ -37,7 +47,7 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                 }
                 state.call_summary()
             }
-            CallRequest::KeepPerson {
+            AppRequest::KeepPerson {
                 user_id,
                 name,
                 followed,
@@ -53,7 +63,7 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                 }
                 None
             }
-            CallRequest::Show {
+            AppRequest::Show {
                 conversation_id,
                 message_id,
             } => {
@@ -67,9 +77,22 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                 }
                 None
             }
-            CallRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
+            AppRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
         })
-        .map(call_now))
+        .map(call_now);
+    serde_json::to_value(call).map_err(|error| error.to_string())
+}
+
+fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
+    let items = orgs.list.iter().map(|org| {
+        json!({
+            "id": org.id,
+            "name": org.name,
+            "guest": org.guest && !org.member,
+            "shown": orgs.is_active(org),
+        })
+    });
+    items.collect()
 }
 
 fn call_now(call: CallSummary) -> CallNow {

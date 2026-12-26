@@ -1,6 +1,6 @@
+mod app_requests;
 pub mod body;
 pub mod bridge;
-mod calls;
 pub mod changes;
 mod demo;
 pub mod extras;
@@ -1070,10 +1070,10 @@ impl AgentApi {
             self.hub.new_chat_answered(&id, answer);
             return;
         }
-        if let mcp::UiEvent::CallAsked { id, request } = event {
+        if let mcp::UiEvent::AppAsked { id, request } = event {
             // The answer reads the app state, which can be reading this entity.
             let hub = self.hub.clone();
-            cx.defer(move |cx| hub.call_answered(id, calls::answer(request, cx)));
+            cx.defer(move |cx| hub.app_answered(id, app_requests::answer(request, cx)));
             return;
         }
         if matches!(event, mcp::UiEvent::TypedDraftChanged) {

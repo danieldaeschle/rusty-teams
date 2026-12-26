@@ -24,7 +24,7 @@ const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 const MAX_PENDING_CHANGES: usize = 5;
-const CALL_ANSWER: Duration = Duration::from_secs(5);
+const APP_ANSWER: Duration = Duration::from_secs(5);
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
@@ -316,10 +316,15 @@ pub struct StatusChange {
     pub for_seconds: Option<u64>,
 }
 
-/// What the command wants to know of the running call, or do to it. These run at once: they make
-/// the user less visible, or open a screen where the user decides.
+/// What the command wants to know of the app or do in it. These run at once: they make the user
+/// less visible in a call, open a screen where the user decides, or stay on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CallRequest {
+pub enum AppRequest {
+    /// The orgs of the account.
+    Orgs,
+    /// Writes the files for a bug report and answers with their folder.
+    Report,
+    /// The running call, or null.
     Get,
     Leave,
     TurnOff {
@@ -345,7 +350,7 @@ pub enum CallRequest {
     },
 }
 
-/// The running call. None in an answer: there is no call.
+/// The running call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CallNow {
     pub title: String,
@@ -359,7 +364,7 @@ pub struct CallNow {
     pub recording: bool,
 }
 
-pub type CallAnswer = Result<Option<CallNow>, String>;
+pub type AppAnswer = Result<serde_json::Value, String>;
 
 /// A meeting of the user's calendar, as the card names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -886,10 +891,10 @@ pub enum UiEvent {
     NewChatDrafted(NewChatDraft),
     /// The command wrote or removed what the user typed in a conversation.
     TypedDraftChanged,
-    /// Answer with [`AgentHub::call_answered`].
-    CallAsked {
+    /// Answer with [`AgentHub::app_answered`].
+    AppAsked {
         id: u64,
-        request: CallRequest,
+        request: AppRequest,
     },
 }
 
@@ -909,8 +914,8 @@ struct HubState {
     pending_changes: Vec<ChangeProposal>,
     /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
-    call_answers: HashMap<u64, oneshot::Sender<CallAnswer>>,
-    calls_asked: u64,
+    app_answers: HashMap<u64, oneshot::Sender<AppAnswer>>,
+    app_asked: u64,
     app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
@@ -2420,26 +2425,26 @@ impl AgentHub {
         self.lock().new_chat_answers.remove(id);
     }
 
-    pub(crate) async fn ask_call(&self, request: CallRequest) -> CallAnswer {
+    pub(crate) async fn ask_app(&self, request: AppRequest) -> AppAnswer {
         let (sender, answer) = oneshot::channel();
         let id = {
             let mut state = self.lock();
-            state.calls_asked += 1;
-            let id = state.calls_asked;
-            state.call_answers.insert(id, sender);
+            state.app_asked += 1;
+            let id = state.app_asked;
+            state.app_answers.insert(id, sender);
             id
         };
-        let _ = self.ui.send(UiEvent::CallAsked { id, request });
-        let answer = tokio::time::timeout(CALL_ANSWER, answer).await;
-        self.lock().call_answers.remove(&id);
+        let _ = self.ui.send(UiEvent::AppAsked { id, request });
+        let answer = tokio::time::timeout(APP_ANSWER, answer).await;
+        self.lock().app_answers.remove(&id);
         match answer {
             Ok(Ok(answer)) => answer,
             _ => Err("rusty-teams did not answer".to_owned()),
         }
     }
 
-    pub fn call_answered(&self, id: u64, answer: CallAnswer) {
-        if let Some(sender) = self.lock().call_answers.remove(&id) {
+    pub fn app_answered(&self, id: u64, answer: AppAnswer) {
+        if let Some(sender) = self.lock().app_answers.remove(&id) {
             sender.send(answer).ok();
         }
     }

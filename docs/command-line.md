@@ -11,6 +11,8 @@ teams message search "release notes" --from Mara
 
 `teams file add CHANNEL PATH...` puts files into the files of a channel. It needs the right to write there and waits on a card above the chat list.
 
+`teams org list` shows the organizations of your account. `teams app report` writes the files for a bug report on this computer and shows the folder.
+
 `teams app open CONVERSATION [MESSAGE]` shows a conversation in the app, which marks it as read.
 
 `teams --help` lists all commands, `teams message list --help` explains one.
