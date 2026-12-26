@@ -310,7 +310,7 @@
       "body": null
     },
     "set the status message": {
-      "source": "presence-service `j`",
+      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`",
       "service": "presence",
       "method": "PUT",
       "path": "v1/me/publishnote",
