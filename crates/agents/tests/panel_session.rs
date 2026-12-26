@@ -104,6 +104,8 @@ def emit(obj):
 if "--resume" in sys.argv and session_id == "missing-reported":
     # As Claude Code 2.1 does, without an init first.
     error = "No conversation found with session ID: " + session_id
+    sys.stderr.write(error + "\n")
+    sys.stderr.flush()
     emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": session_id, "errors": [error]})
     sys.exit(1)
 

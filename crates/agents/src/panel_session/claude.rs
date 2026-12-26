@@ -758,11 +758,15 @@ async fn run_single_turn(
         }
     };
     if let Err(message) = written {
+        let session_refused = proc.refused_session().await;
+        // Closed errors mean that it ended before it read the question: they say why.
+        let ended = proc.agent.stderr_task.is_finished();
+        let reason = proc.agent.last_stderr().filter(|_| ended);
         return SingleTurn::Failed {
-            message,
+            message: reason.unwrap_or(message),
             had_output: false,
             keep_process: false,
-            session_refused: proc.refused_session().await,
+            session_refused,
         };
     }
     proc.awaiting_first_question = false;
@@ -1000,6 +1004,7 @@ async fn run_single_turn(
                                 keep_process: false,
                             };
                         }
+                        let session_refused = proc.refused_session().await;
                         let message = match ended {
                             Err(error) => format!("failed reading from Claude Code: {error}"),
                             Ok(_) => proc.agent.last_stderr().unwrap_or_else(|| {
@@ -1013,7 +1018,7 @@ async fn run_single_turn(
                             message,
                             had_output,
                             keep_process: false,
-                            session_refused: proc.refused_session().await,
+                            session_refused,
                         };
                     }
                 }

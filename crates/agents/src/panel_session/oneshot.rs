@@ -31,12 +31,21 @@ pub(crate) async fn run_actor(
                 done,
                 cancel,
             } => {
-                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                // The CLI gets the question as an argument: stopped before that, it is not started.
+                let pending = if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    PendingCancel::Interrupt
+                } else {
+                    drain_queued_cancel(&mut commands, active_session_id.as_deref())
+                };
+                if !matches!(pending, PendingCancel::None) {
                     let _ = events.send(PanelSessionEvent::TurnInterrupted);
                     let _ = done.send(PanelTurnOutcome::Interrupted {
                         partial_text: String::new(),
                         session_id: active_session_id.clone(),
                     });
+                    if matches!(pending, PendingCancel::Shutdown) {
+                        break;
+                    }
                     continue;
                 }
                 let (outcome, should_exit) = execute_turn(
@@ -412,6 +421,42 @@ mod tests {
             "No conversation found\n\nI searched all chats of last week.",
         ] {
             assert!(!refuses_session(answer, "saved-1"), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_stopped_before_its_start_does_not_start_the_cli() {
+        for cancel in [SessionCommand::Interrupt, SessionCommand::Shutdown] {
+            let mut profile = crate::profile::AgentProfile::claude_host();
+            // Its launch cannot be prepared: the question fails as soon as that is tried.
+            profile.command = "cli {unknown} {prompt}".to_owned();
+            let config = PanelSessionConfig {
+                profile,
+                working_dir: String::new(),
+                system_prompt: String::new(),
+                resume_session_id: None,
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            };
+            let (commands, queued) = mpsc::unbounded_channel();
+            let (events, _received) = mpsc::unbounded_channel();
+            let (done, outcome) = oneshot::channel();
+            let ask = SessionCommand::Ask {
+                prompt: "started".to_owned(),
+                fresh_prompt: "started".to_owned(),
+                events,
+                done,
+                cancel: Default::default(),
+            };
+            assert!(commands.send(ask).is_ok() && commands.send(cancel).is_ok());
+            drop(commands);
+            run_actor(config, queued).await;
+            let outcome = outcome.await.unwrap();
+            assert!(
+                matches!(outcome, PanelTurnOutcome::Interrupted { .. }),
+                "{outcome:?}"
+            );
         }
     }
 
