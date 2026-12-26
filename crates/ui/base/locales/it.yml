@@ -2241,7 +2241,8 @@ composer:
     bad_time: "Inserisci un orario come 14:30."
     blocked_blank: Ancora nulla da pianificare
     blocked_editing: Impossibile pianificare durante la modifica
-    blocked_files: Non è ancora possibile pianificare messaggi con immagini o file
+    blocked_images: "Non è ancora possibile pianificare messaggi con immagini"
+    blocked_upload: "Un file non è ancora stato caricato"
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura

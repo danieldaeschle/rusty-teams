@@ -2247,12 +2247,15 @@ async fn schedule_message_writes_quoted_replies_to_draft_properties_and_preserve
 
     let send_at = base();
     let (draft, recovered) = engine
-        .schedule_message_with_quotes(
+        .schedule_message_with_extras(
             CHAT,
             None,
             "<p>scheduled answer</p>",
             &[],
-            &["m0001".to_owned()],
+            teams_core::ScheduledExtras {
+                quoted_ids: &["m0001".to_owned()],
+                files: &[],
+            },
             send_at,
         )
         .await
@@ -2294,6 +2297,45 @@ async fn schedule_message_writes_quoted_replies_to_draft_properties_and_preserve
             .unwrap()
             .contains("m0999")
     );
+}
+
+#[tokio::test]
+async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_update() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let file = teams_core::FileReference {
+        attachment_id: "f1".to_owned(),
+        content_url: "https://contoso.sharepoint.com/plan.docx".to_owned(),
+        name: "plan.docx".to_owned(),
+    };
+
+    let (draft, recovered) = engine
+        .schedule_message_with_extras(
+            CHAT,
+            None,
+            "<p>see attached</p>",
+            &[],
+            teams_core::ScheduledExtras {
+                quoted_ids: &[],
+                files: std::slice::from_ref(&file),
+            },
+            base(),
+        )
+        .await
+        .unwrap();
+    assert!(recovered.is_none());
+    let files: Vec<serde_json::Value> =
+        serde_json::from_str(draft.properties["files"].as_str().unwrap()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["id"], "f1");
+    assert_eq!(files[0]["fileName"], "plan.docx");
+
+    let updated = engine
+        .update_scheduled(&draft, "<p>updated</p>", &[])
+        .await
+        .unwrap();
+    assert!(updated.html.contains("updated"));
+    assert_eq!(updated.properties["files"], draft.properties["files"]);
 }
 
 #[tokio::test]

@@ -1,9 +1,10 @@
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
+use graph::FileReference;
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
-use crate::compose_drafts::{ComposeContent, compose_content_with_quotes};
+use crate::compose_drafts::{ComposeContent, compose_content_with_extras};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::{MentionInput, ensure_allowed_in_chat};
@@ -11,6 +12,14 @@ use crate::remote::Remote;
 use crate::teams_quote::{stored_quotes, teams_quote};
 
 pub const NOTES_CHAT_ID: &str = "48:notes";
+
+/// What a scheduled message has besides its text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScheduledExtras<'a> {
+    pub quoted_ids: &'a [String],
+    /// Uploaded already: Teams only gets their links.
+    pub files: &'a [FileReference],
+}
 
 impl<R: Remote> SyncEngine<R> {
     pub async fn schedule_message(
@@ -34,37 +43,30 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         send_at: DateTime<Utc>,
     ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
-        self.schedule_message_with_quotes(
+        self.schedule_message_with_extras(
             conversation_id,
             thread_root_id,
             html,
             mentions,
-            &[],
+            ScheduledExtras::default(),
             send_at,
         )
         .await
     }
 
-    pub async fn schedule_message_with_quotes(
+    pub async fn schedule_message_with_extras(
         &self,
         conversation_id: &str,
         thread_root_id: Option<&str>,
         html: &str,
         mentions: &[MentionInput],
-        quoted_ids: &[String],
+        extras: ScheduledExtras<'_>,
         send_at: DateTime<Utc>,
     ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
         let attempt = match self.inner_thread_id(conversation_id, thread_root_id) {
             Ok((id, conversation)) => {
                 let content = self
-                    .scheduled_content(
-                        conversation_id,
-                        &conversation,
-                        html,
-                        mentions,
-                        quoted_ids,
-                        "",
-                    )
+                    .scheduled_content(conversation_id, &conversation, html, mentions, extras, "")
                     .await?;
                 let name = self.display_name().await?;
                 self.remote
@@ -83,7 +85,7 @@ impl<R: Remote> SyncEngine<R> {
                         &Conversation::Chat,
                         html,
                         mentions,
-                        quoted_ids,
+                        extras,
                         "",
                     )
                     .await?;
@@ -120,6 +122,7 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    /// Its files stay as they are: an edit cannot change them.
     pub async fn update_scheduled_with_quotes(
         &self,
         draft: &ScheduledDraft,
@@ -141,16 +144,23 @@ impl<R: Remote> SyncEngine<R> {
             Ok(resolved) => resolved,
             Err(_) => Conversation::Chat,
         };
-        let content = self
+        let extras = ScheduledExtras {
+            quoted_ids,
+            files: &[],
+        };
+        let mut content = self
             .scheduled_content(
                 conversation_id,
                 &conversation,
                 html,
                 mentions,
-                quoted_ids,
+                extras,
                 &draft.html,
             )
             .await?;
+        if let Some(files) = draft.properties.get("files") {
+            content.properties["files"] = files.clone();
+        }
         let display_name = self.display_name().await?;
         self.remote
             .update_scheduled(draft, &content.html, &content.properties, &display_name)
@@ -167,7 +177,7 @@ impl<R: Remote> SyncEngine<R> {
         conversation: &Conversation,
         html: &str,
         mentions: &[MentionInput],
-        quoted_ids: &[String],
+        ScheduledExtras { quoted_ids, files }: ScheduledExtras<'_>,
         saved_html: &str,
     ) -> Result<ComposeContent> {
         let mentions = match conversation {
@@ -192,9 +202,10 @@ impl<R: Remote> SyncEngine<R> {
                 })
                 .collect()
         };
-        compose_content_with_quotes(html, &mentions, MessageImportance::Normal, &quoted).ok_or(
-            Error::Unsupported("a team or tag mention in a scheduled message"),
-        )
+        compose_content_with_extras(html, &mentions, MessageImportance::Normal, &quoted, files)
+            .ok_or(Error::Unsupported(
+                "a team or tag mention in a scheduled message",
+            ))
     }
 
     fn inner_thread_id(

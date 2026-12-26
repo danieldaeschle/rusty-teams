@@ -54,10 +54,21 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
+/// Teams takes no draft without a body, also when it only has files.
+fn scheduled_html(outgoing: &Outgoing) -> String {
+    let html = outgoing.html();
+    if html.is_empty() {
+        "<p></p>".to_owned()
+    } else {
+        html
+    }
+}
+
 fn demo_content(
     html: &str,
     mentions: &[teams_core::MentionInput],
     replies: &[ReplyPreview],
+    files: &[teams_core::FileReference],
 ) -> (String, serde_json::Value) {
     let quote_html: String = replies
         .iter()
@@ -69,11 +80,12 @@ fn demo_content(
             })
         })
         .collect();
-    let (body, mut properties) = teams_core::compose_content(html, mentions, Default::default())
-        .map_or_else(
-            || (html.to_owned(), serde_json::json!({})),
-            |content| (content.html, content.properties),
-        );
+    let (body, mut properties) =
+        teams_core::compose_content_with_files(html, mentions, Default::default(), files)
+            .map_or_else(
+                || (html.to_owned(), serde_json::json!({})),
+                |content| (content.html, content.properties),
+            );
     if !replies.is_empty() {
         let qtd: Vec<_> = replies
             .iter()
@@ -90,9 +102,10 @@ fn demo_draft(
     html: &str,
     mentions: &[teams_core::MentionInput],
     replies: &[ReplyPreview],
+    files: &[teams_core::FileReference],
     send_at: DateTime<Utc>,
 ) -> ScheduledDraft {
-    let (html, properties) = demo_content(html, mentions, replies);
+    let (html, properties) = demo_content(html, mentions, replies, files);
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
@@ -238,11 +251,21 @@ impl ConversationView {
             cx.notify();
             return;
         }
-        let html = outgoing.html();
+        let html = scheduled_html(&outgoing);
         let mentions = outgoing.mentions;
         let replies = outgoing.replies;
+        let files: Vec<teams_core::FileReference> = (outgoing.files.into_iter())
+            .map(|file| file.reference)
+            .collect();
         if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, &mentions, &replies, send_at);
+            let draft = demo_draft(
+                &inner_thread_id,
+                &html,
+                &mentions,
+                &replies,
+                &files,
+                send_at,
+            );
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
             self.finish_scheduling(&conversation_id, None, &composer, inline_reply, window, cx);
@@ -256,12 +279,15 @@ impl ConversationView {
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_quotes(
+                .schedule_message_with_extras(
                     &target,
                     thread_root_id.as_deref(),
                     &html,
                     &mentions,
-                    &quoted_ids,
+                    teams_core::ScheduledExtras {
+                        quoted_ids: &quoted_ids,
+                        files: &files,
+                    },
                     send_at,
                 )
                 .await
@@ -386,7 +412,7 @@ impl ConversationView {
         self.change_scheduled(
             &edit.message_id.clone(),
             ScheduledAction::Update {
-                html: outgoing.html(),
+                html: scheduled_html(&outgoing),
                 mentions: outgoing.mentions,
                 replies: outgoing.replies,
             },
@@ -528,7 +554,10 @@ impl ConversationView {
                 mentions,
                 replies,
             } => {
-                let (html, properties) = demo_content(html, mentions, replies);
+                let (html, mut properties) = demo_content(html, mentions, replies, &[]);
+                if let Some(files) = draft.properties.get("files") {
+                    properties["files"] = files.clone();
+                }
                 let updated = ScheduledDraft {
                     html,
                     properties,
