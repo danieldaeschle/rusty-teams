@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "ارجع إلى منشورات القناة لتعديل هذه المسودة."
   composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
+  proposes_forward: "%{agent} يقترح إعادة توجيه رسالة"
   proposes_reply: "يقترح %{agent} ردًا"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"

@@ -7,7 +7,10 @@ mod files;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use mcp::{MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome, ReactionProposal};
+use mcp::{
+    ForwardedFrom, MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome,
+    ReactionProposal,
+};
 use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
@@ -109,6 +112,9 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, reason, cx);
         return false;
+    }
+    if let Some(from) = entry.proposal.forward.clone() {
+        return forward(state, engine, entry.proposal, from, cx);
     }
     if let Some(send_at) = entry.proposal.send_at
         && send_at <= Utc::now()
@@ -268,7 +274,7 @@ fn schedule(
             Err(error) => Err(short_error(&error)),
         };
         cx.update(|cx| match result {
-            Ok(draft) if agent_api::take_scheduled(&proposal, cx) => {
+            Ok(draft) if agent_api::take_sent(&proposal, cx) => {
                 state
                     .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
                     .ok();
@@ -276,6 +282,63 @@ fn schedule(
             }
             // Discarded while the request was on its way.
             Ok(draft) => cancel(&state, engine, draft, cx),
+            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+        });
+    })
+    .detach();
+    true
+}
+
+/// Like `schedule`: the draft stays on its card until Teams has taken it.
+fn forward(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    from: ForwardedFrom,
+    cx: &mut App,
+) -> bool {
+    let target_id = proposal.conversation_id.clone();
+    if message(state, &from.conversation_id, &from.message_id, cx).is_none() {
+        agent_api::hold_for_review(&target_id, cx);
+        agent_api::fail_proposal(&target_id, tr("agent_run.message_gone"), cx);
+        return false;
+    }
+    if !agent_api::owns_store(engine.store(), cx) {
+        agent_api::hold_for_review(&target_id, cx);
+        return false;
+    }
+    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+        return false;
+    };
+    if !hub.may_upload(&proposal, OutboxTarget::Flat) {
+        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        return false;
+    }
+    let delivery_id = new_outbox_id();
+    agent_api::expect_delivery(&proposal.id, &delivery_id, cx);
+    let comment = proposal.text.clone();
+    let receiver = runtime::spawn(async move {
+        engine
+            .forward_messages(
+                &from.conversation_id,
+                &target_id,
+                &[from.message_id],
+                &comment,
+            )
+            .await
+    });
+    cx.spawn(async move |cx| {
+        let result = match receiver.await {
+            Ok(Ok(sent)) => Ok(sent.message_id),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        };
+        cx.update(|cx| match result {
+            Ok(message_id) => {
+                agent_api::take_sent(&proposal, cx);
+                let message_id = Some(message_id).filter(|id| !id.is_empty());
+                agent_api::settle_delivery(&delivery_id, Ok(message_id), cx);
+            }
             Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
         });
     })

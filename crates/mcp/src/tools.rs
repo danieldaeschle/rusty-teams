@@ -27,7 +27,7 @@ use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 use crate::auth::Caller;
 use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
 use crate::hub::{
-    AgentHub, DraftPerson, FreeWritingAsk, MessageAction, NewChatDraft, NewProposal,
+    AgentHub, DraftPerson, ForwardedFrom, FreeWritingAsk, MessageAction, NewChatDraft, NewProposal,
     NewReactionProposal, ProposalFile, ProposalImage, ProposalMention,
 };
 use crate::meetings::{
@@ -1691,6 +1691,7 @@ impl TeamsTools {
                     reply_to_message_id,
                     subject,
                     send_at,
+                    forward: None,
                     mentions,
                     images,
                     files,
@@ -1716,6 +1717,49 @@ impl TeamsTools {
         if let Some(send_at) = proposal.send_at {
             result["send_at"] = json!(send_at);
         }
+        if !proposal.direct {
+            result["next"] = json!(REVIEW_NEXT);
+        }
+        Ok(render(result))
+    }
+
+    /// Drafts a forwarded message in the chat it goes to, so the write access, the review and the
+    /// write windows of that chat apply. The chat it comes from only needs read access.
+    pub(crate) fn forward_as(
+        &self,
+        from: ForwardedFrom,
+        target_id: String,
+        comment: &str,
+        agent: Option<String>,
+    ) -> Result<String, String> {
+        self.readable_message(&from.conversation_id, &from.message_id)?;
+        let store = self.store()?;
+        let kind = self.readable_kind(&store, &target_id)?;
+        if !self.hub.policy().can_write(kind, &target_id) {
+            return Err(WRITE_DISABLED.to_owned());
+        }
+        if kind == ConversationKind::Channel {
+            return Err("a message can only be forwarded to a chat".to_owned());
+        }
+        let comment = comment.trim();
+        if comment.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "the comment may have at most {MAX_PROPOSAL_CHARACTERS} characters"
+            ));
+        }
+        let writer = Some(self.writer(None));
+        let direct = !self.hub.needs_review(&target_id, writer.as_deref());
+        let proposal = self.hub.add_proposal(NewProposal {
+            conversation_id: target_id,
+            text: comment.to_owned(),
+            forward: Some(from),
+            agent,
+            writer,
+            direct,
+            ..Default::default()
+        })?;
+        let mut result =
+            json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
         if !proposal.direct {
             result["next"] = json!(REVIEW_NEXT);
         }

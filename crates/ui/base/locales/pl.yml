@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
   composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
+  proposes_forward: "%{agent} proponuje przekazać wiadomość"
   proposes_reply: "%{agent} proponuje odpowiedź"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"

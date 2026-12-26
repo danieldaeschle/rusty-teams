@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Bu taslağı düzenlemek için kanal gönderilerine dönün."
   composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
+  proposes_forward: "%{agent} bir iletiyi iletmeyi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}

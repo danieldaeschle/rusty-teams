@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "请返回频道帖子以编辑此草稿。"
   composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
+  proposes_forward: "%{agent} 建议转发一条消息"
   proposes_reply: "%{agent} 建议这样回复"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"

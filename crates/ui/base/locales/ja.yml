@@ -1792,6 +1792,7 @@ proposal:
   hours_ago: "%{count} 時間前"
   days_ago: "%{count} 日前"
   proposes_post: "%{agent} が投稿を提案しています"
+  proposes_forward: "%{agent} がメッセージの転送を提案しています"
   proposes_reply: "%{agent} が返信を提案しています"
   outdated: "%{agent} の返信は古くなっています - あなたは %{time} に返信済みです"
   could_not_send: "送信できませんでした - %{reason}"

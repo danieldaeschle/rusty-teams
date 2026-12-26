@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
   composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
+  proposes_forward: "%{agent} propose de transférer un message"
   proposes_reply: "%{agent} propose une réponse"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"

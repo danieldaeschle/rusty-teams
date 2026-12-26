@@ -16,7 +16,7 @@ use crate::i18n::tr;
 use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
-use crate::views::composer::ComposerEvent;
+use crate::views::composer::{ComposerEvent, ReplyPreview};
 use crate::views::proposal_card::{self, CardActions, FeedbackField, needs_upload, outgoing_for};
 use crate::views::proposal_parts::{CardAction, mentions, picture_files};
 
@@ -75,7 +75,9 @@ impl ConversationView {
             .reply_to_message_id
             .as_deref()
             .and_then(|message_id| self.reply_target(message_id, cx))
-            .map(|(_, preview)| {
+            .map(|(_, preview)| preview)
+            .or_else(|| self.forwarded_preview(&entry.proposal, cx))
+            .map(|preview| {
                 let excerpt: String = preview.excerpt.chars().take(QUOTE_CHARS).collect();
                 format!("{}: {excerpt}", preview.author)
             });
@@ -305,6 +307,21 @@ impl ConversationView {
         Some((conversation_id, entry))
     }
 
+    /// What a draft forwards, from the chat it comes from.
+    fn forwarded_preview(&self, proposal: &mcp::Proposal, cx: &App) -> Option<ReplyPreview> {
+        let from = proposal.forward.as_ref()?;
+        let state = self.app.read(cx);
+        let record = state.message_record(&from.conversation_id, &from.message_id)?;
+        Some(ReplyPreview {
+            message_id: record.message_id.clone(),
+            author: record
+                .sender_name
+                .clone()
+                .unwrap_or_else(|| tr("common.unknown")),
+            excerpt: crate::rows::reply_excerpt(&record),
+        })
+    }
+
     fn send_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.try_send_proposal(window, cx);
     }
@@ -339,7 +356,7 @@ impl ConversationView {
             agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
             return false;
         }
-        if !entry.proposal.files.is_empty() || entry.proposal.send_at.is_some() {
+        if !entry.proposal.files.is_empty() || entry.proposal.goes_as_it_is() {
             return crate::agent_direct::send_message(&self.app, entry, cx);
         }
         let target = entry
@@ -454,8 +471,7 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        if entry.status == agent_api::ProposalStatus::Uploading || entry.proposal.send_at.is_some()
-        {
+        if entry.status == agent_api::ProposalStatus::Uploading || entry.proposal.goes_as_it_is() {
             return;
         }
         let reply_to = entry.proposal.reply_to_message_id.as_deref();

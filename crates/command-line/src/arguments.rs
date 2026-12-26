@@ -282,6 +282,23 @@ pub enum MessageVerb {
         /// An attached file, up to 4. It always waits for your review.
         #[arg(long = "file", value_name = "PATH")]
         files: Vec<String>,
+        /// Teams sends it at this time, at most 7 days ahead. Only with text.
+        #[arg(long, value_name = "T", value_parser = time::parse,
+            conflicts_with_all = ["images", "files", "subject"])]
+        at: Option<DateTime<Utc>>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Forwards a message to a chat, with its pictures and files.
+    Forward {
+        conversation: String,
+        message: String,
+        /// The chat it goes to.
+        #[arg(long, value_name = "CONVERSATION")]
+        to: String,
+        /// Markdown above the forwarded message, or - to read it from the input.
+        #[arg(long)]
+        comment: Option<String>,
         #[command(flatten)]
         review: Review,
     },
@@ -613,6 +630,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             subject,
             images,
             files,
+            at,
             review,
         } => {
             let asked = asked([
@@ -622,9 +640,26 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("subject", json!(subject)),
                 ("images", json!(write::absolute(images)?)),
                 ("files", json!(write::absolute(files)?)),
+                ("at", json!(at)),
             ]);
             let asked = Value::Object(asked);
             write::run(&client, ["message", "send"], &asked, &review, printer).await
+        }
+        MessageVerb::Forward {
+            conversation,
+            message,
+            to,
+            comment,
+            review,
+        } => {
+            let comment = comment.map(|text| write::text(Some(text))).transpose()?;
+            let asked = json!({
+                "conversation": conversation,
+                "message": message,
+                "to": to,
+                "comment": comment.unwrap_or_default(),
+            });
+            write::run(&client, ["message", "forward"], &asked, &review, printer).await
         }
         MessageVerb::Edit {
             conversation,
@@ -828,6 +863,14 @@ mod tests {
         assert!(!parses("teams message list --state later"));
         assert!(parses("teams message set 19:x 1 --saved off"));
         assert!(!parses("teams message set 19:x 1"));
+        assert!(parses(
+            "teams message forward 19:x 1 --to 19:y --comment see"
+        ));
+        assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams message send 19:x hello --at +1d"));
+        assert!(!parses(
+            "teams message send 19:x hello --at +1d --file a.pdf"
+        ));
     }
 
     #[test]

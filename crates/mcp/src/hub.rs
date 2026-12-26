@@ -129,6 +129,8 @@ pub struct Proposal {
     pub text: String,
     /// When Teams should send it; None sends as soon as the user accepts.
     pub send_at: Option<DateTime<Utc>>,
+    /// The message this forwards; the text is the comment to it.
+    pub forward: Option<ForwardedFrom>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -141,7 +143,20 @@ pub struct Proposal {
     pub direct: bool,
 }
 
+/// The message a draft forwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardedFrom {
+    pub conversation_id: String,
+    pub message_id: String,
+}
+
 impl Proposal {
+    /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
+    /// be edited there, and it stays a draft until Teams has taken it.
+    pub fn goes_as_it_is(&self) -> bool {
+        self.send_at.is_some() || self.forward.is_some()
+    }
+
     /// The text, or the file names of a draft that only has files.
     pub fn summary(&self) -> String {
         if !self.text.is_empty() {
@@ -170,6 +185,7 @@ pub struct NewProposal {
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
     pub send_at: Option<DateTime<Utc>>,
+    pub forward: Option<ForwardedFrom>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -1047,6 +1063,7 @@ impl AgentHub {
             subject: new.subject,
             text: new.text,
             send_at: new.send_at,
+            forward: new.forward,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1074,6 +1091,8 @@ impl AgentHub {
                 subject: proposal.subject.clone(),
                 text: proposal.text.clone(),
                 send_at: proposal.send_at,
+                forward: (proposal.forward.as_ref())
+                    .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1183,7 +1202,7 @@ impl AgentHub {
                 same_writer,
             );
         }
-        if proposal.direct && (!proposal.files.is_empty() || proposal.send_at.is_some()) {
+        if proposal.direct && (!proposal.files.is_empty() || proposal.goes_as_it_is()) {
             // From now on, not only once the app starts the upload.
             state
                 .uploading
@@ -2580,6 +2599,10 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
         subject: record.subject,
         text: record.text,
         send_at: record.send_at,
+        forward: (record.forward).map(|(conversation_id, message_id)| ForwardedFrom {
+            conversation_id,
+            message_id,
+        }),
         mentions: record
             .mentions
             .into_iter()
@@ -3321,7 +3344,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scheduled_draft_keeps_its_send_at_through_a_restart_and_a_revision() {
+    fn a_draft_keeps_its_time_and_what_it_forwards_through_a_restart_and_a_revision() {
         let (hub, _ui, store) = hub_with(open_policy());
         let send_at = now_millis() + chrono::Duration::days(1);
         let proposal = hub
@@ -3329,6 +3352,10 @@ mod tests {
                 conversation_id: "c1".into(),
                 text: "tomorrow".into(),
                 send_at: Some(send_at),
+                forward: Some(ForwardedFrom {
+                    conversation_id: "19:a b@thread.v2".into(),
+                    message_id: "17".into(),
+                }),
                 ..Default::default()
             })
             .unwrap();
@@ -3966,6 +3993,7 @@ mod tests {
                 subject: None,
                 text: "x".to_owned(),
                 send_at: None,
+                forward: None,
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),

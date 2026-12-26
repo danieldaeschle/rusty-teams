@@ -508,6 +508,9 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
         ),
         ProposalStatus::Pending => (
             match entry.proposal.subject {
+                _ if entry.proposal.forward.is_some() => {
+                    tr_with("proposal.proposes_forward", &[("agent", &agent)])
+                }
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
                 None => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
             },
@@ -763,8 +766,8 @@ pub fn render(
                 actions.send.clone(),
             ))
         })
-        // The compose box sends at once and would lose the time.
-        .when(entry.proposal.send_at.is_none(), |row| {
+        // The compose box would lose the time or the forwarded message.
+        .when(!entry.proposal.goes_as_it_is(), |row| {
             row.child(card_button(
                 "proposal-edit",
                 tr("proposal.edit"),

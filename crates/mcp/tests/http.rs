@@ -2947,6 +2947,37 @@ async fn the_command_changes_the_chat_list_only_with_its_own_right() {
 }
 
 #[tokio::test]
+async fn the_command_forwards_into_the_chat_that_reviews_it() {
+    let harness = Harness::start(true).await;
+    let message = {
+        let mut found = harness.store.messages(ALLOWED_CHAT, None, 1).unwrap();
+        found.pop().unwrap().message_id
+    };
+    let forward = |from: &str, message: &str, to: &str| json!({"conversation": from, "message": message, "to": to, "comment": "FYI"});
+    for asked in [
+        forward(HIDDEN_CHAT, "1", ALLOWED_CHAT),
+        forward(ALLOWED_CHAT, &message, HIDDEN_CHAT),
+        forward(ALLOWED_CHAT, "unknown", ALLOWED_CHAT),
+        forward(ALLOWED_CHAT, &message, CHANNEL),
+    ] {
+        let (status, answer) = command(&harness, "message/forward", asked.clone()).await;
+        assert!(status >= 400, "{asked}: {answer}");
+    }
+    assert!(harness.hub.pending_proposal(ALLOWED_CHAT).is_none());
+
+    let asked = forward(ALLOWED_CHAT, &message, ALLOWED_CHAT);
+    let (status, answer) = command(&harness, "message/forward", asked).await;
+    assert_eq!(status, 200, "{answer}");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!((draft.text.as_str(), draft.direct), ("FYI", false));
+    let from = draft.forward.unwrap();
+    assert_eq!(
+        (from.conversation_id.as_str(), from.message_id),
+        (ALLOWED_CHAT, message)
+    );
+}
+
+#[tokio::test]
 async fn the_command_lists_scheduled_messages_of_allowed_conversations() {
     let harness = Harness::start(false).await;
     let ids = |list: &Value| -> Vec<String> {

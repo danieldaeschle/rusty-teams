@@ -114,6 +114,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             subject: None,
             text: text.to_owned(),
             send_at: None,
+            forward: None,
             mentions: mentions
                 .iter()
                 .map(|(user_id, name)| mcp::ProposalMention {

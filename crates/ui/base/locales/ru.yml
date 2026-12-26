@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: Вернитесь к публикациям канала, чтобы изменить этот черновик.
   composer_busy: Завершите или очистите текущий черновик, прежде чем изменять этот.
   proposes_post: "%{agent} предлагает публикацию"
+  proposes_forward: "%{agent} предлагает переслать сообщение"
   proposes_reply: "%{agent} предлагает ответ"
   outdated: "Ответ %{agent} устарел — вы уже ответили в %{time}"
   could_not_send: "Не удалось отправить — %{reason}"

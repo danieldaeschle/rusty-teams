@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Quay lại bài đăng của kênh để chỉnh sửa bản nháp này."
   composer_busy: "Hãy hoàn tất hoặc xóa bản nháp hiện tại trước khi chỉnh sửa bản này."
   proposes_post: "%{agent} đề xuất một bài đăng"
+  proposes_forward: "%{agent} đề xuất chuyển tiếp một tin nhắn"
   proposes_reply: "%{agent} đề xuất một phản hồi"
   outdated: "Phản hồi của %{agent} đã cũ - bạn đã trả lời lúc %{time}"
   could_not_send: "Không gửi được - %{reason}"

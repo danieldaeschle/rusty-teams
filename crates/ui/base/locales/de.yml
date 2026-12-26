@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Kehren Sie zu den Kanalbeiträgen zurück, um diesen Entwurf zu bearbeiten."
   composer_busy: "Schliessen Sie den aktuellen Entwurf ab oder leeren Sie ihn, bevor Sie diesen bearbeiten."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
+  proposes_forward: "%{agent} schlägt vor, eine Nachricht weiterzuleiten"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"

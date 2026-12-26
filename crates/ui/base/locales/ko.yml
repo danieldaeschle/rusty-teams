@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "이 초안을 편집하려면 채널 게시물로 돌아가세요."
   composer_busy: "이 초안을 편집하기 전에 현재 초안을 완료하거나 지우세요."
   proposes_post: "%{agent}의 게시물 제안"
+  proposes_forward: "%{agent}의 메시지 전달 제안"
   proposes_reply: "%{agent}의 회신 제안"
   outdated: "%{agent}의 회신이 최신이 아닙니다 - %{time}에 이미 회신했습니다"
   could_not_send: "보내지 못했습니다 - %{reason}"

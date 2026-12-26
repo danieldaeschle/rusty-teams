@@ -83,12 +83,16 @@ With `json` and `jsonl` an error is one object on the error output: `{"error": {
 ```bash
 teams message send "19:abc@thread.v2" "The build is **green**"
 tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
+teams message send "19:abc@thread.v2" "Good morning" --at +12h
+teams message forward "19:abc@thread.v2" 1700000000000 --to "19:def@thread.v2" --comment "FYI"
 teams reaction add "19:abc@thread.v2" 1700000000000 👍
 ```
 
 Turn on **Write messages and reactions** in Settings first. With **Review before sending** on, the command shows a draft in the app and waits for your decision. `--timeout 10m` stops waiting, `--no-wait` does not wait at all. The draft stays in the app in both cases.
 
-Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
+Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `--at` lets Teams send the message later, at most 7 days ahead and only with text; exit code 0 then means that Teams keeps it. `message forward` needs write access to the chat it goes to, and the review shows there. Channels cannot be the target.
+
+`message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
 

@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: Return to the channel posts to edit this draft.
   composer_busy: Finish or clear the current draft before editing this one.
   proposes_post: "%{agent} proposes a post"
+  proposes_forward: "%{agent} proposes to forward a message"
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"

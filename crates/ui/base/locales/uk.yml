@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Поверніться до дописів каналу, щоб змінити цю чернетку."
   composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
+  proposes_forward: "%{agent} пропонує переслати повідомлення"
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"

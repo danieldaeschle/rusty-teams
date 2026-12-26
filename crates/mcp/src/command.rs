@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::hub::{AgentHub, EventKind};
+use crate::hub::{AgentHub, EventKind, ForwardedFrom};
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
@@ -230,6 +230,7 @@ async fn answer(
             Ok(asked) => commands.send(asked).await,
             Err(error) => Err(error),
         },
+        ("message", "forward") => parse(&body).and_then(|asked| commands.forward(asked)),
         ("message", "edit") => match parse(&body) {
             Ok(asked) => commands.edit(asked).await,
             Err(error) => Err(error),
@@ -434,6 +435,16 @@ struct SendAsked {
     images: Vec<String>,
     #[serde(default)]
     files: Vec<String>,
+    at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ForwardAsked {
+    conversation: String,
+    message: String,
+    to: String,
+    #[serde(default)]
+    comment: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1441,12 +1452,23 @@ impl Commands {
             images: Some(images.collect()),
             files: Some(files.collect()),
             ask_free_writing: None,
-            send_at: None,
+            send_at: asked.at,
         };
         let result = self
             .tools
             .write_message_as(params, Some(AGENT.to_owned()))
             .await;
+        self.started(since, result)
+    }
+
+    fn forward(&self, asked: ForwardAsked) -> Answer {
+        let since = self.hub.last_seq();
+        let from = ForwardedFrom {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        let agent = Some(AGENT.to_owned());
+        let result = self.tools.forward_as(from, asked.to, &asked.comment, agent);
         self.started(since, result)
     }
 

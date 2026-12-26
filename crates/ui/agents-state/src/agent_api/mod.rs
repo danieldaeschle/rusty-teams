@@ -483,8 +483,8 @@ pub fn take_for_edit(proposal: &Proposal, cx: &mut App) -> bool {
     })
 }
 
-/// Teams keeps the message of this draft for later. False when the draft is gone meanwhile.
-pub fn take_scheduled(proposal: &Proposal, cx: &mut App) -> bool {
+/// Teams has taken the message of this draft. False when the draft is gone meanwhile.
+pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
     handle(cx).is_some_and(|api| {
         api.update(cx, |api, cx| {
             if !api.hub.resolve(&proposal.id, Outcome::Sent) {
@@ -1224,9 +1224,9 @@ mod tests {
             upload_failed(&draft, "offline".into(), cx);
             assert!(proposal("c1", cx).is_some());
             assert!(begin_upload(&draft, cx).is_some());
-            assert!(super::take_scheduled(&draft, cx));
+            assert!(super::take_sent(&draft, cx));
             assert!(proposal("c1", cx).is_none());
-            assert!(!super::take_scheduled(&draft, cx), "discarded meanwhile");
+            assert!(!super::take_sent(&draft, cx), "discarded meanwhile");
         });
     }
 

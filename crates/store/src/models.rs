@@ -510,6 +510,8 @@ pub struct AgentProposalRecord {
     pub text: String,
     /// When Teams should send it; None sends as soon as the user accepts.
     pub send_at: Option<DateTime<Utc>>,
+    /// The message to forward, by conversation and message id. The text is the comment to it.
+    pub forward: Option<(String, String)>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,

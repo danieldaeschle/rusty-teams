@@ -2065,6 +2065,7 @@ proposal:
   return_to_posts: "Volte às postagens do canal para editar este rascunho."
   composer_busy: "Conclua ou limpe o rascunho atual antes de editar este."
   proposes_post: "%{agent} propõe uma postagem"
+  proposes_forward: "%{agent} propõe encaminhar uma mensagem"
   proposes_reply: "%{agent} propõe uma resposta"
   outdated: "A resposta de %{agent} está desatualizada - você respondeu às %{time}"
   could_not_send: "Não foi possível enviar - %{reason}"
