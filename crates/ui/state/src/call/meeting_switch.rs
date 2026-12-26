@@ -256,7 +256,10 @@ impl AppState {
         let meeting = call.model.kind == CallKind::Meeting;
         self.call_background = call.model.background.clone();
         self.call_video_quality = call.model.video_quality;
+        let speaker = call.speaker;
         self.call = Some(call);
+        // The other call left its own level on the shared output.
+        self.play_at(speaker);
         self.follow_system_mic(cx);
         if !meeting {
             // Only the consult call received mic settings changed during the consult.
@@ -418,6 +421,31 @@ mod tests {
             assert!(state.held_call.is_none());
             assert_eq!(first.try_recv_command(), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_muted_speaker_stays_muted_when_its_meeting_comes_back(cx: &mut TestAppContext) {
+        use crate::call::SpeakerLevel;
+
+        let (app, mut first) = in_meeting(cx);
+        let (handle, _second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.set_call_speaker(SpeakerLevel::at(40).toggled(), cx);
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call_speaker(), SpeakerLevel::at(40));
+            while first.try_recv_command().is_some() {}
+            let held = state.held_call.take().unwrap();
+            state.restore_held_call(held, cx);
+            assert_eq!(state.call_speaker().heard(), 0);
+        });
+        assert_eq!(
+            first.try_recv_command(),
+            Some(CallCommand::SetSpeakerVolume(0))
+        );
     }
 
     #[gpui_kit::test]

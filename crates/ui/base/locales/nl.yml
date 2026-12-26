@@ -551,6 +551,7 @@ calls:
     microphone: Microfoon
     speaker: Luidspreker
     mute_speaker: "Luidspreker dempen"
+    unmute_speaker: "Dempen van luidspreker opheffen"
     return_main: Terug naar de hoofdvergadering
     breakout_room: Deelsessie
     on_hold: In de wacht

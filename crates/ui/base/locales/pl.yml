@@ -847,6 +847,7 @@ calls:
     microphone: Mikrofon
     speaker: Głośnik
     mute_speaker: "Wycisz głośnik"
+    unmute_speaker: "Wyłącz wyciszenie głośnika"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone

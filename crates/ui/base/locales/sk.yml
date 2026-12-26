@@ -847,6 +847,7 @@ calls:
     microphone: Mikrofón
     speaker: Reproduktor
     mute_speaker: "Stlmiť reproduktor"
+    unmute_speaker: "Zrušiť stlmenie reproduktora"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané

@@ -184,7 +184,7 @@ pub(crate) mod frames {
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
-    use crate::views::call_speaker::SPEAKER_VOLUME_TAG;
+    use crate::views::call_speaker::{SPEAKER_PERCENT_TAG, SPEAKER_VOLUME_TAG};
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -3813,9 +3813,10 @@ pub(crate) mod frames {
             .count();
         assert!(above >= 4, "the level row sits under the microphones");
         assert!(found.is_empty(), "{}", found.join("\n"));
-        // First key: the label. Then Default device, the two microphones,
-        // and past the level row the automatic sensitivity switch.
-        for _ in 0..5 {
+        // The speaker label, Default device, the headset and the volume row. Then the
+        // microphone label, Default device, the two microphones, and past the level row the
+        // automatic sensitivity switch.
+        for _ in 0..9 {
             call_visual.simulate_keystrokes("down");
         }
         // The pointer resting on the level row does not take the pick away.
@@ -8527,7 +8528,7 @@ pub(crate) mod frames {
             .debug_bounds(SPEAKER_VOLUME_TAG)
             .expect("speaker volume row rendered");
         let level =
-            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker);
+            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker());
         let glyph = point(row.left() + px(8.), row.center().y);
         call_window.simulate_click(glyph, Default::default());
         assert_eq!(level(&mut call_window).heard(), 0);
@@ -8536,6 +8537,12 @@ pub(crate) mod frames {
         call_window.simulate_click(row.center(), Default::default());
         let volume = level(&mut call_window);
         assert!((30..80).contains(&volume.heard()), "{volume:?}");
+        call_window.simulate_mouse_move(row.center(), None, Default::default());
+        collect(&mut call_window, None);
+        let percent = call_window
+            .debug_bounds(SPEAKER_PERCENT_TAG)
+            .expect("the volume shows above the thumb");
+        assert!(percent.bottom() <= row.center().y, "{percent:?} {row:?}");
         assert!(call_window.debug_bounds(SPEAKER_VOLUME_TAG).is_some());
         assert!(menu_item(&mut call_window, "Mute speaker").is_some());
     }
@@ -8727,7 +8734,7 @@ pub(crate) mod frames {
             point(mic.right() - px(8.), mic.center().y),
             Default::default(),
         );
-        assert_device_menu_scrolls_to(&mut call_window, "Guard Speaker 29");
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Microphone 29");
     }
 
     /// A blocked noise switch gets no highlight under the pointer and reads

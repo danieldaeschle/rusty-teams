@@ -847,6 +847,7 @@ calls:
     microphone: "Micrô"
     speaker: "Loa"
     mute_speaker: "Tắt tiếng loa"
+    unmute_speaker: "Bật tiếng loa"
     return_main: "Trở lại cuộc họp chính"
     breakout_room: "Phòng chia theo nhóm"
     on_hold: "Đang giữ máy"

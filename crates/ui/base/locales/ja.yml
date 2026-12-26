@@ -753,6 +753,7 @@ calls:
     microphone: マイク
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中

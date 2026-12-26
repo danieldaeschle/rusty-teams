@@ -847,6 +847,7 @@ calls:
     microphone: ميكروفون
     speaker: مكبر صوت
     mute_speaker: "كتم مكبر الصوت"
+    unmute_speaker: "إلغاء كتم مكبر الصوت"
     return_main: العودة إلى الاجتماع الرئيسي
     breakout_room: غرفة فرعية
     on_hold: في وضع الانتظار

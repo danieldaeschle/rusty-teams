@@ -847,6 +847,7 @@ calls:
     microphone: Мікрофон
     speaker: Динамік
     mute_speaker: "Вимкнути звук динаміка"
+    unmute_speaker: "Увімкнути звук динаміка"
     return_main: Повернутися до основної наради
     breakout_room: Окрема кімната
     on_hold: На утриманні

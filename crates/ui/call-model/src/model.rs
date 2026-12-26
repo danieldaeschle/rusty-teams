@@ -24,6 +24,7 @@ use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
 use super::report::SharedRecorder;
 use super::share_view::ShareStage;
+use super::speaker_level::SpeakerLevel;
 use super::stage_layout::{
     FILMSTRIP_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size, split_overflow,
 };
@@ -88,6 +89,7 @@ pub struct ActiveCall {
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
+    pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
     pub timer_draft_ms: u64,
@@ -196,6 +198,7 @@ impl ActiveCall {
             pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
+            speaker: SpeakerLevel::default(),
             report: None,
             timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
             timer_setup_open: false,

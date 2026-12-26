@@ -847,6 +847,7 @@ calls:
     microphone: Mikrofon
     speaker: Lautsprecher
     mute_speaker: "Lautsprecher stummschalten"
+    unmute_speaker: "Stummschaltung des Lautsprechers aufheben"
     return_main: Zur Hauptbesprechung zurück
     breakout_room: Breakout-Raum
     on_hold: Gehalten
