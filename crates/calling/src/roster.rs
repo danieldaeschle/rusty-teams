@@ -163,6 +163,9 @@ pub struct Member {
     pub in_lobby: bool,
     pub(crate) joined: bool,
     pub(crate) membership_since: u64,
+    /// Last roster sequence confirming this membership, independent of the
+    /// participant's version. A name edit confirms presence without a new join.
+    pub(crate) confirmed_at: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
@@ -207,6 +210,7 @@ pub struct Roster {
     /// were in the meeting.
     meeting_floor: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
+    preview: bool,
     // A count drop invalidates names without proving anyone specific left.
     // A full list at that same sequence can still confirm them.
     preview_cutoffs: BTreeMap<String, u64>,
@@ -252,7 +256,7 @@ impl Roster {
         if body["type"] == "MultiPartyEndpoint" {
             return self.apply_snapshot(body);
         }
-        self.apply_update(body, false, None)
+        self.apply_update(body, false, None, false)
     }
 
     fn apply_update(
@@ -260,6 +264,7 @@ impl Roster {
         body: &Value,
         infer_active: bool,
         full_sequence: Option<u64>,
+        complete_before_delta: bool,
     ) -> bool {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
@@ -336,13 +341,21 @@ impl Roster {
             {
                 continue;
             }
-            if known.is_some_and(|index| self.members[index].version > version) {
+            let sequence = body["sequenceNumber"].as_u64().unwrap_or(version);
+            if known.is_some_and(|index| {
+                let member = &self.members[index];
+                member.version > version
+                    || (self.preview
+                        && body["sequenceNumber"]
+                            .as_u64()
+                            .is_some_and(|seq| seq < member.confirmed_at))
+            }) {
                 continue;
             }
             if self
                 .listed_floors
                 .get(mri)
-                .is_some_and(|floor| version <= *floor)
+                .is_some_and(|floor| (if self.preview { sequence } else { version }) <= *floor)
             {
                 continue;
             }
@@ -361,12 +374,19 @@ impl Roster {
             if let Some(sequence) = confirmed {
                 self.listed_floors.insert(mri.clone(), sequence);
             }
-            let member = member_from(
+            let mut member = member_from(
                 mri,
                 participant,
                 version,
                 known.map(|index| &self.members[index]),
             );
+            if self.preview {
+                member.confirmed_at = member.confirmed_at.max(sequence);
+                // Only a complete roster makes a first sighting a known join.
+                if complete_before_delta && known.is_none() {
+                    member.membership_since = sequence;
+                }
+            }
             // Snapshots from before admission did not see the meeting; people
             // already in it now arrive with older versions.
             if self.own_mri.as_deref() == Some(mri.as_str())
@@ -389,7 +409,13 @@ impl Roster {
         self.apply_full(snapshot, false)
     }
 
+    pub(crate) fn apply_preview_delta(&mut self, body: &Value, complete: bool) -> bool {
+        self.preview = true;
+        self.apply_update(body, false, None, complete)
+    }
+
     pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
+        self.preview = true;
         // The preview also tracks subscribers for headcount exclusions.
         self.apply_full(snapshot, snapshot["type"] == "MultiPartyEndpoint");
     }
@@ -479,7 +505,7 @@ impl Roster {
         let full_sequence = snapshot["sequenceNumber"]
             .as_u64()
             .filter(|_| !partial && !waiting);
-        self.apply_update(snapshot, infer_active, full_sequence);
+        self.apply_update(snapshot, infer_active, full_sequence, false);
         if partial && !waiting {
             self.floor_listed(snapshot);
             return self.members != before || self.lobby_count != old_lobby_count;
@@ -1079,6 +1105,9 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         membership_since: previous
             .filter(|member| member.joined == joined)
             .map_or(version, |member| member.membership_since),
+        confirmed_at: previous
+            .filter(|member| member.joined == joined)
+            .map_or(0, |member| member.confirmed_at),
         audio_sources,
         video_source: if !has_endpoints {
             (!on_hold)
