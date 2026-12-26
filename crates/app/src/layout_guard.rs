@@ -9226,6 +9226,26 @@ pub(crate) mod frames {
         calendar_keys(&mut visual, "alt-shift-1");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
     }
+
+    #[gpui_kit::test]
+    fn calendar_keys_leave_the_view_alone_while_the_date_picker_is_open(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        click_control(&mut visual, "calendar-date-title");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert!(
+            visual
+                .debug_bounds("shell/islands/calendar/date-picker")
+                .is_some()
+        );
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Week);
+        calendar_keys(&mut visual, "escape");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
 }
 
 #[test]

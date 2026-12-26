@@ -414,11 +414,11 @@ impl CalendarView {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
     ) {
-        let menu_open = window
+        let popup_open = window
             .context_stack()
             .iter()
-            .any(|context| context.contains("PopupMenu"));
-        if self.covered || menu_open || window.has_active_dialog(cx) {
+            .any(|context| context.contains("PopupMenu") || context.contains("Popover"));
+        if self.covered || popup_open || window.has_active_dialog(cx) {
             cx.propagate();
             return;
         }
