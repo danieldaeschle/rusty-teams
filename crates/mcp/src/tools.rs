@@ -207,9 +207,11 @@ pub struct SearchMessagesParams {
 pub struct WriteMessageParams {
     /// Raw conversation id as returned by list_chats or list_channels.
     pub conversation_id: String,
-    /// Markdown message. Optional when files are attached.
+    /// Markdown message. Optional when files are attached or messages is used.
     #[serde(default)]
     pub text: String,
+    /// Up to 3 messages to send one after another with a natural typing pause between them, shown together in one review card. Cannot be combined with text, subject, images, files, or send_at.
+    pub messages: Option<Vec<String>>,
     /// Id of the message this one answers: in a channel the thread it goes into, in a chat the message it quotes.
     pub reply_to_message_id: Option<String>,
     /// Subject of a new channel post. Only for a channel without reply_to_message_id.
@@ -1652,15 +1654,19 @@ impl TeamsTools {
                 ));
             }
         }
-        let text = params.text.trim();
         let raw_files = params.files.unwrap_or_default();
-        if (text.is_empty() && raw_files.is_empty())
-            || text.chars().count() > MAX_PROPOSAL_CHARACTERS
-        {
-            return Err(format!(
-                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
-            ));
-        }
+        let has_images = params
+            .images
+            .as_ref()
+            .is_some_and(|images| !images.is_empty());
+        let (text, messages) = validate_messages(
+            params.messages,
+            &params.text,
+            subject.is_some(),
+            has_images,
+            !raw_files.is_empty(),
+            params.send_at.is_some(),
+        )?;
         let permit = self
             .hub
             .proposal_permits()
@@ -1695,7 +1701,6 @@ impl TeamsTools {
                         .take(MAX_FREE_WRITING_REASON)
                         .collect(),
                 });
-        let text = text.to_owned();
         let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let people = people_of(&store, &conversation_id)?;
@@ -1724,6 +1729,7 @@ impl TeamsTools {
                     subject,
                     send_at,
                     forward: None,
+                    messages,
                     mentions,
                     images,
                     files,
@@ -2310,6 +2316,51 @@ fn owned_recordings(
             }
         })
         .collect())
+}
+
+const MAX_PROPOSAL_MESSAGES: usize = 3;
+
+fn validate_messages(
+    raw_messages: Option<Vec<String>>,
+    raw_text: &str,
+    has_subject: bool,
+    has_images: bool,
+    has_files: bool,
+    has_send_at: bool,
+) -> Result<(String, Vec<String>), String> {
+    let text = raw_text.trim();
+    let Some(raw_messages) = raw_messages else {
+        if (text.is_empty() && !has_files) || text.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
+            ));
+        }
+        return Ok((text.to_owned(), Vec::new()));
+    };
+    if !text.is_empty() {
+        return Err("pass either text or messages, not both".to_owned());
+    }
+    if has_subject || has_images || has_files || has_send_at {
+        return Err(
+            "messages cannot be combined with subject, images, files, or send_at".to_owned(),
+        );
+    }
+    if raw_messages.is_empty() || raw_messages.len() > MAX_PROPOSAL_MESSAGES {
+        return Err(format!(
+            "messages must contain 1 to {MAX_PROPOSAL_MESSAGES} entries"
+        ));
+    }
+    let mut trimmed = Vec::with_capacity(raw_messages.len());
+    for entry in raw_messages {
+        let entry = entry.trim();
+        if entry.is_empty() || entry.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "each message in messages must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long"
+            ));
+        }
+        trimmed.push(entry.to_owned());
+    }
+    Ok((trimmed.join("\n\n"), trimmed))
 }
 
 /// The same limits the composer puts on Teams' scheduled send.
@@ -3516,5 +3567,57 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(&text[found[0].clone()], "@ADA");
         assert!(text_occurrences(text, "ada", false).is_empty());
+    }
+
+    #[test]
+    fn messages_requires_one_to_three_non_empty_entries_without_extras() {
+        let ok = super::validate_messages(
+            Some(vec![" hi ".into(), "there".into()]),
+            "",
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ok.0, "hi\n\nthere");
+        assert_eq!(ok.1, vec!["hi", "there"]);
+
+        assert!(super::validate_messages(Some(vec![]), "", false, false, false, false).is_err());
+        assert!(
+            super::validate_messages(
+                Some(vec!["1".into(), "2".into(), "3".into(), "4".into()]),
+                "",
+                false,
+                false,
+                false,
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["  ".into()]), "", false, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "also", false, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", true, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, true, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, false, true, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, false, false, true)
+                .is_err()
+        );
     }
 }

@@ -217,6 +217,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0052_agent_proposal_forward.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0053_agent_proposal_messages.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

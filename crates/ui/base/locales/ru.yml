@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "%{agent} предлагает публикацию"
   proposes_forward: "%{agent} предлагает переслать сообщение"
   proposes_reply: "%{agent} предлагает ответ"
+  proposes_messages: "%{agent} предлагает %{count} сообщений"
   outdated: "Ответ %{agent} устарел — вы уже ответили в %{time}"
   could_not_send: "Не удалось отправить — %{reason}"
   read_only: "режим только для чтения"

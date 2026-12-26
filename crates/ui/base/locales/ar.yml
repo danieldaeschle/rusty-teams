@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "يقترح %{agent} منشورًا"
   proposes_forward: "%{agent} يقترح إعادة توجيه رسالة"
   proposes_reply: "يقترح %{agent} ردًا"
+  proposes_messages: "%{agent} يقترح %{count} رسائل"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"

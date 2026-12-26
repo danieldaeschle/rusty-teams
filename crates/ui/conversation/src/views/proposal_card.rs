@@ -511,6 +511,13 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
                 _ if entry.proposal.forward.is_some() => {
                     tr_with("proposal.proposes_forward", &[("agent", &agent)])
                 }
+                _ if !entry.proposal.messages.is_empty() => tr_with(
+                    "proposal.proposes_messages",
+                    &[
+                        ("agent", &agent),
+                        ("count", &entry.proposal.messages.len().to_string()),
+                    ],
+                ),
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
                 None => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
             },
@@ -704,9 +711,29 @@ pub fn render(
         .when(stale, |draft| draft.opacity(0.6))
         .children(subject)
         .children(documents)
-        .when(!entry.proposal.text.is_empty(), |draft| {
-            draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx))
+        .when(!entry.message_bodies.is_empty(), |draft| {
+            draft.children(
+                entry
+                    .message_bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(index, blocks)| {
+                        let id = format!("proposal-body-{index}");
+                        v_flex()
+                            .w_full()
+                            .when(index > 0, |part| {
+                                part.pt(px(CARD_GAP))
+                                    .border_t_1()
+                                    .border_color(theme::border())
+                            })
+                            .child(render_blocks_in_full(blocks, &id, cx))
+                    }),
+            )
         })
+        .when(
+            entry.message_bodies.is_empty() && !entry.proposal.text.is_empty(),
+            |draft| draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx)),
+        )
         .when(!labels.is_empty(), |draft| {
             draft.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(

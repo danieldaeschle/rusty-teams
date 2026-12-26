@@ -57,6 +57,7 @@ pub struct ProposalPicture {
 pub struct ProposalEntry {
     pub proposal: Proposal,
     pub body: Arc<Vec<crate::render::Block>>,
+    pub message_bodies: Vec<Arc<Vec<crate::render::Block>>>,
     pub mention_labels: Vec<String>,
     pub images: Vec<ProposalPicture>,
     pub status: ProposalStatus,
@@ -719,6 +720,21 @@ pub fn expect_delivery(proposal_id: &str, outbox_id: &str, cx: &App) {
 pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.settle_delivery(outbox_id, result);
+    }
+}
+
+pub fn report_message_batch(
+    proposal_id: &str,
+    conversation_id: &str,
+    sent: Vec<String>,
+    held: Vec<String>,
+    reason: Option<String>,
+    cx: &App,
+) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .report_message_batch(proposal_id, conversation_id, sent, held, reason);
     }
 }
 

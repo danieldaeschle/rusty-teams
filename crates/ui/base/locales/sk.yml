@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_forward: "%{agent} navrhuje preposlať správu"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
+  proposes_messages: "%{agent} navrhuje %{count} správ"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"

@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "%{agent} đề xuất một bài đăng"
   proposes_forward: "%{agent} đề xuất chuyển tiếp một tin nhắn"
   proposes_reply: "%{agent} đề xuất một phản hồi"
+  proposes_messages: "%{agent} đề xuất %{count} tin nhắn"
   outdated: "Phản hồi của %{agent} đã cũ - bạn đã trả lời lúc %{time}"
   could_not_send: "Không gửi được - %{reason}"
   read_only: "chế độ chỉ đọc"

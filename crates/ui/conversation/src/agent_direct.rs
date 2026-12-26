@@ -129,7 +129,9 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         .reply_to_message_id
         .as_deref()
         .and_then(|message_id| message(state, &conversation_id, message_id, cx));
-    if (!entry.proposal.files.is_empty() || (in_channel && entry.proposal.send_at.is_some()))
+    if (!entry.proposal.files.is_empty()
+        || (in_channel
+            && (entry.proposal.send_at.is_some() || !entry.proposal.messages.is_empty())))
         && entry.proposal.reply_to_message_id.is_some()
         && target_message.is_none()
     {
@@ -163,6 +165,11 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
+        return true;
+    }
+    if !entry.proposal.messages.is_empty() {
+        agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
+        send_batch(state, engine, entry.proposal, delivery, cx);
         return true;
     }
     if let Some(record) = delivery.record() {
@@ -378,6 +385,176 @@ fn cancel(
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
                 .ok();
         }
+    })
+    .detach();
+}
+
+fn typing_pause(text: &str) -> std::time::Duration {
+    let chars = text.chars().count() as u64;
+    std::time::Duration::from_millis((800 + chars * 35).clamp(800, 4500))
+}
+
+fn interrupted_by_other(
+    state: &WeakEntity<AppState>,
+    conversation_id: &str,
+    started_at: chrono::DateTime<Utc>,
+    me: Option<&str>,
+    cx: &App,
+) -> bool {
+    let Some(state) = state.upgrade() else {
+        return true;
+    };
+    let state = state.read(cx);
+    if !state.typing.names(conversation_id).is_empty() {
+        return true;
+    }
+    let Some(me) = me else {
+        return false;
+    };
+    state
+        .store
+        .first_message_after_from_others(conversation_id, Some(started_at), me)
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn send_batch(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    delivery: Delivery,
+    cx: &mut App,
+) {
+    let Delivery {
+        id: delivery_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    } = delivery;
+    let started_at = state
+        .read(cx)
+        .store
+        .newest_message_at(&conversation_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(Utc::now);
+    let me = engine.me().map(|person| person.user_id);
+    let weak_state = state.downgrade();
+    let messages = proposal.messages;
+    let base_mentions = outgoing.mentions;
+    let first_replies = outgoing.replies;
+
+    cx.spawn(async move |cx| {
+        let mut sent = Vec::new();
+        let mut last_message_id = None;
+        let mut reason = None;
+
+        for (index, text) in messages.iter().enumerate() {
+            if cx.update(|cx| {
+                interrupted_by_other(&weak_state, &conversation_id, started_at, me.as_deref(), cx)
+            }) {
+                reason = Some("interrupted".to_owned());
+                break;
+            }
+
+            let typing_engine = engine.clone();
+            let typing_conv = conversation_id.clone();
+            let typing_root = thread_root_id.clone();
+            let _ = runtime::spawn(async move {
+                typing_engine
+                    .send_typing(&typing_conv, typing_root.as_deref())
+                    .await
+            })
+            .await;
+
+            let pause = typing_pause(text);
+            let tick = std::time::Duration::from_millis(200);
+            let mut elapsed = std::time::Duration::ZERO;
+            let mut paused_by_other = false;
+            while elapsed < pause {
+                let step = tick.min(pause - elapsed);
+                cx.background_executor().timer(step).await;
+                elapsed += step;
+                if cx.update(|cx| {
+                    interrupted_by_other(
+                        &weak_state,
+                        &conversation_id,
+                        started_at,
+                        me.as_deref(),
+                        cx,
+                    )
+                }) {
+                    paused_by_other = true;
+                    break;
+                }
+            }
+            if paused_by_other {
+                reason = Some("interrupted".to_owned());
+                break;
+            }
+
+            let lower_text = text.to_lowercase();
+            let msg_mentions: Vec<_> = base_mentions
+                .iter()
+                .filter(|mention| lower_text.contains(&format!("@{}", mention.text.to_lowercase())))
+                .cloned()
+                .collect();
+            let msg_outgoing = Outgoing {
+                banner: None,
+                draft: teams_core::Draft::from_markdown(text),
+                subject: None,
+                mentions: msg_mentions,
+                replies: if index == 0 {
+                    first_replies.clone()
+                } else {
+                    Vec::new()
+                },
+                edit: None,
+                images: Vec::new(),
+                files: Vec::new(),
+                link_preview: None,
+                importance: Default::default(),
+            };
+            let send_engine = engine.clone();
+            let send_conv = conversation_id.clone();
+            let send_root = thread_root_id.clone();
+            let result = runtime::spawn(async move {
+                deliver(
+                    &send_engine,
+                    &send_conv,
+                    target,
+                    send_root.as_deref(),
+                    &msg_outgoing,
+                )
+                .await
+            })
+            .await;
+            match delivery_result(&result) {
+                Ok(message_id) => {
+                    sent.push(text.clone());
+                    if message_id.is_some() {
+                        last_message_id = message_id;
+                    }
+                }
+                Err(error) => {
+                    reason = Some(error);
+                    break;
+                }
+            }
+        }
+
+        let held = messages.into_iter().skip(sent.len()).collect();
+        let delivery = if sent.is_empty() {
+            Err(reason.clone().unwrap_or_else(|| "interrupted".to_owned()))
+        } else {
+            Ok(last_message_id)
+        };
+        let _ = cx.update(|cx| {
+            agent_api::report_message_batch(&proposal.id, &conversation_id, sent, held, reason, cx);
+            agent_api::settle_delivery(&delivery_id, delivery, cx);
+        });
     })
     .detach();
 }
@@ -681,5 +858,15 @@ mod tests {
         );
         entry.proposal.conversation_id = "own".into();
         assert_eq!(refusal(&state, &entry), None);
+    }
+
+    #[test]
+    fn typing_pause_grows_with_message_length_and_clamps() {
+        let short = super::typing_pause("hi");
+        let medium = super::typing_pause(&"a".repeat(50));
+        let long = super::typing_pause(&"a".repeat(500));
+        assert!(short < medium);
+        assert!(medium < long);
+        assert_eq!(long, std::time::Duration::from_millis(4500));
     }
 }

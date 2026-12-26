@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_forward: "%{agent} schlägt vor, eine Nachricht weiterzuleiten"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
+  proposes_messages: "%{agent} schlägt %{count} Nachrichten vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"

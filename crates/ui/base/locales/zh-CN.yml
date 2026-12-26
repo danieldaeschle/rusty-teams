@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "%{agent} 建议发布帖子"
   proposes_forward: "%{agent} 建议转发一条消息"
   proposes_reply: "%{agent} 建议这样回复"
+  proposes_messages: "%{agent} 提议发送 %{count} 条消息"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"

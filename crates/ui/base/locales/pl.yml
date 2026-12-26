@@ -2077,6 +2077,7 @@ proposal:
   proposes_post: "%{agent} proponuje wpis"
   proposes_forward: "%{agent} proponuje przekazać wiadomość"
   proposes_reply: "%{agent} proponuje odpowiedź"
+  proposes_messages: "%{agent} proponuje %{count} wiadomości"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"

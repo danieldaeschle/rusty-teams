@@ -73,6 +73,14 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: held_payload,
     },
     EventType {
+        name: "teams.message_batch",
+        title: "Message batch finished",
+        description: "Reports which messages of a multi-message draft were sent and which were held back.",
+        kind: "message_batch",
+        conversation_filter: true,
+        payload_schema: message_batch_payload,
+    },
+    EventType {
         name: "teams.reaction_proposal_resolved",
         title: "Reaction proposal resolved",
         description: "The user accepted, discarded or replaced a proposed reaction.",
@@ -242,6 +250,20 @@ fn reaction_changed_payload() -> Value {
     })
 }
 
+fn message_batch_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "proposal_id": {"type": "string"},
+            "conversation_id": {"type": "string"},
+            "sent": {"type": "array", "items": {"type": "string"}},
+            "held": {"type": "array", "items": {"type": "string"}},
+            "reason": {"type": ["string", "null"]}
+        },
+        "required": ["proposal_id", "conversation_id", "sent", "held"]
+    })
+}
+
 fn free_writing_payload() -> Value {
     json!({
         "type": "object",
@@ -271,6 +293,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::UserTyping { .. } => "user_typing",
         EventKind::UserSent { .. } => "user_sent",
         EventKind::ProposalResolved { .. } => "proposal_resolved",
+        EventKind::MessageBatch { .. } => "message_batch",
         EventKind::ProposalHeld { .. } => "proposal_held",
         EventKind::ReactionResolved { .. } => "reaction_resolved",
         EventKind::MessageChangeResolved { .. } => "message_change_resolved",
