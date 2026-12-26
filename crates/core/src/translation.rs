@@ -97,7 +97,10 @@ pub fn min_chars(code: &str) -> usize {
 /// `None` when the detector is not confident or the message reads as the target language.
 pub fn confident_language(stamp: &LanguageStamp, target: &str) -> Option<String> {
     let target = language_code(target);
-    let (top, _) = stamp.candidates.first()?;
+    let (top, score) = stamp.candidates.first()?;
+    if *score < MIN_CONFIDENCE {
+        return None;
+    }
     let length = stamp.length?;
     if *top != target && length < min_chars(top) {
         return None;
@@ -183,6 +186,18 @@ mod tests {
                 &[]
             )
             .as_deref(),
+            Some("fr")
+        );
+    }
+
+    #[test]
+    fn a_low_confidence_top_language_is_not_offered() {
+        assert_eq!(
+            offer("languages=fr:69;en:20;length:60;&detector=Bling", "en", &[]),
+            None
+        );
+        assert_eq!(
+            offer("languages=fr:70;en:20;length:60;&detector=Bling", "en", &[]).as_deref(),
             Some("fr")
         );
     }
