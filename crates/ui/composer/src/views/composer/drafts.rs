@@ -195,7 +195,8 @@ impl Composer {
     }
 
     /// Whether the draft stored under `key` still is this scheduled message. A stored draft has
-    /// no files, so they do not count.
+    /// no files, so they do not count. A post with a subject or a banner cannot be scheduled, so
+    /// one of them was added since.
     pub(super) fn stored_draft_is(
         &self,
         key: &str,
@@ -207,7 +208,10 @@ impl Composer {
             .and_then(|record| decode(&record.payload, &record.images))
             .is_some_and(|outgoing| {
                 let (stored_html, stored_quotes, _) = scheduled_content(&outgoing);
-                stored_html == *html && stored_quotes == *quotes
+                stored_html == *html
+                    && stored_quotes == *quotes
+                    && outgoing.subject.is_none()
+                    && outgoing.banner.is_none()
             })
     }
 

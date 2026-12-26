@@ -5383,6 +5383,27 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_subject_added_after_scheduling_keeps_the_post_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let subject = cx.new(|cx| super::super::InputState::new(window, cx));
+                composer.set_post_layout(Some(subject.clone()), cx);
+                composer.set_conversation("channel", window, cx);
+                composer.set_text("later", window, cx);
+                begin_scheduling(composer, cx);
+                subject.update(cx, |input, cx| input.set_value("Plan", window, cx));
+                composer.leave_conversation("other", None, cx);
+                composer.set_conversation("other", window, cx);
+                composer.finish_schedule("channel", None, window, cx);
+                assert!(store.draft("channel").unwrap().is_some());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_box_without_changes_leaves_the_draft_of_another_window(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
