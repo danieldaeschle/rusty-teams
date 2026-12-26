@@ -648,7 +648,7 @@ fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -
 
 impl EventKind {
     /// The names of the kinds, as `type` in JSON.
-    pub const TYPES: [&'static str; 11] = [
+    pub const TYPES: [&'static str; 12] = [
         "new_message",
         "user_typing",
         "user_sent",
@@ -656,6 +656,7 @@ impl EventKind {
         "reaction_resolved",
         "message_change_resolved",
         "reaction_changed",
+        "message_batch",
         "proposal_held",
         "free_writing_changed",
         "meeting_resolved",

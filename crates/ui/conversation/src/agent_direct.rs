@@ -482,15 +482,23 @@ fn latest_timestamp(
         .unwrap_or_else(Utc::now)
 }
 
+/// The mentions of one message of the batch, in the order of its text: they are matched one after
+/// the other. `mentions` are those of all messages together.
 fn filter_mentions(
     mentions: &[teams_core::MentionInput],
     text: &str,
 ) -> Vec<teams_core::MentionInput> {
-    mentions
-        .iter()
-        .filter(|mention| mcp::has_mention(text, &mention.text))
-        .cloned()
-        .collect()
+    let mut placed: Vec<(usize, &teams_core::MentionInput)> = Vec::new();
+    for (index, mention) in mentions.iter().enumerate() {
+        let same = |other: &&teams_core::MentionInput| other.text == mention.text;
+        let earlier = mentions[..index].iter().filter(same).count();
+        let at = mcp::mentioned_at(text, &mention.text);
+        placed.extend(at.get(earlier).map(|at| (*at, mention)));
+    }
+    // "@Ann Lee" is not also a mention of Ann.
+    placed.sort_by_key(|(at, mention)| (*at, std::cmp::Reverse(mention.text.len())));
+    placed.dedup_by_key(|(at, _)| *at);
+    placed.into_iter().map(|(_, it)| it.clone()).collect()
 }
 
 fn send_batch(
@@ -1021,6 +1029,23 @@ mod tests {
         let lower_ann = super::filter_mentions(&mentions, "Hi @ann, see this");
         assert_eq!(lower_ann.len(), 1);
         assert_eq!(lower_ann[0].text, "Ann");
+    }
+
+    #[test]
+    fn each_message_of_a_batch_has_its_mentions_in_the_order_of_its_text() {
+        let named = |names: &[&str]| -> Vec<_> {
+            let input = |name: &&str| teams_core::MentionInput::user(*name, *name);
+            names.iter().map(input).collect()
+        };
+        let texts = |mentions: &[&str], text: &str| -> Vec<String> {
+            let found = super::filter_mentions(&named(mentions), text);
+            found.into_iter().map(|mention| mention.text).collect()
+        };
+        assert_eq!(texts(&["Ann", "Bob"], "@Bob then @Ann"), ["Bob", "Ann"]);
+        // Named once in each of two messages.
+        assert_eq!(texts(&["Ann", "Bob", "Ann"], "@Ann again"), ["Ann"]);
+        assert_eq!(texts(&["Ann", "Ann"], "@Ann and @Ann"), ["Ann", "Ann"]);
+        assert_eq!(texts(&["Ann", "Ann Lee"], "Hi @Ann Lee"), ["Ann Lee"]);
     }
 
     #[gpui_kit::test]
