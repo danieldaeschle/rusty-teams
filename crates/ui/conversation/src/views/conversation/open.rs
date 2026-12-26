@@ -221,6 +221,9 @@ impl ConversationView {
 
     /// The part of `open` that needs the conversation's rows on screen.
     fn finish_open(&mut self, cx: &mut Context<Self>) {
+        if self.in_pane {
+            self.reveal_pending_reply(cx);
+        }
         self.start_fetch(cx);
         if let Some((selection, message_id, root_id)) = self.saved_jump.take() {
             self.jump_to_target(&selection, &message_id, root_id.as_deref(), cx);
@@ -279,6 +282,7 @@ impl ConversationView {
             self.shared.cancel_bulk_delete();
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
+            self.leave_thread_pane(cx);
             self.draft_active = true;
             self.current = None;
             self.clear_pending();
