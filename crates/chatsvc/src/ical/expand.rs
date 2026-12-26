@@ -420,6 +420,7 @@ mod tests {
             all_day: false,
             cancelled: false,
             transparent: false,
+            private: false,
             description: None,
             location: None,
             join_url: None,

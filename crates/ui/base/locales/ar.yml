@@ -1398,6 +1398,20 @@ calendar:
     show_all: إظهار الكل
     show_fewer: إظهار أقل
     series: سلسلة
+  filter:
+    all: "الكل"
+    meetings: "الاجتماعات"
+    private: "خاص"
+    title: "تصفية"
+    appointments: "المواعيد"
+    organizer: "أنا المنظم"
+    attendee: "أنا أحد الحضور"
+    canceled: "تم الإلغاء"
+    categories: "الفئات"
+    recurrence: "التكرار"
+    single: "فردي"
+    privacy: "الخصوصية"
+    not_private: "غير خاص"
   weekday:
     mon: الاثنين
     tue: الثلاثاء

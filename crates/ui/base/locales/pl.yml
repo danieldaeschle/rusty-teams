@@ -1398,6 +1398,20 @@ calendar:
     show_all: Pokaż wszystkie
     show_fewer: Pokaż mniej
     series: Seria
+  filter:
+    all: "Wszystkie"
+    meetings: "Spotkania"
+    private: "Prywatne"
+    title: "Filtruj"
+    appointments: "Terminy"
+    organizer: "Jestem organizatorem"
+    attendee: "Jestem uczestnikiem"
+    canceled: "Anulowane"
+    categories: "Kategorie"
+    recurrence: "Cykliczność"
+    single: "Pojedyncze"
+    privacy: "Prywatność"
+    not_private: "Nieprywatne"
   weekday:
     mon: Poniedziałek
     tue: Wtorek

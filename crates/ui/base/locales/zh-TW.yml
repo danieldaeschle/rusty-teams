@@ -1398,6 +1398,20 @@ calendar:
     show_all: 全部顯示
     show_fewer: 顯示較少
     series: 週期性事件
+  filter:
+    all: "全部"
+    meetings: "會議"
+    private: "私人"
+    title: "篩選"
+    appointments: "約會"
+    organizer: "我是召集人"
+    attendee: "我是出席者"
+    canceled: "已取消"
+    categories: "類別"
+    recurrence: "週期"
+    single: "單次"
+    privacy: "隱私權"
+    not_private: "非私人"
   weekday:
     mon: 星期一
     tue: 星期二

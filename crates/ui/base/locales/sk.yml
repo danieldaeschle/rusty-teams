@@ -1398,6 +1398,20 @@ calendar:
     show_all: Zobraziť všetko
     show_fewer: Zobraziť menej
     series: Séria
+  filter:
+    all: "Všetko"
+    meetings: "Schôdze"
+    private: "Súkromné"
+    title: "Filtrovať"
+    appointments: "Plánované činnosti"
+    organizer: "Som organizátor"
+    attendee: "Som účastník"
+    canceled: "Zrušené"
+    categories: "Kategórie"
+    recurrence: "Opakovanie"
+    single: "Jednorazové"
+    privacy: "Súkromie"
+    not_private: "Nie súkromné"
   weekday:
     mon: Pondelok
     tue: Utorok

@@ -1398,6 +1398,20 @@ calendar:
     show_all: Показати всі
     show_fewer: Показати менше
     series: Серія
+  filter:
+    all: "Усі"
+    meetings: "Наради"
+    private: "Приватно"
+    title: "Фільтр"
+    appointments: "Зустрічі без учасників"
+    organizer: "Я організатор"
+    attendee: "Я учасник"
+    canceled: "Скасовані"
+    categories: "Категорії"
+    recurrence: "Повторення"
+    single: "Одноразові"
+    privacy: "Конфіденційність"
+    not_private: "Не приватні"
   weekday:
     mon: Понеділок
     tue: Вівторок

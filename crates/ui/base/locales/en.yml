@@ -1398,6 +1398,20 @@ calendar:
     show_all: Show all
     show_fewer: Show fewer
     series: Series
+  filter:
+    all: "All"
+    meetings: "Meetings"
+    private: "Private"
+    title: "Filter"
+    appointments: "Appointments"
+    organizer: "I'm the organizer"
+    attendee: "I'm an attendee"
+    canceled: "Canceled"
+    categories: "Categories"
+    recurrence: "Recurrence"
+    single: "Single"
+    privacy: "Privacy"
+    not_private: "Not private"
   weekday:
     mon: Monday
     tue: Tuesday

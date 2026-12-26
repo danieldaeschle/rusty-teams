@@ -1398,6 +1398,20 @@ calendar:
     show_all: Tümünü göster
     show_fewer: Daha az göster
     series: Seri
+  filter:
+    all: "Tümü"
+    meetings: "Toplantılar"
+    private: "Özel"
+    title: "Filtre"
+    appointments: "Randevular"
+    organizer: "Düzenleyen benim"
+    attendee: "Katılımcıyım"
+    canceled: "İptal edildi"
+    categories: "Kategoriler"
+    recurrence: "Yinelenme"
+    single: "Tek"
+    privacy: "Gizlilik"
+    not_private: "Özel değil"
   weekday:
     mon: Pazartesi
     tue: Salı

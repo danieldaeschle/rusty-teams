@@ -1239,6 +1239,20 @@ calendar:
     show_all: すべて表示
     show_fewer: 表示を減らす
     series: 定期的な予定
+  filter:
+    all: "すべて"
+    meetings: "会議"
+    private: "非公開"
+    title: "フィルター"
+    appointments: "予定"
+    organizer: "自分が開催者"
+    attendee: "自分が出席者"
+    canceled: "キャンセル済み"
+    categories: "分類項目"
+    recurrence: "繰り返し"
+    single: "単発"
+    privacy: "プライバシー"
+    not_private: "非公開でない"
   weekday:
     mon: 月曜日
     tue: 火曜日
