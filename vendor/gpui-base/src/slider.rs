@@ -519,6 +519,8 @@ impl RenderOnce for Slider {
                             (state.value().end() + state.step_value()).min(state.max_value());
                         state.set_value(value, window, cx);
                         cx.emit(SliderEvent::Change(state.value()));
+                        // One action is a whole change, unlike a drag.
+                        cx.emit(SliderEvent::Release(state.value()));
                     });
                 }
             })
@@ -530,6 +532,8 @@ impl RenderOnce for Slider {
                             (state.value().end() - state.step_value()).max(state.min_value());
                         state.set_value(value, window, cx);
                         cx.emit(SliderEvent::Change(state.value()));
+                        // One action is a whole change, unlike a drag.
+                        cx.emit(SliderEvent::Release(state.value()));
                     });
                 }
             })
