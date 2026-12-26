@@ -75,6 +75,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: PresenceVerb,
     },
+    /// Your automatic replies in Teams and Outlook.
+    Absence {
+        #[command(subcommand)]
+        verb: AbsenceVerb,
+    },
     /// Messages.
     Message {
         #[command(subcommand)]
@@ -315,6 +320,33 @@ pub enum PersonVerb {
         query: String,
         #[command(flatten)]
         extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AbsenceVerb {
+    Get,
+    /// Turns the automatic replies on. You confirm it in the app.
+    Set {
+        /// What people in your organization get, or - to read it from the input.
+        #[arg(long, value_name = "TEXT")]
+        reply: String,
+        /// What people outside get. Without it they get no reply.
+        #[arg(long, value_name = "TEXT")]
+        external_reply: Option<String>,
+        /// From now on when it is left out.
+        #[arg(long, value_name = "T", value_parser = time::parse, requires = "until")]
+        since: Option<DateTime<Utc>>,
+        /// Without it the replies go out until you turn them off.
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        until: Option<DateTime<Utc>>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Turns the automatic replies off. You confirm it in the app.
+    Clear {
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -795,6 +827,34 @@ pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failu
     .await
 }
 
+pub async fn absence(verb: AbsenceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        AbsenceVerb::Get => {
+            let item = client.ask("absence", "get", &json!({})).await?;
+            printer.single(&item, fields)
+        }
+        AbsenceVerb::Set {
+            reply,
+            external_reply,
+            since,
+            until,
+            review,
+        } => {
+            let asked = json!({
+                "reply": write::text(Some(reply))?,
+                "external_reply": external_reply,
+                "since": since,
+                "until": until,
+            });
+            write::run(&client, ["absence", "set"], &asked, &review, printer).await
+        }
+        AbsenceVerb::Clear { review } => {
+            write::run(&client, ["absence", "clear"], &json!({}), &review, printer).await
+        }
+    }
+}
+
 /// The value as it is written on the command line.
 fn word(value: impl ValueEnum) -> Option<String> {
     Some(value.to_possible_value()?.get_name().to_owned())
@@ -1206,6 +1266,10 @@ mod tests {
         assert!(parses("teams person search ada --limit 5"));
         assert!(!parses("teams person search"));
         assert!(parses("teams presence get"));
+        assert!(parses("teams absence get"));
+        assert!(parses("teams absence set --reply away --until +7d"));
+        assert!(!parses("teams absence set --reply away --since +1d"));
+        assert!(!parses("teams absence set --until +7d"));
         assert!(parses(
             "teams presence set --status dnd --message focus --for 2h"
         ));

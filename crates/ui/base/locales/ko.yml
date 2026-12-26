@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "부재 중"
   turn_on: "자동 회신 켜기"
+  turn_off: "자동 회신 끄기"
   intro: "휴가 중이거나 회신할 수 없음을 다른 사람에게 알리는 메시지를 설정하세요. 부재 중 상태는 Outlook 일정과도 동기화됩니다."
   message_label: "부재 중 메시지"
   message_info: "다른 사람이 Teams에서 연락하거나 내 프로필을 열 때 메시지가 표시됩니다. Outlook의 자동 회신으로도 전송됩니다."

@@ -8,11 +8,16 @@ use std::time::Duration;
 use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use mcp::{ChangeOutcome, ChangeProposal, ReviewedChange, StatusChange, StatusChoice, TeamsSource};
+use mcp::{
+    AbsenceChange, ChangeOutcome, ChangeProposal, ReviewedChange, StatusChange, StatusChoice,
+    TeamsSource,
+};
+use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
 
 use super::handle;
+use super::source::AppSource;
 use crate::app_state::{AppEvent, AppHandle, AppState, Selection};
 use crate::backend::Engine;
 use crate::notice::{NoticeAction, short_error, truncated};
@@ -28,12 +33,16 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::Leave => "state.label.leave_chat",
         ReviewedChange::SetStatus(_) => "state.label.status",
         ReviewedChange::ResetStatus => "status_menu.reset_status",
+        ReviewedChange::SetAbsence(_) => "out_of_office.turn_on",
+        ReviewedChange::ClearAbsence => "out_of_office.turn_off",
     })
 }
 
 pub fn button_label(change: &ReviewedChange) -> String {
     match change {
-        ReviewedChange::SetStatus(_) => tr("common.save"),
+        ReviewedChange::SetStatus(_)
+        | ReviewedChange::SetAbsence(_)
+        | ReviewedChange::ClearAbsence => tr("common.save"),
         change => action_label(change),
     }
 }
@@ -72,6 +81,66 @@ fn status_detail(change: &StatusChange) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+fn absence_detail(change: &AbsenceChange) -> String {
+    let mut lines = vec![change.reply.clone()];
+    if let Some(external) = &change.external_reply {
+        lines.push(format!("{}: {external}", tr("out_of_office.outside_org")));
+    }
+    if change.window.is_some() {
+        let settings = with_absence(OutOfOfficeSettings::default_at(Utc::now()), Some(change));
+        lines.push(summary_label(Some(&settings)));
+    }
+    lines.join("\n")
+}
+
+/// None turns the replies off and keeps their texts, as the switch in Settings does.
+fn with_absence(
+    mut settings: OutOfOfficeSettings,
+    change: Option<&AbsenceChange>,
+) -> OutOfOfficeSettings {
+    settings.enabled = change.is_some();
+    let Some(change) = change else {
+        return settings;
+    };
+    settings.internal_message = change.reply.clone();
+    settings.send_outside_org = change.external_reply.is_some();
+    if let Some(external) = &change.external_reply {
+        settings.external_message = external.clone();
+    }
+    settings.scheduled = change.window.is_some();
+    settings.raw_start = None;
+    settings.raw_end = None;
+    settings.start_unresolved = false;
+    settings.end_unresolved = false;
+    if let Some((start, end)) = change.window {
+        settings.start = start;
+        settings.end = end;
+    }
+    settings
+}
+
+/// Reads the settings first: Outlook may have changed them, and what is not asked for stays.
+fn save_absence(
+    app: &Entity<AppState>,
+    change: Option<AbsenceChange>,
+    cx: &mut App,
+) -> Task<Result<(), String>> {
+    let loading = app.update(cx, |state, cx| state.refresh_out_of_office(cx));
+    let app = app.downgrade();
+    let failed = || tr("out_of_office.save_failed");
+    cx.spawn(async move |cx| {
+        let loaded = loading.await.map_err(|_| failed())??;
+        let settings = with_absence(loaded.settings, change.as_ref());
+        let saving = app
+            .update(cx, |state, cx| {
+                state.save_out_of_office_checked(settings, loaded.snapshot, cx)
+            })
+            .map_err(|_| failed())?;
+        let saved = saving.await.map_err(|_| failed())?;
+        saved.map_err(|error| error.message())
+    })
 }
 
 /// Sets each part in turn, so a failure names what Teams refused.
@@ -116,7 +185,8 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             Some(names.join(", "))
         }
         ReviewedChange::SetStatus(change) => Some(status_detail(change)),
-        ReviewedChange::Leave | ReviewedChange::ResetStatus => None,
+        ReviewedChange::SetAbsence(change) => Some(absence_detail(change)),
+        ReviewedChange::Leave | ReviewedChange::ResetStatus | ReviewedChange::ClearAbsence => None,
     }
 }
 
@@ -231,49 +301,64 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
     };
     let label = action_label(&change);
     let leaves = change == ReviewedChange::Leave;
-    let receiver = crate::runtime::spawn({
-        let conversation_id = conversation_id.clone();
-        async move {
-            let status = match change {
-                ReviewedChange::SetStatus(change) => Some(change),
-                ReviewedChange::ResetStatus => None,
-                change => return source.change_chat(&conversation_id, change).await,
-            };
-            (set_status(&engine, status).await)
-                .map_err(|error| mcp::SourceError::Failed(error.to_string()))
-        }
-    });
+    let absence = match &change {
+        ReviewedChange::SetAbsence(change) => Some(Some(change.clone())),
+        ReviewedChange::ClearAbsence => Some(None),
+        _ => None,
+    };
+    let work = match absence {
+        Some(absence) => save_absence(&app, absence, cx),
+        None => run(source, engine, conversation_id.clone(), change, cx),
+    };
     let app = app.downgrade();
-    cx.spawn(async move |cx| {
-        let result = match receiver.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(short_error(&error)),
-            Err(error) => Err(short_error(&error)),
-        };
-        match result {
-            Ok(()) => {
-                hub.resolve_change(&id, ChangeOutcome::Done, None);
-                if leaves {
-                    app.update(cx, |state, cx| state.chat_left(&conversation_id, cx))
-                        .ok();
-                }
-            }
-            Err(reason) => {
-                let text = format!("{label}: {reason}");
-                hub.resolve_change(&id, ChangeOutcome::Failed, Some(reason));
-                app.update(cx, |state, cx| state.raise_notice(text, None, cx))
+    cx.spawn(async move |cx| match work.await {
+        Ok(()) => {
+            hub.resolve_change(&id, ChangeOutcome::Done, None);
+            if leaves {
+                app.update(cx, |state, cx| state.chat_left(&conversation_id, cx))
                     .ok();
             }
         }
+        Err(reason) => {
+            let text = format!("{label}: {reason}");
+            hub.resolve_change(&id, ChangeOutcome::Failed, Some(reason));
+            app.update(cx, |state, cx| state.raise_notice(text, None, cx))
+                .ok();
+        }
     })
     .detach();
+}
+
+fn run(
+    source: Arc<AppSource>,
+    engine: Arc<Engine>,
+    conversation_id: String,
+    change: ReviewedChange,
+    cx: &mut App,
+) -> Task<Result<(), String>> {
+    let receiver = crate::runtime::spawn(async move {
+        let status = match change {
+            ReviewedChange::SetStatus(change) => Some(change),
+            ReviewedChange::ResetStatus => None,
+            change => return source.change_chat(&conversation_id, change).await,
+        };
+        (set_status(&engine, status).await)
+            .map_err(|error| mcp::SourceError::Failed(error.to_string()))
+    });
+    cx.background_spawn(async move {
+        match receiver.await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use mcp::{ProposalMention, ReviewedChange, StatusChange, StatusChoice};
 
-    use super::{action_label, detail};
+    use super::{action_label, detail, with_absence};
 
     #[test]
     fn the_card_names_the_people_or_the_new_title() {
@@ -297,5 +382,27 @@ mod tests {
             detail(&status).as_deref(),
             Some("Do not disturb\nFocus\nRemote")
         );
+    }
+
+    #[test]
+    fn an_absence_keeps_what_was_not_asked_for() {
+        let now = chrono::Utc::now();
+        let mut before = state::out_of_office::OutOfOfficeSettings::default_at(now);
+        before.external_message = "old".to_owned();
+        let window = Some((now, now + chrono::Duration::days(7)));
+        let change = mcp::AbsenceChange {
+            reply: "Away".to_owned(),
+            external_reply: None,
+            window,
+        };
+        let on = with_absence(before, Some(&change));
+        assert!(on.enabled && on.scheduled && !on.send_outside_org);
+        assert_eq!((on.start, on.end), window.unwrap());
+        assert_eq!(on.external_message, "old");
+        let off = with_absence(on, None);
+        assert!(!off.enabled);
+        assert_eq!(off.internal_message, "Away");
+        let text = detail(&ReviewedChange::SetAbsence(change)).unwrap();
+        assert!(text.starts_with("Away\n"), "{text}");
     }
 }

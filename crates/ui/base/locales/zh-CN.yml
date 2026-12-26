@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "外出"
   turn_on: "开启自动回复"
+  turn_off: "关闭自动答复"
   intro: "设置消息，让其他人知道你正在休假或无法回复。你的外出状态也会同步到 Outlook 日历。"
   message_label: "外出消息"
   message_info: "当人们在 Teams 中联系你或打开你的个人资料时，此消息会显示。它也会在 Outlook 中作为自动回复发送。"

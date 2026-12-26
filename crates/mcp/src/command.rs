@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AgentHub, EventKind, ForwardedFrom, ProposalMention, ReviewedChange, StatusChange, StatusChoice,
+    AbsenceChange, AgentHub, EventKind, ForwardedFrom, ProposalMention, ReviewedChange,
+    StatusChange, StatusChoice,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
@@ -238,6 +239,9 @@ async fn answer(
         },
         ("presence", "set") => parse(&body).and_then(|asked| commands.set_presence(asked)),
         ("presence", "clear") => commands.clear_presence(),
+        ("absence", "get") => commands.absence().await,
+        ("absence", "set") => parse(&body).and_then(|asked| commands.set_absence(asked)),
+        ("absence", "clear") => commands.clear_absence(),
         ("message", "list") => match parse(&body) {
             Ok(asked) => commands.messages(asked).await,
             Err(error) => Err(error),
@@ -461,6 +465,14 @@ struct SetPresenceAsked {
     message: Option<String>,
     location: Option<Place>,
     for_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetAbsenceAsked {
+    reply: String,
+    external_reply: Option<String>,
+    since: Option<DateTime<Utc>>,
+    until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -1370,6 +1382,53 @@ impl Commands {
             for_seconds: asked.for_seconds,
         };
         self.propose(String::new(), ReviewedChange::SetStatus(change))
+    }
+
+    async fn absence(&self) -> Answer {
+        self.may_set_status()?;
+        let absence = self.source.absence().await.map_err(Failure::from_source)?;
+        Ok(json!({
+            "enabled": absence.enabled,
+            "reply": absence.reply,
+            "external_reply": absence.external_reply,
+            "since": absence.since.map(timestamp),
+            "until": absence.until.map(timestamp),
+        }))
+    }
+
+    fn set_absence(&self, asked: SetAbsenceAsked) -> Answer {
+        self.may_set_status()?;
+        let text = |text: String| {
+            let text = text.trim().to_owned();
+            if text.is_empty() || text.chars().count() > MAX_PROPOSAL_CHARACTERS {
+                return Err(Failure::argument(format!(
+                    "a reply needs 1 to {MAX_PROPOSAL_CHARACTERS} characters"
+                )));
+            }
+            Ok(text)
+        };
+        let now = Utc::now();
+        let window = match (asked.since, asked.until) {
+            (None, None) => None,
+            (Some(_), None) => return Err(Failure::argument("--since needs --until")),
+            (since, Some(until)) => Some((since.unwrap_or(now), until)),
+        };
+        if window.is_some_and(|(since, until)| until <= since || until <= now) {
+            return Err(Failure::argument(
+                "--until must be in the future and after --since",
+            ));
+        }
+        let change = AbsenceChange {
+            reply: text(asked.reply)?,
+            external_reply: asked.external_reply.map(text).transpose()?,
+            window,
+        };
+        self.propose(String::new(), ReviewedChange::SetAbsence(change))
+    }
+
+    fn clear_absence(&self) -> Answer {
+        self.may_set_status()?;
+        self.propose(String::new(), ReviewedChange::ClearAbsence)
     }
 
     fn clear_presence(&self) -> Answer {

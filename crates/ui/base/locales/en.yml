@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: Out of office
   turn_on: Turn on automatic replies
+  turn_off: "Turn off automatic replies"
   intro: "Set up a message to let others know you're on vacation or not available to reply. Your out of office status will also sync with your Outlook calendar."
   message_label: "Out of office message"
   message_info: "Your message will appear when people contact you in Teams or open your profile. It'll also be sent as an automatic reply in Outlook."

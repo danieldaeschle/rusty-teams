@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "Poza biurem"
   turn_on: "Włącz odpowiedzi automatyczne"
+  turn_off: "Wyłącz odpowiedzi automatyczne"
   intro: "Ustaw wiadomość, aby poinformować innych, że jesteś na urlopie lub nie możesz odpowiedzieć. Twój status poza biurem będzie też synchronizowany z kalendarzem Outlook."
   message_label: "Wiadomość o nieobecności"
   message_info: "Twoja wiadomość pojawi się, gdy ktoś skontaktuje się z Tobą w Teams lub otworzy Twój profil. Zostanie też wysłana jako automatyczna odpowiedź w Outlooku."

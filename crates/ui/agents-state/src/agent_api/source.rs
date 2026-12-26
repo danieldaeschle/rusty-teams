@@ -10,11 +10,11 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo,
-    EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
-    ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
-    Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson,
+    DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft,
+    MessageExtras, PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo,
+    ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -694,6 +694,29 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {
+        Box::pin(async move {
+            let failed = |error: String| SourceError::Failed(error);
+            let mailbox = (self.engine()?.remote().mailbox_settings().await)
+                .map_err(|error| failed(error.to_string()))?;
+            let replies = (mailbox.automatic_replies.as_ref())
+                .ok_or_else(|| failed("Outlook did not send the automatic replies".to_owned()))?;
+            let zone = (mailbox.working_hours.as_ref()).and_then(|it| it.time_zone.as_deref());
+            let settings = state::out_of_office::from_mailbox(replies, zone, Utc::now());
+            let windowed =
+                settings.scheduled && !settings.start_unresolved && !settings.end_unresolved;
+            Ok(AbsenceInfo {
+                enabled: settings.enabled,
+                reply: settings.internal_message,
+                external_reply: settings
+                    .send_outside_org
+                    .then_some(settings.external_message),
+                since: windowed.then_some(settings.start),
+                until: windowed.then_some(settings.end),
+            })
+        })
+    }
+
     fn change_chat<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -727,7 +750,10 @@ impl TeamsSource for AppSource {
                     Ok(())
                 }
                 ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
-                ReviewedChange::SetStatus(_) | ReviewedChange::ResetStatus => {
+                ReviewedChange::SetStatus(_)
+                | ReviewedChange::ResetStatus
+                | ReviewedChange::SetAbsence(_)
+                | ReviewedChange::ClearAbsence => {
                     return Err(SourceError::Unsupported("changing the status of a chat"));
                 }
             }

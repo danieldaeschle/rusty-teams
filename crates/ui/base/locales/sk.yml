@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "Mimo kancelárie"
   turn_on: "Zapnúť automatické odpovede"
+  turn_off: "Vypnúť automatické odpovede"
   intro: "Nastavte správu, aby ostatní vedeli, že ste na dovolenke alebo nemôžete odpovedať. Váš stav mimo kancelárie sa bude synchronizovať aj s kalendárom Outlook."
   message_label: "Správa o neprítomnosti"
   message_info: "Vaša správa sa zobrazí, keď vás niekto kontaktuje v Teams alebo otvorí váš profil. Odošle sa aj ako automatická odpoveď v Outlooku."

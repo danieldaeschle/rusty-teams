@@ -3298,6 +3298,25 @@ async fn the_own_status_waits_for_the_user_and_needs_its_own_right() {
             .iter()
             .all(|proposal| proposal.conversation_id.is_empty())
     );
+    for asked in [
+        json!({"reply": " "}),
+        json!({"reply": "Away", "since": "2027-01-01T00:00:00Z"}),
+        json!({"reply": "Away", "until": "2020-01-01T00:00:00Z"}),
+    ] {
+        let (status, answer) = command(&harness, "absence/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}: {answer}");
+    }
+    let away = json!({"reply": "Away"});
+    let (status, _) = command(&harness, "absence/set", away).await;
+    assert_eq!(status, 200);
+    let absence = harness.hub.pending_changes().pop().unwrap().change;
+    let away = mcp::AbsenceChange {
+        reply: "Away".to_owned(),
+        external_reply: None,
+        window: None,
+    };
+    assert_eq!(absence, mcp::ReviewedChange::SetAbsence(away));
+    assert!(absence.is_status());
     let policy = harness.hub.policy();
     assert!(policy.can_change(&expected, ""));
     assert!(!policy.can_change(&mcp::ReviewedChange::Leave, ALLOWED_CHAT));

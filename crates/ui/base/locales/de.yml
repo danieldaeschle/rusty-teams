@@ -3280,6 +3280,7 @@ errors:
 out_of_office:
   title: Nicht im Büro
   turn_on: Automatische Antworten einschalten
+  turn_off: "Automatische Antworten ausschalten"
   intro: "Richten Sie eine Nachricht ein, damit andere wissen, dass Sie im Urlaub sind oder nicht antworten können. Ihr Abwesenheitsstatus wird auch mit Ihrem Outlook-Kalender synchronisiert."
   message_label: "Abwesenheitsnachricht"
   message_info: "Ihre Nachricht wird angezeigt, wenn andere Sie in Teams kontaktieren oder Ihr Profil öffnen. Sie wird auch als automatische Antwort in Outlook gesendet."

@@ -85,6 +85,14 @@ teams presence clear
 
 These need **Set my status** in Settings. Others see your status, so each change waits on a card above the chat list, also when the review of messages is off. `--status` takes `available`, `busy`, `dnd`, `brb`, `away` or `offline`. `--for` counts from the moment you confirm. A place counts for today. `clear` goes back to the automatic status and removes the message and the place.
 
+```bash
+teams absence get
+teams absence set --reply "Back on Monday" --external-reply "I am away until Monday" --until 2027-01-04
+teams absence clear
+```
+
+These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
+
 ## Exit codes
 
 | Code | Meaning | What to do |

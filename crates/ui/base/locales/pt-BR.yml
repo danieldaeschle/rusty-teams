@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: Ausência temporária
   turn_on: Ativar respostas automáticas
+  turn_off: "Desativar respostas automáticas"
   intro: "Configure uma mensagem para avisar que você está de férias ou indisponível para responder. Seu status de ausência temporária também será sincronizado com seu calendário do Outlook."
   message_label: "Mensagem de ausência temporária"
   message_info: "Sua mensagem aparecerá quando as pessoas entrarem em contato com você no Teams ou abrirem seu perfil. Ela também será enviada como resposta automática no Outlook."

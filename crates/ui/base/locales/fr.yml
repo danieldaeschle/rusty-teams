@@ -3280,6 +3280,7 @@ errors:
 out_of_office:
   title: "Absent du bureau"
   turn_on: "Activer les réponses automatiques"
+  turn_off: "Désactiver les réponses automatiques"
   intro: "Configurez un message pour informer les autres que vous êtes en congé ou indisponible. Votre statut d'absence sera également synchronisé avec votre calendrier Outlook."
   message_label: "Message d'absence"
   message_info: "Votre message s'affichera lorsque quelqu'un vous contactera dans Teams ou ouvrira votre profil. Il sera également envoyé en réponse automatique dans Outlook."

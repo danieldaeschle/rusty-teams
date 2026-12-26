@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "Fuori sede"
   turn_on: "Attiva le risposte automatiche"
+  turn_off: "Disattiva risposte automatiche"
   intro: "Imposta un messaggio per far sapere agli altri che sei in ferie o non disponibile a rispondere. Il tuo stato fuori sede verrà sincronizzato anche con il calendario di Outlook."
   message_label: "Messaggio di fuori sede"
   message_info: "Il tuo messaggio verrà visualizzato quando qualcuno ti contatta in Teams o apre il tuo profilo. Verrà inviato anche come risposta automatica in Outlook."

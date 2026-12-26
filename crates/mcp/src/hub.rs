@@ -315,6 +315,16 @@ pub struct StatusChange {
     pub for_seconds: Option<u64>,
 }
 
+/// Automatic replies in Teams and Outlook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsenceChange {
+    pub reply: String,
+    /// None: nobody outside the organization gets a reply.
+    pub external_reply: Option<String>,
+    /// None: until the user turns it off.
+    pub window: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusChoice {
@@ -336,12 +346,17 @@ pub enum ReviewedChange {
     Leave,
     SetStatus(StatusChange),
     ResetStatus,
+    SetAbsence(AbsenceChange),
+    ClearAbsence,
 }
 
 impl ReviewedChange {
     /// Of the user, not of a chat.
     pub fn is_status(&self) -> bool {
-        matches!(self, Self::SetStatus(_) | Self::ResetStatus)
+        matches!(
+            self,
+            Self::SetStatus(_) | Self::ResetStatus | Self::SetAbsence(_) | Self::ClearAbsence
+        )
     }
 }
 

@@ -280,6 +280,18 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// The automatic replies as they are set now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AbsenceInfo {
+    pub enabled: bool,
+    pub reply: String,
+    /// None: nobody outside the organization gets a reply.
+    pub external_reply: Option<String>,
+    /// Both None without a time window.
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+}
+
 /// An entry of the user's Activity: somebody mentioned them, reacted, called.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityInfo {
@@ -511,6 +523,10 @@ pub trait TeamsSource: Send + Sync + 'static {
         _time: DateTime<Utc>,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("marking as unread")) })
+    }
+
+    fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {
+        Box::pin(async { Err(SourceError::Unsupported("automatic replies")) })
     }
 
     /// Runs a change the user accepted.

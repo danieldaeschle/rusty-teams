@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "Vắng mặt tại văn phòng"
   turn_on: "Bật trả lời tự động"
+  turn_off: "Tắt trả lời tự động"
   intro: "Thiết lập tin nhắn để cho người khác biết bạn đang đi nghỉ hoặc không thể trả lời. Trạng thái vắng mặt của bạn cũng sẽ đồng bộ với lịch Outlook."
   message_label: "Thông báo vắng mặt"
   message_info: "Tin nhắn của bạn sẽ xuất hiện khi mọi người liên hệ với bạn trong Teams hoặc mở hồ sơ của bạn. Tin nhắn cũng sẽ được gửi làm thư trả lời tự động trong Outlook."

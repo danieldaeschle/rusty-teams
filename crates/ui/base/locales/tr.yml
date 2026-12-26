@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "Ofis dışında"
   turn_on: "Otomatik yanıtları aç"
+  turn_off: "Otomatik yanıtları kapat"
   intro: "Başkalarına tatilde olduğunuzu veya yanıt veremeyeceğinizi bildirmek için bir ileti ayarlayın. Ofis dışında durumunuz Outlook takviminizle de eşitlenir."
   message_label: "Ofis dışında iletisi"
   message_info: "İletiniz, kişiler Teams'te size ulaştığında veya profilinizi açtığında görünür. Ayrıca Outlook'ta otomatik yanıt olarak da gönderilir."

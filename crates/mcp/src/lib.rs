@@ -17,11 +17,12 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, AppSession, CaptionLine, ChangeOutcome, ChangeProposal, DeliveryResult, DraftPerson,
-    Event, EventKind, FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingOutcome,
-    MeetingProposal, MessageAction, NewChatDraft, NewProposal, NewReactionProposal, Outcome,
-    Proposal, ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal,
-    ReviewedChange, Revision, StatusChange, StatusChoice, UiEvent, Wakeup, stored_attachments,
+    AbsenceChange, AgentHub, AppSession, CaptionLine, ChangeOutcome, ChangeProposal,
+    DeliveryResult, DraftPerson, Event, EventKind, FollowUp, ForwardedFrom, FreeWriting,
+    FreeWritingAsk, MeetingOutcome, MeetingProposal, MessageAction, NewChatDraft, NewProposal,
+    NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage, ProposalMention,
+    ReactionOutcome, ReactionProposal, ReviewedChange, Revision, StatusChange, StatusChoice,
+    UiEvent, Wakeup, stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
@@ -32,11 +33,11 @@ pub use settings::{
     save as save_policy,
 };
 pub use source::{
-    ActivityInfo, BusySlot, CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FileInfo,
-    FilePicture, FolderEdit, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, ListChange, Meeting,
-    MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PresenceInfo,
-    QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo,
-    ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, BusySlot, CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage,
+    FileInfo, FilePicture, FolderEdit, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, ListChange,
+    Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability,
+    PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
+    SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

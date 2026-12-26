@@ -3279,6 +3279,7 @@ errors:
 out_of_office:
   title: "不在辦公室"
   turn_on: "開啟自動回覆"
+  turn_off: "關閉自動回覆"
   intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
   message_label: "[不在辦公室] 訊息"
   message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"
