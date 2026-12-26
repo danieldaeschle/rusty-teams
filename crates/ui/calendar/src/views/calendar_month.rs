@@ -1,5 +1,6 @@
 use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
+use app_base::month_grid::week_number;
 use chatsvc::CalendarEvent;
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -18,6 +19,7 @@ use crate::theme;
 
 pub const MONTH_GRID_TAG: &str = "shell/islands/calendar/month";
 const WEEKDAY_HEADER_HEIGHT: f32 = 32.;
+const WEEK_NUMBER_WIDTH: f32 = 28.;
 const VISIBLE_EVENTS: usize = 3;
 const DAY_NUMBER_SIZE: f32 = 24.;
 const CHIP_HEIGHT: f32 = 20.;
@@ -250,6 +252,27 @@ fn vertical_line() -> Div {
     div().w(px(1.)).h_full().flex_none().bg(theme::border())
 }
 
+fn week_number_cell(week_num: u32) -> Div {
+    div()
+        .w(px(WEEK_NUMBER_WIDTH))
+        .h_full()
+        .flex_none()
+        .pt(px(CELL_PADDING))
+        .flex()
+        .items_start()
+        .justify_center()
+        .child(
+            div()
+                .h(px(DAY_NUMBER_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(theme::text_caption())
+                .text_color(theme::text_muted())
+                .child(week_num.to_string()),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn month_grid(
     state: &Entity<CalendarState>,
@@ -259,13 +282,16 @@ pub fn month_grid(
     colors: &[Hsla],
     today: NaiveDate,
     weekdays: [Weekday; 7],
+    show_week_numbers: bool,
     send_response: bool,
 ) -> Div {
     let shown_month = month_shown(start);
+    let first_day = weekdays[0];
     let mut rows = v_flex().flex_1().min_h_0().w_full();
     for week in days.chunks(7) {
         let bars = all_day_bars(week);
         let bar_lanes = all_day_lanes(&bars).min(VISIBLE_EVENTS);
+        let week_num = week.first().map(|day| week_number(day.date, first_day));
         let mut row = h_flex().size_full();
         for (position, day) in week.iter().enumerate() {
             if position > 0 {
@@ -291,15 +317,26 @@ pub fn month_grid(
             .filter(|bar| bar.lane < bar_lanes)
             .filter_map(|bar| week_bar(state, week, bar, events, colors, send_response));
         rows = rows.child(horizontal_line()).child(
-            div()
-                .relative()
+            h_flex()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                // A short window must not let bars paint over the next week.
-                .overflow_hidden()
-                .child(row)
-                .children(shown_bars),
+                .when(show_week_numbers, |outer| {
+                    outer
+                        .children(week_num.map(week_number_cell))
+                        .child(vertical_line())
+                })
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        // A short window must not let bars paint over the next week.
+                        .overflow_hidden()
+                        .child(row)
+                        .children(shown_bars),
+                ),
         );
     }
     v_flex()
@@ -312,6 +349,11 @@ pub fn month_grid(
                 .h(px(WEEKDAY_HEADER_HEIGHT))
                 .flex_none()
                 .w_full()
+                .when(show_week_numbers, |header| {
+                    header
+                        .child(div().w(px(WEEK_NUMBER_WIDTH)).flex_none())
+                        .child(div().w(px(1.)).flex_none())
+                })
                 .children(weekdays.iter().map(|day| {
                     div()
                         .flex_1()

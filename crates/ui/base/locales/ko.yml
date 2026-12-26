@@ -260,6 +260,8 @@ settings:
     weekend_detail: "오늘이 근무일이 아닐 때 작업 주 보기에서 오늘을 누르면 표시할 주"
     weekend_next: "다음 주 표시"
     weekend_this: "이번 주 표시"
+    show_week_numbers: "주 번호 표시"
+    show_week_numbers_detail: "월 보기 및 날짜 선택기에 표시, 이 기기에 저장됨"
     open_expanded: "모임 세부 정보를 전체 보기로 열기"
     open_expanded_detail: "모임을 클릭하면 작은 카드를 거치지 않고 바로 엽니다"
     work_hours_not_saved: "근무 시간을 사서함에 저장하지 못했습니다."

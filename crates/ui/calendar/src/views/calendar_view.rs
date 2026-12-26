@@ -856,6 +856,7 @@ impl CalendarView {
                 } else {
                     start
                 },
+                self.calendar.read(cx).calendar_prefs.show_week_numbers,
             )))
             .children(merged.map(|merged| {
                 Button::new("calendar-merge")
@@ -2543,6 +2544,7 @@ impl Render for CalendarView {
         }
         let panels_width = panels_min_width(panels.len(), dates.len(), gutter_width());
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
+        let show_week_numbers = state.calendar_prefs.show_week_numbers;
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
         let people_notice = (!show_picker)
             .then(|| people_notice(&self.calendar, &state.people_calendars))
@@ -2691,6 +2693,7 @@ impl Render for CalendarView {
                                     &colors,
                                     today,
                                     layout.weekdays(),
+                                    show_week_numbers,
                                     send_response,
                                 )
                                 // Focus left on the week grid must stay on a drawn element.

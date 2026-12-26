@@ -260,6 +260,8 @@ settings:
     weekend_detail: O que Hoje mostra na Semana de trabalho quando hoje não é um dia útil
     weekend_next: Mostrar próxima semana
     weekend_this: Mostrar esta semana
+    show_week_numbers: Mostrar números das semanas
+    show_week_numbers_detail: "Na visualização de mês e no seletor de data, salvo neste dispositivo"
     open_expanded: Abrir detalhes da reunião na visualização completa
     open_expanded_detail: Um clique em uma reunião pula o cartão pequeno
     work_hours_not_saved: O horário de trabalho não foi salvo na sua caixa de correio.

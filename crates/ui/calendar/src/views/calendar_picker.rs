@@ -177,18 +177,23 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
                         ),
                 ),
         )
-        .child(mini_month_grid(
-            "calendar-mini",
-            month,
-            &state.calendar_dates(),
-            state.calendar_layout().first_day,
-            Local::now().date_naive(),
-            MINI_CELL,
-            ..,
-            Rc::new(move |date, _, cx| {
-                pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
-            }),
-        ))
+        .child({
+            let show_week_numbers = state.calendar_prefs.show_week_numbers;
+            let cell_size = if show_week_numbers { 27. } else { MINI_CELL };
+            mini_month_grid(
+                "calendar-mini",
+                month,
+                &state.calendar_dates(),
+                state.calendar_layout().first_day,
+                Local::now().date_naive(),
+                cell_size,
+                show_week_numbers,
+                ..,
+                Rc::new(move |date, _, cx| {
+                    pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
+                }),
+            )
+        })
 }
 
 fn add_calendar_row(app: &Entity<AppState>, calendar_state: &Entity<CalendarState>) -> Div {
