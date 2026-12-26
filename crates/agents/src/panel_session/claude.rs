@@ -153,7 +153,7 @@ fn command_start(tokens: &[String]) -> Result<CommandStart, String> {
         .first()
         .cloned()
         .filter(|token| !token.is_empty())
-        .unwrap_or_else(|| "claude".to_owned());
+        .ok_or("the agent command is empty")?;
     let (program_idx, name) = unwrap_launcher_command(tokens);
     let mut prefix = launcher_prefix(tokens, program_idx);
     let options_from = program_idx + 1;

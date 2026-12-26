@@ -44,15 +44,30 @@ pub fn api_origin(base_url: &str) -> Option<String> {
     ))
 }
 
-/// The base URL of an API agent that would send its key and Teams context unencrypted over the
+/// The address, as it may be shown, of an API agent that would send its key and Teams context unencrypted over the
 /// network (`http://` to a host other than this computer). Such an agent is never asked in the
 /// Agents panel.
 pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
     match &profile.backend {
         agents::AgentBackend::OpenAi { base_url, .. } if agents::is_non_loopback_http(base_url) => {
-            Some(base_url.trim().to_owned())
+            Some(shown_address(base_url.trim()))
         }
         _ => None,
+    }
+}
+
+/// `base_url` without the parts that can be a token (`is_plain_api_address`).
+fn shown_address(base_url: &str) -> String {
+    match url::Url::parse(base_url) {
+        Ok(url) if !is_plain_api_address(base_url) => {
+            let host = url.host_str().unwrap_or_default();
+            let port = url.port().map(|port| format!(":{port}"));
+            let port = port.unwrap_or_default();
+            format!("{}://{host}{port}/…", url.scheme())
+        }
+        // Nothing but the scheme can be told from the rest of it.
+        Err(_) => "http://".to_owned(),
+        Ok(_) => base_url.to_owned(),
     }
 }
 
@@ -60,11 +75,13 @@ pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
 /// the address itself. A server without a key can be asked, at an address that has nothing but the
 /// usual path of such an API: any other part of it can be a token.
 pub fn cleartext_models_endpoint(profile: &agents::AgentProfile) -> Option<String> {
-    let has_key = match &profile.backend {
-        agents::AgentBackend::OpenAi { api_key, .. } => !api_key.trim().is_empty(),
+    let sends_secret = match &profile.backend {
+        agents::AgentBackend::OpenAi {
+            base_url, api_key, ..
+        } => !api_key.trim().is_empty() || !is_plain_api_address(base_url.trim()),
         _ => false,
     };
-    cleartext_endpoint(profile).filter(|url| has_key || !is_plain_api_address(url))
+    cleartext_endpoint(profile).filter(|_| sends_secret)
 }
 
 fn is_plain_api_address(base_url: &str) -> bool {
@@ -606,6 +623,9 @@ mod tests {
             }
             let endpoint = cleartext_models_endpoint(&profile);
             assert_eq!(endpoint.is_some(), refused, "{base_url} {api_key:?}");
+            // It is shown and saved with the question that failed.
+            let shown = cleartext_endpoint(&profile).unwrap_or_default();
+            assert!(!shown.contains("secret"), "{shown}");
         }
     }
 

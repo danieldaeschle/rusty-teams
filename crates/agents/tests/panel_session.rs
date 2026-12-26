@@ -3545,7 +3545,7 @@ if "--resume" not in sys.argv:
     print("fresh answer")
     sys.exit(0)
 with open(os.path.join(here, "says"), "rb") as fh:
-    os.write(1, fh.read())
+    os.write(2 if "ERRORS" in sys.argv else 1, fh.read())
 if "WAIT" in sys.argv:
     time.sleep(60)
 sys.exit(1)
@@ -3640,6 +3640,24 @@ async fn plain_output_of_a_resumed_cli_counts_as_its_answer() {
             "{answered:?}"
         );
         assert_eq!((shown.as_str(), runs), ("fresh answer\n", 2));
+    }
+
+    // The same with nothing but errors. After any other one the session is still there, and the
+    // question may have been worked on: it is not asked twice.
+    let refusal = "warning: old config\nNo conversation found with session ID: saved-1\n";
+    let (answered, _, runs) = ask("ERRORS", refusal.to_owned()).await;
+    assert!(
+        matches!(&answered, PanelTurnOutcome::Completed { .. }),
+        "{answered:?}"
+    );
+    assert_eq!(runs, 2);
+    for error in ["API error: connection reset\n", ""] {
+        let (failed, shown, runs) = ask("ERRORS", error.to_owned()).await;
+        assert!(
+            matches!(&failed, PanelTurnOutcome::Failed { session_id: Some(id), .. } if id == "saved-1"),
+            "{failed:?}"
+        );
+        assert_eq!((shown.as_str(), runs), ("", 1));
     }
 }
 

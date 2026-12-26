@@ -535,7 +535,7 @@ fn poll(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (scanned, mut truncated) = hub.events_since(since, Some(writers));
+    let (scanned, mut truncated) = hub.events_since(credential, since, Some(writers));
     let mut matching = Vec::new();
     let mut next_seq = since;
     let mut first_expired_seq = None;

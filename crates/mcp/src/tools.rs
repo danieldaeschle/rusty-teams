@@ -1268,7 +1268,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only for sessions rusty-teams started, and refused when the agent can't be resumed; a new call replaces the pending wake-up of the session."
+        description = "Resume this session later instead of waiting: rusty-teams resumes it after delay_seconds (60 to 86400) with prompt, also after a restart. Use it to watch something slow, like CI or a pull request: schedule, then end your turn. Schedule again on each wake-up to keep watching. Only the agent of a session rusty-teams started can call it, for that session, and only if the agent can be resumed; any other client is refused and has to use its own scheduling; a new call replaces the pending wake-up of the session."
     )]
     async fn schedule_wakeup(
         &self,

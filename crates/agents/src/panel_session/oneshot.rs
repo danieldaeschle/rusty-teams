@@ -244,11 +244,19 @@ async fn execute_turn(
                     shutdown_requested,
                 );
             }
-            RunStatus::Failed { message, .. } => {
-                // Only fall back when the session could not be resumed: the run failed before
-                // producing any output, or said no more than that. Not beside a process that may
+            RunStatus::Failed {
+                message,
+                stderr_tail,
+            } => {
+                // Only fall back when the CLI said that it does not have the session, and nothing
+                // else: after any other failure, a network error say, the session is still there,
+                // and the CLI may have worked on the question. Not beside a process that may
                 // still run: a fresh session would work in the same folder.
-                if first_resume && !had_output && !stop_unconfirmed {
+                let refused = [&partial_text, &message]
+                    .into_iter()
+                    .chain(&stderr_tail)
+                    .any(|said| refuses_session(said, &session_id));
+                if first_resume && !had_output && refused && !stop_unconfirmed {
                     retried_fresh = true;
                     *active_session_id = None;
                     *session_established = false;
@@ -319,7 +327,7 @@ impl ObservedRun {
     }
 }
 
-/// Whether plain output is a CLI's message that it cannot resume `session_id` ("No conversation
+/// Whether output, or a line of the errors, is a CLI's message that it cannot resume `session_id` ("No conversation
 /// found with session ID: ..."). Kept narrow: an answer taken for it is asked for a second time,
 /// while a refusal in other words is only shown as the output of a failed run.
 fn refuses_session(output: &str, session_id: &str) -> bool {

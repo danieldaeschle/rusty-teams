@@ -330,13 +330,13 @@ async fn post(
     body: &Value,
     session_id: Option<&str>,
 ) -> Result<Value, String> {
-    let client = client(TURN_TIMEOUT)?;
+    let client = client(TURN_TIMEOUT, &endpoint(profile)?.0)?;
     let request = build_post_request(&client, profile, body, session_id)?;
     read_json(request).await
 }
 
 async fn get(key: &str, url: &str, anthropic: bool) -> Result<Value, String> {
-    let client = client(PROBE_TIMEOUT)?;
+    let client = client(PROBE_TIMEOUT, url)?;
     let request = authorize(client.get(url), key, anthropic);
     read_json(request).await
 }
@@ -415,23 +415,23 @@ fn is_cleartext_url(url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
-    if !url.scheme().eq_ignore_ascii_case("http") {
-        return false;
-    }
+    url.scheme().eq_ignore_ascii_case("http") && url.host_str().is_some() && !is_loopback(&url)
+}
+
+fn is_loopback(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
     let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if bare.eq_ignore_ascii_case("localhost") {
-        return false;
-    }
-    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
-        return !ip.is_loopback();
-    }
-    true
+    bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
-fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
+/// For requests to `url`. One to this computer goes past the proxy of the environment: that would
+/// get the key and the chat, often unencrypted, and could not reach this computer.
+fn client(timeout: std::time::Duration, url: &str) -> Result<reqwest::Client, String> {
     let redirect = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 10 {
             return attempt.error("too many redirects");
@@ -443,12 +443,14 @@ fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
         }
         attempt.follow()
     });
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(timeout)
-        .redirect(redirect)
-        .build()
-        .map_err(|error| error.to_string())
+        .redirect(redirect);
+    if reqwest::Url::parse(url).is_ok_and(|url| is_loopback(&url)) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|error| error.to_string())
 }
 
 fn authorize(
@@ -791,7 +793,7 @@ mod tests {
 
     #[test]
     fn opencode_requests_send_stable_session_header_and_fallback() {
-        let http_client = client(TURN_TIMEOUT).unwrap();
+        let http_client = client(TURN_TIMEOUT, ANTHROPIC_URL).unwrap();
         let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
         for base_url in [
             "https://opencode.ai/zen/go/v1",
@@ -848,7 +850,7 @@ mod tests {
 
     #[test]
     fn non_opencode_hosts_omit_opencode_session_header() {
-        let http_client = client(TURN_TIMEOUT).unwrap();
+        let http_client = client(TURN_TIMEOUT, ANTHROPIC_URL).unwrap();
         let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
         for base_url in [
             "https://api.openai.com/v1",

@@ -840,6 +840,27 @@ impl AgentHub {
         known.or_else(|| self.tokens.session_of(credential))
     }
 
+    /// `writers` as they are called now: a call can have noted its session before that got another
+    /// id, and a new run can have the old one since. So the credential says which session it is.
+    /// Without one that does, the id is followed to its new name.
+    fn writers_now(
+        &self,
+        state: &HubState,
+        credential: Option<&str>,
+        writers: &[String],
+    ) -> Vec<String> {
+        let session = credential.and_then(|credential| self.session_by(state, credential));
+        let now = |writer: &String| match &session {
+            Some(session) if of_session(writer) => format!("{SESSION_WRITER}{session}"),
+            _ => {
+                let mut writer = Some(writer.clone());
+                follow_rename(state, &mut writer, &mut None);
+                writer.unwrap_or_default()
+            }
+        };
+        writers.iter().map(now).collect()
+    }
+
     /// See [`AgentHub::session_by`]. `None` for the global token, one of the panel, and one that
     /// was taken back.
     pub(crate) fn session_of(&self, credential: Option<&str>) -> Option<String> {
@@ -1312,7 +1333,7 @@ impl AgentHub {
         conversation_id: &str,
         writers: &[String],
     ) -> Option<DateTime<Utc>> {
-        let writers = writers_now(&self.lock(), writers);
+        let writers = self.writers_now(&self.lock(), None, writers);
         self.free_writing(conversation_id)
             .filter(|grant| {
                 grant
@@ -2012,7 +2033,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return false;
         }
-        let writers = writers_now(&state, writers);
+        let writers = self.writers_now(&state, credential, writers);
         state.outcomes.touch(&writers, Instant::now());
         true
     }
@@ -2056,7 +2077,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return None;
         }
-        let writers = &writers_now(&state, writers);
+        let writers = &self.writers_now(&state, credential, writers);
         let mut woke = note_listening(&mut state, writers);
         let taken = self.take_outcomes_of(&mut state, writers, |_| true, readable, &mut woke);
         drop(state);
@@ -2076,7 +2097,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return None;
         }
-        let writers = &writers_now(&state, writers);
+        let writers = &self.writers_now(&state, credential, writers);
         let woke = note_listening(&mut state, writers);
         let policy = effective_policy(&state);
         let waiting = state
@@ -2109,7 +2130,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return None;
         }
-        let writers = &writers_now(&state, writers);
+        let writers = &self.writers_now(&state, credential, writers);
         let mut woke = self.forget_outcomes_of(&mut state, resolved, writers);
         let wanted = |outcome: &UnseenOutcome| waiting.contains(&outcome.proposal_id);
         let taken = self.take_outcomes_of(&mut state, writers, wanted, readable, &mut woke);
@@ -2171,7 +2192,7 @@ impl AgentHub {
     /// resumed app session already received the feedback in its prompt.
     pub fn forget_unseen_outcomes(&self, proposal_ids: &[&str], writers: &[String]) {
         let mut state = self.lock();
-        let writers = &writers_now(&state, writers);
+        let writers = &self.writers_now(&state, None, writers);
         if state.outcomes.forget_seen(proposal_ids, writers) {
             self.save_outcomes(&state);
         }
@@ -2190,7 +2211,7 @@ impl AgentHub {
         if !self.live(&state, credential) {
             return false;
         }
-        let writers = &writers_now(&state, writers);
+        let writers = &self.writers_now(&state, credential, writers);
         let woke = self.forget_outcomes_of(&mut state, proposal_ids, writers);
         drop(state);
         self.tell_listening(woke);
@@ -2576,12 +2597,13 @@ impl AgentHub {
     /// tool does.
     pub(crate) fn events_since(
         &self,
+        credential: Option<&str>,
         since: u64,
         writers: Option<&[String]>,
     ) -> (Vec<ScannedEvent>, bool) {
         let state = self.lock();
         let policy = effective_policy(&state);
-        let writers = writers.map(|writers| writers_now(&state, writers));
+        let writers = writers.map(|writers| self.writers_now(&state, credential, writers));
         let writers = writers.as_deref();
         let dropped = state
             .events
@@ -2692,6 +2714,8 @@ impl AgentHub {
                 if !self.live(&state, credential) {
                     return (Vec::new(), cursor);
                 }
+                let writers = writers.map(|writers| self.writers_now(&state, credential, writers));
+                let writers = writers.as_deref();
                 events_for_wait(&self.store, &state, cursor, writers, !quiet.is_zero())
             };
             if events.is_empty() {
@@ -2817,7 +2841,10 @@ impl AgentHub {
 
     #[cfg(test)]
     fn events_after(&self, cursor: u64, writers: Option<&[String]>) -> (Vec<Event>, u64) {
-        let (events, next, _) = events_for_wait(&self.store, &self.lock(), cursor, writers, false);
+        let state = self.lock();
+        let writers = writers.map(|writers| self.writers_now(&state, None, writers));
+        let (events, next, _) =
+            events_for_wait(&self.store, &state, cursor, writers.as_deref(), false);
         (events, next)
     }
 
@@ -3099,18 +3126,6 @@ fn of_session(writer: &str) -> bool {
     writer.starts_with(SESSION_WRITER)
 }
 
-/// `writers` as they are called now: a call can have noted its session before it got another id.
-fn writers_now(state: &HubState, writers: &[String]) -> Vec<String> {
-    writers
-        .iter()
-        .map(|writer| {
-            let mut writer = Some(writer.clone());
-            follow_rename(state, &mut writer, &mut None);
-            writer.unwrap_or_default()
-        })
-        .collect()
-}
-
 /// Hands what the app session `from` wrote to `to`, the same session under its new id. What
 /// another session or a connection wrote stays theirs. Tells whether it was from `from`.
 fn rename_owner(
@@ -3258,8 +3273,6 @@ fn events_for_wait(
     compute_quiet: bool,
 ) -> (Vec<Event>, u64, Option<tokio::time::Instant>) {
     let policy = effective_policy(state);
-    let writers = writers.map(|writers| writers_now(state, writers));
-    let writers = writers.as_deref();
     let events: Vec<Event> = state
         .events
         .iter()
@@ -5038,6 +5051,62 @@ mod tests {
             let mine = hub.add_proposal_by(as_s1("c2"), Some(by)).unwrap();
             assert_eq!(mine.writer.as_deref(), Some("session:s2"));
             assert_eq!(mine.session_id.as_deref(), Some("s2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wait_renamed_on_its_way_does_not_hear_of_the_new_run_of_the_old_id() {
+        for acp in [false, true] {
+            let (hub, _ui, _store) = hub_with(open_policy());
+            let token = |session: &str| match acp {
+                true => hub.tokens().for_run("acp", session),
+                false => hub.session_token(session),
+            };
+            let (first, long) = (token("s1"), Duration::from_secs(5));
+            // As the call noted them when it began.
+            let noted = ["connection:a".to_owned(), "session:s1".to_owned()];
+            let waits = hub.wait_events_for(Some(&first), None, long, &noted);
+            tokio::pin!(waits);
+            assert!(tokio::time::timeout(SHORT, &mut waits).await.is_err());
+
+            // The session gets another id, and a new run has the old one.
+            hub.rename_session("s1", "s2", true);
+            let second = token("s1");
+            let theirs = write_as(&hub, "c1", "session:s1");
+            hub.request_revision(&theirs.id, "shorter").unwrap();
+            assert!(tokio::time::timeout(SHORT, &mut waits).await.is_err());
+            assert!(hub.note_poll(Some(&first), &noted));
+            assert!(hub.listening("session:s2") && !hub.listening("session:s1"));
+            let ids = [theirs.id.as_str()];
+            assert!(hub.forget_outcomes_if_live(Some(&first), &ids, &noted));
+            let any = |_: &AgentPolicy, _: &str| true;
+            let waiting = hub.waiting_outcomes_if_live(Some(&first), &noted, any);
+            assert_eq!(waiting, Some(Vec::new()));
+            let ids = [theirs.id.clone()];
+            let taken = hub.take_waiting_outcomes_if_live(Some(&first), &ids, &[], &noted, any);
+            assert!(taken.unwrap().is_empty());
+            let taken = hub.take_readable_outcomes_if_live(Some(&first), &noted, any);
+            assert!(taken.unwrap().is_empty());
+            let hidden = |credential: &str| {
+                let (events, _) = hub.events_since(Some(credential), 0, Some(&noted));
+                let asked = events.iter().find(|event| {
+                    let outcome = Outcome::RevisionRequested;
+                    matches!(&event.event.kind, EventKind::ProposalResolved { outcome: told, .. }
+                        if *told == outcome)
+                });
+                asked.unwrap().visibility == EventVisibility::Hidden
+            };
+            assert!(hidden(&first) && !hidden(&second));
+            assert!(!hub.revision("c1").unwrap().delivered);
+
+            // What is its own reaches it, and the new run gets what is for that.
+            let mine = write_as(&hub, "c2", "session:s2");
+            hub.request_revision(&mine.id, "longer").unwrap();
+            let (events, _) = waits.await;
+            let ids = events.iter().filter_map(|event| event.kind.proposal_id());
+            assert_eq!(ids.collect::<Vec<_>>(), [mine.id.as_str()]);
+            let taken = hub.take_readable_outcomes_if_live(Some(&second), &noted, any);
+            assert_eq!(taken.unwrap()[0].proposal_id, theirs.id);
         }
     }
 
