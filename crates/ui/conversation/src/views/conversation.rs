@@ -352,7 +352,7 @@ pub struct ConversationView {
     pane_dragging: bool,
     popped_out: bool,
     // call window and pop-out each show the image viewer in there own window
-    window_id: WindowId,
+    window_handle: AnyWindowHandle,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<Composer>,
     subject: Entity<InputState>,
@@ -762,7 +762,7 @@ impl ConversationView {
             index: 0,
             file: Some(file),
         };
-        let window = self.window_id;
+        let window = self.window_handle.window_id();
         self.app.update(cx, |state, cx| {
             state.request_image_viewer(window, request, cx)
         });
@@ -789,7 +789,7 @@ impl ConversationView {
             index,
             file: None,
         };
-        let window = self.window_id;
+        let window = self.window_handle.window_id();
         self.app.update(cx, |state, cx| {
             state.request_image_viewer(window, request, cx)
         });
@@ -836,7 +836,7 @@ impl ConversationView {
                 app_base::format::Zone::Local,
             )
         });
-        let window = self.window_id;
+        let window = self.window_handle.window_id();
         self.clip_task = Some(cx.spawn(async move |this, cx| {
             let path = match (cached, download) {
                 (Some(path), _) => path,
@@ -1021,9 +1021,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let composer = cx.new(|cx| {
-            Composer::new(app.clone(), window, cx).with_draft_thread(pinned_thread.clone())
-        });
+        let composer = cx.new(|cx| Composer::new(app.clone(), window, cx));
         let subject = subject_input(window, cx);
         let recap_search = recap::search_input(window, cx);
         let recent = cx.new(|cx| emoji::Recent::load(&app.read(cx).store));
@@ -1099,7 +1097,7 @@ impl ConversationView {
             thread_pane_width,
             pane_dragging: false,
             popped_out: false,
-            window_id: window.window_handle().window_id(),
+            window_handle: window.window_handle(),
             scroller,
             composer,
             subject,
@@ -1499,6 +1497,8 @@ impl ConversationView {
             ComposerEvent::Edited => {}
             ComposerEvent::ClosePost => self.cancel_new_post(window, cx),
             ComposerEvent::RestorePost(subject) => {
+                self.composer
+                    .update(cx, |composer, _| composer.take_restored_subject());
                 self.restore_new_post(subject.clone(), window, cx)
             }
         }
@@ -1582,6 +1582,7 @@ impl ConversationView {
 
     pub fn reply_to_latest_from_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.land_opening_rows(cx);
+        self.move_composer(window, cx);
         let key = self
             .rows
             .borrow()
@@ -3651,7 +3652,7 @@ mod tests {
         view.update(cx, |this, cx| this.play_clip(&key, &clip, clip_url, cx));
         cx.run_until_parked();
 
-        let window = cx.update(|cx| view.read(cx).window_id);
+        let window = cx.update(|cx| view.read(cx).window_handle.window_id());
         let request = app.update(cx, |state, _| state.take_media_viewer_request(window));
         let Some(MediaViewerRequest::Video(request)) = request else {
             panic!("expected the in-app player");
@@ -4651,6 +4652,282 @@ mod tests {
                 channel_id: "19:channel".into()
             }
         );
+    }
+
+    const DRAFT_CHANNEL: &str = "demo-channel-1-1";
+
+    fn view_of(
+        cx: &mut TestAppContext,
+        selection: Selection,
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::Entity<ConversationView>,
+        Arc<Store>,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store.clone(), mode);
+                state.selection = Some(selection);
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        (handle.into(), view, store)
+    }
+
+    /// Runs one user step, then returns the text in the message box and the thread it goes to.
+    fn step(
+        cx: &mut TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        view: &gpui_kit::Entity<ConversationView>,
+        act: impl FnOnce(
+            &mut ConversationView,
+            &mut gpui_kit::Window,
+            &mut gpui_kit::Context<ConversationView>,
+        ),
+    ) -> (Option<String>, Option<String>) {
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| act(view, window, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            let unsent = view.composer.read(cx).unsent(cx);
+            (
+                unsent.map(|unsent| unsent.text().to_owned()),
+                view.outbox_route(None).1,
+            )
+        })
+    }
+
+    fn holds(text: &str, thread: Option<&str>) -> (Option<String>, Option<String>) {
+        let text = Some(text.to_owned()).filter(|text| !text.is_empty());
+        (text, thread.map(str::to_owned))
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_message_stays_in_the_chat_it_was_written_in(cx: &mut TestAppContext) {
+        let chat = |id: &str| Selection::Chat(id.into());
+        let (handle, view, _) = view_of(cx, chat("demo-chat-1"));
+        step(cx, handle, &view, |view, window, cx| {
+            view.set_composer_text("for chat one", window, cx)
+        });
+        let other = step(cx, handle, &view, |view, window, cx| {
+            view.open(chat("demo-chat-2"), window, cx)
+        });
+        assert_eq!(other, holds("", None));
+        let back = step(cx, handle, &view, |view, window, cx| {
+            view.open(chat("demo-chat-1"), window, cx)
+        });
+        assert_eq!(back, holds("for chat one", None));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_reply_stays_in_the_thread_it_was_written_in(cx: &mut TestAppContext) {
+        let channel = || Selection::Channel(DRAFT_CHANNEL.into());
+        let (handle, view, _) = view_of(cx, channel());
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("t1".into(), window, cx);
+            view.set_composer_text("for t1", window, cx);
+        });
+        let feed = step(cx, handle, &view, |view, _, cx| view.back_to_threads(cx));
+        assert_eq!(feed, holds("", None));
+        let other = step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("meet-1".into(), window, cx)
+        });
+        assert_eq!(other, holds("", Some("meet-1")));
+
+        // A jump, such as a clicked notification, has no window at hand.
+        step(cx, handle, &view, |view, window, cx| {
+            view.set_composer_text("for meet-1", window, cx)
+        });
+        let jumped = step(cx, handle, &view, |view, _, cx| {
+            view.jump_to_message(DRAFT_CHANNEL, "t1", cx)
+        });
+        assert_eq!(jumped, holds("for t1", Some("t1")));
+
+        // Picking the same channel again leaves the thread too.
+        let reopened = step(cx, handle, &view, |view, window, cx| {
+            view.open(channel(), window, cx)
+        });
+        assert_eq!(reopened, holds("", None));
+        let back = step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("meet-1".into(), window, cx)
+        });
+        assert_eq!(back, holds("for meet-1", Some("meet-1")));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_post_keeps_its_subject_while_a_thread_is_open(cx: &mut TestAppContext) {
+        let (handle, view, store) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.restore_subject(Some("Release plan"), window, cx);
+            view.set_composer_text("new post", window, cx);
+        });
+        let thread = step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("t1".into(), window, cx);
+            view.set_composer_text("a reply", window, cx);
+        });
+        assert_eq!(thread, holds("a reply", Some("t1")));
+        cx.update(|cx| assert!(!view.read(cx).has_subject(cx)));
+        assert_eq!(
+            store.draft(DRAFT_CHANNEL).unwrap().unwrap().preview,
+            "new post"
+        );
+        let feed = step(cx, handle, &view, |view, _, cx| view.back_to_threads(cx));
+        assert_eq!(feed, holds("new post", None));
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.new_post_open);
+            assert_eq!(view.subject.read(cx).value().as_ref(), "Release plan");
+        });
+
+        // Escape folds the card away; its subject still survives a visit to a thread.
+        step(cx, handle, &view, |view, window, cx| {
+            view.set_composer_text("", window, cx);
+            view.cancel_new_post(window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("t1".into(), window, cx)
+        });
+        step(cx, handle, &view, |view, _, cx| view.back_to_threads(cx));
+        cx.update(|cx| {
+            let subject = view.read(cx).subject.read(cx).value();
+            assert_eq!(subject.as_ref(), "Release plan")
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_subject_of_a_closed_post_survives_other_places(cx: &mut TestAppContext) {
+        let channel = || Selection::Channel(DRAFT_CHANNEL.into());
+        let (handle, view, _) = view_of(cx, channel());
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.restore_subject(Some("Release plan"), window, cx);
+            view.set_composer_text("new post", window, cx);
+            view.cancel_new_post(window, cx);
+        });
+        let subject = |cx: &mut TestAppContext| {
+            cx.update(|cx| view.read(cx).subject.read(cx).value().to_string())
+        };
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(Selection::Chat("demo-chat-1".into()), window, cx)
+        });
+        assert_eq!(subject(cx), "");
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(channel(), window, cx)
+        });
+        assert_eq!(subject(cx), "Release plan");
+        step(cx, handle, &view, |view, window, cx| {
+            view.cancel_new_post(window, cx);
+            view.enter_draft(window, cx)
+        });
+        assert_eq!(subject(cx), "");
+        let back = step(cx, handle, &view, |view, window, cx| {
+            view.leave_draft(window, cx);
+            view.open(channel(), window, cx)
+        });
+        assert_eq!(back, holds("new post", None));
+        assert_eq!(subject(cx), "Release plan");
+    }
+
+    #[gpui_kit::test]
+    fn a_post_draft_keeps_its_subject_when_back_opens_a_thread_at_once(cx: &mut TestAppContext) {
+        let channel = || Selection::Channel(DRAFT_CHANNEL.into());
+        let (handle, view, _) = view_of(cx, channel());
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.restore_subject(Some("Release plan"), window, cx);
+            view.set_composer_text("new post", window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(Selection::Chat("demo-chat-1".into()), window, cx)
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(channel(), window, cx);
+            view.open_thread("t1".into(), window, cx);
+        });
+        let feed = step(cx, handle, &view, |view, _, cx| view.back_to_threads(cx));
+        assert_eq!(feed, holds("new post", None));
+        cx.update(|cx| {
+            let subject = view.read(cx).subject.read(cx).value();
+            assert_eq!(subject.as_ref(), "Release plan")
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_post_draft_opened_from_drafts_shows_its_channel(cx: &mut TestAppContext) {
+        let channel = || Selection::Channel(DRAFT_CHANNEL.into());
+        let (handle, view, _) = view_of(cx, channel());
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.set_composer_text("new post", window, cx);
+            view.open_thread("t1".into(), window, cx);
+        });
+        let from_thread = step(cx, handle, &view, |view, window, cx| {
+            view.show_saved_message(channel(), "", "", window, cx)
+        });
+        assert_eq!(from_thread, holds("new post", None));
+        step(cx, handle, &view, |view, window, cx| {
+            view.cancel_new_post(window, cx);
+            view.show_saved_message(channel(), "", "", window, cx)
+        });
+        cx.update(|cx| assert!(view.read(cx).new_post_open));
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(Selection::Chat("demo-chat-1".into()), window, cx)
+        });
+        let from_chat = step(cx, handle, &view, |view, window, cx| {
+            view.show_saved_message(channel(), "", "", window, cx)
+        });
+        assert_eq!(from_chat, holds("new post", None));
+        cx.update(|cx| assert!(view.read(cx).new_post_open));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_post_without_a_subject_shows_again_after_a_thread(cx: &mut TestAppContext) {
+        let (handle, view, _) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.set_composer_text("new post", window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_thread("t1".into(), window, cx)
+        });
+        let feed = step(cx, handle, &view, |view, _, cx| view.back_to_threads(cx));
+        assert_eq!(feed, holds("new post", None));
+        cx.update(|cx| assert!(view.read(cx).new_post_open));
+    }
+
+    #[gpui_kit::test]
+    fn an_inline_reply_survives_opening_a_thread(cx: &mut TestAppContext) {
+        let (handle, view, _) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_reply_editor("t1".into(), None, window, cx);
+            let reply = view.reply_composer().cloned().unwrap();
+            reply.update(cx, |reply, cx| reply.set_text("inline", window, cx));
+            view.open_thread("meet-1".into(), window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.back_to_threads(cx);
+            view.open_reply_editor("t1".into(), None, window, cx);
+        });
+        cx.update(|cx| {
+            let reply = view.read(cx).reply_composer().cloned().unwrap();
+            assert_eq!(reply.read(cx).unsent(cx).unwrap().text(), "inline");
+        });
     }
 
     #[gpui_kit::test]

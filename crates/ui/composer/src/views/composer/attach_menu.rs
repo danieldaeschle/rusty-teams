@@ -345,7 +345,7 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
-        let chat = conversation_id.clone();
+        let (chat, thread_root) = (conversation_id.clone(), self.draft_thread.clone());
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -353,6 +353,9 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
+                if !this.is_in(&chat, thread_root.as_deref()) {
+                    return;
+                }
                 match attached {
                     Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
                     _ => this.tray.set_notice(tr_with(

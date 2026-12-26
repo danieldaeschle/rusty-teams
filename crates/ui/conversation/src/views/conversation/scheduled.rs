@@ -330,7 +330,8 @@ impl ConversationView {
         });
         if inline_reply {
             self.end_reply_editor(composer, cx);
-        } else if !inline_reply && self.in_feed() {
+        } else if self.in_feed() && !self.composer.read(cx).has_live_content(cx) {
+            // A reply scheduled from a thread leaves the unfinished post on screen alone.
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);

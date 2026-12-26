@@ -859,6 +859,8 @@ impl ConversationView {
             return;
         }
         self.land_opening_rows(cx);
+        // Landing the rows can run a jump into a thread; its move must not drop the edit.
+        self.move_composer(window, cx);
         let key = self
             .rows
             .borrow()
