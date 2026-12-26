@@ -216,6 +216,7 @@ async fn answer(
         },
         ("conversation", "rename") => parse(&body).and_then(|asked| commands.rename(asked)),
         ("conversation", "create") => parse(&body).and_then(|asked| commands.create_chat(asked)),
+        ("conversation", "clear") => parse(&body).and_then(|asked| commands.clear_history(asked)),
         ("conversation", "leave") => parse(&body).and_then(|asked| commands.leave(asked)),
         ("member", "add") => parse(&body).and_then(|asked| commands.add_members(asked)),
         ("member", "remove") => parse(&body).and_then(|asked| commands.remove_members(asked)),
@@ -1396,6 +1397,17 @@ impl Commands {
     fn leave(&self, asked: LeaveAsked) -> Answer {
         self.managed(&asked.conversation)?;
         self.propose(asked.conversation, ReviewedChange::Leave)
+    }
+
+    fn clear_history(&self, asked: LeaveAsked) -> Answer {
+        if !self.policy().manage {
+            return Err(Failure::new("access_off", MANAGE_DISABLED));
+        }
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Chat {
+            return Err(Failure::argument("this works for chats only"));
+        }
+        self.propose(asked.conversation, ReviewedChange::ClearHistory)
     }
 
     fn add_members(&self, asked: MemberChangeAsked) -> Answer {

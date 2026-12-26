@@ -160,7 +160,7 @@ teams message set "19:abc@thread.v2" "MESSAGE_ID" --pinned on
 teams conversation leave "19:abc@thread.v2"
 ```
 
-Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat (a new chat on one above the chat list), also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
+Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat (a new chat on one above the chat list), also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. `conversation clear` removes the messages of a chat so far, for you only and for good. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
 
 ## Calendar and events
 

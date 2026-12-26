@@ -3299,6 +3299,12 @@ async fn a_change_of_a_group_chat_always_waits_for_the_user() {
         ("message/set", pin(ALLOWED_CHAT, "unknown"), 404),
         ("message/set", pin(HIDDEN_CHAT, "1"), 404),
         ("message/set", pin(CHANNEL, "1"), 400),
+        ("conversation/clear", json!({"conversation": CHANNEL}), 400),
+        (
+            "conversation/clear",
+            json!({"conversation": HIDDEN_CHAT}),
+            404,
+        ),
     ] {
         let (status, answer) = command(&harness, path, asked).await;
         assert_eq!(status, expected, "{path}: {answer}");
@@ -3312,6 +3318,8 @@ async fn a_change_of_a_group_chat_always_waits_for_the_user() {
     let asked = create(&["user-ada"], None);
     let (status, answer) = command(&harness, "conversation/create", asked).await;
     assert_eq!(status, 200, "{answer}");
+    let (status, _) = command(&harness, "conversation/clear", here.clone()).await;
+    assert_eq!(status, 200);
     for waiting in harness.hub.pending_changes() {
         let policy = harness.hub.policy();
         assert!(policy.can_change(&waiting.change, &waiting.conversation_id));
@@ -3319,6 +3327,7 @@ async fn a_change_of_a_group_chat_always_waits_for_the_user() {
             mcp::ReviewedChange::PinMessage { pinned, .. } => {
                 assert!(*pinned && !waiting.change.is_personal());
             }
+            mcp::ReviewedChange::ClearHistory => assert!(!waiting.change.is_personal()),
             mcp::ReviewedChange::NewChat { people, title } => {
                 assert_eq!((people.len(), title.as_deref()), (1, None));
                 assert!(waiting.change.is_personal());

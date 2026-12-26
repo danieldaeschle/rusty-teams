@@ -899,6 +899,7 @@ impl TeamsSource for AppSource {
                     Ok(())
                 }
                 ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::ClearHistory => engine.remove_chat_history(conversation_id).await,
                 ReviewedChange::PinMessage {
                     message_id,
                     pinned: true,

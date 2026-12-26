@@ -436,6 +436,8 @@ pub enum ReviewedChange {
     AddPeople(Vec<ProposalMention>),
     RemovePeople(Vec<ProposalMention>),
     Leave,
+    /// The messages so far are gone for the user only, for good.
+    ClearHistory,
     /// For everybody in the chat.
     PinMessage {
         message_id: String,
@@ -480,6 +482,7 @@ impl ReviewedChange {
                 | Self::AddPeople(_)
                 | Self::RemovePeople(_)
                 | Self::Leave
+                | Self::ClearHistory
                 | Self::PinMessage { .. }
                 | Self::Call { .. }
         )

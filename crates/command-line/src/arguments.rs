@@ -249,6 +249,12 @@ pub enum ConversationVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Removes the messages of a chat so far, for you only and for good. You confirm it in the app.
+    Clear {
+        conversation: String,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Leaves a group chat. You confirm it in the app.
     Leave {
         conversation: String,
@@ -783,6 +789,13 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 printer,
             )
             .await
+        }
+        ConversationVerb::Clear {
+            conversation,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation});
+            write::run(&client, ["conversation", "clear"], &asked, &review, printer).await
         }
         ConversationVerb::Leave {
             conversation,
@@ -1412,6 +1425,7 @@ mod tests {
             "teams conversation create --member a b --title Plan"
         ));
         assert!(!parses("teams conversation create --title Plan"));
+        assert!(parses("teams conversation clear 19:x --no-wait"));
         assert!(!parses("teams message set 19:x 1"));
         assert!(parses(
             "teams message forward 19:x 1 --to 19:y --comment see"
