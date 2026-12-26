@@ -232,7 +232,11 @@ pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
 pub use server_search::needs_email_lookup;
-pub use session::GraphContentError;
+pub use session::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, GraphContentError,
+    LibraryAccessOverview, SessionEpochGuard,
+};
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{
     Align, CODE_BLOCK_ITEMTYPE, CalendarBodyPart, FontSize, Span, calendar_body_parts,

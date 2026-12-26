@@ -246,6 +246,36 @@ fn same_library_version(parent: &DriveFolder, listed: &DriveEntry, current: &Dri
 }
 
 impl Graph {
+    /// Caller-visible access overview for one exact ordinary library file.
+    /// No permission changes, link resolution, recipient lookup or home-drive
+    /// fallback. A non-owner may receive only applicable grants.
+    pub async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        if listed.is_folder()
+            || listed.drive_id != parent.drive_id
+            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+            || listed.id == parent.item_id
+        {
+            return Err(session::AccessOverviewError::Changed);
+        }
+        let session = self.session();
+        session
+            .read_library_access_overview(
+                expected_key,
+                &parent.drive_id,
+                &parent.item_id,
+                &listed.id,
+                &listed.name,
+                cancelled,
+            )
+            .await
+    }
+
     /// Graph DELETE of a driveItem sends it to the SharePoint recycle bin.
     /// PATCH updates only the name. Never use a path or a wildcard version for a mutation.
     pub async fn change_library_item(

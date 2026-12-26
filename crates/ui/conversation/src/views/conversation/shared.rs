@@ -15,7 +15,11 @@ use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
 use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use store::ChannelTabRecord;
-use teams_core::{DriveEntry, DriveFolder};
+use teams_core::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, DriveEntry, DriveFolder,
+    LibraryAccessOverview,
+};
 
 use super::ConversationView;
 use crate::active_locale::localized_input;
@@ -37,8 +41,8 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand, SharedRun, SharedScope,
-    render_library, render_messages,
+    AccessOverviewView, LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand,
+    SharedRun, SharedScope, render_access_overview, render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -53,6 +57,23 @@ struct BulkDeleteCancellation {
 impl Drop for BulkDeleteCancellation {
     fn drop(&mut self) {
         self.flag.store(true, Ordering::Release);
+    }
+}
+
+enum AccessPanelState {
+    Loading,
+    Ready(LibraryAccessOverview),
+    Failed(String),
+}
+struct AccessPanel {
+    context: FolderArchiveContext,
+    cancelled: Arc<AtomicBool>,
+    session_guard: Option<teams_core::SessionEpochGuard>,
+    state: AccessPanelState,
+}
+impl Drop for AccessPanel {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -114,6 +135,7 @@ pub(super) struct SharedState {
     mutation_running: Option<u64>,
     bulk_delete_cancel: Option<BulkDeleteCancellation>,
     pending_folder_archive: Option<PendingFolderArchive>,
+    access_overview: Option<AccessPanel>,
     bulk_delete_progress: Option<(usize, usize)>,
     uploads_running: usize,
     creations_running: usize,
@@ -139,6 +161,7 @@ impl Default for SharedState {
             mutation_running: None,
             bulk_delete_cancel: None,
             pending_folder_archive: None,
+            access_overview: None,
             bulk_delete_progress: None,
             uploads_running: 0,
             creations_running: 0,
@@ -152,6 +175,7 @@ impl Default for SharedState {
 impl SharedState {
     fn invalidate_library_generation(&mut self) {
         self.pending_folder_archive = None;
+        self.access_overview = None;
         self.generation += 1;
     }
 
@@ -180,6 +204,7 @@ impl SharedState {
 
     pub(super) fn cancel_bulk_delete(&mut self) {
         self.bulk_delete_cancel = None;
+        self.access_overview = None;
         self.bulk_delete_progress = None;
     }
 
@@ -729,6 +754,24 @@ impl ConversationView {
         });
         let state = self.app.read(cx);
         let downloads = &state.downloads;
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
+            let view = match &panel.state {
+                AccessPanelState::Loading => AccessOverviewView::Loading,
+                AccessPanelState::Ready(overview) => AccessOverviewView::Ready(overview),
+                AccessPanelState::Failed(message) => AccessOverviewView::Failed(message),
+            };
+            return render_access_overview(
+                &panel.context.entry.name,
+                panel.context.demo,
+                view,
+                &run,
+            );
+        }
         match self.shared.scope {
             SharedScope::Library => {
                 let status = self
@@ -763,6 +806,11 @@ impl ConversationView {
                                 .shared
                                 .selected_mutable_files(self.shared.generation)
                                 .is_some(),
+                        access_overview_available: state.mode.demo
+                            || state
+                                .engine
+                                .as_ref()
+                                .is_some_and(|engine| engine.can_attempt_access_overview()),
                         folder_archive_available: state.mode.demo
                             || state
                                 .engine
@@ -810,6 +858,21 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(panel) = self.shared.access_overview.as_ref() {
+            if self.access_panel_current(panel, cx) {
+                // The access panel replaces the visible library row actions.
+                // A late command from a hidden menu must not act on the row.
+                if command != SharedCommand::CloseAccessOverview {
+                    return;
+                }
+            } else {
+                // render_shared already falls back to the library when the
+                // original context is stale; don't let its stored panel
+                // suppress commands from the now-visible library.
+                self.shared.access_overview = None;
+                cx.notify();
+            }
+        }
         let conversation_id = self.conversation_id().unwrap_or_default();
         match command {
             SharedCommand::Scope(scope) => {
@@ -929,6 +992,13 @@ impl ConversationView {
             SharedCommand::DownloadFolder(index, generation) => {
                 self.download_folder_archive(index, generation, cx);
             }
+            SharedCommand::AccessOverview(index, generation) => {
+                self.open_access_overview(index, generation, cx)
+            }
+            SharedCommand::CloseAccessOverview => {
+                self.shared.access_overview = None;
+                cx.notify();
+            }
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
@@ -1031,6 +1101,161 @@ impl ConversationView {
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
+    }
+
+    pub(super) fn access_overview_active(&self, cx: &App) -> bool {
+        self.shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| self.access_panel_current(panel, cx))
+    }
+
+    fn access_panel_current(&self, panel: &AccessPanel, cx: &App) -> bool {
+        !panel.cancelled.load(Ordering::Acquire)
+            && (panel.context.demo
+                || panel
+                    .session_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.is_current()))
+            && self.folder_archive_context_matches(&panel.context, cx)
+    }
+
+    fn open_access_overview(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        let Some(folder) = self.shared.path.as_ref().map(|p| p.current().clone()) else {
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        if entry.is_folder()
+            || entry.drive_id != folder.drive_id
+            || entry.id == folder.item_id
+            || entry.parent_item_id.as_deref() != Some(folder.item_id.as_str())
+        {
+            return;
+        }
+        let (demo, engine, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.mode.demo,
+                state.engine.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        if !demo
+            && !engine
+                .as_ref()
+                .is_some_and(|engine| engine.can_attempt_access_overview())
+        {
+            self.show_notice(&tr("shared_tab.access_unavailable"), cx);
+            return;
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(epoch, &cancelled)
+        }) {
+            return;
+        }
+        let guard = if demo {
+            None
+        } else {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.access_overview_guard())
+        };
+        if !demo && guard.is_none() {
+            return;
+        }
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry,
+            index,
+            generation,
+            org_epoch: epoch,
+            demo,
+            engine: if demo {
+                None
+            } else {
+                engine.as_ref().map(Arc::downgrade)
+            },
+        };
+        let (parent, listed) = (context.folder.clone(), context.entry.clone());
+        // This replaces the visible library pane. Cancel only unconfirmed
+        // ZIP preparation/picker, not the AppState-owned confirmed download.
+        self.shared.pending_folder_archive = None;
+        self.shared.access_overview = Some(AccessPanel {
+            context,
+            cancelled: cancelled.clone(),
+            session_guard: guard.clone(),
+            state: if demo {
+                AccessPanelState::Ready(demo_access_overview())
+            } else {
+                AccessPanelState::Loading
+            },
+        });
+        cx.notify();
+        if demo {
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
+        let flag = cancelled.clone();
+        let Some(guard) = guard else {
+            return;
+        };
+        let receiver = runtime::spawn(async move {
+            if !guard.is_current() {
+                return Err(AccessOverviewError::Stopped);
+            }
+            engine
+                .library_access_overview(&parent, &listed, guard.expected_key(), &flag)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or(Err(AccessOverviewError::Unavailable));
+            this.update(cx, |this, cx| {
+                let same = this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.cancelled, &cancelled));
+                if !same {
+                    return;
+                }
+                let current = this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|p| this.access_panel_current(p, cx));
+                if !current {
+                    this.shared.access_overview = None;
+                    cx.notify();
+                    return;
+                }
+                if let Some(panel) = this.shared.access_overview.as_mut() {
+                    panel.state = match result {
+                        Ok(overview) => AccessPanelState::Ready(overview),
+                        Err(error) => {
+                            AccessPanelState::Failed(tr(access_overview_error_key(error)))
+                        }
+                    };
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn folder_archive_context_matches(&self, context: &FolderArchiveContext, cx: &App) -> bool {
@@ -1763,6 +1988,14 @@ impl ConversationView {
     }
 
     pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        if self
+            .shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| !self.access_panel_current(panel, cx))
+        {
+            self.shared.access_overview = None;
+        }
         let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
             return;
         };
@@ -2099,6 +2332,12 @@ impl ConversationView {
     }
 
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // A drop or a previously opened file picker can bypass the row
+        // command dispatcher. Never start a new upload behind this panel.
+        if self.access_overview_active(cx) {
+            self.show_notice(&tr("shared_tab.access_upload_blocked"), cx);
+            return;
+        }
         if self.shared.mutation_running.is_some() {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(tr("shared_tab.change_running"), None, cx)
@@ -2243,6 +2482,58 @@ fn confirm_bulk_delete(
     });
 }
 
+fn access_overview_error_key(error: AccessOverviewError) -> &'static str {
+    match error {
+        AccessOverviewError::Denied | AccessOverviewError::Unauthorized => {
+            "shared_tab.access_denied"
+        }
+        AccessOverviewError::Changed | AccessOverviewError::Stopped => "shared_tab.access_changed",
+        AccessOverviewError::Limit => "shared_tab.access_limit",
+        _ => "shared_tab.access_unavailable",
+    }
+}
+
+fn demo_access_overview() -> LibraryAccessOverview {
+    LibraryAccessOverview {
+        permissions: vec![
+            AccessPermission {
+                roles: vec![AccessRole::Read],
+                principals: vec![AccessPrincipal {
+                    kind: AccessPrincipalKind::Person,
+                    display_name: Some("Alex Demo".into()),
+                }],
+                link: None,
+                origin: AccessOrigin::Unknown,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Write],
+                principals: vec![AccessPrincipal {
+                    kind: AccessPrincipalKind::Group,
+                    display_name: Some("Project Demo Team".into()),
+                }],
+                link: None,
+                origin: AccessOrigin::Unknown,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Read],
+                principals: vec![],
+                link: Some(AccessLink {
+                    scope: AccessLinkScope::Organization,
+                    kind: AccessLinkType::View,
+                    prevents_download: Some(true),
+                }),
+                origin: AccessOrigin::Unknown,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Unknown],
+                principals: vec![],
+                link: None,
+                origin: AccessOrigin::Unknown,
+            },
+        ],
+    }
+}
+
 fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
 }
@@ -2286,7 +2577,10 @@ fn posts_label_of(kind: ChannelKind) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use crate::sidebar_model::ChannelKind;
+    use crate::views::shared_tab::SharedCommand;
 
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
@@ -2645,6 +2939,125 @@ mod tests {
         assert!(semaphore.clone().try_acquire_owned().is_err());
         drop(confirmed);
         assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
+    #[gpui_kit::test]
+    fn access_overview_demo_read_only_closes_and_clears_on_org_switch(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccessPanelState, ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = entries.iter().position(|e| !e.is_folder()).unwrap();
+                let folder_index = entries.iter().position(DriveEntry::is_folder).unwrap();
+                let parent = view.shared.path.as_ref().unwrap().current().clone();
+                let generation = view.shared.generation;
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let panel = view.shared.access_overview.as_ref().unwrap();
+                let AccessPanelState::Ready(overview) = &panel.state else {
+                    panic!("demo overview not ready")
+                };
+                assert_eq!(overview.permissions.len(), 4);
+                assert_eq!(
+                    overview.permissions[0].principals[0]
+                        .display_name
+                        .as_deref(),
+                    Some("Alex Demo")
+                );
+                assert!(view.access_panel_current(panel, cx));
+                // In a writable view the read-only overview still blocks
+                // new drops, without cancelling existing upload work.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                view.shared.uploads_running = 1;
+                view.upload_paths(vec![std::path::PathBuf::from("synthetic-blocked-drop")], cx);
+                assert_eq!(view.shared.uploads_running, 1);
+                assert!(view.access_overview_active(cx));
+                assert_eq!(
+                    view.app
+                        .read(cx)
+                        .notice
+                        .as_ref()
+                        .map(|notice| notice.text.as_str()),
+                    Some(crate::i18n::tr("shared_tab.access_upload_blocked").as_str()),
+                );
+                view.shared.uploads_running = 0;
+                view.app.update(cx, |state, _| state.mode.read_only = true);
+                // A stale row command behind the visible panel is ignored.
+                view.run_shared(SharedCommand::Open(folder_index, generation), window, cx);
+                assert_eq!(view.shared.path.as_ref().unwrap().current(), &parent);
+                assert!(view.shared.access_overview.is_some());
+                // Simulate cancellation/epoch invalidation without a separate
+                // AppState notification. A new visible row command must work.
+                let previous = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+                    .clone();
+                previous.store(true, Ordering::Release);
+                assert!(!view.access_overview_active(cx));
+                // Once the stored panel is stale, it no longer hides
+                // the library or prevents a new file drop.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                let missing = tempfile::tempdir().unwrap().path().join("not-present");
+                view.upload_paths(vec![missing], cx);
+                assert_eq!(view.shared.uploads_running, 1);
+                view.app.update(cx, |state, _| state.mode.read_only = true);
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let current = view.shared.access_overview.as_ref().unwrap();
+                assert!(!Arc::ptr_eq(&previous, &current.cancelled));
+                assert!(view.access_panel_current(current, cx));
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                assert!(view.shared.access_overview.is_none());
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let flag = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+                    .clone();
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(flag.load(Ordering::Acquire));
+                view.cancel_bulk_delete_if_session_changed(cx);
+                assert!(view.shared.access_overview.is_none());
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(view.shared.access_overview.is_none());
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

@@ -14,6 +14,7 @@ mod request_count;
 mod scope;
 mod session;
 mod strict_content;
+mod strict_permissions;
 #[cfg(test)]
 mod test_tab;
 pub mod token_plane;
@@ -47,6 +48,10 @@ pub use session::{
     SessionEpochGuard, SessionLifetime, TabHold, UNSEAL_SCRIPT,
 };
 pub use strict_content::{GraphContentError, GraphContentRead, VerifiedLibraryFile};
+pub use strict_permissions::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, LibraryAccessOverview,
+};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
 pub use transport::{BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, Transport};

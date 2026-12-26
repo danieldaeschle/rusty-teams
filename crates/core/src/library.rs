@@ -21,6 +21,25 @@ pub enum FolderDownloadApiError {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    pub fn can_attempt_access_overview(&self) -> bool {
+        self.remote.can_attempt_access_overview()
+    }
+    pub fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        self.remote.access_overview_guard()
+    }
+
+    pub async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        self.remote
+            .library_access_overview(parent, listed, expected_key, cancelled)
+            .await
+    }
+
     /// Native availability is only eligibility to attempt, not a promise the
     /// tenant supports direct authenticated Graph content.
     pub fn can_attempt_folder_download(&self) -> bool {

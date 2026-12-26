@@ -2071,6 +2071,7 @@ impl ConversationView {
             .unwrap_or_default();
         let (heading, detail) = drop_overlay_text(title, target, self.drag_file_count.max(1));
         let composer = self.composer.clone();
+        let access_overview_active = self.access_overview_active(cx);
         div()
             .id("drop-overlay")
             .absolute()
@@ -2080,7 +2081,7 @@ impl ConversationView {
             .opacity(0.)
             .bg(theme::drop_background())
             .drag_over::<ExternalPaths>(move |style, _, _, cx| {
-                if composer.read(cx).is_editing() {
+                if access_overview_active || composer.read(cx).is_editing() {
                     style
                 } else {
                     style.opacity(1.)

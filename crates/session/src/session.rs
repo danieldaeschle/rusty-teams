@@ -121,13 +121,18 @@ impl SessionLifetime {
 
 /// Non-owning publication check for already verified local operations.
 /// No transport, account or access token is retained by this guard.
+#[derive(Clone)]
 pub struct SessionEpochGuard {
     epoch: Weak<AtomicU64>,
     revoked: Weak<AtomicBool>,
     expected_epoch: u64,
+    cache_id: u64,
 }
 
 impl SessionEpochGuard {
+    pub fn expected_key(&self) -> (u64, u64) {
+        (self.cache_id, self.expected_epoch)
+    }
     pub fn is_current(&self) -> bool {
         self.epoch
             .upgrade()
@@ -340,6 +345,74 @@ impl Session {
         strict_content::open_verified(client, self, expected_key, file, &token, stopped).await
     }
 
+    /// Read only caller-visible sharing permissions via the original native
+    /// Graph session. No raw permission payload, signed URL or error body
+    /// leaves the strict projector. No writes, redirect, token fallback or
+    /// scope expansion. Direct ordinary file identity is checked before/after.
+    pub async fn read_library_access_overview(
+        &self,
+        expected_key: (u64, u64),
+        drive: &str,
+        parent: &str,
+        item: &str,
+        name: &str,
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<crate::LibraryAccessOverview, crate::AccessOverviewError> {
+        use crate::{AccessOverviewError, strict_content, strict_permissions};
+        if !strict_content::current(self, expected_key, cancelled) {
+            return Err(AccessOverviewError::Stopped);
+        }
+        if ![drive, parent, item]
+            .into_iter()
+            .all(strict_content::path_id)
+            || parent == item
+            || name.trim().is_empty()
+            || name.len() > 1024
+            || name.chars().any(char::is_control)
+        {
+            return Err(AccessOverviewError::Changed);
+        }
+        let native = self
+            .native
+            .as_ref()
+            .ok_or(AccessOverviewError::Unsupported)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(AccessOverviewError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(AccessOverviewError::Unavailable)?;
+        let deadline = strict_permissions::deadline();
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) =
+            tokio::time::timeout_at(deadline, native.access_overview_token(self, &scope))
+                .await
+                .map_err(|_| AccessOverviewError::Limit)?
+        else {
+            return Err(AccessOverviewError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, cancelled) {
+            return Err(AccessOverviewError::Stopped);
+        }
+        let result = strict_permissions::read(
+            client,
+            self,
+            expected_key,
+            drive,
+            parent,
+            item,
+            name,
+            cancelled,
+            &token,
+            deadline,
+        )
+        .await;
+        if matches!(result, Err(AccessOverviewError::Unauthorized))
+            && strict_content::current(self, expected_key, cancelled)
+        {
+            native.reject_access_overview_token(&scope, &token);
+        }
+        result
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
@@ -357,6 +430,7 @@ impl Session {
             epoch: Arc::downgrade(&self.cache_epoch),
             revoked: Arc::downgrade(&self.revoked),
             expected_epoch: expected.1,
+            cache_id: expected.0,
         })
     }
 
@@ -1295,6 +1369,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn access_overview_refuses_before_native_token_lookup() {
+        let tab = ScriptedTab::answering(vec![]);
+        let page = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let native = native_session(tab.clone()).await;
+        let cancelled = AtomicBool::new(false);
+        use crate::AccessOverviewError;
+        assert!(matches!(
+            page.read_library_access_overview(
+                page.cache_key(),
+                "b!drive",
+                "parent",
+                "file",
+                "Report.docx",
+                &cancelled
+            )
+            .await,
+            Err(AccessOverviewError::Unsupported)
+        ));
+        let key = native.cache_key();
+        assert!(matches!(
+            native
+                .read_library_access_overview(
+                    key,
+                    "b!drive",
+                    "parent",
+                    "../file",
+                    "Report.docx",
+                    &cancelled
+                )
+                .await,
+            Err(AccessOverviewError::Changed)
+        ));
+        cancelled.store(true, Ordering::Release);
+        assert!(matches!(
+            native
+                .read_library_access_overview(
+                    key,
+                    "b!drive",
+                    "parent",
+                    "file",
+                    "Report.docx",
+                    &cancelled
+                )
+                .await,
+            Err(AccessOverviewError::Stopped)
+        ));
+        cancelled.store(false, Ordering::Release);
+        native.end_token_cooldowns();
+        assert!(matches!(
+            native
+                .read_library_access_overview(
+                    key,
+                    "b!drive",
+                    "parent",
+                    "file",
+                    "Report.docx",
+                    &cancelled
+                )
+                .await,
+            Err(AccessOverviewError::Stopped)
+        ));
+        assert!(tab.expressions().is_empty());
+    }
+
+    #[tokio::test]
     async fn folder_publication_epoch_guard_is_weak_and_revoked() {
         let session =
             Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
@@ -1302,6 +1443,7 @@ mod tests {
                 .unwrap();
         let key = session.cache_key();
         let guard = session.epoch_guard(key).unwrap();
+        assert_eq!(guard.expected_key(), key);
         assert!(guard.is_current());
         let tenant = session.in_tenant("other");
         assert!(tenant.epoch_guard(key).is_none());

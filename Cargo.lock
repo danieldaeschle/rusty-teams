@@ -9362,6 +9362,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower-layer",
  "tower-service",
+ "unicode-general-category",
  "url",
 ]
 
