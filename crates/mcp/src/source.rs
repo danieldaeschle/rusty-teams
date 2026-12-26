@@ -247,6 +247,13 @@ pub struct FilePicture {
     pub height: u32,
 }
 
+/// A person found by email address in the directory or, for other organizations, as External.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryPerson {
+    pub user_id: String,
+    pub name: String,
+}
+
 /// A message the user saved for later. `preview` is what Teams keeps of it in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedInfo {
@@ -404,6 +411,11 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    /// The person with exactly this email address, as the New chat search finds them.
+    fn person_by_email<'a>(&'a self, _email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async { Err(SourceError::Unsupported("person_by_email")) })
     }
 
     /// The messages the user saved, newest first, of all conversations.

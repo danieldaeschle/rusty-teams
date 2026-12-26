@@ -2786,6 +2786,7 @@ agent_api:
   cannot_start_server: "ポート %{port} で MCP サーバーを起動できません: %{error}"
   could_not_update: "%{target} を更新できませんでした: %{error}"
   proposes_meeting: "%{agent} が会議を提案しています: %{subject}"
+  proposes_new_chat: "%{agent} が %{people} との新しいチャットを用意しました"
   meetings_off: "会議の開催はオフです - %{subject} は作成されませんでした"
   could_not_create: "%{subject} を作成できませんでした: %{reason}"
   proposes_reply: "%{agent} が返信を提案しています"

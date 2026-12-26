@@ -10,7 +10,7 @@ use store::{
 };
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, oneshot};
 
 use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
 use crate::policy::{Access, AgentPolicy, ConversationKind};
@@ -238,6 +238,25 @@ pub struct NewReactionProposal {
     pub writer: Option<String>,
     pub session_id: Option<String>,
     pub direct: bool,
+}
+
+/// A new chat an agent filled in: people, optional group name and message. The app asks the user
+/// to open it in New chat; nothing is created or sent until the user presses Send there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewChatDraft {
+    /// Answer with [`AgentHub::new_chat_answered`].
+    pub id: String,
+    pub people: Vec<DraftPerson>,
+    pub topic: Option<String>,
+    pub text: String,
+    pub agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DraftPerson {
+    pub email: String,
+    pub user_id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -604,6 +623,7 @@ pub enum UiEvent {
     AgentListening {
         conversation_id: String,
     },
+    NewChatDrafted(NewChatDraft),
 }
 
 #[derive(Default)]
@@ -619,6 +639,8 @@ struct HubState {
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
+    /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
+    new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
     app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
@@ -2039,6 +2061,41 @@ impl AgentHub {
         drop(state);
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
         Ok(proposal)
+    }
+
+    /// Hands a filled-in new chat to the app, which answers whether it opened it. Returns the
+    /// draft's id with the answer to come, or None when the app is not listening.
+    pub fn draft_new_chat(
+        &self,
+        mut draft: NewChatDraft,
+    ) -> Option<(String, oneshot::Receiver<Result<(), String>>)> {
+        draft.id = uuid::Uuid::new_v4().simple().to_string();
+        let (sender, receiver) = oneshot::channel();
+        let id = draft.id.clone();
+        self.lock().new_chat_answers.insert(id.clone(), sender);
+        if self.ui.send(UiEvent::NewChatDrafted(draft)).is_err() {
+            self.lock().new_chat_answers.remove(&id);
+            return None;
+        }
+        Some((id, receiver))
+    }
+
+    /// Whether the agent still waits for an answer: it was told that a late draft was not shown.
+    pub fn new_chat_waits(&self, id: &str) -> bool {
+        self.lock().new_chat_answers.contains_key(id)
+    }
+
+    /// The app offered a draft to the user, or says why it did not.
+    pub fn new_chat_answered(&self, id: &str, answer: Result<(), String>) {
+        let sender = self.lock().new_chat_answers.remove(id);
+        if let Some(sender) = sender {
+            sender.send(answer).ok();
+        }
+    }
+
+    /// Forgets a draft whose caller stopped waiting.
+    pub(crate) fn forget_new_chat(&self, id: &str) {
+        self.lock().new_chat_answers.remove(id);
     }
 
     pub fn pending_meetings(&self) -> Vec<MeetingProposal> {

@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "impossibile avviare il server MCP sulla porta %{port}: %{error}"
   could_not_update: "Impossibile aggiornare %{target}: %{error}"
   proposes_meeting: "%{agent} propone una riunione: %{subject}"
+  proposes_new_chat: "%{agent} ha preparato una nuova chat con %{people}"
   meetings_off: "L'organizzazione delle riunioni è disattivata - la riunione \"%{subject}\" non è stata creata"
   could_not_create: "Impossibile creare %{subject}: %{reason}"
   proposes_reply: "%{agent} propone una risposta"

@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "không khởi động được máy chủ MCP trên cổng %{port}: %{error}"
   could_not_update: "Không cập nhật được %{target}: %{error}"
   proposes_meeting: "%{agent} đề xuất một cuộc họp: %{subject}"
+  proposes_new_chat: "%{agent} đã chuẩn bị cuộc trò chuyện mới với %{people}"
   meetings_off: "Tổ chức cuộc họp đang tắt - %{subject} chưa được tạo"
   could_not_create: "Không tạo được %{subject}: %{reason}"
   proposes_reply: "%{agent} đề xuất một phản hồi"

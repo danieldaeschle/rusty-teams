@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "無法在連接埠 %{port} 啟動 MCP 伺服器：%{error}"
   could_not_update: "無法更新 %{target}：%{error}"
   proposes_meeting: "%{agent} 建議建立會議：%{subject}"
+  proposes_new_chat: "%{agent} 準備了與 %{people} 的新聊天"
   meetings_off: "已關閉安排會議功能 - 未建立 %{subject}"
   could_not_create: "無法建立 %{subject}：%{reason}"
   proposes_reply: "%{agent} 建議回覆"

@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "nemožno spustiť server MCP na porte %{port}: %{error}"
   could_not_update: "Nepodarilo sa aktualizovať %{target}: %{error}"
   proposes_meeting: "Agent %{agent} navrhuje schôdzu: %{subject}"
+  proposes_new_chat: "%{agent} pripravil nový chat s %{people}"
   meetings_off: "Organizovanie schôdzí je vypnuté – %{subject} nebolo vytvorené"
   could_not_create: "Nepodarilo sa vytvoriť %{subject}: %{reason}"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"

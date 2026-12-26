@@ -5,6 +5,7 @@ mod history;
 mod hub;
 pub mod install;
 mod meetings;
+mod new_chat;
 mod outcomes;
 mod policy;
 mod remote;
@@ -16,8 +17,8 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, AppSession, CaptionLine, DeliveryResult, Event, EventKind, FreeWriting,
-    FreeWritingAsk, MeetingOutcome, MeetingProposal, MessageAction, NewProposal,
+    AgentHub, AppSession, CaptionLine, DeliveryResult, DraftPerson, Event, EventKind, FreeWriting,
+    FreeWritingAsk, MeetingOutcome, MeetingProposal, MessageAction, NewChatDraft, NewProposal,
     NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage, ProposalMention,
     ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup, stored_attachments,
 };
@@ -30,11 +31,11 @@ pub use settings::{
     save as save_policy,
 };
 pub use source::{
-    BusySlot, CreatedMeeting, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
-    MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    BusySlot, CreatedMeeting, DirectoryPerson, EncodedImage, FileInfo, FilePicture, FolderEdit,
+    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, ListChange, Meeting, MeetingAttendee,
+    MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo,
+    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

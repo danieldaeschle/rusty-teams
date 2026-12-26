@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "لا يمكن بدء خادم MCP على المنفذ %{port}: %{error}"
   could_not_update: "تعذر تحديث %{target}: %{error}"
   proposes_meeting: "%{agent} يقترح اجتماعًا: %{subject}"
+  proposes_new_chat: "أعد %{agent} محادثة جديدة مع %{people}"
   meetings_off: "تنظيم الاجتماعات متوقف - لم يتم إنشاء %{subject}"
   could_not_create: "تعذر إنشاء %{subject}: %{reason}"
   proposes_reply: "%{agent} يقترح ردًا"
