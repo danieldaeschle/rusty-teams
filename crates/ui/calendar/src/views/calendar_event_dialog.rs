@@ -1334,7 +1334,7 @@ fn accepted_count(event: &CalendarEvent) -> Option<(u32, u32)> {
 
 /// Outlook lists the organizer among the attendees, often without the organizer response, so
 /// they are also known by address or, without one, by name.
-fn is_organizer(event: &CalendarEvent, attendee: &EventAttendee) -> bool {
+pub(super) fn is_organizer(event: &CalendarEvent, attendee: &EventAttendee) -> bool {
     if attendee.response == ResponseType::Organizer {
         return true;
     }
