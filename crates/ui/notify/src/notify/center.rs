@@ -112,17 +112,43 @@ struct OpenWindow {
 static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
-    fn place(&self, native: NativeHandle, slot: Slot, x: i32, cx: &mut App) {
+    fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
         let rect = (x, slot.y, slot.width, slot.height);
-        match self.placed.replace(Some(rect)) {
-            Some(previous) if previous == rect => return,
-            Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
-            None => platform::place(native, x, slot.y, slot.width, slot.height),
+        let previous = self.placed.get();
+        if previous == Some(rect) {
+            return;
         }
-        // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
-        self.handle
-            .update(cx, |_, window, cx| window.bounds_changed(cx))
-            .ok();
+        if let Some(native) = self.native {
+            match previous {
+                Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
+                None => platform::place(native, x, slot.y, slot.width, slot.height),
+            }
+            self.placed.set(Some(rect));
+            // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
+            self.handle
+                .update(cx, |_, window, cx| window.bounds_changed(cx))
+                .ok();
+            return;
+        }
+        let moved = self
+            .handle
+            .update(cx, |_, window, cx| {
+                window.move_to(point(px(x as f32 / scale), px(slot.y as f32 / scale)));
+                // Only what the slot gained or lost: with client decorations the window is
+                // larger than its slot.
+                let grown = previous.map_or(0, |(_, _, _, height)| slot.height - height);
+                if grown != 0 {
+                    let content = window.viewport_size();
+                    let zoom = window.bounds().size.height / content.height;
+                    let height = content.height + px(grown as f32 / scale / zoom);
+                    window.resize(size(content.width, height));
+                }
+                window.bounds_changed(cx);
+            })
+            .is_ok();
+        if moved {
+            self.placed.set(Some(rect));
+        }
     }
 }
 
@@ -1734,9 +1760,9 @@ impl NotificationCenter {
             }
             return;
         }
-        if let Some(native) = window.native {
+        if window.anchored.is_none() {
             let offset = self.slide_offset(window.opened, area);
-            window.place(native, slot, slot.x + offset, cx);
+            window.place(slot, slot.x + offset, area.scale, cx);
         }
     }
 
@@ -1962,9 +1988,9 @@ impl NotificationCenter {
             .map(|window| self.slide_offset(window.opened, area))
             .unwrap_or(0);
         if let Some(window) = self.windows.get(&id)
-            && let Some(native) = window.native
+            && window.anchored.is_none()
         {
-            window.place(native, slot, slot.x + offset, cx);
+            window.place(slot, slot.x + offset, area.scale, cx);
         }
     }
 
@@ -2021,9 +2047,9 @@ impl NotificationCenter {
             );
         }
         if let Some(pill) = self.pill.as_ref()
-            && let Some(native) = pill.native
+            && pill.anchored.is_none()
         {
-            pill.place(native, slot, slot.x, cx);
+            pill.place(slot, slot.x, area.scale, cx);
         }
     }
 
@@ -4112,6 +4138,63 @@ mod tests {
             assert_eq!(preview_lines("a\nb", cx), 2);
             let long = "Cristina: ok, thanks for the info! I think not now ".repeat(3);
             assert!(preview_lines(&long, cx) >= 2);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn unanchored_window_without_native_handle_moves_when_placed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let any_handle = cx
+            .add_empty_window()
+            .update(|window, _| window.window_handle());
+        let open_window = super::OpenWindow {
+            handle: any_handle,
+            native: None,
+            opened: super::Instant::now(),
+            placed: super::Cell::new(None),
+            fallback: false,
+            anchored: None,
+        };
+        let first = super::Slot {
+            x: 900,
+            y: 500,
+            width: 340,
+            height: 110,
+        };
+        let second = super::Slot {
+            x: 900,
+            y: 620,
+            width: 340,
+            height: 110,
+        };
+        cx.update(|cx| {
+            open_window.place(first, first.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(500.))
+            );
+            let height = |cx: &mut gpui_kit::App| {
+                let bounds = any_handle.update(cx, |_, window, _| window.bounds());
+                bounds.unwrap().size.height
+            };
+            let before = height(cx);
+            let shorter = super::Slot {
+                height: first.height - 18,
+                ..first
+            };
+            open_window.place(shorter, shorter.x, 1.0, cx);
+            assert_eq!(height(cx), before - super::px(18.), "as much as its slot");
+            open_window.place(second, second.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(620.))
+            );
         });
     }
 }

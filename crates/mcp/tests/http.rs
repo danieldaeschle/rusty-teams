@@ -3833,6 +3833,43 @@ async fn what_the_command_writes_waits_for_the_review() {
 }
 
 #[tokio::test]
+async fn a_sent_message_comes_back_with_its_id_or_the_reason() {
+    let harness = Harness::start(true).await;
+    for (result, state, field, value) in [
+        (
+            Ok(Some("1766000000000".to_owned())),
+            "sent",
+            "message_id",
+            "1766000000000",
+        ),
+        (
+            Err("no rights".to_owned()),
+            "not_sent",
+            "feedback",
+            "no rights",
+        ),
+    ] {
+        let asked = json!({"conversation": ALLOWED_CHAT, "text": "Build is green"});
+        let (_, started) = command(&harness, "message/send", asked).await;
+        let proposal = started["proposal_id"].as_str().unwrap().to_owned();
+        harness.hub.expect_delivery(&proposal, "outbox-1");
+        assert!(harness.hub.resolve(&proposal, Outcome::Sent));
+        let hub = harness.hub.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            hub.settle_delivery("somebody else's", Ok(None));
+            hub.settle_delivery("outbox-1", result);
+        });
+        let wait = json!({"proposal": proposal, "since": started["since"], "timeout_seconds": 5});
+        let (_, decided) = command(&harness, "proposal/wait", wait).await;
+        assert_eq!(
+            (&decided["state"], &decided[field]),
+            (&json!(state), &json!(value))
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_command_writes_only_with_the_right_and_only_what_is_there() {
     let harness = Harness::start(false).await;
     let asked = json!({"conversation": ALLOWED_CHAT, "text": "Hello"});

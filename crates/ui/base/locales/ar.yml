@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "مبدئي مع اقتراح وقت جديد"
     decline_and_propose: "رفض مع اقتراح وقت جديد"
     delete_title: "هل تريد حذف \"%{title}\"؟"
+    cancel_meeting: "إلغاء الاجتماع"
     duplicate: "تكرار"
     err_read_only: "وضع القراءة فقط: لم يتغير الاجتماع"
     err_failed: "تعذر تغيير الاجتماع"

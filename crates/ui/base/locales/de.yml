@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "Mit Vorbehalt und andere Zeit vorschlagen"
     decline_and_propose: "Ablehnen und andere Zeit vorschlagen"
     delete_title: "\"%{title}\" löschen?"
+    cancel_meeting: "Besprechung absagen"
     duplicate: "Duplizieren"
     err_read_only: "Schreibgeschützter Modus: Besprechung nicht geändert"
     err_failed: "Besprechung konnte nicht geändert werden"

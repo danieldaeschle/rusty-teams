@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "Provisório e propor novo horário"
     decline_and_propose: "Recusar e propor novo horário"
     delete_title: "Excluir \"%{title}\"?"
+    cancel_meeting: "Cancelar reunião"
     duplicate: "Duplicar"
     err_read_only: "Modo somente leitura: reunião não alterada"
     err_failed: "Não foi possível alterar a reunião"

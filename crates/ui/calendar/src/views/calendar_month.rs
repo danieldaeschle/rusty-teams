@@ -99,7 +99,9 @@ fn event_chip(
             cx.stop_propagation();
             open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
         })
-        .context_menu(move |menu, _, _| event_menu(menu, &menu_state, &menu_event, send_response))
+        .context_menu(move |menu, window, cx| {
+            event_menu(menu, &menu_state, &menu_event, send_response, window, cx)
+        })
         .into_any_element()
 }
 

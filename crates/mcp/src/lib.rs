@@ -18,10 +18,11 @@ mod tools;
 pub use auth::{READ_ONLY_PATH, RUN_PATH};
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, AppSession, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk,
-    MeetingOutcome, MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome,
-    Proposal, ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal,
-    Revision, UiEvent, Wakeup, WakeupRequest, WriteInFlight, stored_attachments,
+    AgentHub, AppSession, CaptionLine, DeliveryResult, Event, EventKind, FreeWriting,
+    FreeWritingAsk, MeetingOutcome, MeetingProposal, MessageAction, NewProposal,
+    NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage, ProposalMention,
+    ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup, WakeupRequest, WriteInFlight,
+    stored_attachments,
 };
 pub use outcomes::{LISTEN_WINDOW, UnseenOutcome};
 pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
