@@ -89,11 +89,7 @@ enum RefreshPolicy {
 
 impl RefreshPolicy {
     fn from_force(force: bool) -> Self {
-        if force {
-            Self::Forced
-        } else {
-            Self::Normal
-        }
+        if force { Self::Forced } else { Self::Normal }
     }
 
     fn forced(self) -> bool {
