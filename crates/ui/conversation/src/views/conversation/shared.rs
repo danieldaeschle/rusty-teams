@@ -1170,11 +1170,14 @@ impl ConversationView {
             context.entry.clone(),
             cancelled.clone(),
         );
-        let receiver = runtime::spawn(async move {
+        let (receiver, preparation) = runtime::spawn_abortable(async move {
             PreparedFolderArchive::prepare_work(&engine, &parent, &listed, &flag).await
         });
         if let Some(pending) = &mut self.shared.pending_folder_archive {
-            pending.preparation = Some(receiver.abort_handle());
+            pending.preparation = Some(preparation);
+        } else {
+            preparation.abort();
+            return;
         }
         cx.spawn(async move |this, cx| {
             let result = receiver
