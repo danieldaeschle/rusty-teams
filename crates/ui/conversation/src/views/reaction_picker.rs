@@ -136,10 +136,12 @@ impl ReactionPicker {
             if this.target.is_some() {
                 match event {
                     AppEvent::CustomEmoji => {
-                        this.custom_tab &= !this.custom(cx).is_empty();
+                        this.custom_tab &= this.app.read(cx).has_offered_custom_emoji();
                         this.refresh_results(false, cx);
                     }
-                    AppEvent::Images(_) if !this.custom(cx).is_empty() => cx.notify(),
+                    AppEvent::Images(_) if this.app.read(cx).has_offered_custom_emoji() => {
+                        cx.notify()
+                    }
                     _ => {}
                 }
             }
@@ -213,8 +215,8 @@ impl ReactionPicker {
         });
     }
 
-    fn custom<'a>(&self, cx: &'a App) -> &'a [String] {
-        &self.app.read(cx).custom_emoji
+    fn custom(&self, cx: &App) -> Vec<String> {
+        self.app.read(cx).offered_custom_emoji()
     }
 
     fn on_input_event(
@@ -299,10 +301,10 @@ impl ReactionPicker {
 
     fn results(&self, cx: &App) -> Vec<String> {
         let custom = self.custom(cx);
-        let recent = self.recent.read(cx).reaction_glyphs(custom);
+        let recent = self.recent.read(cx).reaction_glyphs(&custom);
         if self.query.is_empty() {
             if self.custom_tab {
-                return custom.to_vec();
+                return custom;
             }
             let fill = FALLBACK_RECENT
                 .iter()
@@ -315,7 +317,7 @@ impl ReactionPicker {
                 .take(GRID_LIMIT)
                 .collect();
         }
-        search_reactions(&self.query, &recent, custom)
+        search_reactions(&self.query, &recent, &custom)
     }
 
     fn pick(&mut self, glyph: &str, keep_open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -632,7 +634,7 @@ impl ReactionPicker {
             .gap(px(12.))
             .text_size(theme::text_caption())
             .text_color(theme::text_muted());
-        if self.query.is_empty() && !self.custom(cx).is_empty() {
+        if self.query.is_empty() && self.app.read(cx).has_offered_custom_emoji() {
             Some(
                 header
                     .child(self.category(false, cx))
@@ -771,7 +773,9 @@ mod tests {
             let store = Arc::new(Store::open_in_memory().unwrap());
             let recent = cx.new(|_| emoji::Recent::load(&store));
             let app = cx.new(|_| {
-                let mut state = AppState::new(store, Mode::default());
+                let mut state = AppState::new(store.clone(), Mode::default());
+                // Online: offline offers only the org emoji whose picture is saved.
+                state.engine = Some(crate::app_state::test_engine(store));
                 state.custom_emoji = vec![custom.clone()];
                 state
             });
@@ -786,6 +790,25 @@ mod tests {
             picker.refresh_results(true, cx);
             assert_eq!(picker.results, [custom]);
         });
+    }
+
+    #[gpui_kit::test]
+    fn offline_the_picker_has_no_custom_tab_without_a_saved_picture(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| {
+            let mut state = AppState::new(store.clone(), Mode::default());
+            state.custom_emoji = vec!["party;0-demo-abc".to_owned()];
+            state
+        });
+        let recent = cx.new(|_| emoji::Recent::load(&store));
+        let (_picker, cx) =
+            cx.add_window_view(|window, cx| ReactionPicker::new(app, recent, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("custom-reactions").is_none());
     }
 
     #[test]

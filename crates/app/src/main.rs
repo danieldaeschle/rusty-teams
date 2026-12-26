@@ -52,7 +52,7 @@ use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
     connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
-    notice, org_actions, settings_section, sidebar_model,
+    notice, org_actions, saved_pictures, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -534,6 +534,10 @@ fn main() {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
                 events = session.connect(&mut state);
+                // The demo reads no saved pictures: its account folder may be a real one.
+                if !mode.demo {
+                    state.saved_pictures = saved_pictures::SavedPictures::of(&state.account);
+                }
                 state
             });
             // The home org's cache serves every org and window: the Teams stills are public.
