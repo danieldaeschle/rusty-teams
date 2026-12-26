@@ -34,7 +34,10 @@ pub struct Lobby {
 pub(super) struct LobbyState {
     sequence: Option<u64>,
     count: usize,
-    listed: usize,
+    listed: std::collections::BTreeMap<String, u64>,
+    // Waiting intervals that ended since the last authoritative total.
+    // Only a guest present at the time of a delayed total can reduce it.
+    departed: Vec<(u64, u64)>,
     cleared_at: Option<u64>,
 }
 
@@ -68,41 +71,81 @@ impl LobbyState {
                     .cleared_at
                     .is_none_or(|floor| m.lobby_confirmed_at > floor)
         });
-        let listed = waiting.clone().count();
+        // A name that fills a previously anonymous place was already
+        // counted, even if the endpoint first appears at a later sequence.
+        let mut anonymous = self.count.saturating_sub(self.listed.len());
+        let listed: std::collections::BTreeMap<_, _> = waiting
+            .clone()
+            .map(|m| {
+                let since = self.listed.get(&m.mri).copied().unwrap_or_else(|| {
+                    if anonymous > 0 {
+                        anonymous -= 1;
+                        self.sequence.unwrap_or_default().min(m.lobby_since)
+                    } else {
+                        m.lobby_since
+                    }
+                });
+                (m.mri.clone(), since)
+            })
+            .collect();
+        let mut removed = 0;
+        let mut pending = self.listed.len().saturating_sub(self.count);
+        let mut uncovered = 0;
+        for (mri, since) in &self.listed {
+            if !listed.contains_key(mri) {
+                removed += 1;
+                // Only a member already present at the reduction could be
+                // the missing guest. A newer arrival leaving always counts.
+                if pending > 0 && self.sequence.is_some_and(|seq| *since <= seq) {
+                    pending -= 1;
+                    continue;
+                }
+                uncovered += 1;
+                if let Some(end) = sequence
+                    && current
+                    && reported.is_none()
+                    && !full
+                {
+                    self.departed.push((*since, end));
+                }
+            }
+        }
+        let added = listed.len() + removed - self.listed.len();
         if let Some(count) = reported {
             // A delayed total cannot cover arrivals that happened after it.
-            let later = waiting
-                .clone()
-                .filter(|m| sequence.is_some_and(|seq| m.lobby_since > seq))
+            let later = listed
+                .values()
+                .filter(|since| sequence.is_some_and(|seq| **since > seq))
                 .count();
-            self.count = count.saturating_add(later);
+            let left = self
+                .departed
+                .iter()
+                .filter(|(start, end)| sequence.is_some_and(|seq| *start <= seq && seq < *end))
+                .count();
+            self.count = count.saturating_sub(left).saturating_add(later);
         } else if full && current {
-            self.count = listed;
-        } else if current && listed != self.listed {
-            // Names can fill in an earlier total without being new arrivals.
-            self.count = if listed > self.listed {
-                // When the previous total was lower than the list, the
-                // unresolved departures are still included in `listed`.
-                self.count
-                    .max(listed - self.listed.saturating_sub(self.count))
-            } else if self.listed > self.count {
-                // The earlier count already accounted for this departure.
-                self.count.min(listed)
-            } else {
-                self.count.saturating_sub(self.listed - listed)
-            };
+            self.count = listed.len();
+        } else if current {
+            // Apply removals already covered by a drop before counting new
+            // arrivals. Names can also fill in a previously anonymous total.
+            self.count = self.count.saturating_sub(uncovered);
+            if added > 0 {
+                self.count = self.count.max(listed.len().saturating_sub(pending));
+            }
         }
         // A guest joining does not invalidate another guest's delayed departure.
         // Only an authoritative total or snapshot covers the entire lobby.
         if current && (reported.is_some() || full) {
             self.sequence = sequence.or(self.sequence);
+            self.departed
+                .retain(|(_, end)| sequence.is_some_and(|seq| *end > seq));
         }
         self.listed = listed;
         let mut lobby = Lobby {
             count: self.count,
             people: Vec::new(),
         };
-        if listed <= self.count {
+        if self.listed.len() <= self.count {
             for member in waiting {
                 if member.display_name.trim().is_empty() {
                     continue;
@@ -461,8 +504,6 @@ impl CallEngine {
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
         // Subscribe before reading the address: it may change during the POST.
         let mut endpoints = inner.callback_changes();
-        let links = inner.callback_links();
-        let mut callbacks = inner.register_route(&links);
         // Teams subscribes to the conversation that already owns the meeting.
         // The cached address can expire between opening the chat and clicking Join.
         let (mut owner, permit) = match source {
@@ -470,16 +511,18 @@ impl CallEngine {
             RosterSource::Prejoin(url) => (url, None),
         };
         let mut moves = 0;
+        let explicit_join = || permit.as_ref().is_none_or(|p| !p.is_closed());
         let conversation = loop {
+            // A late callback from an earlier owner must never populate
+            // the replacement roster or end the new observation.
+            let links = inner.callback_links();
+            let mut callbacks = inner.register_route(&links);
             let subscription = match owner.as_deref() {
                 Some(url) => match signaling
                     .subscribe_meeting_at(url, &from, &links, target)
                     .await
                 {
-                    Err(_)
-                        if permit.as_ref().is_none_or(|p| !p.is_closed())
-                            && !updates.is_closed() =>
-                    {
+                    Err(_) if explicit_join() && !updates.is_closed() => {
                         report("live subscription failed, trying meeting service");
                         signaling.subscribe_meeting(&from, &links, target).await
                     }
@@ -558,10 +601,11 @@ impl CallEngine {
                     }
                 }
             }
+            inner.unregister_route(links.call_id());
             if moved_to.is_none()
                 || moves == MOST_MOVES
                 || updates.is_closed()
-                || (permit.is_some() && !moved_to.as_deref().is_some_and(running_owner))
+                || (!explicit_join() && !moved_to.as_deref().is_some_and(running_owner))
             {
                 break conversation;
             }
@@ -571,7 +615,6 @@ impl CallEngine {
             moves += 1;
             owner = moved_to;
         };
-        inner.unregister_route(links.call_id());
         updates.send_replace(Arc::default());
         if cancel_preview(|| signaling.leave(&conversation, &from, LeaveReason::Cancel))
             .await
@@ -1260,6 +1303,69 @@ mod tests {
                 assert_eq!(lobby.people.len(), total + 1);
                 assert_eq!(lobby.people.last().unwrap().name, "C");
             }
+        }
+    }
+
+    #[test]
+    fn connected_lobby_distinguishes_new_guests_from_late_names() {
+        let mut roster = Roster::for_self(ME);
+        let mut lobby = LobbyState::default();
+        let mut update = |body: Value| {
+            roster.apply(&body);
+            lobby.update(&roster, &body, false, ME).count
+        };
+        let guest = json!({"state":"active","endpoints":{"pc":{"lobby":{}}}});
+        let total =
+            |seq, n| json!({"sequenceNumber":seq,"participantCounts":{"lobbyParticipants":n}});
+        assert_eq!(update(total(1, 2)), 2);
+        assert_eq!(
+            update(json!({"sequenceNumber":3,"participants":{"a":guest,"b":guest}})),
+            2
+        );
+        assert_eq!(update(total(2, 2)), 2);
+        assert_eq!(update(total(4, 1)), 1);
+        assert_eq!(
+            update(json!({"sequenceNumber":5,"participants":{"c":guest}})),
+            2
+        );
+        assert_eq!(
+            update(json!({"sequenceNumber":6,"participants":{"c":null}})),
+            1
+        );
+        assert_eq!(
+            update(json!({"sequenceNumber":7,"participants":{"a":null}})),
+            1
+        );
+    }
+
+    #[test]
+    fn connected_lobby_reconciles_departures_after_a_delayed_total() {
+        for since in [1, 3] {
+            let mut roster = Roster::for_self(ME);
+            let mut lobby = LobbyState::default();
+            let mut update = |body: Value| {
+                roster.apply(&body);
+                lobby.update(&roster, &body, false, ME)
+            };
+            let guest = json!({"state":"active","endpoints":{"pc":{"lobby":{}}}});
+            assert_eq!(
+                update(json!({"sequenceNumber":since,"participants":{"a":guest}})).count,
+                1
+            );
+            assert_eq!(
+                update(json!({"sequenceNumber":4,"participants":{"a":null}})).count,
+                0
+            );
+            let delayed =
+                update(json!({"sequenceNumber":2,"participantCounts":{"lobbyParticipants":1}}));
+            assert_eq!(delayed.count, usize::from(since > 2));
+            assert!(delayed.people.is_empty());
+            assert_eq!(
+                update(json!({"sequenceNumber":5,"participantCounts":{"lobbyParticipants":1}}))
+                    .count,
+                1
+            );
+            assert!(lobby.departed.is_empty());
         }
     }
 
