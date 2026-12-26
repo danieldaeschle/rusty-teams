@@ -2,7 +2,6 @@ use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 use crate::i18n::tr;
 
-/// One entry of the header's Filter menu; "All" is no filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalendarFilter {
     Appointments,
@@ -19,7 +18,6 @@ pub enum CalendarFilter {
 }
 
 impl CalendarFilter {
-    /// The name of the entry on the Filter button.
     pub fn label(&self) -> String {
         match self {
             Self::Appointments => tr("calendar.filter.appointments"),

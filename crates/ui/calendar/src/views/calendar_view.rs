@@ -953,7 +953,6 @@ impl CalendarView {
             )
     }
 
-    /// Choosing the chosen entry again clears the filter.
     fn pick_filter(&mut self, choice: Option<CalendarFilter>, cx: &mut Context<Self>) {
         self.filter = choice.filter(|choice| self.filter.as_ref() != Some(choice));
         cx.notify();
@@ -2220,7 +2219,6 @@ fn filter_item(
         })
 }
 
-/// The Filter menu in the order of Teams.
 fn filter_menu(
     menu: PopupMenu,
     view: &WeakEntity<CalendarView>,
