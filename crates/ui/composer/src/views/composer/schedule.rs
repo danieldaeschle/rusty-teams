@@ -70,6 +70,11 @@ fn menu_row(id: ElementId, highlighted: bool) -> Stateful<Div> {
         .hover(|row| row.bg(theme::popup_hover()))
 }
 
+pub(super) fn scheduled_content(outgoing: &crate::outgoing::Outgoing) -> (String, Vec<String>) {
+    let quoted = (outgoing.replies.iter()).map(|reply| reply.message_id.clone());
+    (outgoing.html(), quoted.collect())
+}
+
 impl Composer {
     pub(super) fn schedule_blocker(&self, cx: &App) -> Option<String> {
         let state = self.app.read(cx);
@@ -250,7 +255,7 @@ impl Composer {
         }
         self.importance = store::MessageImportance::Normal;
         let outgoing = self.compose(cx);
-        self.scheduling = Some(outgoing.html());
+        self.scheduling = Some(scheduled_content(&outgoing));
         self.scheduling_for = self.conversation_id.clone();
         self.close_schedule(window, cx);
         cx.emit(ComposerEvent::Schedule {
@@ -288,7 +293,8 @@ impl Composer {
                 .update(cx, |state, cx| state.refresh_local_previews(cx));
             return;
         }
-        if scheduled.as_deref() != Some(self.compose(cx).html().as_str()) {
+        // What the user changed meanwhile stays.
+        if scheduled != Some(scheduled_content(&self.compose(cx))) {
             return;
         }
         self.load_draft(
