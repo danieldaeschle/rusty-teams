@@ -479,9 +479,23 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let in_pane =
+            reply_to.is_some() && self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads;
         if let Some(message_id) = reply_to {
-            if self.reply_target(message_id, cx).is_none() {
+            let Some((record, _)) = self.reply_target(message_id, cx) else {
                 return false;
+            };
+            if in_pane {
+                // The pane may hold a draft of that thread: leave it alone, quotes included.
+                let root_id = record.reply_to_id.unwrap_or(record.message_id);
+                self.open_thread(root_id, window, cx);
+                if self
+                    .pane_composer(cx)
+                    .is_none_or(|pane| !pane.read(cx).is_empty(cx))
+                {
+                    self.show_notice(&tr("proposal.composer_busy"), cx);
+                    return false;
+                }
             }
             // `begin_reply` still cancels an edit and restores the previous draft. Leave
             // edit mode first so a reply takeover does not mix that draft back in.
@@ -497,19 +511,12 @@ impl ConversationView {
             self.open_new_post(window, cx);
             self.restore_subject(subject, window, cx);
         }
-        // The pane opened by the reply may hold a draft of that thread: leave it alone.
-        let in_pane =
-            reply_to.is_some() && self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads;
         let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
-            _ if in_pane => match self.pane_composer(cx) {
-                Some(pane) if pane.read(cx).is_empty(cx) => pane,
-                _ => {
-                    self.show_notice(&tr("proposal.composer_busy"), cx);
-                    return false;
-                }
+            _ => match self.pane_composer(cx) {
+                Some(pane) if in_pane => pane,
+                _ => self.composer.clone(),
             },
-            _ => self.composer.clone(),
         };
         let quoted = reply_to
             .and_then(|message_id| self.reply_target(message_id, cx))

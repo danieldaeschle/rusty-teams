@@ -269,9 +269,12 @@ impl ConversationView {
                 && let Some(pane) = self.thread_pane.as_ref().map(|pane| pane.view.clone())
             {
                 pane.update(cx, |pane, cx| {
-                    let added = pane
-                        .composer
-                        .update(cx, |composer, cx| composer.add_reply(quote, cx));
+                    let added = pane.composer.update(cx, |composer, cx| {
+                        if composer.is_editing() {
+                            composer.cancel_edit(window, cx);
+                        }
+                        composer.add_reply(quote, cx)
+                    });
                     pane.note_added_reply(added, cx);
                 });
             }

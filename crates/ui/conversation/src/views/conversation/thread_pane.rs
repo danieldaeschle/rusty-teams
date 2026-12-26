@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::feed::PostKey;
 use crate::app_state::Selection;
 use crate::i18n::tr;
 use crate::rows::{Row, reply_excerpt};
@@ -123,6 +124,36 @@ impl ConversationView {
         self.find_panel = None;
         self.find_subscription = None;
         self.close_copilot();
+        let focused = window.focused(cx);
+        let key = (channel_id, root_id);
+        let pane = match self.kept_panes.remove(&key) {
+            Some(kept) => {
+                kept.view
+                    .update(cx, |view, cx| view.set_covered(self.covered, cx));
+                kept
+            }
+            None => self.new_thread_pane(key, window, cx),
+        };
+        if !restoring {
+            pane.view
+                .update(cx, |view, cx| view.focus_composer(window, cx));
+        } else if let Some(focused) = focused {
+            // A new view focuses its composer.
+            window.focus(&focused, cx);
+        } else {
+            window.blur(cx);
+        }
+        self.remember_open_thread(Some(&pane.root_id), cx);
+        self.thread_pane = Some(pane);
+        cx.notify();
+    }
+
+    fn new_thread_pane(
+        &self,
+        (channel_id, root_id): PostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ThreadPane {
         let app = self.app.clone();
         let view = cx.new(|cx| Self::for_thread_pane(app, channel_id, root_id.clone(), window, cx));
         let subscription = cx.subscribe_in(
@@ -132,16 +163,11 @@ impl ConversationView {
                 PaneEvent::Close => this.close_thread_pane(Some(window), cx),
             },
         );
-        if !restoring {
-            view.update(cx, |view, cx| view.focus_composer(window, cx));
-        }
-        self.remember_open_thread(Some(&root_id), cx);
-        self.thread_pane = Some(ThreadPane {
+        ThreadPane {
             root_id,
             view,
             _subscription: subscription,
-        });
-        cx.notify();
+        }
     }
 
     /// The user is done with the thread: the channel will not open on it again.
@@ -168,6 +194,15 @@ impl ConversationView {
             view.save_draft_now(cx);
             view.stop_typing(cx);
         });
+        let composer = pane.view.read(cx).composer.clone();
+        if composer.read(cx).has_unstored_content(cx)
+            && let Some(channel_id) = self.conversation_id()
+        {
+            // Out of sight it must not count what arrives as read.
+            pane.view.update(cx, |view, cx| view.set_covered(true, cx));
+            self.kept_panes
+                .insert((channel_id, pane.root_id.clone()), pane);
+        }
         cx.notify();
         true
     }
@@ -750,6 +785,77 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_file_attached_in_a_thread_is_there_when_the_thread_opens_again(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let file = mcp::ProposalFile {
+                    name: "plan.txt".into(),
+                    path: None,
+                    bytes: b"plan".to_vec().into(),
+                };
+                let attached = |view: &ConversationView, cx: &App| {
+                    let composer = view.pane_composer(cx).unwrap();
+                    composer.read(cx).has_unstored_content(cx)
+                };
+                view.pane_composer(cx)
+                    .unwrap()
+                    .update(cx, |composer, cx| composer.add_proposal_files(&[file], cx));
+                assert!(attached(view, cx));
+                view.open_thread(s.fresh.clone(), window, cx);
+                assert!(!attached(view, cx), "not in the other thread");
+                view.open_thread(s.answered.clone(), window, cx);
+                assert!(attached(view, cx));
+                assert!(view.kept_panes.is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_quote_from_the_channel_ends_an_edit_in_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let pane = view.pane_composer(cx).unwrap();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("the sent words", window, cx);
+                    let mut sent = composer.unsent(cx).unwrap();
+                    sent.edit = Some(crate::views::composer::EditPreview {
+                        message_id: reply.clone(),
+                        excerpt: String::new(),
+                        scheduled: None,
+                        post: false,
+                    });
+                    composer.set_text("", window, cx);
+                    composer.begin_edit(sent, window, cx);
+                    assert!(composer.is_editing());
+                });
+                view.begin_reply(&reply, window, cx);
+                assert!(!pane.read(cx).is_editing());
+                assert_ne!(text(&pane, cx).as_deref(), Some("the sent words"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_comes_back_leaves_the_focus_where_it_was(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                window.focus(&view.focus_handle, cx);
+                view.open_thread_pane(s.answered.clone(), true, window, cx);
+                assert!(view.focus_handle.is_focused(window));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_proposal_that_answers_a_reply_loads_into_the_pane(cx: &mut TestAppContext) {
         let s = setup(cx);
         let reply = a_reply_of(&s);
@@ -801,6 +907,8 @@ mod tests {
                 );
                 assert!(!loaded);
                 assert_eq!(text(&pane, cx).as_deref(), Some("my own words"));
+                let quotes = pane.read(cx).unsent(cx).unwrap().replies.len();
+                assert_eq!(quotes, 0, "no quote either");
             });
         })
         .unwrap();

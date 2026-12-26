@@ -345,6 +345,8 @@ pub struct ConversationView {
     /// This view is the thread pane of a channel view, which hosts it.
     in_pane: bool,
     thread_pane: Option<thread_pane::ThreadPane>,
+    /// Panes that were left with something a stored draft leaves out, such as a file.
+    kept_panes: HashMap<feed::PostKey, thread_pane::ThreadPane>,
     /// What the user dragged the pane to, kept across threads and runs.
     thread_pane_width: f32,
     pane_dragging: bool,
@@ -1093,6 +1095,7 @@ impl ConversationView {
             pinned_thread,
             in_pane: false,
             thread_pane: None,
+            kept_panes: HashMap::new(),
             thread_pane_width,
             pane_dragging: false,
             popped_out: false,
@@ -1238,6 +1241,10 @@ impl ConversationView {
             return;
         }
         self.covered = covered;
+        if let Some(pane) = &self.thread_pane {
+            pane.view
+                .update(cx, |view, cx| view.set_covered(covered, cx));
+        }
         if covered {
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
