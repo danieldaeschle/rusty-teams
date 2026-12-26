@@ -83,7 +83,8 @@ impl Graph {
     }
 
     /// Everyone who reports to this person, however many pages that takes.
-    pub async fn direct_reports(&self, user_id: &str) -> Result<Vec<OrgPerson>> {
+    /// `None` when the directory keeps the list to itself.
+    pub async fn direct_reports(&self, user_id: &str) -> Result<Option<Vec<OrgPerson>>> {
         let request = Request::get(urls::user_direct_reports(user_id));
         let scope = Scope::graph(PROFILE_SCOPE);
         let answer = self
@@ -95,9 +96,11 @@ impl Graph {
             return Err(session::Error::api(0, &request.url, Value::Null).into());
         };
         if is_withheld(answer.status) {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        self.collect_pages(&request.url, answer, &scope).await
+        self.collect_pages(&request.url, answer, &scope)
+            .await
+            .map(Some)
     }
 
     /// How many people report to each user, in the order asked. `None` where there is no answer.

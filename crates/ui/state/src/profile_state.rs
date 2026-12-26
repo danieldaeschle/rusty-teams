@@ -30,6 +30,8 @@ pub struct ProfileEntry {
     pub(crate) count: Load,
     /// The list of everyone on the team, asked for when the profile does not hold it.
     pub(crate) team: Load,
+    /// The whole team is shown, but it was read before the last refresh.
+    pub(crate) team_outdated: bool,
 }
 
 impl ProfileEntry {
@@ -219,7 +221,9 @@ impl AppState {
                     && old.direct_reports.len() > profile.direct_reports.len()
                 {
                     profile.direct_reports = old.direct_reports.clone();
-                    profile.reports_extent = ReportsExtent::FirstPage;
+                    // Complete stays complete, so the count and the desks hold still meanwhile.
+                    profile.reports_extent = old.reports_extent;
+                    entry.team_outdated = old.reports_extent == ReportsExtent::All;
                 }
                 let related: Vec<String> = profile
                     .manager

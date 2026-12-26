@@ -197,7 +197,7 @@ impl AppState {
             profile.reports_extent,
             ReportsExtent::All | ReportsExtent::Withheld
         );
-        if complete || entry.fetching || entry.team != Load::Idle {
+        if (complete && !entry.team_outdated) || entry.fetching || entry.team != Load::Idle {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -215,14 +215,26 @@ impl AppState {
         .detach();
     }
 
-    fn finish_team(&mut self, user_id: &str, team: Option<Vec<OrgPerson>>, cx: &mut Context<Self>) {
+    /// `team` is `None` after a failure, and `Some(None)` for a list that is withheld.
+    fn finish_team(
+        &mut self,
+        user_id: &str,
+        team: Option<Option<Vec<OrgPerson>>>,
+        cx: &mut Context<Self>,
+    ) {
         let entry = self.profiles.entry(user_id.to_owned()).or_default();
-        let (Some(team), Some(profile)) = (team, entry.profile.as_mut()) else {
+        if let (Some(None), Some(profile)) = (&team, entry.profile.as_mut())
+            && profile.reports_extent == ReportsExtent::Unknown
+        {
+            Arc::make_mut(profile).reports_extent = ReportsExtent::Withheld;
+        }
+        let (Some(Some(team)), Some(profile)) = (team, entry.profile.as_mut()) else {
             entry.team = Load::Failed;
             self.changed(cx);
             return;
         };
         entry.team = Load::Idle;
+        entry.team_outdated = false;
         let people = team.iter().map(|person| person.id.clone()).collect();
         let profile = Arc::make_mut(profile);
         profile.direct_reports = team;

@@ -1318,7 +1318,11 @@ impl AppShell {
     }
 
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle, cx);
+        if self.org_office.is_some() {
+            self.restore_focus(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
     }
 
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
@@ -2480,7 +2484,7 @@ impl Render for AppShell {
                 });
             }))
             .on_action(cx.listener(|this, _: &ReplyToHovered, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_hovered(window, cx)
                 });

@@ -409,7 +409,7 @@ pub trait Remote {
         Err(Error::Unsupported("profile cards"))
     }
 
-    async fn direct_reports(&self, _user_id: &str) -> Result<Vec<crate::OrgPerson>> {
+    async fn direct_reports(&self, _user_id: &str) -> Result<Option<Vec<crate::OrgPerson>>> {
         Err(Error::Unsupported("the organization"))
     }
 
@@ -1536,7 +1536,7 @@ impl Remote for Graph {
         crate::profile::load_profile(self, user_id).await
     }
 
-    async fn direct_reports(&self, user_id: &str) -> Result<Vec<crate::OrgPerson>> {
+    async fn direct_reports(&self, user_id: &str) -> Result<Option<Vec<crate::OrgPerson>>> {
         Ok(Graph::direct_reports(self, user_id).await?)
     }
 

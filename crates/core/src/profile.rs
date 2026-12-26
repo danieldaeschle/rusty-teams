@@ -126,7 +126,7 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.person_profile(user_id).await
     }
 
-    pub async fn direct_reports(&self, user_id: &str) -> Result<Vec<OrgPerson>> {
+    pub async fn direct_reports(&self, user_id: &str) -> Result<Option<Vec<OrgPerson>>> {
         self.remote.direct_reports(user_id).await
     }
 
