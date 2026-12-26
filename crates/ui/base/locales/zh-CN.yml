@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
-    blocked_replies: "暂不支持定时发送回复"
     blocked_reply: "请打开对话以定时发送回复"
     confirm: "定时发送"
     custom: "自定义…"

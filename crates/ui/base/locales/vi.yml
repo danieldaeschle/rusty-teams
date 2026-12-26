@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: "Chưa dùng được trong cuộc trò chuyện mới"
     blocked_notes: "Không dùng được trong ghi chú của bạn"
     blocked_read_only: "Chế độ chỉ đọc"
-    blocked_replies: "Chưa thể lên lịch phản hồi"
     blocked_reply: "Hãy mở cuộc hội thoại để lên lịch phản hồi"
     confirm: "Lên lịch"
     custom: "Tùy chỉnh..."

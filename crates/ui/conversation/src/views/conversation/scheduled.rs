@@ -16,7 +16,7 @@ use crate::scheduled::{conversation_of, thread_root_of};
 use crate::scheduled_rows::{
     draft_id_of, draft_key, scheduled_feed_rows, scheduled_outgoing, scheduled_rows,
 };
-use crate::views::composer::{EditPreview, Outgoing};
+use crate::views::composer::{EditPreview, Outgoing, ReplyPreview};
 
 use crate::views::message_actions::Action;
 use crate::views::message_row::{DeliveryActions, RowAction};
@@ -37,6 +37,7 @@ pub(super) enum ScheduledAction {
     Update {
         html: String,
         mentions: Vec<teams_core::MentionInput>,
+        replies: Vec<ReplyPreview>,
     },
     SendNow,
     Delete,
@@ -53,17 +54,45 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
-fn demo_draft(
-    inner_thread_id: &str,
+fn demo_content(
     html: &str,
     mentions: &[teams_core::MentionInput],
-    send_at: DateTime<Utc>,
-) -> ScheduledDraft {
-    let (html, properties) = teams_core::compose_content(html, mentions, Default::default())
+    replies: &[ReplyPreview],
+) -> (String, serde_json::Value) {
+    let quote_html: String = replies
+        .iter()
+        .map(|reply| {
+            teams_core::quote_html(&teams_core::QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: (!reply.author.is_empty()).then(|| reply.author.clone()),
+            })
+        })
+        .collect();
+    let (body, mut properties) = teams_core::compose_content(html, mentions, Default::default())
         .map_or_else(
             || (html.to_owned(), serde_json::json!({})),
             |content| (content.html, content.properties),
         );
+    if !replies.is_empty() {
+        let qtd: Vec<_> = replies
+            .iter()
+            .map(|reply| serde_json::json!({"messageId": reply.message_id}))
+            .collect();
+        properties["qtdMsgs"] =
+            serde_json::Value::String(serde_json::Value::Array(qtd).to_string());
+    }
+    (format!("{quote_html}{body}"), properties)
+}
+
+fn demo_draft(
+    inner_thread_id: &str,
+    html: &str,
+    mentions: &[teams_core::MentionInput],
+    replies: &[ReplyPreview],
+    send_at: DateTime<Utc>,
+) -> ScheduledDraft {
+    let (html, properties) = demo_content(html, mentions, replies);
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
@@ -157,8 +186,9 @@ impl ConversationView {
         }
         let html = outgoing.html();
         let mentions = outgoing.mentions;
+        let replies = outgoing.replies;
         if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, &mentions, send_at);
+            let draft = demo_draft(&inner_thread_id, &html, &mentions, &replies, send_at);
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
             self.finish_scheduling(&conversation_id, None, window, cx);
@@ -173,14 +203,16 @@ impl ConversationView {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
             _ => None,
         };
+        let quoted_ids: Vec<String> = replies.into_iter().map(|reply| reply.message_id).collect();
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_rekey(
+                .schedule_message_with_quotes(
                     &target,
                     thread_root_id.as_deref(),
                     &html,
                     &mentions,
+                    &quoted_ids,
                     send_at,
                 )
                 .await
@@ -292,6 +324,7 @@ impl ConversationView {
             ScheduledAction::Update {
                 html: outgoing.html(),
                 mentions: outgoing.mentions,
+                replies: outgoing.replies,
             },
             window,
             cx,
@@ -351,10 +384,18 @@ impl ConversationView {
         let (call_draft, call_action) = (draft.clone(), action.clone());
         let receiver = runtime::spawn(async move {
             match call_action {
-                ScheduledAction::Update { html, mentions } => engine
-                    .update_scheduled(&call_draft, &html, &mentions)
-                    .await
-                    .map(Changed::Updated),
+                ScheduledAction::Update {
+                    html,
+                    mentions,
+                    replies,
+                } => {
+                    let quoted_ids: Vec<String> =
+                        replies.into_iter().map(|reply| reply.message_id).collect();
+                    engine
+                        .update_scheduled_with_quotes(&call_draft, &html, &mentions, &quoted_ids)
+                        .await
+                        .map(Changed::Updated)
+                }
                 ScheduledAction::SendNow => {
                     let mut outgoing = scheduled_outgoing(&call_draft);
                     outgoing.mentions = engine
@@ -408,12 +449,12 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ScheduledAction::Update { html, mentions } => {
-                let (html, properties) =
-                    teams_core::compose_content(html, mentions, Default::default()).map_or_else(
-                        || (html.clone(), serde_json::json!({})),
-                        |content| (content.html, content.properties),
-                    );
+            ScheduledAction::Update {
+                html,
+                mentions,
+                replies,
+            } => {
+                let (html, properties) = demo_content(html, mentions, replies);
                 let updated = ScheduledDraft {
                     html,
                     properties,

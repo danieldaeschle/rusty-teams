@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
-    blocked_replies: Non è ancora possibile pianificare le risposte
     blocked_reply: Apri la conversazione per pianificare una risposta
     confirm: Pianifica
     custom: Personalizzato...

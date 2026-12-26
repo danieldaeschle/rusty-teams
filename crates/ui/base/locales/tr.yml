@@ -2243,7 +2243,6 @@ composer:
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
-    blocked_replies: Yanıtlar henüz zamanlanamıyor
     blocked_reply: Yanıt zamanlamak için konuşmayı açın
     confirm: Zamanla
     custom: Özel...
