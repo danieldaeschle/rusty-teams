@@ -110,7 +110,7 @@ impl Composer {
         }
     }
 
-    fn unchecked_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+    pub(super) fn unchecked_ranges(&self, cx: &App) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = self
             .draft
             .marks()
@@ -353,6 +353,63 @@ impl Composer {
         let word = action.word.clone();
         self.app
             .update(cx, |state, cx| state.add_spellcheck_word(&word, cx));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn apply_macos_typing_aid(
+        &mut self,
+        typed: Option<char>,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::spellcheck::macos;
+
+        if !typed.is_some_and(macos::is_boundary) {
+            return;
+        }
+        if self.popup_is_open()
+            || self.is_composing(window, cx)
+            || self.undone_value.as_deref() == Some(self.draft.text())
+            || self.draft.in_code(cursor)
+        {
+            return;
+        }
+        let settings = macos::system_settings();
+        if !settings.autocorrect
+            && !settings.auto_capitalize
+            && !settings.double_space_period
+            && !settings.text_replacements
+        {
+            return;
+        }
+        let (spellcheck_enabled, own_words) = {
+            let spellcheck = &self.app.read(cx).spellcheck;
+            (spellcheck.enabled, spellcheck.own_words.clone())
+        };
+        let replacements = if settings.text_replacements {
+            macos::system_text_replacements()
+        } else {
+            macos::TextReplacements::default()
+        };
+        let unchecked = self.unchecked_ranges(cx);
+        let found = macos::substitute(
+            self.draft.text(),
+            cursor,
+            &unchecked,
+            &own_words,
+            spellcheck_enabled,
+            settings,
+            &replacements,
+            macos::correction,
+        );
+        let Some((range, replacement)) = found else {
+            return;
+        };
+        let before = self.draft.clone();
+        let new_cursor = cursor + replacement.len() - range.len();
+        self.draft.replace(range, &replacement);
+        self.finish_conversion(before, new_cursor, window, cx);
     }
 }
 
