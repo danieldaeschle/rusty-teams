@@ -168,6 +168,8 @@ pub struct CalendarEvent {
     /// Whether the organizer lets invited people propose another time. `None` until the details
     /// are read.
     pub allow_time_proposals: Option<bool>,
+    /// Nobody is invited (Teams `isAppointment`). `None` when the calendar does not say.
+    pub appointment: Option<bool>,
 }
 
 impl CalendarEvent {
@@ -228,6 +230,7 @@ impl Default for CalendarEvent {
             categories: Vec::new(),
             reminder: None,
             allow_time_proposals: None,
+            appointment: None,
         }
     }
 }
@@ -1113,6 +1116,7 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         categories: categories(entry),
         reminder: reminder(entry),
         allow_time_proposals: allow_time_proposals(entry),
+        appointment: entry.get("isAppointment").and_then(Value::as_bool),
     })
 }
 
@@ -1520,18 +1524,20 @@ mod tests {
     }
 
     #[test]
-    fn the_organizer_flag_and_calendar_uid_are_read() {
+    fn the_organizer_and_appointment_flags_and_the_calendar_uid_are_read() {
         let body = serde_json::json!({"value": [{
             "objectId": "a",
             "startTime": "2026-10-12T08:30:00Z",
             "endTime": "2026-10-12T09:00:00Z",
             "isOrganizer": true,
+            "isAppointment": true,
             "myResponseType": "Accepted",
             "iCalUid": "uid-a"
         }]});
         let events = parse_calendar_events(&body);
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
+        assert_eq!(events[0].appointment, Some(true));
     }
 
     #[test]

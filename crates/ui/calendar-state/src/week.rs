@@ -1120,6 +1120,9 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.allow_time_proposals.is_none() {
             event.allow_time_proposals = old.allow_time_proposals;
         }
+        if event.appointment.is_none() {
+            event.appointment = old.appointment;
+        }
         if event.source_link.is_none() {
             event.source_link = old.source_link.clone();
         }

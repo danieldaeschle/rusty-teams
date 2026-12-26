@@ -2093,13 +2093,15 @@ fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMen
         })
 }
 
-/// An appointment is deleted, a meeting cancelled. The grid may not list a Teams meeting's guests yet.
+/// Teams deletes an appointment and cancels a meeting. A list without the guests says which it is
+/// (`appointment`); without that an online event counts as a meeting.
 fn cancels_meeting(event: &CalendarEvent) -> bool {
     let guests = event
         .attendees
         .iter()
         .any(|attendee| !is_organizer(event, attendee));
-    event.response == ResponseType::Organizer && !event.cancelled && (event.online || guests)
+    let meeting = guests || !event.appointment.unwrap_or(!event.online);
+    event.response == ResponseType::Organizer && !event.cancelled && meeting
 }
 
 /// A menu item that changes the user's own copy of the event.
@@ -2996,6 +2998,13 @@ mod tests {
             online: true,
             ..appointment.clone()
         }));
+        let listed = |online, appointment| CalendarEvent {
+            online,
+            appointment: Some(appointment),
+            ..alone.clone()
+        };
+        assert!(super::cancels_meeting(&listed(false, false)));
+        assert!(!super::cancels_meeting(&listed(true, true)));
         assert!(!super::cancels_meeting(&CalendarEvent {
             cancelled: true,
             ..meeting.clone()
