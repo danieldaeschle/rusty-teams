@@ -246,6 +246,13 @@ pub enum MessageVerb {
         conversation: String,
         message: String,
     },
+    /// Saves a message for later, or takes it off your saved ones. Nobody else notices.
+    Set {
+        conversation: String,
+        message: String,
+        #[arg(long, value_name = "on|off")]
+        saved: Switch,
+    },
     /// Sends a message, or a new post in a channel.
     Send {
         conversation: String,
@@ -563,6 +570,19 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             let item = client.ask("message", "get", &asked).await?;
             printer.single(&item, fields)
         }
+        MessageVerb::Set {
+            conversation,
+            message,
+            saved,
+        } => {
+            let asked = json!({
+                "conversation": conversation,
+                "message": message,
+                "saved": saved == Switch::On,
+            });
+            let done = client.ask("message", "set", &asked).await?;
+            printer.single(&done, fields)
+        }
         MessageVerb::Send {
             conversation,
             text,
@@ -778,6 +798,8 @@ mod tests {
         assert!(parses("teams message list 19:x --pinned"));
         assert!(!parses("teams message list --pinned"));
         assert!(!parses("teams message list 19:x --pinned --saved"));
+        assert!(parses("teams message set 19:x 1 --saved off"));
+        assert!(!parses("teams message set 19:x 1"));
     }
 
     #[test]

@@ -78,7 +78,11 @@ struct FakeSource {
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
+    saved_changes: SavedChanges,
 }
+
+/// Message, first message of its thread, saved or not.
+type SavedChanges = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
 
 fn folder(id: &str, kind: &str, ids: &[&str]) -> store::FolderRecord {
     store::FolderRecord {
@@ -145,6 +149,26 @@ impl TeamsSource for FakeSource {
         let mut ids: Vec<String> = ids.into_iter().map(|message| message.message_id).collect();
         ids.push("not-stored".to_owned());
         Box::pin(async { Ok(ids) })
+    }
+
+    fn set_saved<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        message_id: &'a str,
+        root_id: Option<&'a str>,
+        saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        let change = (message_id.to_owned(), root_id.map(str::to_owned), saved);
+        self.saved_changes.lock().unwrap().push(change);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn message_link<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
     }
 
     fn edit_folders(&self, edit: mcp::FolderEdit) -> SourceFuture<'_, ()> {
@@ -603,6 +627,7 @@ struct Harness {
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
+    saved_changes: SavedChanges,
 }
 
 impl Harness {
@@ -653,6 +678,7 @@ impl Harness {
         let during_request = DuringRequest::default();
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let list_changes = ListChanges::default();
+        let saved_changes = SavedChanges::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -663,6 +689,7 @@ impl Harness {
                 during_request: during_request.clone(),
                 receipts: receipts.clone(),
                 list_changes: list_changes.clone(),
+                saved_changes: saved_changes.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -676,6 +703,7 @@ impl Harness {
             server,
             during_request,
             receipts,
+            saved_changes,
             list_changes,
         }
     }
@@ -2117,6 +2145,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             during_request: DuringRequest::default(),
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
             list_changes: ListChanges::default(),
+            saved_changes: SavedChanges::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2833,6 +2862,50 @@ async fn the_command_changes_the_chat_list_only_with_its_own_right() {
         changes,
         expected.map(|change| (ALLOWED_CHAT.to_owned(), change))
     );
+}
+
+#[tokio::test]
+async fn the_command_saves_messages_it_may_read() {
+    let harness = Harness::start(true).await;
+    let newest = |conversation: &str| {
+        let mut found = harness.store.messages(conversation, None, 1).unwrap();
+        found.pop().unwrap().message_id
+    };
+    let message = newest(ALLOWED_CHAT);
+    let save = json!({"conversation": ALLOWED_CHAT, "message": message, "saved": true});
+    let (status, _) = command(&harness, "message/set", save.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    let (status, answer) = command(&harness, "message/set", save).await;
+    assert_eq!((status, &answer["saved"]), (200, &json!(true)), "{answer}");
+
+    // Saved long ago and not stored here: the list of saved messages knows it.
+    let old = json!({"conversation": ALLOWED_CHAT, "message": "1700000000000", "saved": false});
+    let (status, answer) = command(&harness, "message/set", old).await;
+    assert_eq!(status, 200, "{answer}");
+    let changes: Vec<_> = std::mem::take(&mut *harness.saved_changes.lock().unwrap());
+    assert_eq!(
+        changes,
+        [
+            (message.clone(), None, true),
+            ("1700000000000".to_owned(), None, false)
+        ]
+    );
+
+    for (conversation, message) in [(ALLOWED_CHAT, "5"), (HIDDEN_CHAT, "1700000000001")] {
+        let asked = json!({"conversation": conversation, "message": message, "saved": false});
+        let (status, answer) = command(&harness, "message/set", asked).await;
+        assert_eq!(status, 404, "{answer}");
+    }
+    assert!(harness.saved_changes.lock().unwrap().is_empty());
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": message});
+    let (_, item) = command(&harness, "message/get", asked).await;
+    assert_eq!(item["link"], format!("https://teams.example/{message}"));
 }
 
 #[tokio::test]

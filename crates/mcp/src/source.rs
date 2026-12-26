@@ -403,6 +403,26 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("reading pinned messages")) })
     }
 
+    /// `root_id` is the first message of the thread, only in channels.
+    fn set_saved<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        _root_id: Option<&'a str>,
+        _saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("saving messages")) })
+    }
+
+    /// The link that opens this message in Teams.
+    fn message_link<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async { Err(SourceError::Unsupported("message links")) })
+    }
+
     fn edit_folders(&self, _edit: FolderEdit) -> SourceFuture<'_, ()> {
         Box::pin(async { Err(SourceError::Unsupported("changing sections")) })
     }

@@ -206,7 +206,14 @@ async fn answer(
             Ok(asked) => commands.messages(asked).await,
             Err(error) => Err(error),
         },
-        ("message", "get") => parse(&body).and_then(|asked| commands.message(asked)),
+        ("message", "get") => match parse(&body) {
+            Ok(asked) => commands.message_with_link(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "set") => match parse(&body) {
+            Ok(asked) => commands.save_message(asked).await,
+            Err(error) => Err(error),
+        },
         ("message", "search") => parse(&body).and_then(|asked| commands.search(asked)),
         ("file", "list") => match parse(&body) {
             Ok(asked) => commands.files(asked).await,
@@ -374,6 +381,13 @@ struct MessagesAsked {
 struct MessageAsked {
     conversation: String,
     message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveAsked {
+    conversation: String,
+    message: String,
+    saved: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1063,6 +1077,61 @@ impl Commands {
             _ => Vec::new(),
         };
         Ok(json!({"items": items, "next_cursor": page["next_cursor"].take()}))
+    }
+
+    async fn message_with_link(&self, asked: MessageAsked) -> Answer {
+        let (conversation, message) = (asked.conversation.clone(), asked.message.clone());
+        let mut item = self.message(asked)?;
+        if let Ok(link) = self.source.message_link(&conversation, &message).await {
+            item["link"] = json!(link);
+        }
+        Ok(item)
+    }
+
+    /// Saves a message for later, or takes it off that list. Only the user sees it.
+    async fn save_message(&self, asked: SaveAsked) -> Answer {
+        self.may_organize()?;
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        let stored = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .filter(|message| !message.deleted);
+        let root_id = match stored {
+            Some(message) => message
+                .reply_to_id
+                .filter(|_| kind == ConversationKind::Channel),
+            None => {
+                // A message saved long ago is often not stored here, but can still be removed.
+                let known = self
+                    .source
+                    .saved_messages()
+                    .await
+                    .map_err(Failure::from_source)?
+                    .into_iter()
+                    .find(|saved| {
+                        saved.conversation_id == asked.conversation
+                            && saved.message_id == asked.message
+                    })
+                    .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+                Some(known.root_id).filter(|root| *root != asked.message)
+            }
+        };
+        self.source
+            .set_saved(
+                &asked.conversation,
+                &asked.message,
+                root_id.as_deref(),
+                asked.saved,
+            )
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({
+            "id": asked.message,
+            "conversation_id": asked.conversation,
+            "saved": asked.saved,
+        }))
     }
 
     fn message(&self, asked: MessageAsked) -> Answer {

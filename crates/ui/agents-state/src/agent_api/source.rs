@@ -506,6 +506,34 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn set_saved<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+        root_id: Option<&'a str>,
+        saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .set_saved(conversation_id, message_id, root_id, saved)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn message_link<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async move {
+            self.engine()?
+                .message_link(conversation_id, message_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
     fn edit_folders(&self, edit: FolderEdit) -> SourceFuture<'_, ()> {
         Box::pin(async move {
             let change = match edit {
