@@ -56,6 +56,7 @@ impl Drop for BulkDeleteCancellation {
     }
 }
 
+#[derive(Clone)]
 struct FolderArchiveContext {
     conversation: String,
     folder: DriveFolder,
@@ -65,6 +66,26 @@ struct FolderArchiveContext {
     org_epoch: usize,
     demo: bool,
     engine: Option<Weak<Engine>>,
+}
+
+struct PendingFolderArchive {
+    flag: Arc<AtomicBool>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    preparation: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for PendingFolderArchive {
+    fn drop(&mut self) {
+        // A confirmed handoff takes the permit and is owned by AppState
+        // instead. Before that point, abandoning this view stops read-only
+        // preparation and releases the global permit immediately.
+        if self.permit.is_some() {
+            self.flag.store(true, Ordering::Release);
+            if let Some(preparation) = &self.preparation {
+                preparation.abort();
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -92,6 +113,7 @@ pub(super) struct SharedState {
     rename_entry: Option<DriveEntry>,
     mutation_running: Option<u64>,
     bulk_delete_cancel: Option<BulkDeleteCancellation>,
+    pending_folder_archive: Option<PendingFolderArchive>,
     bulk_delete_progress: Option<(usize, usize)>,
     uploads_running: usize,
     creations_running: usize,
@@ -116,6 +138,7 @@ impl Default for SharedState {
             rename_entry: None,
             mutation_running: None,
             bulk_delete_cancel: None,
+            pending_folder_archive: None,
             bulk_delete_progress: None,
             uploads_running: 0,
             creations_running: 0,
@@ -127,6 +150,34 @@ impl Default for SharedState {
 }
 
 impl SharedState {
+    fn invalidate_library_generation(&mut self) {
+        self.pending_folder_archive = None;
+        self.generation += 1;
+    }
+
+    fn owns_folder_archive(&self, flag: &Arc<AtomicBool>) -> bool {
+        self.pending_folder_archive
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(&pending.flag, flag))
+    }
+
+    fn cancel_folder_archive_preparation(&mut self, flag: &Arc<AtomicBool>) {
+        if self.owns_folder_archive(flag) {
+            self.pending_folder_archive = None;
+        }
+    }
+
+    fn take_folder_archive_permit(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        if !self.owns_folder_archive(flag) || flag.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut pending = self.pending_folder_archive.take()?;
+        pending.permit.take()
+    }
+
     pub(super) fn cancel_bulk_delete(&mut self) {
         self.bulk_delete_cancel = None;
         self.bulk_delete_progress = None;
@@ -137,7 +188,7 @@ impl SharedState {
         // An open confirmation may predate the cover even if no batch is
         // running yet. Invalidate its generation without stranding a load.
         if matches!(&self.listing, Listing::Ready(_)) {
-            self.generation += 1;
+            self.invalidate_library_generation();
         }
     }
 
@@ -222,7 +273,7 @@ impl SharedState {
         self.clear_edit();
         // Never invalidate a pending listing just for a local presentation change.
         if matches!(&self.listing, Listing::Ready(_)) {
-            self.generation += 1;
+            self.invalidate_library_generation();
         }
     }
 
@@ -236,7 +287,7 @@ impl SharedState {
             self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
-                self.generation += 1;
+                self.invalidate_library_generation();
             }
         }
     }
@@ -249,7 +300,7 @@ impl SharedState {
         self.sort = sort;
         self.clear_edit();
         if matches!(&self.listing, Listing::Ready(_)) {
-            self.generation += 1;
+            self.invalidate_library_generation();
         }
     }
 
@@ -584,7 +635,7 @@ impl ConversationView {
         self.shared.selected.clear();
         self.shared.clear_edit();
         if matches!(&self.shared.listing, Listing::Ready(_)) {
-            self.shared.generation += 1;
+            self.shared.invalidate_library_generation();
         }
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
@@ -769,7 +820,7 @@ impl ConversationView {
                     self.shared.selected.clear();
                     self.shared.clear_edit();
                     if matches!(&self.shared.listing, Listing::Ready(_)) {
-                        self.shared.generation += 1;
+                        self.shared.invalidate_library_generation();
                     }
                 }
                 self.shared.scope = scope;
@@ -1064,16 +1115,54 @@ impl ConversationView {
                 engine.as_ref().map(Arc::downgrade)
             },
         };
+        self.shared.pending_folder_archive = Some(PendingFolderArchive {
+            flag: cancelled.clone(),
+            permit: Some(permit),
+            preparation: None,
+        });
+
+        // In addition to synchronous generation invalidation, observe external
+        // state changes (org/engine visibility, chat details closure) while
+        // the picker or read-only scan is outstanding. A stale watcher never
+        // cancels a successor because the ownership flag must match.
+        let (watch_context, watch_flag) = (context.clone(), cancelled.clone());
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if !this.shared.owns_folder_archive(&watch_flag) {
+                            return false;
+                        }
+                        if watch_flag.load(Ordering::Acquire)
+                            || !this.folder_archive_context_matches(&watch_context, cx)
+                        {
+                            this.shared.cancel_folder_archive_preparation(&watch_flag);
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         if demo {
             let result = PreparedFolderArchive::prepare_demo(
                 &self.demo_library,
                 &context.folder,
                 &context.entry,
             );
-            self.folder_archive_prepared(context, result, cancelled, permit, cx);
+            self.folder_archive_prepared(context, result, cancelled, cx);
             return;
         }
         let Some(engine) = engine else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
             return;
         };
         let (parent, listed, flag) = (
@@ -1084,12 +1173,15 @@ impl ConversationView {
         let receiver = runtime::spawn(async move {
             PreparedFolderArchive::prepare_work(&engine, &parent, &listed, &flag).await
         });
+        if let Some(pending) = &mut self.shared.pending_folder_archive {
+            pending.preparation = Some(receiver.abort_handle());
+        }
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
                 .unwrap_or_else(|_| Err(FolderArchiveError::Stopped));
             this.update(cx, |this, cx| {
-                this.folder_archive_prepared(context, result, cancelled, permit, cx)
+                this.folder_archive_prepared(context, result, cancelled, cx)
             })
             .ok();
         })
@@ -1101,16 +1193,22 @@ impl ConversationView {
         context: FolderArchiveContext,
         result: Result<PreparedFolderArchive, FolderArchiveError>,
         cancelled: Arc<AtomicBool>,
-        permit: tokio::sync::OwnedSemaphorePermit,
         cx: &mut Context<Self>,
     ) {
-        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
-            cancelled.store(true, Ordering::Release);
+        if !self.shared.owns_folder_archive(&cancelled) {
             return;
+        }
+        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            return;
+        }
+        if let Some(pending) = &mut self.shared.pending_folder_archive {
+            pending.preparation = None;
         }
         let prepared = match result {
             Ok(prepared) => prepared,
             Err(error) => {
+                self.shared.cancel_folder_archive_preparation(&cancelled);
                 self.show_notice(&folder_archive_error_message(&error), cx);
                 return;
             }
@@ -1123,10 +1221,11 @@ impl ConversationView {
                 downloads::downloads_directory()
             };
             if std::fs::create_dir_all(&directory).is_err() {
+                self.shared.cancel_folder_archive_preparation(&cancelled);
                 self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
                 return;
             }
-            self.queue_folder_archive(context, prepared, directory, cancelled, permit, cx);
+            self.queue_folder_archive(context, prepared, directory, cancelled, cx);
             return;
         }
         let prompt = tr_with(
@@ -1146,15 +1245,16 @@ impl ConversationView {
             prompt: Some(prompt.into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut paths))) = receiver.await else {
-                return;
+            let directory = match receiver.await {
+                Ok(Ok(Some(mut paths))) if paths.len() == 1 => paths.pop(),
+                _ => None,
             };
-            if paths.len() != 1 {
-                return;
-            }
-            let directory = paths.remove(0);
             this.update(cx, |this, cx| {
-                this.queue_folder_archive(context, prepared, directory, cancelled, permit, cx)
+                if let Some(directory) = directory {
+                    this.queue_folder_archive(context, prepared, directory, cancelled, cx);
+                } else {
+                    this.shared.cancel_folder_archive_preparation(&cancelled);
+                }
             })
             .ok();
         })
@@ -1167,16 +1267,24 @@ impl ConversationView {
         prepared: PreparedFolderArchive,
         directory: PathBuf,
         cancelled: Arc<AtomicBool>,
-        permit: tokio::sync::OwnedSemaphorePermit,
         cx: &mut Context<Self>,
     ) {
+        // An abandoned picker or scan cannot take a later preparation's
+        // permit or start an archive after the original context disappeared.
+        if !self.shared.owns_folder_archive(&cancelled) {
+            return;
+        }
         if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
-            cancelled.store(true, Ordering::Release);
-            self.show_notice(&tr("shared_tab.folder_archive_cancelled"), cx);
+            self.shared.cancel_folder_archive_preparation(&cancelled);
             return;
         }
         let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
             self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
+            return;
+        };
+        let Some(permit) = self.shared.take_folder_archive_permit(&cancelled) else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
             return;
         };
         let target = directory.join(prepared.suggested_name());
@@ -1389,7 +1497,7 @@ impl ConversationView {
         let Some(channel_id) = self.channel_id() else {
             return;
         };
-        self.shared.generation += 1;
+        self.shared.invalidate_library_generation();
         self.shared.clear_edit();
         self.shared.selected.clear();
         let generation = self.shared.generation;
@@ -1759,7 +1867,7 @@ impl ConversationView {
             self.show_notice(&tr("shared_tab.item_changed"), cx);
             return;
         }
-        self.shared.generation += 1;
+        self.shared.invalidate_library_generation();
         let operation = self.shared.generation;
         self.shared.mutation_running = Some(operation);
         self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation {
@@ -1889,7 +1997,7 @@ impl ConversationView {
             cx.notify();
             return;
         };
-        self.shared.generation += 1;
+        self.shared.invalidate_library_generation();
         let operation = self.shared.generation;
         self.shared.mutation_running = Some(operation);
         self.shared.clear_edit();
@@ -2495,11 +2603,52 @@ mod tests {
         .unwrap();
     }
 
+    #[tokio::test]
+    async fn folder_archive_pending_owner_releases_permit_and_rejects_stale_handoffs() {
+        use super::{PendingFolderArchive, SharedState};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut state = SharedState::default();
+        let aborted = tokio::spawn(std::future::pending::<()>());
+        state.pending_folder_archive = Some(PendingFolderArchive {
+            flag: flag.clone(),
+            permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+            preparation: Some(aborted.abort_handle()),
+        });
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        state.invalidate_library_generation();
+        assert!(flag.load(Ordering::Acquire));
+        assert!(aborted.await.unwrap_err().is_cancelled());
+        let successor = Arc::new(AtomicBool::new(false));
+        state.pending_folder_archive = Some(PendingFolderArchive {
+            flag: successor.clone(),
+            permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+            preparation: None,
+        });
+        state.cancel_folder_archive_preparation(&flag);
+        assert!(state.take_folder_archive_permit(&flag).is_none());
+        assert!(!successor.load(Ordering::Acquire));
+        let confirmed = state.take_folder_archive_permit(&successor).unwrap();
+        assert!(!successor.load(Ordering::Acquire));
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        // Cover or navigation after confirmation must not cancel the
+        // AppState-owned download or release its still-held permit.
+        state.invalidate_library_generation();
+        assert!(!successor.load(Ordering::Acquire));
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        drop(confirmed);
+        assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
     #[gpui_kit::test]
     fn folder_archive_context_rejects_refresh_cover_and_org_reentry(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use super::{ChannelPane, ConversationView, FolderArchiveContext};
+        use super::{ChannelPane, ConversationView, FolderArchiveContext, PendingFolderArchive};
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::{AppContext as _, WindowOptions};
         use std::sync::{
@@ -2551,13 +2700,29 @@ mod tests {
                         engine: None,
                     }
                 };
+                let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
                 let original = capture(view, cx);
                 assert!(view.folder_archive_context_matches(&original, cx));
+                let flag = Arc::new(AtomicBool::new(false));
+                view.shared.pending_folder_archive = Some(PendingFolderArchive {
+                    flag: flag.clone(),
+                    permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+                    preparation: None,
+                });
                 view.load_library(cx);
                 assert!(!view.folder_archive_context_matches(&original, cx));
+                assert!(flag.load(Ordering::Acquire));
                 let pre_cover = capture(view, cx);
+                let flag = Arc::new(AtomicBool::new(false));
+                view.shared.pending_folder_archive = Some(PendingFolderArchive {
+                    flag: flag.clone(),
+                    permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+                    preparation: None,
+                });
                 view.set_covered(true, cx);
                 assert!(!view.folder_archive_context_matches(&pre_cover, cx));
+                assert!(flag.load(Ordering::Acquire));
+                assert!(semaphore.clone().try_acquire_owned().is_ok());
                 view.set_covered(false, cx);
                 let pre_switch = capture(view, cx);
                 let cancel = Arc::new(AtomicBool::new(false));
