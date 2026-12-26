@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use futures_util::FutureExt as _;
@@ -26,7 +27,10 @@ pub struct SavedPictures {
 
 struct Folder {
     path: PathBuf,
-    index: OnceLock<Option<Arc<ImageFileCache>>>,
+    /// Set by the first read that worked: a failed one leaves it for the next try.
+    index: OnceLock<Arc<ImageFileCache>>,
+    /// The background read ended, also when it failed, so nobody waits for it any more.
+    read: AtomicBool,
 }
 
 impl SavedPictures {
@@ -43,6 +47,7 @@ impl SavedPictures {
             folder: Some(Arc::new(Folder {
                 path,
                 index: OnceLock::new(),
+                read: AtomicBool::new(false),
             })),
             reading: Rc::default(),
         }
@@ -50,7 +55,7 @@ impl SavedPictures {
 
     /// Where the picture of `url` is saved. `None` until the folder is read, and for a picture not saved.
     pub fn path(&self, url: &str) -> Option<PathBuf> {
-        self.folder.as_ref()?.index.get()?.as_ref()?.path(url)
+        self.folder.as_ref()?.index.get()?.path(url)
     }
 
     /// The read of the folder, started by the first caller: every caller waits for the same one. `None`
@@ -58,14 +63,17 @@ impl SavedPictures {
     /// folder (demo mode and tests).
     pub fn reading(&self, cx: &App) -> Option<Shared<Task<()>>> {
         let folder = self.folder.clone()?;
-        if folder.index.get().is_some() {
+        if folder.index.get().is_some() || folder.read.load(Ordering::Acquire) {
             return None;
         }
         let mut reading = self.reading.borrow_mut();
         let read = reading.get_or_insert_with(|| {
             cx.background_executor()
                 .spawn(async move {
-                    let _ = folder.index.set(folder.read());
+                    if let Some(index) = folder.open() {
+                        let _ = folder.index.set(index);
+                    }
+                    folder.read.store(true, Ordering::Release);
                 })
                 .shared()
         });
@@ -73,15 +81,20 @@ impl SavedPictures {
     }
 
     /// The folder's index for a download that cannot wait for [`Self::reading`]: reads the folder now
-    /// if nobody has yet. `None` without a folder, or when it cannot be read.
+    /// if no read has worked yet, so a folder that could not be read is tried again. `None` without a
+    /// folder, or when it cannot be read.
     pub(crate) fn index(&self) -> Option<Arc<ImageFileCache>> {
         let folder = self.folder.as_ref()?;
-        folder.index.get_or_init(|| folder.read()).clone()
+        if let Some(index) = folder.index.get() {
+            return Some(index.clone());
+        }
+        let index = folder.open()?;
+        Some(folder.index.get_or_init(|| index).clone())
     }
 }
 
 impl Folder {
-    fn read(&self) -> Option<Arc<ImageFileCache>> {
+    fn open(&self) -> Option<Arc<ImageFileCache>> {
         ImageFileCache::shared(&self.path, teams_core::IMAGE_CACHE_MAX_BYTES).ok()
     }
 }
@@ -205,6 +218,21 @@ mod tests {
             "no second read"
         );
         assert!(saved.path(URL).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_that_could_not_be_read_is_read_on_the_next_try(cx: &mut TestAppContext) {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("images");
+        // A file where the folder should be: it cannot be read as one.
+        std::fs::write(&path, b"not a folder").unwrap();
+        let saved = SavedPictures::in_folder(path.clone());
+        assert!(cx.update(|cx| saved.reading(cx)).is_some());
+        cx.run_until_parked();
+        assert!(saved.index().is_none());
+        std::fs::remove_file(&path).unwrap();
+        assert!(saved.index().is_some(), "tried again");
+        assert!(cx.update(|cx| saved.reading(cx)).is_none());
     }
 
     #[gpui_kit::test]

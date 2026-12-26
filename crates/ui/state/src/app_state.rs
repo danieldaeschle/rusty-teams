@@ -262,6 +262,8 @@ pub struct AppState {
     custom_emoji_deferred: bool,
     /// A picker opened while the saved pictures are read; their custom emoji are offered once it ends.
     offering_saved_custom_emoji: bool,
+    /// False after the custom emoji list failed to save, so the next fetch saves it even unchanged.
+    custom_emoji_saved: bool,
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
@@ -802,6 +804,7 @@ impl AppState {
             custom_emoji_task: None,
             custom_emoji_deferred: false,
             offering_saved_custom_emoji: false,
+            custom_emoji_saved: true,
             presence_refresh_task: None,
             personal_session: None,
             personal_realtime_started: false,
@@ -1704,11 +1707,16 @@ impl AppState {
         use std::time::Duration;
         self.custom_emoji_task = None;
         let delay = if let Some(keys) = keys {
-            // The saved list already matches what this run started with or last fetched.
-            if keys != self.custom_emoji
-                && let Err(error) = teams_core::store_custom_emoji(&self.store, &keys)
-            {
-                log::warn!("custom emoji catalog not saved: {error}");
+            // The saved list already matches what this run started with or last fetched, unless
+            // saving it failed.
+            if keys != self.custom_emoji || !self.custom_emoji_saved {
+                self.custom_emoji_saved = match teams_core::store_custom_emoji(&self.store, &keys) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::warn!("custom emoji catalog not saved: {error}");
+                        false
+                    }
+                };
             }
             self.custom_emoji = keys;
             Duration::from_secs(300)
@@ -4914,6 +4922,18 @@ mod tests {
         teams_core::store_custom_emoji(&store, &["marker".into()]).unwrap();
         state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
         assert_eq!(teams_core::saved_custom_emoji(&store), ["marker"]);
+    }
+
+    #[test]
+    fn a_custom_emoji_catalog_whose_save_failed_is_saved_by_the_next_fetch() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store.clone(), Mode::default());
+        let now = Instant::now();
+        // As after a fetch whose save failed: the list is known but not on disk.
+        state.custom_emoji = vec!["party;0-demo".into()];
+        state.custom_emoji_saved = false;
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        assert_eq!(teams_core::saved_custom_emoji(&store), ["party;0-demo"]);
     }
 
     #[gpui_kit::test]
