@@ -8,6 +8,7 @@ use crate::store::Store;
 
 const KEYS: &[&str] = &[
     "agents.acp_agents",
+    "agents.destinations",
     "agents.settings",
     "agents.token",
     "app_icon",

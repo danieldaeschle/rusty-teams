@@ -55,7 +55,8 @@ pub use sessions::{
     running_sessions, scan_external_sessions,
 };
 pub use settings::{
-    AcpAgent, AgentSettings, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY, SettingsProblem,
+    AcpAgent, AgentSettings, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY, SavedDestination,
+    SettingsProblem,
 };
 pub use template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 

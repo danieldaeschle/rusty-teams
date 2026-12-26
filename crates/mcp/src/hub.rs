@@ -849,6 +849,10 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
+    pub(crate) fn waits_for_prompt(&self, credential: Option<&str>) -> bool {
+        credential.is_some_and(|credential| self.tokens.is_held(credential))
+    }
+
     /// Waits until the run that `credential` was given to took up its prompt, `limit` at most.
     /// Tells whether it did. The app hears of that from the adapter and the call from the agent,
     /// so a call can be a little early.

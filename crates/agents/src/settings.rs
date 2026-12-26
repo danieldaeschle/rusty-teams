@@ -125,6 +125,14 @@ pub struct AcpAgent {
     pub teams_tools: Option<bool>,
 }
 
+/// See [`AgentSettings::destinations`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDestination {
+    pub revision: u64,
+    /// `AgentProfile::recipient`.
+    pub recipient: String,
+}
+
 fn saved_agents(
     settings: &mut serde_json::Value,
 ) -> impl Iterator<Item = &mut serde_json::Map<String, serde_json::Value>> {
@@ -242,6 +250,47 @@ impl AgentSettings {
                 (agent.id.clone(), saved)
             })
             .collect()
+    }
+
+    /// The `destination_revision` of each agent and whom it was for, by the agent's id. An earlier
+    /// version drops the revision from the settings it saves.
+    pub fn destinations(&self) -> BTreeMap<String, SavedDestination> {
+        let agents = self.agents.iter();
+        agents
+            .map(|agent| {
+                let saved = SavedDestination {
+                    revision: agent.destination_revision,
+                    recipient: agent.recipient(),
+                };
+                (agent.id.clone(), saved)
+            })
+            .collect()
+    }
+
+    /// Gives the `agents` an earlier version saved last their revision back. One that is not known
+    /// to talk to whom it did before gets the revision `fresh`, which no agent had yet: what was
+    /// told the one before must not reach another account. True when one did.
+    pub fn restore_destinations(
+        &mut self,
+        agents: &BTreeSet<String>,
+        saved: &BTreeMap<String, SavedDestination>,
+        fresh: u64,
+    ) -> bool {
+        let mut changed = false;
+        for agent in &mut self.agents {
+            if !agents.contains(&agent.id) {
+                continue;
+            }
+            let before = saved.get(&agent.id);
+            agent.destination_revision = match before {
+                Some(before) if before.recipient == agent.recipient() => before.revision,
+                _ => {
+                    changed = true;
+                    fresh.max(before.map_or(0, |before| before.revision.saturating_add(1)))
+                }
+            };
+        }
+        changed
     }
 
     /// The ids of the agents an earlier version saved last: the settings `json` does not say

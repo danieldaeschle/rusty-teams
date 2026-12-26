@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const CLAUDE_COMMAND: &str =
     "claude -p --output-format stream-json --verbose --session-id {session_id}";
@@ -296,6 +297,27 @@ impl AgentProfile {
                 revision => format!("anthropic#{revision}"),
             }),
         }
+    }
+
+    /// Whom the profile talks to: everything that makes a new [`AgentProfile::destination`] when
+    /// Settings changes it, but not how often that happened. A hash, as an API key is part of it.
+    /// ACP counts as the `Text` it is saved as ([`crate::AgentSettings::to_json`]).
+    pub(crate) fn recipient(&self) -> String {
+        let parts = match &self.backend {
+            AgentBackend::Command => {
+                let output = match self.output {
+                    OutputFormat::Acp => OutputFormat::Text,
+                    output => output,
+                };
+                serde_json::json!(["cli", self.command.trim(), self.environment, output])
+            }
+            AgentBackend::OpenAi {
+                base_url, api_key, ..
+            } => serde_json::json!(["openai", normalize_endpoint_url(base_url), api_key]),
+            AgentBackend::Anthropic { api_key, .. } => serde_json::json!(["anthropic", api_key]),
+        };
+        let hash = Sha256::digest(parts.to_string());
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// True when message action runs of this agent get the Teams tools. A CLI agent gets them

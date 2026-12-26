@@ -2061,7 +2061,10 @@ impl TeamsTools {
         // Any call is refused when its token was taken back after the server let its request in:
         // its run has ended, and what the call would see or take belongs to the session's next run.
         let token = caller.credential().map(str::to_owned);
-        if !self.hub.has_prompt(token.as_deref(), PROMPT_WAIT).await {
+        // A run without its prompt can read, but neither act for its session nor hear what became
+        // of the session's drafts: its agent does not know yet what that is about.
+        let waits = self.may_write(&tool) || tool == WAIT_FOR_EVENT;
+        if waits && !self.hub.has_prompt(token.as_deref(), PROMPT_WAIT).await {
             return Err(ErrorData::invalid_request(NO_PROMPT_YET, None));
         }
         if !self.hub.call_live(token.as_deref()) {
@@ -2099,6 +2102,13 @@ impl TeamsTools {
         let CallToolResponse::Complete(result) = &mut response else {
             return Ok(response);
         };
+        if self.hub.waits_for_prompt(token.as_deref()) {
+            // What waits for the session comes with a later call.
+            return match self.hub.call_live(token.as_deref()) {
+                true => Ok(response),
+                false => Err(ErrorData::invalid_request(TAKEN_BACK, None)),
+            };
+        }
         // The token can have been taken back while the tool ran. Nothing is taken then, and what the
         // tool read stays here. A write was made, and its caller may still hear so.
         let writers = self.writers(self.hub.session_of(token.as_deref()).as_deref());

@@ -966,7 +966,8 @@ impl AgentRuns {
     /// Deletes this wakeup only: one its session asked for since stays.
     fn delete_wakeup(&mut self, wakeup: &PendingWakeup, cx: &mut Context<Self>) {
         self.wakeups.retain(|kept| kept != wakeup);
-        if self.save_wakeups(cx) {
+        // With the runs: one that waits must not be saved without what became of its wakeup.
+        if self.save_wakeups_with_runs(cx) {
             return;
         }
         // A restart would wake the agent: tried again with the runs.

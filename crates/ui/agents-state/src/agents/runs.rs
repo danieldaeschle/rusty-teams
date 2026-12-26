@@ -523,6 +523,21 @@ impl AgentRun {
     }
 }
 
+/// The user stopped these runs while they waited, and the app ended before they were saved as
+/// stopped. One whose agent of before is still to be stopped is ended with that.
+fn end_stopped_waiting(runs: &mut [AgentRun], woke_for: &mut HashMap<u64, PendingWakeup>) {
+    for run in runs
+        .iter_mut()
+        .filter(|run| run.is_queued() && run.stop_asked)
+    {
+        run.pending_prompt = None;
+        woke_for.remove(&run.id);
+        if !run.launched {
+            run.mark_interrupted();
+        }
+    }
+}
+
 fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
     settings.resume_interrupted_runs
         && !run.stop_asked
@@ -789,6 +804,7 @@ impl AgentRuns {
         let interrupted = runs.iter().any(AgentRun::is_running);
         let (mut woke_for, carriers_unknown) = wakeups::load_carried(&store, &runs, &wakeups);
         let ended = wakeups::end_outdated(&mut runs, &mut woke_for, &outdated);
+        end_stopped_waiting(&mut runs, &mut woke_for);
         // Before the lanes: a send the handoff to a terminal did not get to cancel must not
         // start beside the terminal. Saved below with the interrupted runs.
         wakeups::end_handed_off(&mut runs, &in_terminal, &opening);
@@ -2581,8 +2597,13 @@ impl AgentRuns {
         }
         if let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) {
             // Not as a run that waits with the wakeup: this one is stopped below.
-            // Nor is the prompt of an agent that is being stopped sent again after a restart.
-            if self.prompt_taken(run_id) {
+            // Nor is the prompt of an agent that is being stopped sent again after a restart, or
+            // that of a run that waits (`end_stopped_waiting`): the app may end before that.
+            let mut asked = self.prompt_taken(run_id);
+            if let Some(run) = self.run_mut(run_id).filter(|run| run.is_running()) {
+                asked |= !std::mem::replace(&mut run.stop_asked, true);
+            }
+            if asked {
                 self.persist(cx);
             }
             self.woke_for.remove(&run_id);
@@ -3860,6 +3881,64 @@ pub(super) mod tests {
                 }
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_run_is_stopped_also_when_the_app_ends_before_it_is_saved_as_that(
+        cx: &mut TestAppContext,
+    ) {
+        for launched in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("cache.db");
+            let store = Arc::new(Store::open(&path).unwrap());
+            run_store::save_settings(&store, &fake_settings("true"));
+            let wakeup = wakeup_of("session-1");
+            let waiting = AgentRun {
+                state: RunState::Running,
+                pending_prompt: Some(wakeup.prompt_text()),
+                launched,
+                ..failed_continuation(2, "session-1")
+            };
+            cx.update(|cx| {
+                let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+                let runs = cx.new(|cx| AgentRuns::new(app.clone(), cx));
+                runs.update(cx, |runs, cx| {
+                    runs.runs = vec![finished_run(1), waiting];
+                    runs.next_id = 3;
+                    runs.wakeups = vec![wakeup.clone()];
+                    runs.woke_for = [(2, wakeup.clone())].into();
+                    runs.persist(cx);
+                    // The app ends before it can save that the run is over.
+                    let sql = "CREATE TRIGGER refuse BEFORE INSERT ON meta
+                         WHEN NEW.key = 'agents.runs' AND instr(NEW.value, '\"Stopped\"')
+                         BEGIN SELECT RAISE(ABORT, 'disk full'); END;";
+                    let connection = rusqlite::Connection::open(&path).unwrap();
+                    connection.execute_batch(sql).unwrap();
+                    runs.stop(2, cx);
+                    assert_eq!(runs.get(2).unwrap().state, RunState::Stopped);
+                    let saved = run_store::load_runs(&store);
+                    let saved = saved.iter().find(|run| run.id == 2).unwrap();
+                    assert!(saved.is_running() && saved.stop_asked);
+                    connection.execute_batch("DROP TRIGGER refuse;").unwrap();
+                });
+                let restarted = cx.new(|cx| AgentRuns::new(app, cx));
+                let runs = restarted.read(cx);
+                let run = runs.get(2).unwrap();
+                assert_eq!(run.state, RunState::Stopped, "{launched}");
+                assert_eq!(run.pending_prompt, None);
+                assert!(runs.wakeups.is_empty() && runs.woke_for.is_empty());
+                assert!(
+                    runs.lanes
+                        .get("session-1")
+                        .is_none_or(|lane| lane.waiting.is_empty())
+                );
+                assert!(
+                    run_store::load_runs(&store)
+                        .iter()
+                        .all(|run| !run.is_running())
+                );
+            });
+        }
     }
 
     #[gpui_kit::test]

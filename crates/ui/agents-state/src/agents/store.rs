@@ -16,6 +16,8 @@ const SAVED_RUNS_KEY: &str = "agents.saved_runs";
 /// [`AgentSettings::acp_agents`]. The settings say it too, but an earlier version drops what it
 /// does not know of them: this is read for the agents it saved.
 const ACP_AGENTS_KEY: &str = "agents.acp_agents";
+/// [`AgentSettings::destinations`], for the same agents.
+const DESTINATIONS_KEY: &str = "agents.destinations";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
 const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
@@ -1381,7 +1383,8 @@ pub fn save_unconfirmed_panel_sessions(
 }
 
 pub fn load_settings(store: &Store) -> AgentSettings {
-    store
+    let mut moved = false;
+    let settings = store
         .meta(SETTINGS_KEY)
         .ok()
         .flatten()
@@ -1389,6 +1392,19 @@ pub fn load_settings(store: &Store) -> AgentSettings {
             let mut settings = AgentSettings::from_json(&json).ok()?;
             let unknown = AgentSettings::saved_without_protocol(&json);
             if !unknown.is_empty() {
+                let known = match read_meta(store, DESTINATIONS_KEY) {
+                    // This version never saved them: nothing was told under a revision.
+                    Ok(None) => None,
+                    Ok(known) => known,
+                    Err(error) => {
+                        log::warn!("agents: could not read whom they talked to: {error}");
+                        Some(BTreeMap::new())
+                    }
+                };
+                if let Some(known) = known {
+                    let fresh = Utc::now().timestamp_millis().unsigned_abs();
+                    moved = settings.restore_destinations(&unknown, &known, fresh);
+                }
                 match read_meta::<BTreeMap<String, agents::AcpAgent>>(store, ACP_AGENTS_KEY) {
                     Ok(acp) => {
                         let mut acp = acp.unwrap_or_default();
@@ -1403,20 +1419,31 @@ pub fn load_settings(store: &Store) -> AgentSettings {
             }
             Some(settings)
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if moved {
+        // The next start is to find the same revisions.
+        save_settings(store, &settings);
+    }
+    settings
 }
 
 pub fn save_settings(store: &Store, settings: &AgentSettings) {
     let json = settings.to_json();
-    if !settings.unknown_protocol.is_empty() {
-        // What could not be read stays, for the next start to read.
-        let _ = store.set_meta(SETTINGS_KEY, &json);
-        return;
-    }
-    let Ok(acp) = serde_json::to_string(&settings.acp_agents()) else {
+    let (Ok(acp), Ok(destinations)) = (
+        serde_json::to_string(&settings.acp_agents()),
+        serde_json::to_string(&settings.destinations()),
+    ) else {
         return;
     };
-    let _ = store.set_metas(&[(SETTINGS_KEY, &json), (ACP_AGENTS_KEY, &acp)]);
+    let mut records = vec![
+        (SETTINGS_KEY, json.as_str()),
+        (DESTINATIONS_KEY, destinations.as_str()),
+    ];
+    // What could not be read stays, for the next start to read.
+    if settings.unknown_protocol.is_empty() {
+        records.push((ACP_AGENTS_KEY, acp.as_str()));
+    }
+    let _ = store.set_metas(&records);
 }
 
 pub fn load_runs(store: &Store) -> Vec<AgentRun> {
@@ -1628,6 +1655,102 @@ mod tests {
         save_settings(&store, &load_settings(&store));
         store.set_meta(ACP_AGENTS_KEY, "{not json").unwrap();
         assert_eq!(load_settings(&store), settings);
+    }
+
+    #[test]
+    fn an_agent_that_an_earlier_version_gave_another_account_is_a_new_destination() {
+        let api = |id: &str, backend| agents::AgentProfile {
+            id: id.to_owned(),
+            backend,
+            destination_revision: 3,
+            ..Default::default()
+        };
+        let anthropic = |key: &str| agents::AgentBackend::Anthropic {
+            model: "model".to_owned(),
+            api_key: key.to_owned(),
+        };
+        let openai = |key: &str| agents::AgentBackend::OpenAi {
+            base_url: "https://host.example/v1".to_owned(),
+            model: "model".to_owned(),
+            api_key: key.to_owned(),
+        };
+        let command = |id: &str| agents::AgentProfile {
+            command: "agent acp".to_owned(),
+            output: agents::OutputFormat::Acp,
+            ..api(id, agents::AgentBackend::Command)
+        };
+        let settings = AgentSettings {
+            agents: vec![
+                api("anthropic", anthropic("first")),
+                api("openai", openai("first")),
+                command("command"),
+                api("kept", anthropic("first")),
+                command("kept-command"),
+            ],
+            ..Default::default()
+        };
+        // Saves as an earlier version, which knows neither of the two.
+        let save_earlier = |store: &Store, edit: &dyn Fn(&mut Vec<serde_json::Value>)| {
+            let json = store.meta(SETTINGS_KEY).unwrap().unwrap();
+            let mut earlier: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let agents = earlier["agents"].as_array_mut().unwrap();
+            for agent in agents.iter_mut() {
+                let agent = agent.as_object_mut().unwrap();
+                agent.remove("speaks_acp");
+                agent.remove("destination_revision");
+            }
+            edit(agents);
+            store.set_meta(SETTINGS_KEY, &earlier.to_string()).unwrap();
+        };
+        let changed_there = |agents: &mut Vec<serde_json::Value>| {
+            for (agent, backend) in [(0, anthropic("second")), (1, openai("second"))] {
+                agents[agent]["backend"] = serde_json::to_value(backend).unwrap();
+            }
+            agents[2]["command"] = "other acp".into();
+        };
+        let destinations = |settings: &AgentSettings| -> Vec<Option<String>> {
+            let agents = settings.agents.iter();
+            agents.map(agents::AgentProfile::destination).collect()
+        };
+        let before = destinations(&settings);
+
+        let store = Store::open_in_memory().unwrap();
+        save_settings(&store, &settings);
+        let record = store.meta(DESTINATIONS_KEY).unwrap().unwrap();
+        assert!(!record.contains("first"), "no key in it: {record}");
+        save_earlier(&store, &changed_there);
+        let loaded = load_settings(&store);
+        let after = destinations(&loaded);
+        for (agent, kept) in [false, false, false, true, true].into_iter().enumerate() {
+            assert_eq!(after[agent] == before[agent], kept, "{agent}");
+        }
+        assert_eq!(loaded.agents[4].output, agents::OutputFormat::Acp);
+        // Saved with that: the next start finds the same.
+        assert_eq!(load_settings(&store), loaded);
+        // Back to the first account in an earlier version: a new destination once more.
+        save_earlier(&store, &|agents| {
+            agents[0]["backend"] = serde_json::to_value(anthropic("first")).unwrap();
+        });
+        let again = destinations(&load_settings(&store));
+        assert!(again[0] != before[0] && again[0] != after[0]);
+        assert_eq!(again[1..], after[1..]);
+
+        // Nobody knows whom they talked to.
+        store.set_meta(DESTINATIONS_KEY, "{not json").unwrap();
+        save_earlier(&store, &|_| {});
+        let unknown = destinations(&load_settings(&store));
+        assert!(unknown.iter().zip(&again).all(|(now, then)| now != then));
+        // The first start after an update.
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(SETTINGS_KEY, &settings.to_json()).unwrap();
+        save_earlier(&store, &|_| {});
+        let first = load_settings(&store);
+        assert!(
+            first
+                .agents
+                .iter()
+                .all(|agent| agent.destination_revision == 0)
+        );
     }
 
     #[test]

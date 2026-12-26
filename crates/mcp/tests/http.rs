@@ -2262,6 +2262,10 @@ async fn a_run_that_has_no_prompt_yet_does_not_take_the_changes_asked_of_its_ses
     let token = harness.hub.tokens().for_run("acp", "mine");
     harness.hub.tokens().hold(&token);
     let next = harness.run_client(&token).await;
+    // It can read meanwhile, and is not told of the changes.
+    let read = call_raw(&next, "list_chats", json!({})).await;
+    assert_eq!(read.is_error, Some(false), "{read:?}");
+    assert_eq!(read.content.len(), 1, "{read:?}");
     let early = tokio::spawn(async move { call(&next, "write_message", write("Shorter")).await });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(!early.is_finished());
