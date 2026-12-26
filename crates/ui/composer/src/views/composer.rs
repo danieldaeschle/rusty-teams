@@ -145,7 +145,7 @@ pub enum ComposerEvent {
     },
     EditLast,
     FocusMessages,
-    Typing(bool),
+    Typing,
     Edited,
     ClosePost,
     RestorePost(Option<String>),
@@ -569,13 +569,13 @@ impl Composer {
         if self.editing.is_some() {
             return;
         }
-        if let Some(active) = self.typing.on_text(has_text, Instant::now()) {
-            cx.emit(ComposerEvent::Typing(active));
+        if self.typing.on_text(has_text, Instant::now()) {
+            cx.emit(ComposerEvent::Typing);
         }
     }
 
-    pub fn stop_typing(&mut self) -> bool {
-        self.typing.stop()
+    pub fn stop_typing(&mut self) {
+        self.typing.reset();
     }
 
     fn on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {

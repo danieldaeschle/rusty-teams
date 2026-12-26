@@ -3,15 +3,23 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::time::Duration;
 
+use chatsvc::cards::CardTransport;
 use chatsvc::messages::{ConversationRef, MessageTransport, Messages};
-use chatsvc::{HistoryShare, Result, ThreadMembers};
+use chatsvc::presence::{
+    ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
+    WorkLocationKind,
+};
+use chatsvc::{Conversations, HistoryShare, Result, ScheduledDrafts, ThreadMembers};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use session::{ApiResponse, Request};
+use session::{ApiResponse, Request, Scope};
 
 const CHAT: &str = "19:chat@thread.v2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
+const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
 
 #[derive(Default)]
 struct Recorder {
@@ -21,12 +29,13 @@ struct Recorder {
 
 impl MessageTransport for &Recorder {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
-        self.requests.lock().unwrap().push(request);
-        Ok(ApiResponse {
-            status: 200,
-            body: self.answers.lock().unwrap().pop_front().unwrap_or_default(),
-            retry_after: None,
-        })
+        Ok(self.record(request))
+    }
+}
+
+impl CardTransport for &Recorder {
+    async fn send(&self, request: Request, _scope: Scope) -> Result<ApiResponse> {
+        Ok(self.record(request))
     }
 }
 
@@ -35,6 +44,15 @@ impl Recorder {
         Recorder {
             answers: Mutex::new(VecDeque::from([answer])),
             ..Recorder::default()
+        }
+    }
+
+    fn record(&self, request: Request) -> ApiResponse {
+        self.requests.lock().unwrap().push(request);
+        ApiResponse {
+            status: 200,
+            body: self.answers.lock().unwrap().pop_front().unwrap_or_default(),
+            retry_after: None,
         }
     }
 
@@ -104,8 +122,14 @@ fn check(name: &str, request: &Request) {
         .unwrap()
         .replace("{conversation}", CHAT)
         .replace("{message}", "42")
+        .replace("{draft}", "42")
+        .replace("{endpoint}", "device")
         .replace("{person}", &format!("8:orgid:{PERSON}"));
-    let sent = decoded(request.url.strip_prefix(SERVICE).expect("another service"));
+    let service = match expected["service"].as_str() {
+        Some("presence") => PRESENCE_SERVICE,
+        _ => SERVICE,
+    };
+    let sent = decoded(request.url.strip_prefix(service).expect("another service"));
     assert_eq!(sent, path, "{name}");
     let mut wrong = Vec::new();
     compare(
@@ -194,6 +218,104 @@ async fn group_chats_are_changed_as_teams_does() {
     check("rename a chat", &request);
     let request = sent!(|members| members.create_group(&people, Some("Plan")));
     check("create a group chat", &request);
+}
+
+#[tokio::test]
+async fn chats_are_marked_as_teams_does() {
+    let recorder = Recorder::default();
+    let chat = ConversationRef::chat(CHAT);
+    let messages = Messages::with_transport(&recorder, "emea");
+    messages.send_typing(&chat).await.unwrap();
+    check("show that somebody types", &recorder.only());
+    let conversations = Conversations::with_transport(&recorder, "emea");
+    let horizon = "1000;1000;42";
+    conversations.set_read_horizon(CHAT, horizon).await.unwrap();
+    check("mark a chat as read", &recorder.only());
+    conversations
+        .set_read_bookmark(CHAT, horizon)
+        .await
+        .unwrap();
+    check("mark a chat as unread", &recorder.only());
+    conversations.set_alerts(CHAT, false).await.unwrap();
+    check("mute a chat", &recorder.only());
+    conversations
+        .set_hidden_at(CHAT, Some(1_000))
+        .await
+        .unwrap();
+    let hidden = std::mem::take(&mut *recorder.requests.lock().unwrap());
+    let [time, history] = hidden.as_slice() else {
+        panic!("{hidden:?}");
+    };
+    check("hide a chat, time", time);
+    check("hide a chat, history", history);
+}
+
+#[tokio::test]
+async fn drafts_are_written_as_teams_does() {
+    let recorder = Recorder::default();
+    let drafts =
+        ScheduledDrafts::with_transport(&recorder, "emea").with_retry_delay(Duration::ZERO);
+    let properties = json!({"importance": "", "subject": ""});
+    let send_at = DateTime::<Utc>::from_timestamp(1_790_000_000, 0).unwrap();
+    let mut draft = drafts
+        .create(CHAT, "<p>hi</p>", &properties, send_at, "Ada")
+        .await
+        .unwrap();
+    // The new draft is looked up after it was written.
+    let sent = std::mem::take(&mut *recorder.requests.lock().unwrap());
+    check("schedule a message", &sent[0]);
+    draft.id = "42".into();
+    drafts
+        .update(&draft, "<p>hi</p>", &properties, "Ada")
+        .await
+        .unwrap();
+    check("change a scheduled message", &recorder.only());
+    for (name, id) in [("save a draft", None), ("change a draft", Some("42"))] {
+        drafts
+            .save_compose(CHAT, "<p>hi</p>", &properties, "Ada", "7", id)
+            .await
+            .unwrap();
+        check(name, &recorder.only());
+    }
+    drafts.cancel("42").await.unwrap();
+    check("delete a draft", &recorder.only());
+}
+
+#[tokio::test]
+async fn the_status_is_set_as_teams_does() {
+    let recorder = Recorder::default();
+    let presence = PresenceService::with_transport(&recorder);
+    let until = DateTime::<Utc>::from_timestamp(1_790_000_000, 0).unwrap();
+    let forced = |kind, expires_at| ForcedAvailability { kind, expires_at };
+    let busy = forced(ForcedKind::Busy, Some(until));
+    presence.set_availability(Some(&busy)).await.unwrap();
+    check("set the status", &recorder.only());
+    let offline = forced(ForcedKind::Offline, None);
+    presence.set_availability(Some(&offline)).await.unwrap();
+    check("show as offline", &recorder.only());
+    presence.set_availability(None).await.unwrap();
+    check("reset the status", &recorder.only());
+    let note = StatusNote {
+        text: "In a workshop".into(),
+        show_when_messaged: true,
+        expires_at: Some(until),
+    };
+    presence.set_note(Some(&note)).await.unwrap();
+    check("set the status message", &recorder.only());
+    presence
+        .set_work_location(Some((WorkLocationKind::Office, until)))
+        .await
+        .unwrap();
+    check("set the work location", &recorder.only());
+    presence.report_activity("device", true).await.unwrap();
+    check("report activity", &recorder.only());
+    presence
+        .register_endpoint("device", ActivityReporting::Transport)
+        .await
+        .unwrap();
+    check("register this device", &recorder.only());
+    presence.unregister_endpoint("device").await.unwrap();
+    check("remove this device", &recorder.only());
 }
 
 #[test]

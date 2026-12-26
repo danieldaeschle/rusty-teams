@@ -1057,7 +1057,6 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         thread_root_id: Option<&str>,
-        active: bool,
     ) -> Result<()> {
         let conversation = match (self.resolve(conversation_id).await?, thread_root_id) {
             (Conversation::Chat, _) => ConversationRef::chat(conversation_id),
@@ -1066,7 +1065,7 @@ impl<R: Remote> SyncEngine<R> {
                 ConversationRef::channel_reply(conversation_id, root_id)
             }
         };
-        self.remote.send_typing(&conversation, active).await
+        self.remote.send_typing(&conversation).await
     }
 
     pub async fn ack_urgent_message(&self, chat_id: &str, message_id: &str) -> Result<()> {

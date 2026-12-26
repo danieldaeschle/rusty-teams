@@ -396,9 +396,9 @@ impl ConversationView {
                 self.close_reply_editor(cx);
                 self.send_in_thread(root_id, (**outgoing).clone(), window, cx);
             }
-            ComposerEvent::Typing(active) => {
+            ComposerEvent::Typing => {
                 let root_id = self.reply_root().cloned();
-                self.send_typing_in(root_id, *active, cx);
+                self.send_typing_in(root_id, cx);
             }
             ComposerEvent::Edited => self.keep_reply_editor_in_view(window, cx),
             ComposerEvent::Schedule { outgoing, send_at } => {
@@ -425,10 +425,7 @@ impl ConversationView {
         let Some(composer) = self.reply_composer().cloned() else {
             return;
         };
-        if composer.update(cx, |composer, _| composer.stop_typing()) {
-            let root_id = self.reply_root().cloned();
-            self.send_typing_in(root_id, false, cx);
-        }
+        composer.update(cx, |composer, _| composer.stop_typing());
     }
 
     pub(super) fn show_main_composer(&mut self, cx: &mut Context<Self>) {

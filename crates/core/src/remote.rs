@@ -193,7 +193,7 @@ pub trait Remote {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()>;
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()>;
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()>;
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     async fn unset_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     /// `subject` replaces the post subject, an empty one removes it; `None` sends none.
@@ -1101,9 +1101,9 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
         Ok(Messages::new(self.session())
-            .send_typing(conversation, active)
+            .send_typing(conversation)
             .await?)
     }
 

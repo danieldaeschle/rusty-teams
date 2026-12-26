@@ -295,7 +295,7 @@ impl ConversationView {
             return;
         };
         match event {
-            ComposerEvent::Typing(true) => agent_api::user_typing(&conversation_id, cx),
+            ComposerEvent::Typing => agent_api::user_typing(&conversation_id, cx),
             ComposerEvent::Submit(_) => agent_api::user_sent(&conversation_id, cx),
             _ => {}
         }

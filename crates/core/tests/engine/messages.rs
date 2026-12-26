@@ -583,37 +583,27 @@ async fn fetch_until_cached_gives_up_after_the_last_delay() {
 async fn send_typing_addresses_chats_channels_and_threads() {
     let chat_fake = Arc::new(Fake::default());
     let chat_engine = chat_engine(&chat_fake, small_pages()).await;
-    chat_engine.send_typing(CHAT, None, true).await.unwrap();
-    chat_engine.send_typing(CHAT, None, false).await.unwrap();
+    chat_engine.send_typing(CHAT, None).await.unwrap();
     assert!(
         chat_engine
-            .send_typing("19:unknown@thread.v2", None, true)
+            .send_typing("19:unknown@thread.v2", None)
             .await
             .is_err()
     );
-    assert_eq!(
-        chat_fake.calls(),
-        [
-            format!("typing {CHAT} true"),
-            format!("typing {CHAT} false")
-        ]
-    );
+    assert_eq!(chat_fake.calls(), [format!("typing {CHAT}")]);
 
     let channel_fake = Arc::new(Fake::default());
     let channel_engine = channel_engine(&channel_fake).await;
+    channel_engine.send_typing(CHANNEL, None).await.unwrap();
     channel_engine
-        .send_typing(CHANNEL, None, true)
-        .await
-        .unwrap();
-    channel_engine
-        .send_typing(CHANNEL, Some("m0042"), true)
+        .send_typing(CHANNEL, Some("m0042"))
         .await
         .unwrap();
     assert_eq!(
         channel_fake.calls(),
         [
-            format!("typing {CHANNEL} true"),
-            format!("typing {CHANNEL};messageid=m0042 true"),
+            format!("typing {CHANNEL}"),
+            format!("typing {CHANNEL};messageid=m0042"),
         ]
     );
 }

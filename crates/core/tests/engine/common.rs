@@ -1013,11 +1013,8 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
-        self.record(format!(
-            "typing {} {active}",
-            conversation.conversation_id()
-        ));
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
+        self.record(format!("typing {}", conversation.conversation_id()));
         Ok(())
     }
 

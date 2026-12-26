@@ -1,5 +1,5 @@
 {
-  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. No data of a real account.",
+  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, else the chat service. No data of a real account.",
   "requests": {
     "send a message": {
       "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`",
@@ -67,19 +67,30 @@
       "source": "chunk 129368 `ey` with the property deletetime",
       "method": "DELETE",
       "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=deletetime",
-      "body": { "deletetime": "<null>" }
+      "body": {
+        "deletetime": "<null>"
+      }
     },
     "react": {
       "source": "chunk 129368 `eh`, body in services-chat `emotions`",
       "method": "PUT",
       "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
-      "body": { "emotions": { "key": "<string>", "value": "<number>" } }
+      "body": {
+        "emotions": {
+          "key": "<string>",
+          "value": "<number>"
+        }
+      }
     },
     "take a reaction back": {
       "source": "chunk 129368 `ey` with the property emotions",
       "method": "DELETE",
       "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
-      "body": { "emotions": { "key": "<string>" } }
+      "body": {
+        "emotions": {
+          "key": "<string>"
+        }
+      }
     },
     "forward messages": {
       "source": "chunk 129368 `en`",
@@ -113,16 +124,242 @@
       "source": "chunk 129368 `e$`, services-chat `setConversationTitle`",
       "method": "PUT",
       "path": "v1/threads/{conversation}/properties?name=topic",
-      "body": { "topic": "<string>" }
+      "body": {
+        "topic": "<string>"
+      }
     },
     "create a group chat": {
       "source": "chunk 129368 `b`",
       "method": "POST",
       "path": "v1/threads",
       "body": {
-        "members": [{ "id": "<string>", "role": "<string>" }],
+        "members": [
+          {
+            "id": "<string>",
+            "role": "<string>"
+          }
+        ],
         "properties": "<object>"
       }
+    },
+    "show that somebody types": {
+      "source": "r_data-resolvers-chat `sendTypingIndicator`; the script never sends Control/ClearTyping",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages",
+      "body": {
+        "messagetype": "Control/Typing",
+        "contenttype": "Application/Message",
+        "content": ""
+      }
+    },
+    "mark a chat as read": {
+      "source": "chunk 129368 `z`, property names in async-entry `ConsumptionHorizon`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionhorizon",
+      "body": {
+        "consumptionhorizon": "<string>"
+      }
+    },
+    "mark a chat as unread": {
+      "source": "chunk 129368 `z`, property names in async-entry `ConsumptionHorizonBookmark`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
+    "hide a chat, time": {
+      "source": "chunk 129368 `z`, property names in async-entry `HiddenTime`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=unpinnedTime",
+      "body": {
+        "unpinnedTime": "<number>"
+      }
+    },
+    "hide a chat, history": {
+      "source": "chunk 129368 `z`, property names in async-entry `ChatHistoryHiddenTime`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=historyHiddenTime",
+      "body": {
+        "historyHiddenTime": "<string>"
+      }
+    },
+    "mute a chat": {
+      "source": "chunk 129368 `z`, property names in async-entry `Alerts`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=alerts",
+      "body": {
+        "alerts": "<string>"
+      }
+    },
+    "schedule a message": {
+      "source": "chunk 129368 `er`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "POST",
+      "path": "v1/users/ME/drafts",
+      "body": {
+        "draftDetails": {
+          "sendAt": "<string>"
+        },
+        "draftType": "ScheduledDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "change a scheduled message": {
+      "source": "chunk 129368 `eo`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": {
+        "draftDetails": {
+          "sendAt": "<string>"
+        },
+        "draftType": "ScheduledDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "save a draft": {
+      "source": "chunk 129368 `er`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "POST",
+      "path": "v1/users/ME/drafts",
+      "body": {
+        "draftType": "RegularDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "change a draft": {
+      "source": "chunk 129368 `eo`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": {
+        "draftType": "RegularDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "delete a draft": {
+      "source": "chunk 129368 `es`",
+      "method": "DELETE",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": null
+    },
+    "set the status": {
+      "source": "presence-service `setMyStatus` and `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      },
+      "differs": {
+        "desiredExpirationTime": "the script passes the body through; the name of the end time is not visible there"
+      }
+    },
+    "show as offline": {
+      "source": "presence-service `setMyStatus` and `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "Offline",
+        "activity": "OffWork"
+      }
+    },
+    "reset the status": {
+      "source": "presence-service `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": null
+    },
+    "set the status message": {
+      "source": "presence-service `j`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/publishnote",
+      "body": {
+        "message": "<string>",
+        "expiry": "<string>"
+      }
+    },
+    "set the work location": {
+      "source": "presence-service `setWorkLocation` and `M`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/workLocation/",
+      "body": {
+        "location": "<number>",
+        "expirationTime": "<string>",
+        "locationId?": "<string>",
+        "locationIdType?": "<number>"
+      }
+    },
+    "report activity": {
+      "source": "presence-service `k`",
+      "service": "presence",
+      "method": "POST",
+      "path": "v1/me/reportmyactivity/",
+      "body": {
+        "endpointId": "<string>",
+        "isActive": "<boolean>"
+      }
+    },
+    "register this device": {
+      "source": "presence-service `B`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "availability": "<string>",
+        "activity": "<string>",
+        "activityReporting": "<string>",
+        "deviceType": "Web"
+      }
+    },
+    "remove this device": {
+      "source": "presence-service `_`",
+      "service": "presence",
+      "method": "DELETE",
+      "path": "v1/me/endpoints/{endpoint}",
+      "body": null
     }
   }
 }

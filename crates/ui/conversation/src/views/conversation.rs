@@ -1493,7 +1493,7 @@ impl ConversationView {
             }
             ComposerEvent::EditLast => self.edit_last_own(window, cx),
             ComposerEvent::FocusMessages => window.focus(&self.focus_handle, cx),
-            ComposerEvent::Typing(active) => self.send_typing(*active, cx),
+            ComposerEvent::Typing => self.send_typing(cx),
             ComposerEvent::Edited => {}
             ComposerEvent::ClosePost => self.cancel_new_post(window, cx),
             ComposerEvent::RestorePost(subject) => {
