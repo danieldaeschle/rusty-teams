@@ -441,6 +441,12 @@ fn interrupted_by_other(
         }
     }
     let me = me?;
+    // Asked several times a second: a whole thread is read only when something new is there.
+    state
+        .store
+        .first_message_after_from_others(conversation_id, Some(started_at), me)
+        .ok()
+        .flatten()?;
     if let Some(root_id) = thread_root_id {
         let interrupted = state
             .store
@@ -455,12 +461,7 @@ fn interrupted_by_other(
             });
         return interrupted.then_some(HoldReason::Reply);
     }
-    state
-        .store
-        .first_message_after_from_others(conversation_id, Some(started_at), me)
-        .ok()
-        .flatten()
-        .map(|_| HoldReason::Reply)
+    Some(HoldReason::Reply)
 }
 
 fn latest_timestamp(
