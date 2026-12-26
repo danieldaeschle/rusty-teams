@@ -1483,6 +1483,21 @@ impl PlatformWindow for X11Window {
         xcb_flush(&self.0.xcb);
     }
 
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let scale = self.0.state.borrow().scale_factor;
+        let physical = |side: Pixels| (side.as_f32() * scale).round() as i32;
+        let (x, y) = (physical(origin.x), physical(origin.y));
+        check_reply(
+            || format!("X11 ConfigureWindow failed. x: {x}, y: {y}"),
+            self.0.xcb.configure_window(
+                self.0.x_window,
+                &xproto::ConfigureWindowAux::new().x(x).y(y),
+            ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
     fn scale_factor(&self) -> f32 {
         self.0.state.borrow().scale_factor
     }
