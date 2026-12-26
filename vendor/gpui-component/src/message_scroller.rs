@@ -2,8 +2,8 @@ use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, Axis, Context, ElementId, Entity, FollowMode, Hsla, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    IntoElement, ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::motion::{Transition, transition};
@@ -274,6 +274,7 @@ pub struct MessageScroller {
     jump_button_renderer: Option<Box<dyn FnOnce(Button) -> Button>>,
     jump_button_transition: Duration,
     bottom_fade: Option<Hsla>,
+    bottom_aligned: bool,
     top_inset: gpui::Pixels,
     scrollbar: bool,
     wheel_mask: bool,
@@ -308,6 +309,7 @@ impl MessageScroller {
             jump_button_renderer: None,
             jump_button_transition: JUMP_BUTTON_TRANSITION,
             bottom_fade: None,
+            bottom_aligned: false,
             top_inset: px(0.),
             scrollbar: true,
             wheel_mask: true,
@@ -411,6 +413,13 @@ impl MessageScroller {
         self
     }
 
+    /// Let a list shorter than the view rest at the bottom, with the free space above it, as in a
+    /// chat. A longer list fills the view and scrolls as before.
+    pub fn bottom_aligned(mut self, aligned: bool) -> Self {
+        self.bottom_aligned = aligned;
+        self
+    }
+
     /// Keep `inset` free above the first row for an overlay at the top.
     ///
     /// The rows scroll behind the overlay, and the inset scrolls with the
@@ -492,6 +501,7 @@ impl RenderOnce for MessageScroller {
         // borrow of its state while rendering rows, so the closure must not
         // borrow it again. The count is stable within one render pass.
         let item_count = list_state.item_count();
+        let bottom_aligned = self.bottom_aligned;
         let list = list(list_state.clone(), move |index, window, cx| {
             div()
                 .w_full()
@@ -507,7 +517,13 @@ impl RenderOnce for MessageScroller {
                 .child(renderer(index, window, cx))
                 .into_any_element()
         })
-        .size_full()
+        .when(bottom_aligned, |list| {
+            // The list is as high as its rows, up to the view, so the column below can push it down.
+            list.with_sizing_behavior(ListSizingBehavior::Infer)
+                .w_full()
+                .max_h_full()
+        })
+        .when(!bottom_aligned, |list| list.size_full())
         .min_h_0()
         .py_2()
         .refine_style(&list_style);
@@ -520,6 +536,9 @@ impl RenderOnce for MessageScroller {
             .size_full()
             .min_h_0()
             .min_w_0()
+            .when(bottom_aligned, |viewport| {
+                viewport.flex().flex_col().justify_end()
+            })
             .child(list)
             // The fade sits above the rows but below the scrollbar and the
             // jump button, so neither control is washed out by it.
