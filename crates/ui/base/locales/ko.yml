@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "도구 모음을 고정 해제"
 shared_tab:
   access_overview: "액세스 개요 (읽기 전용)"
+  access_upload_blocked: "파일을 업로드하기 전에 액세스 개요를 닫으세요."
   access_disclaimer: "계정에 반환된 공유 권한을 표시합니다. 결과가 완전하지 않거나 상속된 권한이 누락되고 링크가 만료되었을 수 있습니다. 여기서는 변경할 수 없습니다."
   access_loading: "액세스 정보를 불러오는 중…"
   access_empty: "계정에 반환된 공유 권한이 없습니다."

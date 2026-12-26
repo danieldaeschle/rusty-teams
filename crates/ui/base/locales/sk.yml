@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "Odopnúť panel"
 shared_tab:
   access_overview: "Prehľad prístupu (iba na čítanie)"
+  access_upload_blocked: "Pred nahrávaním súborov zatvorte prehľad prístupu."
   access_disclaimer: "Zobrazuje povolenia zdieľania vrátené pre váš účet. Výsledky môžu byť neúplné, zdedené povolenia môžu chýbať a platnosť odkazov mohla uplynúť. Tu nemožno vykonávať zmeny."
   access_loading: "Načítavajú sa informácie o prístupe…"
   access_empty: "Pre váš účet neboli vrátené žiadne povolenia zdieľania."

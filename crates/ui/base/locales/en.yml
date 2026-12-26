@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "Unpin the bar"
 shared_tab:
   access_overview: "Access overview (read-only)"
+  access_upload_blocked: "Close the access overview before uploading files."
   access_disclaimer: "Showing sharing permissions returned to your account. Results may be incomplete, inherited permissions may be missing, and links may have expired. No changes can be made here."
   access_loading: "Loading access information…"
   access_empty: "No sharing permissions were returned to your account."

@@ -1103,6 +1103,13 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn access_overview_active(&self, cx: &App) -> bool {
+        self.shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| self.access_panel_current(panel, cx))
+    }
+
     fn access_panel_current(&self, panel: &AccessPanel, cx: &App) -> bool {
         !panel.cancelled.load(Ordering::Acquire)
             && (panel.context.demo
@@ -2327,12 +2334,8 @@ impl ConversationView {
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         // A drop or a previously opened file picker can bypass the row
         // command dispatcher. Never start a new upload behind this panel.
-        if self
-            .shared
-            .access_overview
-            .as_ref()
-            .is_some_and(|panel| self.access_panel_current(panel, cx))
-        {
+        if self.access_overview_active(cx) {
+            self.show_notice(&tr("shared_tab.access_upload_blocked"), cx);
             return;
         }
         if self.shared.mutation_running.is_some() {
@@ -2998,6 +3001,15 @@ mod tests {
                 view.shared.uploads_running = 1;
                 view.upload_paths(vec![std::path::PathBuf::from("synthetic-blocked-drop")], cx);
                 assert_eq!(view.shared.uploads_running, 1);
+                assert!(view.access_overview_active(cx));
+                assert_eq!(
+                    view.app
+                        .read(cx)
+                        .notice
+                        .as_ref()
+                        .map(|notice| notice.text.as_str()),
+                    Some(tr("shared_tab.access_upload_blocked").as_str()),
+                );
                 view.shared.uploads_running = 0;
                 view.app.update(cx, |state, _| state.mode.read_only = true);
                 // A stale row command behind the visible panel is ignored.
@@ -3014,6 +3026,7 @@ mod tests {
                     .cancelled
                     .clone();
                 previous.store(true, Ordering::Release);
+                assert!(!view.access_overview_active(cx));
                 // Once the stored panel is stale, it no longer hides
                 // the library or prevents a new file drop.
                 view.app.update(cx, |state, _| state.mode.read_only = false);

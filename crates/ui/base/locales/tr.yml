@@ -2974,6 +2974,7 @@ share_bar:
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
   access_overview: "Erişim özeti (salt okunur)"
+  access_upload_blocked: "Dosya yüklemeden önce erişim özetini kapatın."
   access_disclaimer: "Hesabınıza döndürülen paylaşım izinlerini gösterir. Sonuçlar eksik olabilir, devralınan izinler görünmeyebilir ve bağlantıların süresi dolmuş olabilir. Burada değişiklik yapılamaz."
   access_loading: "Erişim bilgileri yükleniyor…"
   access_empty: "Hesabınız için paylaşım izni döndürülmedi."

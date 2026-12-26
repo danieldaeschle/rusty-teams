@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "Odepnij pasek"
 shared_tab:
   access_overview: "Przegląd dostępu (tylko do odczytu)"
+  access_upload_blocked: "Zamknij przegląd dostępu przed przesłaniem plików."
   access_disclaimer: "Wyświetla uprawnienia udostępniania zwrócone dla konta. Wyniki mogą być niepełne, uprawnienia dziedziczone mogą nie być widoczne, a linki wygasłe. Nie można tu wprowadzać zmian."
   access_loading: "Ładowanie informacji o dostępie…"
   access_empty: "Nie zwrócono uprawnień udostępniania dla konta."

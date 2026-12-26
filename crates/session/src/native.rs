@@ -80,6 +80,27 @@ impl SharedFailure {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshPolicy {
+    Normal,
+    Forced,
+    AccessOverview,
+}
+
+impl RefreshPolicy {
+    fn from_force(force: bool) -> Self {
+        if force {
+            Self::Forced
+        } else {
+            Self::Normal
+        }
+    }
+
+    fn forced(self) -> bool {
+        self != Self::Normal
+    }
+}
+
 /// Sends requests from Rust; the app tab is asked only for an access token, which stays in memory until shortly before it expires.
 pub(crate) struct NativeHttp {
     client: reqwest::Client,
@@ -220,7 +241,8 @@ impl NativeHttp {
             if let Some(held) = self.held(scope, Some(**marker)) {
                 held
             } else {
-                self.token(session, scope, true).await?
+                self.token_with_policy(session, scope, RefreshPolicy::AccessOverview)
+                    .await?
             }
         } else {
             self.token(session, scope, false).await?
@@ -279,6 +301,31 @@ impl NativeHttp {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<(App, String), E>>,
     {
+        self.single_flight_for_policy(
+            scope,
+            RefreshPolicy::from_force(force_refresh),
+            margin,
+            lookup,
+            describe_error,
+            shared_failure,
+        )
+        .await
+    }
+
+    async fn single_flight_for_policy<E, F, Fut>(
+        &self,
+        scope: &Scope,
+        policy: RefreshPolicy,
+        margin: Duration,
+        lookup: F,
+        describe_error: impl FnOnce(&E) -> Option<SharedFailure>,
+        shared_failure: impl FnOnce(Option<SharedFailure>) -> E,
+    ) -> Result<(App, String), E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(App, String), E>>,
+    {
+        let force_refresh = policy.forced();
         let asked = Instant::now();
         if !force_refresh && let Some(held) = self.held(scope, None) {
             trace_token("token cached");
@@ -318,6 +365,12 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // An access overview already removed precisely its rejected token. Its
+                // deferred refresh is not a failure of a concurrent file transfer:
+                // preserve any replacement and let ordinary waiters try their own lookup.
+                if policy == RefreshPolicy::AccessOverview {
+                    return Err(error);
+                }
                 // A forced lookup means the held token was refused. Without a fresh one, the next
                 // caller looks in the app cache again: Teams may have renewed the token itself.
                 if force_refresh {
@@ -438,6 +491,17 @@ impl NativeHttp {
         scope: &Scope,
         force_refresh: bool,
     ) -> Option<(App, String)> {
+        self.token_with_policy(session, scope, RefreshPolicy::from_force(force_refresh))
+            .await
+    }
+
+    async fn token_with_policy(
+        &self,
+        session: &Session,
+        scope: &Scope,
+        policy: RefreshPolicy,
+    ) -> Option<(App, String)> {
+        let force_refresh = policy.forced();
         let margin = session.config.refresh_margin;
         let lookup = move || async move {
             let started = tokio::time::Instant::now();
@@ -486,7 +550,7 @@ impl NativeHttp {
         };
         // A token without a readable expiry is a lookup that worked, so it is not shared as a
         // failure, but it is not held either, and the page path sends the requests instead.
-        self.single_flight(scope, force_refresh, margin, lookup, Clone::clone, |_| None)
+        self.single_flight_for_policy(scope, policy, margin, lookup, Clone::clone, |_| None)
             .await
             .ok()
             .filter(|(_, token)| usable_until(token, margin).is_some())
@@ -1374,6 +1438,77 @@ mod tests {
             fresh
         );
         assert_eq!(tab.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn access_overview_failed_refresh_preserves_ordinary_replacement() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let replacement = token_expiring_at(now + 7200);
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.reject_access_overview_token(&scope, &rejected);
+        native.keep(&scope, App::Teams, &replacement, Duration::ZERO, false);
+        let answer = native
+            .single_flight_for_policy(
+                &scope,
+                RefreshPolicy::AccessOverview,
+                Duration::ZERO,
+                || async { Err("overview refresh failed") },
+                |_| None,
+                |_| "shared",
+            )
+            .await;
+        assert_eq!(answer, Err("overview refresh failed"));
+        assert_eq!(native.held(&scope, None).unwrap().1, replacement);
+        assert!(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .contains_key(&TokenKey::of(&scope))
+        );
+        assert!(native.failed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn access_overview_failure_does_not_fail_an_ordinary_waiter() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let token = token_expiring_at(now + 3600);
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let mut overview = Box::pin(native.single_flight_for_policy(
+            &scope,
+            RefreshPolicy::AccessOverview,
+            Duration::ZERO,
+            || async {
+                wait.await.unwrap();
+                Err("overview refresh failed")
+            },
+            |_| None,
+            |_| "shared",
+        ));
+        assert!(futures_util::poll!(overview.as_mut()).is_pending());
+        let mut ordinary = Box::pin(native.single_flight(
+            &scope,
+            false,
+            Duration::ZERO,
+            || async { Ok((App::Teams, token.clone())) },
+            |_| None,
+            |_| "shared",
+        ));
+        assert!(futures_util::poll!(ordinary.as_mut()).is_pending());
+        release.send(()).unwrap();
+        assert_eq!(overview.await, Err("overview refresh failed"));
+        assert_eq!(ordinary.await, Ok((App::Teams, token)));
     }
 
     #[test]

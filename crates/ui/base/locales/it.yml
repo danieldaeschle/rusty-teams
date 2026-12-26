@@ -2974,6 +2974,7 @@ share_bar:
   unpin: Non fissare più la barra
 shared_tab:
   access_overview: "Panoramica accessi (sola lettura)"
+  access_upload_blocked: "Chiudi la panoramica degli accessi prima di caricare i file."
   access_disclaimer: "Mostra le autorizzazioni di condivisione restituite al tuo account. I risultati possono essere incompleti, le autorizzazioni ereditate mancanti e i collegamenti scaduti. Non è possibile apportare modifiche qui."
   access_loading: "Caricamento delle informazioni di accesso…"
   access_empty: "Nessuna autorizzazione di condivisione restituita al tuo account."

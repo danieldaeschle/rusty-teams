@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "取消固定控制栏"
 shared_tab:
   access_overview: "访问权限概览（只读）"
+  access_upload_blocked: "请关闭访问权限概览后再上传文件。"
   access_disclaimer: "显示返回给您帐户的共享权限。结果可能不完整、缺少继承权限，且链接可能已过期。无法在此处进行更改。"
   access_loading: "正在加载访问权限信息…"
   access_empty: "未向您的帐户返回共享权限。"

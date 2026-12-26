@@ -977,6 +977,7 @@ regional:
     us: Verenigde Staten
 shared_tab:
   access_overview: "Toegangsoverzicht (alleen-lezen)"
+  access_upload_blocked: "Sluit het toegangsoverzicht voordat je bestanden uploadt."
   access_disclaimer: "Toont de deelmachtigingen die voor uw account zijn geretourneerd. Resultaten kunnen onvolledig zijn, overgenomen machtigingen kunnen ontbreken en links verlopen zijn. Wijzigen is hier niet mogelijk."
   access_loading: "Toegangsinformatie laden…"
   access_empty: "Geen deelmachtigingen geretourneerd voor uw account."

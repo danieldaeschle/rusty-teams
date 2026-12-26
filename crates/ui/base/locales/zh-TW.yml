@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "取消釘選工具列"
 shared_tab:
   access_overview: "存取權概覽（唯讀）"
+  access_upload_blocked: "請先關閉存取權概觀，再上傳檔案。"
   access_disclaimer: "顯示傳回給您帳戶的共用權限。結果可能不完整、缺少繼承權限，且連結可能已過期。無法在此處進行變更。"
   access_loading: "正在載入存取權資訊…"
   access_empty: "未向您的帳戶傳回共用權限。"

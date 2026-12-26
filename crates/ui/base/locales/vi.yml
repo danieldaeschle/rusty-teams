@@ -2974,6 +2974,7 @@ share_bar:
   unpin: "Bỏ ghim thanh"
 shared_tab:
   access_overview: "Tổng quan quyền truy cập (chỉ đọc)"
+  access_upload_blocked: "Đóng phần tổng quan quyền truy cập trước khi tải tệp lên."
   access_disclaimer: "Hiển thị quyền chia sẻ được trả về cho tài khoản của bạn. Kết quả có thể không đầy đủ, thiếu quyền kế thừa và liên kết có thể hết hạn. Không thể thay đổi tại đây."
   access_loading: "Đang tải thông tin truy cập…"
   access_empty: "Không có quyền chia sẻ nào được trả về cho tài khoản của bạn."
