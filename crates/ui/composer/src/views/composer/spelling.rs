@@ -110,7 +110,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn unchecked_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+    fn unchecked_ranges(&self, cx: &App) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = self
             .draft
             .marks()
@@ -369,6 +369,7 @@ impl Composer {
             return;
         }
         if self.popup_is_open()
+            || self.mention_is_pending()
             || self.is_composing(window, cx)
             || self.undone_value.as_deref() == Some(self.draft.text())
             || self.draft.in_code(cursor)
@@ -383,26 +384,31 @@ impl Composer {
         {
             return;
         }
-        let (spellcheck_enabled, own_words) = {
-            let spellcheck = &self.app.read(cx).spellcheck;
-            (spellcheck.enabled, spellcheck.own_words.clone())
-        };
-        let replacements = if settings.text_replacements {
-            macos::system_text_replacements()
-        } else {
-            macos::TextReplacements::default()
+        let replacements = settings
+            .text_replacements
+            .then(macos::system_text_replacements);
+        let empty_replacements;
+        let replacements = match replacements.as_deref() {
+            Some(loaded) => loaded,
+            None => {
+                empty_replacements = macos::TextReplacements::default();
+                &empty_replacements
+            }
         };
         let unchecked = self.unchecked_ranges(cx);
-        let found = macos::substitute(
-            self.draft.text(),
-            cursor,
-            &unchecked,
-            &own_words,
-            spellcheck_enabled,
-            settings,
-            &replacements,
-            macos::correction,
-        );
+        let found = {
+            let spellcheck = &self.app.read(cx).spellcheck;
+            macos::substitute(
+                self.draft.text(),
+                cursor,
+                &unchecked,
+                &spellcheck.own_words,
+                spellcheck.enabled,
+                settings,
+                replacements,
+                macos::correction,
+            )
+        };
         let Some((range, replacement)) = found else {
             return;
         };

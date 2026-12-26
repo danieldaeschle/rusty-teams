@@ -3,21 +3,27 @@ use std::ops::Range;
 #[cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant, SystemTime};
 
 const APOSTROPHES: [char; 2] = ['\'', '\u{2019}'];
+const OPENING_PUNCTUATION: [char; 7] = ['(', '[', '{', '"', '\'', '\u{201c}', '\u{2018}'];
+const URI_SCHEMES: [&str; 8] = [
+    "http", "https", "mailto", "file", "msteams", "ftp", "ssh", "tel",
+];
 #[cfg(target_os = "macos")]
 const REPLACEMENTS_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+#[cfg(target_os = "macos")]
+const REPLACEMENTS_BUSY_TIMEOUT: Duration = Duration::from_millis(50);
 #[cfg(target_os = "macos")]
 const REPLACEMENTS_RELATIVE_PATH: &str = "Library/KeyboardServices/TextReplacements.db";
 #[cfg(target_os = "macos")]
 const REPLACEMENTS_QUERY: &str = "SELECT ZSHORTCUT, ZPHRASE \
     FROM ZTEXTREPLACEMENTENTRY \
     WHERE (ZWASDELETED = 0 OR ZWASDELETED IS NULL) \
-      AND ZSHORTCUT IS NOT NULL \
-      AND ZPHRASE IS NOT NULL";
+      AND typeof(ZSHORTCUT) = 'text' \
+      AND typeof(ZPHRASE) = 'text'";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SystemSettings {
@@ -48,10 +54,6 @@ impl TextReplacements {
             }
         }
         Self { entries }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     pub fn match_word(&self, word: &str) -> Option<String> {
@@ -88,7 +90,7 @@ fn is_title_cased(word: &str) -> bool {
     first.is_uppercase()
         && chars.all(|character| {
             has_tail = true;
-            character.is_lowercase()
+            character.is_lowercase() || APOSTROPHES.contains(&character)
         })
         && has_tail
 }
@@ -118,7 +120,7 @@ pub fn capitalize_first(word: &str) -> Option<String> {
 }
 
 fn trim_opening_punctuation(chunk: &str) -> &str {
-    chunk.trim_start_matches(['(', '[', '{', '"', '\'', '\u{201c}', '\u{2018}'])
+    chunk.trim_start_matches(OPENING_PUNCTUATION.as_slice())
 }
 
 fn has_internal_dot(chunk: &str) -> bool {
@@ -247,8 +249,16 @@ pub fn word_before_boundary(text: &str, cursor: usize) -> Option<Range<usize>> {
     let prefix = text[..start].chars().next_back();
     if matches!(
         prefix,
-        Some('@' | '#' | ':' | '`' | '_' | '/' | '\\' | '.')
+        Some('@' | '#' | ':' | '`' | '_' | '-' | '/' | '\\' | '.')
     ) {
+        return None;
+    }
+    let word_text = &text[start..start + word.len()];
+    if boundary == ':'
+        && URI_SCHEMES
+            .iter()
+            .any(|scheme| word_text.eq_ignore_ascii_case(scheme))
+    {
         return None;
     }
     Some(start..start + word.len())
@@ -277,11 +287,12 @@ pub fn is_sentence_start(text: &str, word_start: usize) -> bool {
     let Some(before) = text.get(..word_start) else {
         return false;
     };
-    if before.is_empty() || before.ends_with('\n') {
+    let before = before.trim_end_matches(OPENING_PUNCTUATION.as_slice());
+    let before_spaces = before.trim_end_matches([' ', '\t']);
+    if before_spaces.is_empty() || before_spaces.ends_with('\n') {
         return true;
     }
-    let trimmed = before.trim_end_matches([' ', '\t']);
-    trimmed.len() < before.len() && trimmed.ends_with(['.', '!', '?'])
+    before_spaces.len() < before.len() && before_spaces.ends_with(['.', '!', '?'])
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -312,6 +323,7 @@ pub fn substitute(
         && boundary == ' '
         && let Some((range, replacement)) = double_space_period(text, cursor)
         && !overlaps(&range, unchecked)
+        && !unchecked.iter().any(|other| other.end == range.start)
     {
         return Some((range, replacement.to_owned()));
     }
@@ -367,11 +379,17 @@ pub fn correction(text: &str, word_range: Range<usize>) -> Option<String> {
 
     let original = text.get(word_range.clone())?;
     let checker = NSSpellChecker::sharedSpellChecker();
-    let language = checker.language();
     let ns_text = NSString::from_str(text);
     let (location, length) = utf16_range(text, word_range);
+    let ns_range = NSRange::new(location, length);
+    let language = checker
+        .languageForWordRange_inString_orthography(ns_range, &ns_text, None)
+        .unwrap_or_else(|| checker.language());
+    if language.to_string() == "Multilingual" {
+        return None;
+    }
     let suggested = checker.correctionForWordRange_inString_language_inSpellDocumentWithTag(
-        NSRange::new(location, length),
+        ns_range,
         &ns_text,
         &language,
         0,
@@ -393,6 +411,7 @@ pub fn load_text_replacements_from(path: &Path) -> rusqlite::Result<TextReplacem
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
+    connection.busy_timeout(REPLACEMENTS_BUSY_TIMEOUT)?;
     let mut statement = connection.prepare(REPLACEMENTS_QUERY)?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -409,7 +428,7 @@ struct CachedReplacements {
     last_checked: Instant,
     db_mtime: Option<SystemTime>,
     wal_mtime: Option<SystemTime>,
-    entries: TextReplacements,
+    entries: Arc<TextReplacements>,
 }
 
 #[cfg(target_os = "macos")]
@@ -418,45 +437,64 @@ fn file_mtime(path: &Path) -> Option<SystemTime> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn system_text_replacements() -> TextReplacements {
+pub fn system_text_replacements() -> Arc<TextReplacements> {
     static CACHE: OnceLock<Mutex<Option<CachedReplacements>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
-    let Ok(mut guard) = cache.lock() else {
-        return TextReplacements::default();
-    };
     let now = Instant::now();
-    if let Some(cached) = guard.as_ref()
-        && now.duration_since(cached.last_checked) < REPLACEMENTS_RECHECK_INTERVAL
-    {
-        return cached.entries.clone();
-    }
+    let previous = {
+        let Ok(guard) = cache.lock() else {
+            return Arc::new(TextReplacements::default());
+        };
+        if let Some(cached) = guard.as_ref()
+            && now.duration_since(cached.last_checked) < REPLACEMENTS_RECHECK_INTERVAL
+        {
+            return Arc::clone(&cached.entries);
+        }
+        guard
+            .as_ref()
+            .map(|cached| (cached.db_mtime, cached.wal_mtime, Arc::clone(&cached.entries)))
+    };
     let Some(db_path) = text_replacements_db_path() else {
-        return TextReplacements::default();
+        return previous
+            .map(|(_, _, entries)| entries)
+            .unwrap_or_else(|| Arc::new(TextReplacements::default()));
     };
     let wal_path = db_path.with_extension("db-wal");
     let db_mtime = file_mtime(&db_path);
     let wal_mtime = file_mtime(&wal_path);
-    if let Some(cached) = guard.as_mut()
-        && cached.db_mtime == db_mtime
-        && cached.wal_mtime == wal_mtime
-    {
-        cached.last_checked = now;
-        return cached.entries.clone();
-    }
-    let entries = if db_mtime.is_some() {
-        load_text_replacements_from(&db_path).unwrap_or_else(|error| {
-            log::debug!("reading macOS text replacements failed: {error}");
-            TextReplacements::default()
-        })
-    } else {
-        TextReplacements::default()
+    let (next_db_mtime, next_wal_mtime, entries) = match previous {
+        Some((prev_db, prev_wal, prev_entries)) if prev_db == db_mtime && prev_wal == wal_mtime => {
+            (prev_db, prev_wal, prev_entries)
+        }
+        previous => {
+            let loaded = if db_mtime.is_some() {
+                match load_text_replacements_from(&db_path) {
+                    Ok(entries) => Some(Arc::new(entries)),
+                    Err(error) => {
+                        log::debug!("reading macOS text replacements failed: {error}");
+                        None
+                    }
+                }
+            } else {
+                Some(Arc::new(TextReplacements::default()))
+            };
+            match (loaded, previous) {
+                (Some(entries), _) => (db_mtime, wal_mtime, entries),
+                (None, Some((prev_db, prev_wal, prev_entries))) => {
+                    (prev_db, prev_wal, prev_entries)
+                }
+                (None, None) => (None, None, Arc::new(TextReplacements::default())),
+            }
+        }
     };
-    *guard = Some(CachedReplacements {
-        last_checked: now,
-        db_mtime,
-        wal_mtime,
-        entries: entries.clone(),
-    });
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedReplacements {
+            last_checked: now,
+            db_mtime: next_db_mtime,
+            wal_mtime: next_wal_mtime,
+            entries: Arc::clone(&entries),
+        });
+    }
     entries
 }
 
@@ -506,6 +544,13 @@ mod tests {
             "src\\main.rs ",
             "example.com ",
             "foo_bar ",
+            "--teh ",
+            "my-pkg-omw ",
+            "https:",
+            "http:",
+            "mailto:",
+            "file:",
+            "msteams:",
         ] {
             assert_eq!(
                 word_before_boundary(text, text.len()),
@@ -546,7 +591,11 @@ mod tests {
     #[test]
     fn sentence_start_and_capitalization() {
         assert!(is_sentence_start("hello ", 0));
+        assert!(is_sentence_start("  hello ", 2));
+        assert!(is_sentence_start("(hello ", 1));
+        assert!(is_sentence_start("\"hello ", 1));
         assert!(is_sentence_start("hi\nhello ", 3));
+        assert!(is_sentence_start("hi.\n  hello ", 6));
         assert!(is_sentence_start("Hi. hello ", 4));
         assert!(is_sentence_start("Hi!  hello ", 5));
         assert!(!is_sentence_start("Hi.hello ", 3));
@@ -560,10 +609,14 @@ mod tests {
 
     #[test]
     fn text_replacements_expand_exact_and_title_cased() {
-        let replacements =
-            TextReplacements::from_pairs([("omw", "on my way!"), ("brb", "be right back")]);
+        let replacements = TextReplacements::from_pairs([
+            ("omw", "on my way!"),
+            ("brb", "be right back"),
+            ("o'c", "o'clock"),
+        ]);
         assert_eq!(replacements.match_word("omw"), Some("on my way!".into()));
         assert_eq!(replacements.match_word("Omw"), Some("On my way!".into()));
+        assert_eq!(replacements.match_word("O'c"), Some("O'clock".into()));
         assert_eq!(replacements.match_word("BRB"), None);
         assert_eq!(replacements.match_word("other"), None);
     }
@@ -634,6 +687,32 @@ mod tests {
                 correct
             ),
             Some((5..7, ". ".to_owned()))
+        );
+        assert_eq!(
+            substitute(
+                "foo  ",
+                5,
+                &[0..3],
+                &own,
+                false,
+                all_on(),
+                &replacements,
+                correct
+            ),
+            None
+        );
+        assert_eq!(
+            substitute(
+                "https:",
+                6,
+                &[],
+                &own,
+                true,
+                all_on(),
+                &replacements,
+                correct
+            ),
+            None
         );
     }
 
