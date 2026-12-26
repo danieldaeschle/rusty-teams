@@ -754,15 +754,12 @@ impl ConversationView {
         });
         let state = self.app.read(cx);
         let downloads = &state.downloads;
-        if let Some(panel) = self.shared.access_overview.as_ref().filter(|panel| {
-            !panel.cancelled.load(Ordering::Acquire)
-                && (panel.context.demo
-                    || panel
-                        .session_guard
-                        .as_ref()
-                        .is_some_and(|guard| guard.is_current()))
-                && self.folder_archive_context_matches(&panel.context, cx)
-        }) {
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
             let view = match &panel.state {
                 AccessPanelState::Loading => AccessOverviewView::Loading,
                 AccessPanelState::Ready(overview) => AccessOverviewView::Ready(overview),
@@ -861,6 +858,21 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(panel) = self.shared.access_overview.as_ref() {
+            if self.access_panel_current(panel, cx) {
+                // The access panel replaces the visible library row actions.
+                // A late command from a hidden menu must not act on the row.
+                if command != SharedCommand::CloseAccessOverview {
+                    return;
+                }
+            } else {
+                // render_shared already falls back to the library when the
+                // original context is stale; don't let its stored panel
+                // suppress commands from the now-visible library.
+                self.shared.access_overview = None;
+                cx.notify();
+            }
+        }
         let conversation_id = self.conversation_id().unwrap_or_default();
         match command {
             SharedCommand::Scope(scope) => {
@@ -1091,6 +1103,16 @@ impl ConversationView {
         }
     }
 
+    fn access_panel_current(&self, panel: &AccessPanel, cx: &App) -> bool {
+        !panel.cancelled.load(Ordering::Acquire)
+            && (panel.context.demo
+                || panel
+                    .session_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.is_current()))
+            && self.folder_archive_context_matches(&panel.context, cx)
+    }
+
     fn open_access_overview(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
         let Some(entry) = self.library_entry(index, generation) else {
             return;
@@ -1204,14 +1226,11 @@ impl ConversationView {
                 if !same {
                     return;
                 }
-                let current = this.shared.access_overview.as_ref().is_some_and(|p| {
-                    !p.cancelled.load(Ordering::Acquire)
-                        && (p.context.demo
-                            || p.session_guard
-                                .as_ref()
-                                .is_some_and(|guard| guard.is_current()))
-                        && this.folder_archive_context_matches(&p.context, cx)
-                });
+                let current = this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|p| this.access_panel_current(p, cx));
                 if !current {
                     this.shared.access_overview = None;
                     cx.notify();
@@ -1258,9 +1277,6 @@ impl ConversationView {
     }
 
     fn download_folder_archive(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
-        if self.shared.access_overview.is_some() {
-            return;
-        }
         let Some(entry) = self.library_entry(index, generation) else {
             return;
         };
@@ -1965,15 +1981,12 @@ impl ConversationView {
     }
 
     pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
-        if self.shared.access_overview.as_ref().is_some_and(|panel| {
-            panel.cancelled.load(Ordering::Acquire)
-                || (!panel.context.demo
-                    && !panel
-                        .session_guard
-                        .as_ref()
-                        .is_some_and(|guard| guard.is_current()))
-                || !self.folder_archive_context_matches(&panel.context, cx)
-        }) {
+        if self
+            .shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| !self.access_panel_current(panel, cx))
+        {
             self.shared.access_overview = None;
         }
         let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
@@ -2953,6 +2966,8 @@ mod tests {
                     panic!("demo listing not ready")
                 };
                 let index = entries.iter().position(|e| !e.is_folder()).unwrap();
+                let folder_index = entries.iter().position(DriveEntry::is_folder).unwrap();
+                let parent = view.shared.path.as_ref().unwrap().current().clone();
                 let generation = view.shared.generation;
                 view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
                 let panel = view.shared.access_overview.as_ref().unwrap();
@@ -2966,7 +2981,25 @@ mod tests {
                         .as_deref(),
                     Some("Alex Demo")
                 );
-                assert!(view.folder_archive_context_matches(&panel.context, cx));
+                assert!(view.access_panel_current(panel, cx));
+                // A stale row command behind the visible panel is ignored.
+                view.run_shared(SharedCommand::Open(folder_index, generation), window, cx);
+                assert_eq!(view.shared.path.as_ref().unwrap().current(), &parent);
+                assert!(view.shared.access_overview.is_some());
+                // Simulate cancellation/epoch invalidation without a separate
+                // AppState notification. A new visible row command must work.
+                let previous = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+                    .clone();
+                previous.store(true, Ordering::Release);
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let current = view.shared.access_overview.as_ref().unwrap();
+                assert!(!Arc::ptr_eq(&previous, &current.cancelled));
+                assert!(view.access_panel_current(current, cx));
                 view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
                 assert!(view.shared.access_overview.is_none());
                 view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
