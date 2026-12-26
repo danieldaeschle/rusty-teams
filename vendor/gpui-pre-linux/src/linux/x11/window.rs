@@ -1484,8 +1484,9 @@ impl PlatformWindow for X11Window {
     }
 
     fn move_to(&mut self, origin: Point<Pixels>) {
-        let origin = origin.to_device_pixels(self.0.state.borrow().scale_factor);
-        let (x, y) = (origin.x.0, origin.y.0);
+        let scale = self.0.state.borrow().scale_factor;
+        let physical = |side: Pixels| (side.as_f32() * scale).round() as i32;
+        let (x, y) = (physical(origin.x), physical(origin.y));
         check_reply(
             || format!("X11 ConfigureWindow failed. x: {x}, y: {y}"),
             self.0.xcb.configure_window(
