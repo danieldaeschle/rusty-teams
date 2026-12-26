@@ -687,6 +687,7 @@ install:
   update_failed: "檢查更新失敗：%{detail}"
   download_failed: "下載更新失敗：%{detail}"
 calls:
+  camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"

@@ -687,6 +687,7 @@ install:
   update_failed: "检查更新失败：%{detail}"
   download_failed: "下载更新失败：%{detail}"
 calls:
+  camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
     not_connected: 尚未连接到 Teams
     already_in_call: "你已在通话中"

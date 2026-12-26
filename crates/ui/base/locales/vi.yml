@@ -687,6 +687,7 @@ install:
   update_failed: "Kiểm tra bản cập nhật không thành công: %{detail}"
   download_failed: "Tải xuống bản cập nhật không thành công: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows chặn camera đối với ứng dụng trên máy tính. Hãy cho phép trong Cài đặt Windows, mục Quyền riêng tư và bảo mật > Camera."
   notice:
     not_connected: "Chưa kết nối với Teams"
     already_in_call: "Bạn đang trong một cuộc gọi"

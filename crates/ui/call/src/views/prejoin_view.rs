@@ -607,7 +607,10 @@ impl PrejoinView {
         match self.preview.failure() {
             Some(reason) => {
                 let mut args = std::collections::HashMap::new();
-                args.insert("detail".to_owned(), reason.clone());
+                args.insert(
+                    "detail".to_owned(),
+                    app_base::ui_locale::camera_failure(&reason),
+                );
                 tr_args("calls.prejoin.camera_failed", &args)
             }
             None => tr("calls.prejoin.starting_camera"),

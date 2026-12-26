@@ -687,6 +687,7 @@ install:
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
   download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
+  camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"

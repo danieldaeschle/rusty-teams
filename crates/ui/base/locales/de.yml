@@ -687,6 +687,7 @@ install:
   update_failed: "Update-Prüfung fehlgeschlagen: %{detail}"
   download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows sperrt die Kamera für Desktop-Apps. Erlauben Sie sie in den Windows-Einstellungen unter Datenschutz und Sicherheit > Kamera."
   notice:
     not_connected: Noch nicht mit Teams verbunden
     already_in_call: "Sie sind schon in einem Anruf"

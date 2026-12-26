@@ -687,6 +687,7 @@ install:
   nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
   nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
+  camera_blocked_by_windows: "O Windows bloqueia a câmera para aplicativos da área de trabalho. Permita o acesso nas Configurações do Windows em Privacidade e segurança > Câmera."
   notice:
     not_connected: Ainda não conectado ao Teams
     already_in_call: "Você já está em uma chamada"

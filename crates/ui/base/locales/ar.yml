@@ -687,6 +687,7 @@ install:
   nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
   nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
+  camera_blocked_by_windows: "يحظر Windows الكاميرا على تطبيقات سطح المكتب. اسمح بها في إعدادات Windows ضمن الخصوصية والأمان > الكاميرا."
   notice:
     not_connected: لم يتم الاتصال بـ Teams بعد
     already_in_call: "أنت بالفعل في مكالمة"

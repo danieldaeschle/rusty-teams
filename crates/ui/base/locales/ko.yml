@@ -687,6 +687,7 @@ install:
   update_failed: "업데이트를 확인하지 못했습니다: %{detail}"
   download_failed: "업데이트를 다운로드하지 못했습니다: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows에서 데스크톱 앱의 카메라 사용을 차단하고 있습니다. Windows 설정의 개인 정보 및 보안 > 카메라에서 허용하세요."
   notice:
     not_connected: "아직 Teams에 연결되지 않았습니다"
     already_in_call: "이미 통화 중입니다"

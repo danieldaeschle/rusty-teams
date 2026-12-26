@@ -687,6 +687,7 @@ install:
   update_failed: "Не вдалося перевірити оновлення: %{detail}"
   download_failed: "Не вдалося завантажити оновлення: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows блокує камеру для класичних програм. Дозвольте доступ у параметрах Windows: Конфіденційність і безпека > Камера."
   notice:
     not_connected: Ще немає з’єднання з Teams
     already_in_call: "Ви вже у виклику"

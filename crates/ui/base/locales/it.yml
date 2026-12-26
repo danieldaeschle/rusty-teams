@@ -687,6 +687,7 @@ install:
   update_failed: "Controllo degli aggiornamenti non riuscito: %{detail}"
   download_failed: "Download dell'aggiornamento non riuscito: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows blocca la fotocamera per le app desktop. Consentila nelle impostazioni di Windows in Privacy e sicurezza > Fotocamera."
   notice:
     not_connected: Non ancora connesso a Teams
     already_in_call: "Sei già in una chiamata"

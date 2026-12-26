@@ -609,6 +609,7 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
     not_connected: まだ Teams に接続していません
     already_in_call: "すでに通話中です"

@@ -283,7 +283,10 @@ impl DevicesView {
         match self.preview.failure() {
             Some(reason) => tr_with(
                 "calls.prejoin.camera_failed",
-                &[("detail", reason.as_str())],
+                &[(
+                    "detail",
+                    app_base::ui_locale::camera_failure(&reason).as_str(),
+                )],
             ),
             None if self.preview.background_failed() => {
                 tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)

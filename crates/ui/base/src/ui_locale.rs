@@ -253,6 +253,20 @@ fn with_mac_keys(text: &str) -> String {
 /// Separator between an i18n key and a detail payload in `CallUpdate::Notice`.
 pub const NOTICE_DETAIL_SEP: char = '\u{1f}';
 
+/// The code of Windows for "access denied", as its errors end with it.
+const WINDOWS_ACCESS_DENIED: &str = "0x80070005";
+const CAMERA_NOTICES: &str = "calls.notice.camera_";
+
+/// Why a camera does not start. When Windows blocks cameras for desktop apps, its error only says
+/// "Access is denied", so this says where to allow it.
+pub fn camera_failure(reason: &str) -> String {
+    if reason.contains(WINDOWS_ACCESS_DENIED) {
+        tr("calls.camera_blocked_by_windows")
+    } else {
+        reason.to_owned()
+    }
+}
+
 /// Resolve a call/UI notice payload: a bare key, or a key with up to two details (`%{detail}`,
 /// `%{detail2}`) after [`NOTICE_DETAIL_SEP`]. A detail that is itself a `calls.notice.` key is
 /// translated first.
@@ -263,6 +277,8 @@ pub fn localize_notice(payload: &str) -> String {
         .map(|detail| {
             if detail.starts_with("calls.notice.") && !detail.contains(' ') {
                 tr(detail)
+            } else if key.starts_with(CAMERA_NOTICES) {
+                camera_failure(detail)
             } else {
                 detail.to_owned()
             }
@@ -827,6 +843,18 @@ mod tests {
             format!("Sharing could not start: {}", tr("calls.notice.on_hold"))
         );
         assert_eq!(localize_notice("Plain text. Stays."), "Plain text. Stays.");
+        let blocked = "Could not open device 0: Access is denied. (0x80070005)";
+        assert_eq!(
+            localize_notice(&format!("calls.notice.camera_start\u{1f}{blocked}")),
+            format!(
+                "Camera could not start: {}",
+                tr("calls.camera_blocked_by_windows")
+            )
+        );
+        assert!(
+            localize_notice(&format!("calls.notice.sharing_start\u{1f}{blocked}"))
+                .contains("Access is denied")
+        );
     }
 
     #[test]
