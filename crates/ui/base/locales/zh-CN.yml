@@ -353,6 +353,8 @@ settings:
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
+    use_teams_sound: "通知使用 Teams 声音"
+    use_teams_sound_detail: "关闭：改由系统为桌面通知播放提示音"
     urgent_sounds: 播放紧急通知和优先联系人通知的声音
     call_sounds: "播放来电、加入请求和会议开始通知的声音"
     busy_sounds: "在我忙碌或开会时播放声音"

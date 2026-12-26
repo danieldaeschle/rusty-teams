@@ -353,6 +353,8 @@ settings:
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
+    use_teams_sound: "Bildirimler için Teams sesini kullan"
+    use_teams_sound_detail: "Kapalı: masaüstü bildirimlerinde sistemin kendi uyarı sesini çalmasına izin verir"
     urgent_sounds: Acil ve öncelikli kişi bildirimleriyle birlikte ses çal
     call_sounds: Gelen aramalar, katılma istekleri ve toplantı başlangıcı bildirimleriyle birlikte ses çal
     busy_sounds: Meşgulken veya toplantıdayken ses çal

@@ -77,6 +77,13 @@ const NOTIFICATION_SOUND: Toggle = Toggle {
     field: |settings| &mut settings.sounds.notification_sound,
 };
 
+const USE_TEAMS_SOUND: Toggle = Toggle {
+    id: "settings-use-teams-sound",
+    title_key: "settings.notifications.use_teams_sound",
+    detail_key: Some("settings.notifications.use_teams_sound_detail"),
+    field: |settings| &mut settings.use_teams_sound,
+};
+
 const URGENT_SOUND: Toggle = Toggle {
     id: "settings-urgent-sound",
     title_key: "settings.notifications.urgent_sounds",
@@ -117,6 +124,9 @@ pub fn render(
     let corner = current.corner;
     let sounds = current.sounds.clone();
     let offer_system = cfg!(any(windows, target_os = "macos")) && !current.in_app_only;
+    let desktop_sound = center.read(cx).desktop_sound_available();
+    let offer_teams_sound = cfg!(target_os = "linux") && !current.in_app_only && desktop_sound;
+    let uses_teams_sound = current.plays_teams_notification_sound() || !desktop_sound;
     let mut toggle = |toggle: &Toggle| {
         let on = *(toggle.field)(&mut current);
         toggle_element(center, toggle, on)
@@ -125,6 +135,7 @@ pub fn render(
     let in_app_only = toggle(&IN_APP_ONLY);
     let flash = toggle(&FLASH);
     let notification_sound = toggle(&NOTIFICATION_SOUND);
+    let use_teams_sound = offer_teams_sound.then(|| toggle(&USE_TEAMS_SOUND));
     let urgent_sound = toggle(&URGENT_SOUND);
     let call_sounds: Vec<Stateful<Div>> = CALL_SOUNDS.iter().map(&mut toggle).collect();
     let hide_in_calls = toggle(&HIDE_IN_CALLS);
@@ -187,6 +198,7 @@ pub fn render(
         })
         .child(caption(tr("settings.caption.sound")))
         .child(notification_sound)
+        .children(use_teams_sound)
         .child(sound_row(
             center,
             (
@@ -196,7 +208,7 @@ pub fn render(
             tr("settings.notifications.notification_sound"),
             &AlertSound::NORMAL,
             sounds.notification_sound_type,
-            sounds.notification_sound,
+            sounds.notification_sound && uses_teams_sound,
             |settings| &mut settings.sounds.notification_sound_type,
             cx,
         ))
@@ -210,7 +222,7 @@ pub fn render(
             tr("settings.notifications.urgent_sound"),
             &AlertSound::URGENT,
             sounds.urgent_sound_type,
-            sounds.urgent_sound,
+            sounds.urgent_sound && uses_teams_sound,
             |settings| &mut settings.sounds.urgent_sound_type,
             cx,
         ))

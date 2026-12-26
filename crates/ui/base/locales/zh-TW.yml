@@ -353,6 +353,8 @@ settings:
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
+    use_teams_sound: 通知使用 Teams 音效
+    use_teams_sound_detail: "關閉：改由系統為桌面通知播放預設提示音"
     urgent_sounds: 收到緊急與優先聯絡人通知時播放音效
     call_sounds: "收到來電、加入要求及會議開始通知時播放音效"
     busy_sounds: "當我忙碌或正在會議中時仍播放音效"

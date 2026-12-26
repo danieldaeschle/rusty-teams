@@ -39,6 +39,9 @@ pub struct BusNotification {
     pub urgency: u8,
     pub category: String,
     pub image: Option<NotificationImage>,
+    /// Ask the desktop notification daemon to stay silent (true when Teams plays its own sound
+    /// or the notification is muted/throttled).
+    pub suppress_sound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +257,11 @@ impl DesktopNotifications {
         true
     }
 
+    /// Whether a notification daemon has answered, so it can be left to play the sound.
+    pub fn connected(&self) -> bool {
+        !self.failed() && self.startup.lock().is_ok_and(|startup| startup.is_none())
+    }
+
     /// Whether the connected notification daemon advertises `actions`, so incoming call and
     /// meeting desktop notifications can carry Accept/Decline/Join/Snooze buttons on their own.
     pub fn supports_actions(&self) -> bool {
@@ -342,6 +350,27 @@ fn fingerprint(note: &BusNotification) -> u64 {
     hasher.finish()
 }
 
+/// Coalesces queued `Command::Sync` snapshots without dropping an unsuppressed OS alert sound
+/// from an earlier update for the same toast within the 40ms debounce window.
+fn merge_sync_visible(
+    previous: &[BusNotification],
+    mut latest: Vec<BusNotification>,
+) -> Vec<BusNotification> {
+    let unsuppressed: std::collections::HashSet<&str> = previous
+        .iter()
+        .filter(|note| !note.suppress_sound)
+        .map(|note| note.logical_key.as_str())
+        .collect();
+    if !unsuppressed.is_empty() {
+        for note in &mut latest {
+            if unsuppressed.contains(note.logical_key.as_str()) {
+                note.suppress_sound = false;
+            }
+        }
+    }
+    latest
+}
+
 async fn worker(
     commands: Receiver<Command>,
     events: Sender<NotificationEvent>,
@@ -372,6 +401,7 @@ async fn worker(
     let mut by_replace: HashMap<String, Published> = HashMap::new();
     let mut by_dbus: HashMap<u32, String> = HashMap::new();
     let mut history = History::default();
+    let mut pending_sound: std::collections::HashSet<String> = std::collections::HashSet::new();
     let supports_inline_reply = caps.iter().any(|cap| cap == "inline-reply");
     let supports_body_markup = caps.iter().any(|cap| cap == "body-markup");
 
@@ -423,7 +453,7 @@ async fn worker(
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => {
-                let mut latest = None;
+                let mut latest: Option<Vec<BusNotification>> = None;
                 let mut close = Vec::new();
                 let mut withdraw = Vec::new();
                 let mut clear_history = false;
@@ -435,7 +465,10 @@ async fn worker(
                             close.extend(closing);
                             withdraw.extend(withdrawing);
                             clear_history |= clear;
-                            latest = Some(visible);
+                            latest = Some(match latest {
+                                Some(previous) => merge_sync_visible(&previous, visible),
+                                None => visible,
+                            });
                         }
                     }
                 }
@@ -446,6 +479,7 @@ async fn worker(
                             by_replace: &mut by_replace,
                             by_dbus: &mut by_dbus,
                             history: &mut history,
+                            pending_sound: &mut pending_sound,
                         },
                         Signals {
                             closed: &mut closed_stream,
@@ -470,6 +504,7 @@ struct Tables<'a> {
     by_replace: &'a mut HashMap<String, Published>,
     by_dbus: &'a mut HashMap<u32, String>,
     history: &'a mut History,
+    pending_sound: &'a mut std::collections::HashSet<String>,
 }
 
 /// What `apply_sync` must keep reading while it closes notifications.
@@ -521,8 +556,10 @@ async fn apply_sync(
         by_replace,
         by_dbus,
         history,
+        pending_sound,
     } = tables;
     for logical in close {
+        pending_sound.remove(&logical);
         if let Some((replace_key, dbus_id)) = by_replace
             .iter()
             .find(|(_, published)| published.logical_key == logical)
@@ -538,6 +575,11 @@ async fn apply_sync(
         .iter()
         .map(|note| note.replace_key.clone())
         .collect();
+    let visible_logical: std::collections::HashSet<_> = visible
+        .iter()
+        .map(|note| note.logical_key.clone())
+        .collect();
+    pending_sound.retain(|logical| visible_logical.contains(logical));
     by_replace.retain(|key, published| {
         if visible_keys.contains(key) {
             true
@@ -587,12 +629,18 @@ async fn apply_sync(
             }
         }
     }
-    for note in visible {
+    for mut note in visible {
+        if !note.suppress_sound {
+            pending_sound.insert(note.logical_key.clone());
+        } else if pending_sound.contains(&note.logical_key) {
+            note.suppress_sound = false;
+        }
         let print = fingerprint(&note);
         if let Some(existing) = by_replace.get(&note.replace_key)
             && existing.fingerprint == print
             && existing.logical_key == note.logical_key
         {
+            pending_sound.remove(&note.logical_key);
             continue;
         }
         let live = by_replace
@@ -613,6 +661,7 @@ async fn apply_sync(
         .await
         {
             Ok(dbus_id) => {
+                pending_sound.remove(&note.logical_key);
                 if kept.is_some() {
                     history.take(&note.replace_key);
                 }
@@ -669,6 +718,31 @@ async fn close_notification(connection: &Connection, id: u32) -> Result<(), Stri
         .map_err(|error| error.to_string())
 }
 
+fn notification_hints<'a>(note: &'a BusNotification) -> HashMap<&'a str, Value<'a>> {
+    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+    hints.insert("urgency", Value::U8(note.urgency));
+    hints.insert("category", Value::Str(note.category.as_str().into()));
+    hints.insert("desktop-entry", Value::Str(DESKTOP_ID.into()));
+    if note.suppress_sound {
+        hints.insert("suppress-sound", Value::Bool(true));
+    }
+
+    if let Some(image) = &note.image {
+        let rowstride = image.width * 4;
+        let value = Value::from((
+            image.width as i32,
+            image.height as i32,
+            rowstride as i32,
+            true,
+            8_i32,
+            4_i32,
+            image.rgba.clone(),
+        ));
+        hints.insert("image-data", value);
+    }
+    hints
+}
+
 async fn notify(
     connection: &Connection,
     note: &BusNotification,
@@ -690,25 +764,7 @@ async fn notify(
     }
     let action_refs: Vec<&str> = actions.iter().map(String::as_str).collect();
 
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-    hints.insert("urgency", Value::U8(note.urgency));
-    hints.insert("category", Value::Str(note.category.as_str().into()));
-    hints.insert("desktop-entry", Value::Str(DESKTOP_ID.into()));
-    hints.insert("suppress-sound", Value::Bool(true));
-
-    if let Some(image) = &note.image {
-        let rowstride = image.width * 4;
-        let value = Value::from((
-            image.width as i32,
-            image.height as i32,
-            rowstride as i32,
-            true,
-            8_i32,
-            4_i32,
-            image.rgba.clone(),
-        ));
-        hints.insert("image-data", value);
-    }
+    let hints = notification_hints(note);
 
     let reply = connection
         .call_method(
@@ -920,6 +976,7 @@ mod tests {
             urgency: 1,
             category: "im.received".into(),
             image: None,
+            suppress_sound: true,
         };
         let first = fingerprint(&note);
         note.image = Some(NotificationImage {
@@ -927,6 +984,8 @@ mod tests {
             height: 1,
             rgba: vec![0, 0, 0, 255],
         });
+        assert_eq!(first, fingerprint(&note));
+        note.suppress_sound = false;
         assert_eq!(first, fingerprint(&note));
         note.body = "two".into();
         assert_ne!(first, fingerprint(&note));
@@ -936,6 +995,59 @@ mod tests {
         note.message_count = Some(1);
         note.logical_key = "message:2".into();
         assert_ne!(first, fingerprint(&note));
+    }
+
+    #[test]
+    fn suppress_sound_hint_follows_the_notification_flag() {
+        let mut note = BusNotification {
+            logical_key: "message:1".into(),
+            message_count: Some(1),
+            replace_key: "conversation:a".into(),
+            summary: "Priya".into(),
+            body: "one".into(),
+            actions: Vec::new(),
+            timeout_ms: 6000,
+            urgency: 1,
+            category: "im.received".into(),
+            image: None,
+            suppress_sound: true,
+        };
+        assert_eq!(
+            notification_hints(&note).get("suppress-sound"),
+            Some(&Value::Bool(true))
+        );
+        note.suppress_sound = false;
+        assert!(!notification_hints(&note).contains_key("suppress-sound"));
+    }
+
+    #[test]
+    fn coalescing_sync_batches_preserves_unsuppressed_sound() {
+        let base = |logical_key: &str, replace_key: &str, body: &str, suppress_sound: bool| {
+            BusNotification {
+                logical_key: logical_key.into(),
+                message_count: Some(1),
+                replace_key: replace_key.into(),
+                summary: "Priya".into(),
+                body: body.into(),
+                actions: Vec::new(),
+                timeout_ms: 6000,
+                urgency: 1,
+                category: "im.received".into(),
+                image: None,
+                suppress_sound,
+            }
+        };
+        let merged = merge_sync_visible(
+            &[base("message:1", "conversation:a", "first", false)],
+            vec![
+                base("message:1", "conversation:a", "second", true),
+                base("message:2", "conversation:a", "repeat", true),
+                base("message:3", "conversation:b", "other", true),
+            ],
+        );
+        assert!(!merged[0].suppress_sound);
+        assert!(merged[1].suppress_sound);
+        assert!(merged[2].suppress_sound);
     }
 
     #[test]

@@ -353,6 +353,8 @@ settings:
     flash_taskbar: Piscar a barra de tarefas ao receber notificações
     flash_taskbar_detail: "Em novas mensagens, até você abrir a janela"
     play_sounds: Reproduzir sons com notificações
+    use_teams_sound: "Usar o som do Teams para notificações"
+    use_teams_sound_detail: "Desativado: deixa o sistema tocar seu próprio som de alerta nas notificações da área de trabalho"
     urgent_sounds: Reproduzir sons com notificações urgentes e de contatos prioritários
     call_sounds: "Reproduzir sons com chamadas recebidas, solicitações para entrar e notificações de início de reunião"
     busy_sounds: "Reproduzir sons quando estou ocupado ou em reunião"

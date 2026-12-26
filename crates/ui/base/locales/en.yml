@@ -355,6 +355,8 @@ settings:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
+    use_teams_sound: Use Teams sound for notifications
+    use_teams_sound_detail: "Off: let the system play its alert sound for desktop notifications"
     urgent_sounds: Play sounds with urgent and priority contact notifications
     call_sounds: "Play sounds with incoming calls, requests to join, and meeting start notifications"
     busy_sounds: "Play sounds when I'm busy or in a meeting"
