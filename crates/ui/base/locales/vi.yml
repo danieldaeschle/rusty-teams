@@ -1557,6 +1557,7 @@ agents:
     output: "Đầu ra"
     output_claude: "Claude stream-json - các bước trực tiếp"
     output_copilot: "Copilot JSON - các bước trực tiếp"
+    output_opencode: "OpenCode JSON"
     output_hint: "Văn bản thuần chỉ hiển thị thời gian và dòng cuối cùng."
     output_text: "Văn bản thuần - thời gian và dòng cuối cùng"
     prompt: "Câu lệnh"

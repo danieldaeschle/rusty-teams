@@ -1557,6 +1557,7 @@ agents:
     output: "المخرجات"
     output_claude: "Claude stream-json - خطوات حية"
     output_copilot: "Copilot JSON - خطوات حية"
+    output_opencode: "OpenCode JSON"
     output_hint: "النص العادي يعرض الوقت والسطر الأخير فقط."
     output_text: "نص عادي - الوقت والسطر الأخير"
     prompt: "الطلب"

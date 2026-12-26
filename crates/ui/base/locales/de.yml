@@ -1557,6 +1557,7 @@ agents:
     output: "Ausgabe"
     output_claude: "Claude stream-json - Live-Schritte"
     output_copilot: "Copilot JSON - Live-Schritte"
+    output_opencode: "OpenCode JSON"
     output_hint: "Klartext zeigt nur die Zeit und die letzte Zeile."
     output_text: "Klartext - Zeit und letzte Zeile"
     prompt: "Prompt"

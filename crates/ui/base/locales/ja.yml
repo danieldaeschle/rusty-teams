@@ -1367,6 +1367,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"

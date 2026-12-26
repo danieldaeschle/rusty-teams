@@ -1557,6 +1557,7 @@ agents:
     output: "Sortie"
     output_claude: "Claude stream-json - étapes en direct"
     output_copilot: "Copilot JSON - étapes en direct"
+    output_opencode: "OpenCode JSON"
     output_hint: "Le texte brut n'affiche que l'heure et la dernière ligne."
     output_text: "Texte brut - heure et dernière ligne"
     prompt: "Invite"
