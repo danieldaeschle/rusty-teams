@@ -131,8 +131,16 @@ impl OpenWindow {
         }
         self.handle
             .update(cx, |_, window, cx| {
-                // The size is the card's own: with client decorations it is more than the slot.
                 window.move_to(point(px(x as f32 / scale), px(slot.y as f32 / scale)));
+                // Only what the slot gained or lost: with client decorations the window is
+                // larger than its slot.
+                let grown = previous.map_or(0, |(_, _, _, height)| slot.height - height);
+                if grown != 0 {
+                    let content = window.viewport_size();
+                    let zoom = window.bounds().size.height / content.height;
+                    let height = content.height + px(grown as f32 / scale / zoom);
+                    window.resize(size(content.width, height));
+                }
                 window.bounds_changed(cx);
             })
             .ok();
@@ -4164,6 +4172,17 @@ mod tests {
                     .unwrap(),
                 super::point(super::px(900.), super::px(500.))
             );
+            let height = |cx: &mut gpui_kit::App| {
+                let bounds = any_handle.update(cx, |_, window, _| window.bounds());
+                bounds.unwrap().size.height
+            };
+            let before = height(cx);
+            let shorter = super::Slot {
+                height: first.height - 18,
+                ..first
+            };
+            open_window.place(shorter, shorter.x, 1.0, cx);
+            assert_eq!(height(cx), before - super::px(18.), "as much as its slot");
             open_window.place(second, second.x, 1.0, cx);
             assert_eq!(
                 any_handle
