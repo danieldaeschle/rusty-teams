@@ -235,7 +235,8 @@ fn windows_terminal(command: &str) -> String {
 pub fn normalize_endpoint_url(base_url: &str) -> String {
     let trimmed = base_url.trim().trim_end_matches('/');
     if let Some((scheme, rest)) = trimmed.split_once("://") {
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        // A request takes a backslash here for a slash.
+        let authority_end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
         let (authority, suffix) = rest.split_at(authority_end);
         let normalized_authority = match authority.rsplit_once('@') {
             Some((userinfo, host)) => format!("{userinfo}@{}", host.to_ascii_lowercase()),
@@ -248,7 +249,7 @@ pub fn normalize_endpoint_url(base_url: &str) -> String {
             suffix
         )
     } else {
-        let host_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+        let host_end = trimmed.find(['/', '\\', '?', '#']).unwrap_or(trimmed.len());
         let (host, suffix) = trimmed.split_at(host_end);
         format!("{}{}", host.to_ascii_lowercase(), suffix)
     }
@@ -561,6 +562,20 @@ mod tests {
             },
             destination_revision,
             ..AgentProfile::default()
+        }
+    }
+
+    #[test]
+    fn an_endpoint_keeps_the_case_of_its_path() {
+        for (written, normal) in [
+            ("HTTPS://Me@API.Example/V1/", "https://Me@api.example/V1"),
+            (
+                r"https://API.Example\TenantA/v1",
+                r"https://api.example\TenantA/v1",
+            ),
+            (r"API.Example\TenantA", r"api.example\TenantA"),
+        ] {
+            assert_eq!(super::normalize_endpoint_url(written), normal);
         }
     }
 
