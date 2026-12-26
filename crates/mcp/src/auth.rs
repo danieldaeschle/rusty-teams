@@ -19,7 +19,6 @@ pub(crate) enum Caller {
     /// `/mcp-run`. Every call checks it again, see [`AgentHub::call_live`] and
     /// [`AgentHub::begin_write`].
     Session {
-        id: String,
         credential: String,
     },
     /// An agent of the panel with its own token for `/mcp-readonly`. It proves no session, and is
@@ -30,18 +29,11 @@ pub(crate) enum Caller {
 }
 
 impl Caller {
-    pub(crate) fn session_id(&self) -> Option<&str> {
-        match self {
-            Self::Global | Self::Panel { .. } => None,
-            Self::Session { id, .. } => Some(id),
-        }
-    }
-
     /// The token the app can take back; `None` for the global token.
     pub(crate) fn credential(&self) -> Option<&str> {
         match self {
             Self::Global => None,
-            Self::Session { credential, .. } | Self::Panel { credential } => Some(credential),
+            Self::Session { credential } | Self::Panel { credential } => Some(credential),
         }
     }
 }
@@ -65,8 +57,8 @@ pub struct AuthState {
 /// What a request with a valid token may reach.
 enum Access {
     Full,
-    /// The app session a command-line run belongs to, and the token that proved it.
-    Session(String, String),
+    /// The token of a command-line run, which proves its app session.
+    Session(String),
     Agent(Issued),
 }
 
@@ -117,7 +109,7 @@ impl AuthState {
             return self
                 .hub
                 .authenticate_session(presented)
-                .map(|session| Access::Session(session, presented.to_owned()));
+                .map(|_| Access::Session(presented.to_owned()));
         }
         let issued = self.hub.tokens().find(presented)?;
         let own_path = match issued.grant {
@@ -148,14 +140,13 @@ pub async fn require_auth(
     }
     let caller = match auth.access(headers, request.uri().path()) {
         Some(Access::Full) => Caller::Global,
-        Some(Access::Session(id, credential)) => Caller::Session { id, credential },
+        Some(Access::Session(credential)) => Caller::Session { credential },
         Some(Access::Agent(issued)) => {
             let caller = match &issued.grant {
                 Grant::ReadOnly => Caller::Panel {
                     credential: issued.token.clone(),
                 },
-                Grant::Session(session) => Caller::Session {
-                    id: session.clone(),
+                Grant::Session(_) => Caller::Session {
                     credential: issued.token.clone(),
                 },
             };

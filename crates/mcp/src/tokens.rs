@@ -58,6 +58,23 @@ impl AgentTokens {
         )
     }
 
+    /// The app session the run token `token` is for.
+    pub(crate) fn session_of(&self, token: &str) -> Option<String> {
+        match self.find(token)?.grant {
+            Grant::Session(session_id) => Some(session_id),
+            Grant::ReadOnly => None,
+        }
+    }
+
+    /// The app session `from` is called `to` now: its runs go on as that one.
+    pub(crate) fn rename_session(&self, from: &str, to: &str) {
+        for known in self.lock().iter_mut() {
+            if matches!(&known.grant, Grant::Session(session_id) if session_id == from) {
+                known.grant = Grant::Session(to.to_owned());
+            }
+        }
+    }
+
     pub fn revoke(&self, token: &str) {
         self.revoke_where(|known| known.token == token);
     }

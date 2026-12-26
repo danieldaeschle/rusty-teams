@@ -726,7 +726,15 @@ pub struct AgentHub {
 pub struct WriteInFlight {
     hub: Arc<AgentHub>,
     credential: String,
+    /// The session it is counted for, as that was called when the call began.
+    session_id: String,
     number: u64,
+}
+
+impl WriteInFlight {
+    pub(crate) fn session_id(&self) -> &str {
+        &self.session_id
+    }
 }
 
 impl Drop for WriteInFlight {
@@ -770,35 +778,38 @@ impl AgentHub {
         self.proposal_permits.clone()
     }
 
-    /// Counts a call that may write from the app session `session_id` until the guard is dropped,
-    /// when its handler and what that started have finished. `None` when `credential`, the token
-    /// the call came with, has been taken back since the server let its request in: the call is
+    /// Counts a call that may write from the app session `credential`, the token it came with,
+    /// proves, until the guard is dropped, when its handler and what that started have finished.
+    /// `None` when the token has been taken back since the server let its request in: the call is
     /// refused.
-    pub fn begin_write(
-        self: &Arc<Self>,
-        session_id: &str,
-        credential: &str,
-    ) -> Option<WriteInFlight> {
+    pub fn begin_write(self: &Arc<Self>, credential: &str) -> Option<WriteInFlight> {
         let mut state = self.lock();
         // Under the lock `take_back` takes a credential back under: a call is either counted
         // below the mark of its run's end or refused, never let through uncounted.
-        if !self.credential_live(&state, credential) {
-            return None;
-        }
+        let session_id = self.session_by(&state, credential)?;
         let number = state.next_write;
         state.next_write += 1;
-        // The call may name the session as it was called when the request came in.
-        let session_id = state
-            .renamed_sessions
-            .get(session_id)
-            .cloned()
-            .unwrap_or_else(|| session_id.to_owned());
-        state.writes.entry(session_id).or_default().insert(number);
+        let calls = state.writes.entry(session_id.clone()).or_default();
+        calls.insert(number);
         Some(WriteInFlight {
             hub: self.clone(),
             credential: credential.to_owned(),
+            session_id,
             number,
         })
+    }
+
+    /// The app session `credential` proves, as it is called now. By the token alone: the id the
+    /// session had when the request came in can be another run's by now.
+    fn session_by(&self, state: &HubState, credential: &str) -> Option<String> {
+        let known = state.session_tokens.get(credential).cloned();
+        known.or_else(|| self.tokens.session_of(credential))
+    }
+
+    /// See [`AgentHub::session_by`]. `None` for the global token, one of the panel, and one that
+    /// was taken back.
+    pub(crate) fn session_of(&self, credential: Option<&str>) -> Option<String> {
+        self.session_by(&self.lock(), credential?)
     }
 
     fn credential_live(&self, state: &HubState, credential: &str) -> bool {
@@ -917,6 +928,7 @@ impl AgentHub {
                 *session = to.to_owned();
             }
         }
+        self.tokens.rename_session(from, to);
         state
             .renamed_sessions
             .insert(from.to_owned(), to.to_owned());
@@ -4756,15 +4768,15 @@ mod tests {
         let (hub, _ui, _store) = hub_with(open_policy());
         let long = Duration::from_secs(5);
         let (one, two) = (hub.session_token("s1"), hub.session_token("s2"));
-        let first = hub.begin_write("s1", &one).unwrap();
-        let other = hub.begin_write("s2", &two).unwrap();
+        let first = hub.begin_write(&one).unwrap();
+        let other = hub.begin_write(&two).unwrap();
         // Taking nothing back only marks where the calls counted so far end.
         let mark = hub.take_back(&[]);
         let settled = hub.writes_settled("s1", mark);
         tokio::pin!(settled);
         assert!(tokio::time::timeout(SHORT, &mut settled).await.is_err());
         // A call counted after the mark does not hold it, nor does another session's.
-        let later = hub.begin_write("s1", &one).unwrap();
+        let later = hub.begin_write(&one).unwrap();
         drop(first);
         tokio::time::timeout(long, &mut settled).await.unwrap();
         // A later mark waits for that call.
@@ -4790,7 +4802,7 @@ mod tests {
         // The request came in as "s1"; its handler starts after the CLI renamed the session twice.
         hub.rename_session("s1", "s2", true);
         hub.rename_session("s2", "s3", true);
-        let write = hub.begin_write("s1", &token).unwrap();
+        let write = hub.begin_write(&token).unwrap();
         let mark = hub.take_back(std::slice::from_ref(&token));
         assert!(hub.writes_pending("s3", mark));
         assert!(
@@ -4802,6 +4814,31 @@ mod tests {
         assert!(!hub.writes_pending("s3", mark));
     }
 
+    #[test]
+    fn a_renamed_session_stays_apart_from_a_new_run_under_its_old_id() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let (command, acp) = (hub.session_token("s1"), hub.tokens().for_run("acp", "s1"));
+        hub.rename_session("s1", "s2", true);
+        // An older run goes on under the id the session left.
+        let next = hub.session_token("s1");
+        let next_acp = hub.tokens().for_run("acp", "s1");
+        for (token, session) in [
+            (&command, "s2"),
+            (&acp, "s2"),
+            (&next, "s1"),
+            (&next_acp, "s1"),
+        ] {
+            assert_eq!(hub.session_of(Some(token)).as_deref(), Some(session));
+            let write = hub.begin_write(token).unwrap();
+            assert_eq!(write.session_id(), session);
+            let mark = hub.take_back(&[]);
+            assert_eq!(hub.writes_pending("s1", mark), session == "s1");
+            assert_eq!(hub.writes_pending("s2", mark), session == "s2");
+        }
+        assert_eq!(hub.session_of(None), None);
+        assert_eq!(hub.session_of(Some(&hub.tokens().read_only("a"))), None);
+    }
+
     #[tokio::test]
     async fn a_write_let_in_before_its_run_ended_is_refused_once_its_token_is_taken_back() {
         let (hub, _ui, _store) = hub_with(open_policy());
@@ -4809,17 +4846,17 @@ mod tests {
         let command = hub.session_token("s1");
         let acp = hub.tokens().for_run("acp", "s2");
         let other = hub.session_token("s3");
-        let begun = hub.begin_write("s1", &command).unwrap();
-        let acp_begun = hub.begin_write("s2", &acp).unwrap();
+        let begun = hub.begin_write(&command).unwrap();
+        let acp_begun = hub.begin_write(&acp).unwrap();
 
         // The agents end. A write each sent just before passed the server's token check, but its
         // handler starts only now: it is refused, not counted after the mark.
         let mark = hub.take_back(&[command.clone(), acp.clone()]);
-        assert!(hub.begin_write("s1", &command).is_none());
-        assert!(hub.begin_write("s2", &acp).is_none());
+        assert!(hub.begin_write(&command).is_none());
+        assert!(hub.begin_write(&acp).is_none());
         assert!(hub.authenticate_session(&command).is_none());
         assert!(hub.tokens().find(&acp).is_none());
-        drop(hub.begin_write("s3", &other).unwrap());
+        drop(hub.begin_write(&other).unwrap());
 
         // What they had begun still holds their sessions.
         let settled = hub.writes_settled("s1", mark);
@@ -4840,8 +4877,8 @@ mod tests {
         // The next run of the session gets a token of its own; the old one stays refused.
         let next = hub.session_token("s1");
         assert_ne!(next, command);
-        assert!(hub.begin_write("s1", &next).is_some());
-        assert!(hub.begin_write("s1", &command).is_none());
+        assert!(hub.begin_write(&next).is_some());
+        assert!(hub.begin_write(&command).is_none());
     }
 
     #[test]
@@ -5275,10 +5312,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_that_cannot_be_resumed_is_refused_a_wakeup_on_every_call() {
         let (hub, mut events, _store) = hub_with(open_policy());
-        let write_of = |session: &str| {
-            hub.begin_write(session, &hub.session_token(session))
-                .unwrap()
-        };
+        let write_of = |session: &str| hub.begin_write(&hub.session_token(session)).unwrap();
         let (codex, claude) = (write_of("codex-run"), write_of("claude-run"));
         let soon = Duration::from_secs(600);
         let schedule = |write| hub.schedule_wakeup(write, soon, "check", "PR");
@@ -5388,9 +5422,7 @@ mod tests {
         write_as(&hub, "c3", "session:other");
         write_as(&hub, "c4", "connection:a");
         // A call that is still being handled when the run ends under its new id.
-        let call = hub
-            .begin_write("launched", &hub.session_token("launched"))
-            .unwrap();
+        let call = hub.begin_write(&hub.session_token("launched")).unwrap();
         let late = |conversation_id: &str, id: &str| Proposal {
             id: id.to_owned(),
             conversation_id: conversation_id.to_owned(),
@@ -5462,7 +5494,7 @@ mod tests {
     async fn only_sessions_the_app_started_can_schedule_a_wakeup() {
         let (hub, mut events, _store) = hub_with(open_policy());
         let token = hub.session_token("app-run");
-        let write = hub.begin_write("app-run", &token).unwrap();
+        let write = hub.begin_write(&token).unwrap();
         let soon = Duration::from_secs(5);
         assert!(
             hub.schedule_wakeup(&write, soon, "check", "PR")

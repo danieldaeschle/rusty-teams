@@ -3645,6 +3645,18 @@ pub(super) mod tests {
             due_at: Utc::now() + chrono::Duration::seconds(3600),
             ..wakeup_of(&session_id)
         };
+        let ask = |runs: &mut AgentRuns, id: u64, cx: &mut super::Context<AgentRuns>| {
+            let token = format!("token-{id}");
+            runs.run_tokens.insert(id, token.clone());
+            let later = mcp::Wakeup {
+                due_at: Utc::now() + chrono::Duration::seconds(3600),
+                prompt: "later".to_owned(),
+                reason: "PR 32".to_owned(),
+            };
+            let (request, mut answered) = mcp::WakeupRequest::new(later, token);
+            runs.wakeup_requested(request, cx);
+            answered.try_recv().unwrap()
+        };
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
                 runs.runs.push(origin);
@@ -3660,6 +3672,9 @@ pub(super) mod tests {
                 runs.apply_update(2, started(), cx);
                 assert!(runs.is_in_terminal(&session_id));
                 assert!(runs.held_wakeups.contains(&session_id));
+                // It asks for a wakeup before that: the session keeps the one it has.
+                assert!(ask(runs, 2, cx).is_err());
+                assert_eq!(runs.wakeup_of(&session_id), Some(&wakeup));
                 let failed = runs.run_mut(2).unwrap();
                 failed.state = RunState::Failed {
                     message: "session/load failed".to_owned(),
@@ -3685,6 +3700,8 @@ pub(super) mod tests {
                 runs.apply_update(3, agents::RunUpdate::PromptSent, cx);
                 assert!(!runs.is_in_terminal(&session_id));
                 assert!(!runs.held_wakeups.contains(&session_id));
+                assert_eq!(ask(runs, 3, cx), Ok(()));
+                assert_eq!(runs.wakeup_of(&session_id).unwrap().prompt, "later");
                 let done = runs.run_mut(3).unwrap();
                 done.state = RunState::Done;
                 done.process_id = None;
@@ -7027,7 +7044,7 @@ pub(super) mod tests {
                 crate::agent_api::init(store, false, cx);
                 crate::agent_api::pretend_server_runs(cx);
             });
-            let (first, session_id, token, write) = cx.update(|cx| {
+            let (first, token, write) = cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
                     let first = runs
                         .start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
@@ -7039,7 +7056,7 @@ pub(super) mod tests {
                     assert_eq!(endpoint.unwrap().token, token);
                     // A write the agent sent with it, which the server still makes.
                     let write = crate::agent_api::begin_write(&session_id, cx);
-                    (first, session_id, token, write)
+                    (first, token, write)
                 })
             });
             wait_until_agent_ended(cx, &runs, first);
@@ -7048,7 +7065,7 @@ pub(super) mod tests {
             cx.update(|cx| {
                 let runs = runs.read(cx);
                 assert!(runs.get(first).unwrap().is_running());
-                assert!(!crate::agent_api::lets_writes_in(&session_id, &token, cx));
+                assert!(!crate::agent_api::lets_writes_in(&token, cx));
             });
             drop(write);
             wait_until_finished(cx, &runs, first);
@@ -7091,7 +7108,7 @@ pub(super) mod tests {
                 })
             };
             let (first, session_id, token) = start("ask", cx);
-            let (other, other_session, other_token) = start("ask-other", cx);
+            let (other, _, other_token) = start("ask-other", cx);
             // A write the deleted agent began before, which the server still makes.
             let write = cx.update(|cx| crate::agent_api::begin_write(&session_id, cx));
             // As Settings deletes an agent.
@@ -7114,13 +7131,9 @@ pub(super) mod tests {
                 let run = runs.get(first).unwrap();
                 assert!(run.is_running() && run.ended_with.is_none());
                 assert!(!runs.run_tokens.contains_key(&first));
-                assert!(!crate::agent_api::lets_writes_in(&session_id, &token, cx));
+                assert!(!crate::agent_api::lets_writes_in(&token, cx));
                 assert_eq!(runs.run_tokens.get(&other), Some(&other_token));
-                assert!(crate::agent_api::lets_writes_in(
-                    &other_session,
-                    &other_token,
-                    cx
-                ));
+                assert!(crate::agent_api::lets_writes_in(&other_token, cx));
             });
             // Once its agent ended, the write counted before still holds the run.
             wait_until_agent_ended(cx, &runs, first);

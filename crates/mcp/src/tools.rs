@@ -132,31 +132,23 @@ pub struct TeamsTools {
     source: Arc<dyn TeamsSource>,
     refreshed: Arc<Mutex<HashMap<String, (DateTime<Utc>, Instant)>>>,
     connection_id: String,
-    writers: Arc<Mutex<Vec<String>>>,
     read_only: bool,
-    /// The app session the caller's token belongs to. Set, it replaces any `session_id` argument.
-    session: Option<String>,
+    /// The caller is a run over ACP.
+    is_run: bool,
     tool_router: ToolRouter<Self>,
 }
 
 impl TeamsTools {
-    /// The tools as the app session `session_id` sees them, see [`crate::tokens::Grant::Session`].
-    pub fn for_session(
-        hub: Arc<AgentHub>,
-        source: Arc<dyn TeamsSource>,
-        session_id: String,
-    ) -> Self {
+    /// The tools as a run sees them, see [`crate::tokens::Grant::Session`]. Which session it is,
+    /// each call's token tells.
+    pub fn for_run(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Self {
         let mut tools = Self::new(hub, source);
-        tools.session = Some(session_id);
+        tools.is_run = true;
         tools.tool_router.map.retain(|name, _| {
             let name = name.as_ref();
             PANEL_READ_ONLY_TOOLS.contains(&name) || RUN_WRITE_TOOLS.contains(&name)
         });
         tools
-    }
-
-    fn session_id(&self, claimed: Option<String>) -> Option<String> {
-        self.session.clone().or(claimed)
     }
 
     pub fn read_only(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Self {
@@ -519,10 +511,10 @@ pub(crate) struct CountedWrite {
 /// A session_id in the arguments is only a claim: a run's own credential decides it, the global token gets none.
 fn with_proven_session(
     mut request: CallToolRequestParams,
-    caller: Caller,
+    session_id: Option<String>,
 ) -> CallToolRequestParams {
     let arguments = request.arguments.get_or_insert_with(Default::default);
-    match caller.session_id() {
+    match session_id {
         Some(session_id) => {
             arguments.insert(SESSION_ID.to_owned(), json!(session_id));
         }
@@ -544,9 +536,8 @@ impl TeamsTools {
             source,
             refreshed: Arc::default(),
             connection_id: uuid::Uuid::new_v4().to_string(),
-            writers: Arc::default(),
             read_only: false,
-            session: None,
+            is_run: false,
             tool_router: Self::tool_router(),
         }
     }
@@ -559,7 +550,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListChatsParams>,
     ) -> Result<String, String> {
-        self.writer(self.session_id(params.session_id).as_deref());
+        let session = params.session_id.as_deref();
         let policy = self.hub.policy();
         let store = self.store()?;
         let limit = params
@@ -576,7 +567,7 @@ impl TeamsTools {
                     "kind": chat.kind,
                     "last_message_at": chat.last_message_at.map(timestamp),
                     "unread": chat.unread,
-                    "free_until": self.free_until(&chat.id),
+                    "free_until": self.free_until(&chat.id, session),
                 })
             })
             .collect();
@@ -591,7 +582,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListChannelsParams>,
     ) -> Result<String, String> {
-        self.writer(self.session_id(params.session_id).as_deref());
+        let session = params.session_id.as_deref();
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
@@ -604,7 +595,7 @@ impl TeamsTools {
                         "channel": channel.name,
                         "last_message_at": channel.last_message_at.map(timestamp),
                         "unread": channel.unread,
-                        "free_until": self.free_until(&channel.id),
+                        "free_until": self.free_until(&channel.id, session),
                     }));
                 }
             }
@@ -1117,7 +1108,7 @@ impl TeamsTools {
     )]
     async fn write_message(
         &self,
-        Parameters(mut params): Parameters<WriteMessageParams>,
+        Parameters(params): Parameters<WriteMessageParams>,
         client: Peer<RoleServer>,
         Extension(counted): Extension<CountedWrite>,
         context: RequestContext<RoleServer>,
@@ -1139,7 +1130,6 @@ impl TeamsTools {
         {
             return Err(NO_LOCAL_FILES.to_owned());
         }
-        params.session_id = self.session_id(params.session_id);
         let agent = self.agent(params.session_id.as_deref(), &client);
         self.write_message_as(params, agent, counted).await
     }
@@ -1218,13 +1208,14 @@ impl TeamsTools {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut cursor = params.since.or_else(|| Some(self.hub.last_seq()));
         let mut elapsed_intervals = 0.0;
-        let writers = self.writers();
         // A run's wait ends once the app takes its token back, as when the run's agent ended. It
         // takes and marks nothing from then on: that is for the next run of the session.
         let caller = authenticated_caller(&context);
         let credential = caller.credential();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            // As the run's session is called now: another run can get the id it had.
+            let writers = self.writers(self.hub.session_of(credential).as_deref());
             // Only looked at here: they are taken with the answer (`merge_outcomes`).
             let Some(waiting) = self.waiting_outcomes(credential, &writers) else {
                 return Err(TAKEN_BACK.to_owned());
@@ -1327,7 +1318,7 @@ impl TeamsTools {
         )])?;
         let draft = meeting_draft(&params, Utc::now())?;
         if self.hub.policy().review {
-            let session_id = self.session_id(params.session_id);
+            let session_id = params.session_id;
             let agent = self.agent(session_id.as_deref(), &client);
             let writer = Some(self.writer(session_id.as_deref()));
             let proposal = self.hub.propose_meeting(draft, agent, session_id, writer)?;
@@ -1736,7 +1727,9 @@ impl TeamsTools {
         .map_err(failure)??;
         let mut result =
             json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
-        if let Some(until) = self.free_until(&proposal.conversation_id) {
+        if let Some(until) =
+            self.free_until(&proposal.conversation_id, proposal.session_id.as_deref())
+        {
             result["free_until"] = json!(until);
         }
         if !not_mentioned.is_empty() {
@@ -1978,34 +1971,15 @@ impl TeamsTools {
     /// Who this call writes as. `session_id` is the one the caller's token proves: what the agent
     /// claims was replaced before the tool ran (`with_proven_session`).
     fn writer(&self, session_id: Option<&str>) -> String {
-        let writer = AgentHub::writer_identity(session_id, &self.connection_id);
-        let mut writers = self
-            .writers
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if !writers.contains(&writer) {
-            writers.push(writer.clone());
-        }
-        writer
+        AgentHub::writer_identity(session_id, &self.connection_id)
     }
 
-    /// Every identity this connection wrote under, its own connection included, and the session
-    /// its token is for: what an earlier run of that session proposed is this run's too.
-    fn writers(&self) -> Vec<String> {
-        let mut writers = self
-            .writers
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
-        let own = [
-            format!("connection:{}", self.connection_id),
-            AgentHub::writer_identity(self.session.as_deref(), &self.connection_id),
-        ];
-        for writer in own {
-            if !writers.contains(&writer) {
-                writers.push(writer);
-            }
-        }
+    /// Every identity a call writes under: this connection, and the session its token is for, so
+    /// what an earlier run of that session proposed is this run's too. Not kept from one call to
+    /// the next: the session can get another id, and another run the one it had.
+    fn writers(&self, session_id: Option<&str>) -> Vec<String> {
+        let mut writers = vec![self.writer(None)];
+        writers.extend(session_id.map(|session_id| self.writer(Some(session_id))));
         writers
     }
 
@@ -2058,28 +2032,28 @@ impl TeamsTools {
         if !self.hub.call_live(token.as_deref()) {
             return Err(ErrorData::invalid_request(TAKEN_BACK, None));
         }
-        // The session a token proves counts from the first call on, so a run that connects again
-        // through /mcp sees what it proposed before even when wait_for_event comes first.
-        if let Caller::Session { id, .. } = &caller {
-            self.writer(Some(id));
-        }
         // Counted until this handler and a blocking task it writes in have ended, which they do
         // also when the caller has given up or lost its connection: the app frees the session for
         // its next run only then. Refused when its token was taken back after the request came
         // in: its run has ended, and the next run of the session may have a draft that this one
         // would replace.
         let write = match &caller {
-            Caller::Session { id, credential } if self.may_write(&tool) => {
-                Some(Arc::new(self.hub.begin_write(id, credential).ok_or_else(
+            Caller::Session { credential } if self.may_write(&tool) => {
+                Some(Arc::new(self.hub.begin_write(credential).ok_or_else(
                     || ErrorData::invalid_request(TAKEN_BACK, None),
                 )?))
             }
             _ => None,
         };
+        // The one the call is counted for: it must not write as another.
+        let session_id = match &write {
+            Some(write) => Some(write.session_id().to_owned()),
+            None => self.hub.session_of(token.as_deref()),
+        };
         let reads = !self.may_write(&tool);
         let counted = CountedWrite { guard: write };
         context.extensions.insert(counted.clone());
-        let request = with_proven_session(request, caller);
+        let request = with_proven_session(request, session_id);
         let mut response = self
             .tool_router
             .call(ToolCallContext::new(self, request, context))
@@ -2092,7 +2066,8 @@ impl TeamsTools {
         };
         // The token can have been taken back while the tool ran. Nothing is taken then, and what the
         // tool read stays here. A write was made, and its caller may still hear so.
-        let unseen = match self.take_readable_outcomes(token.as_deref(), &self.writers()) {
+        let writers = self.writers(self.hub.session_of(token.as_deref()).as_deref());
+        let unseen = match self.take_readable_outcomes(token.as_deref(), &writers) {
             Some(unseen) => unseen,
             None if reads => return Err(ErrorData::invalid_request(TAKEN_BACK, None)),
             None => Vec::new(),
@@ -2106,15 +2081,9 @@ impl TeamsTools {
         Ok(response)
     }
 
-    fn free_until(&self, conversation_id: &str) -> Option<String> {
-        let mut writers = self
-            .writers
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
-        writers.push(format!("connection:{}", self.connection_id));
+    fn free_until(&self, conversation_id: &str, session_id: Option<&str>) -> Option<String> {
         self.hub
-            .free_until_for(conversation_id, &writers)
+            .free_until_for(conversation_id, &self.writers(session_id))
             .map(timestamp)
     }
 
@@ -2390,9 +2359,9 @@ impl ServerHandler for TeamsTools {
             .enable_resources()
             .build();
         capabilities.extensions = Some(extensions);
-        let instructions = match self.session {
-            Some(_) => format!("{FULL_INSTRUCTIONS} {RUN_INSTRUCTIONS}"),
-            None => FULL_INSTRUCTIONS.to_owned(),
+        let instructions = match self.is_run {
+            true => format!("{FULL_INSTRUCTIONS} {RUN_INSTRUCTIONS}"),
+            false => FULL_INSTRUCTIONS.to_owned(),
         };
         ServerConfig::new(capabilities)
             .with_server_info(server_info)
@@ -2414,15 +2383,12 @@ impl ServerHandler for TeamsTools {
             if !self.hub.call_live(credential) {
                 return Err(ErrorData::invalid_request(TAKEN_BACK, None));
             }
-            if let Caller::Session { id, .. } = &caller {
-                self.writer(Some(id));
-            }
             return crate::events::handle_custom(
                 &request,
                 &self.hub,
                 supported,
                 credential,
-                &self.writers(),
+                &self.writers(self.hub.session_of(credential).as_deref()),
             );
         }
         Err(crate::skills::unknown_request(&request.method))

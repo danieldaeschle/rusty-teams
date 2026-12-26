@@ -106,7 +106,13 @@ impl Lanes {
             .kills_pending += 1;
     }
 
+    /// The lane that counts a kill started under `session_id`: the one it was renamed to since.
+    /// An older run can go on under an id that a session left. What was started for it is
+    /// counted under that id, and ends there.
     pub fn resolve(&self, session_id: &str) -> String {
+        if self.has_kills_pending(session_id) {
+            return session_id.to_owned();
+        }
         let mut current = session_id;
         for _ in 0..=self.renamed.len() {
             match self.renamed.get(current) {
@@ -342,6 +348,23 @@ mod tests {
         assert_eq!(lanes.resolve("x"), "y");
         assert!(lanes.has_kills_pending("y"));
         lanes.kill_done("x");
+        assert!(!lanes.has_kills_pending("y"));
+    }
+
+    #[test]
+    fn a_kill_started_under_an_id_a_session_left_is_released_there() {
+        let mut lanes = Lanes::default();
+        lanes.admit("x", 1);
+        lanes.rename("x", "y");
+        lanes.kill_started("y");
+        lanes.kill_started("x");
+        // Sent to the old id meanwhile: it waits for that kill, not for the one of the other.
+        assert_eq!(lanes.admit("x", 2), Admit::Queued);
+        assert_eq!(lanes.resolve("x"), "x");
+        lanes.kill_done("x");
+        assert_eq!(lanes.next("x", |_| true), Some(2));
+        assert!(lanes.has_kills_pending("y"));
+        lanes.kill_done("y");
         assert!(!lanes.has_kills_pending("y"));
     }
 

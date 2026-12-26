@@ -17,6 +17,8 @@ const WAKEUPS_UNREAD: &str =
 const RUNS_NOT_SAVED: &str = "the agent runs could not be saved";
 /// The agent that asked for the wakeup reads these.
 const WAKEUP_AFTER_RUN: &str = "this run has ended or is being stopped; nothing is scheduled";
+const WAKEUP_BEFORE_PROMPT: &str =
+    "this run has not taken up its prompt yet; nothing is scheduled, ask again then";
 const WAKEUP_NOT_RESUMABLE: &str = "rusty-teams cannot resume this session; nothing is scheduled";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -507,7 +509,9 @@ impl AgentRuns {
     }
 
     /// The run whose agent was given the token `credential`, when it may have a wakeup: not once
-    /// the user stopped it, which cancelled the one it had.
+    /// the user stopped it, which cancelled the one it had. Nor an ACP run before it has the
+    /// session: its adapter can call before `session/load` is answered, and when that fails the
+    /// session must still have the wakeup it had.
     fn run_to_wake(&self, credential: &str) -> Result<u64, String> {
         let run = self
             .run_tokens
@@ -518,6 +522,10 @@ impl AgentRuns {
             .ok_or(WAKEUP_AFTER_RUN)?;
         if !is_app_session(run) {
             return Err(WAKEUP_NOT_RESUMABLE.to_owned());
+        }
+        let waits_for_prompt = run.is_acp() && run.unaccepted_prompt.is_some();
+        if waits_for_prompt || self.is_in_terminal(&run.session_id) {
+            return Err(WAKEUP_BEFORE_PROMPT.to_owned());
         }
         Ok(run.id)
     }

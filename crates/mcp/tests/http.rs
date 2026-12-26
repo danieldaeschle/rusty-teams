@@ -2212,6 +2212,41 @@ async fn a_run_token_writes_as_its_own_session_whatever_the_agent_claims() {
 }
 
 #[tokio::test]
+async fn a_renamed_run_does_not_act_as_a_new_run_under_its_old_id() {
+    let harness = Harness::start(true).await;
+    let write = |text: &str| json!({"conversation_id": ALLOWED_CHAT, "text": text});
+    let old = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "a"))
+        .await;
+    let (is_error, text) = call(&old, "list_chats", json!({})).await;
+    assert!(!is_error, "{text}");
+    harness.hub.rename_session("a", "b", true);
+    // An older run goes on under the id the session left, and has a draft waiting.
+    harness.hub.session_token("a");
+    let new = harness
+        .run_client(&harness.hub.tokens().for_run("acp", "a"))
+        .await;
+    let (is_error, text) = call(&new, "write_message", write("New")).await;
+    assert!(!is_error, "{text}");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(draft.writer.as_deref(), Some("session:a"));
+
+    // The renamed run, on the connection it already had, neither replaces it nor hears of it.
+    let (is_error, text) = call(&old, "write_message", write("Old")).await;
+    assert!(is_error, "{text}");
+    assert!(harness.hub.resolve(&draft.id, Outcome::Discarded));
+    for (run, parts) in [(&old, 1), (&new, 2)] {
+        // The second part tells what became of the caller's drafts.
+        let result = call_raw(run, "list_chats", json!({})).await;
+        assert_eq!(result.content.len(), parts, "{result:?}");
+    }
+    let (is_error, text) = call(&old, "write_message", write("Old")).await;
+    assert!(!is_error, "{text}");
+    let draft = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(draft.writer.as_deref(), Some("session:b"));
+}
+
+#[tokio::test]
 async fn a_run_neither_replaces_nor_withdraws_another_agents_draft() {
     let harness = Harness::start(true).await;
     harness

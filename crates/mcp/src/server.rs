@@ -81,7 +81,7 @@ impl AgentServices {
                 let (hub, source) = (hub.clone(), source.clone());
                 Ok(match &issued.grant {
                     Grant::ReadOnly => TeamsTools::read_only(hub, source),
-                    Grant::Session(id) => TeamsTools::for_session(hub, source, id.clone()),
+                    Grant::Session(_) => TeamsTools::for_run(hub, source),
                 })
             },
             Default::default(),

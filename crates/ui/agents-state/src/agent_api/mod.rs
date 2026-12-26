@@ -429,7 +429,7 @@ pub fn end_run(
 #[cfg(test)]
 pub(crate) fn begin_write(session_id: &str, cx: &App) -> mcp::WriteInFlight {
     let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
-    hub.begin_write(session_id, &hub.session_token(session_id))
+    hub.begin_write(&hub.session_token(session_id))
         .expect("a token just handed out")
 }
 
@@ -455,11 +455,11 @@ pub(crate) fn pretend_server_runs(cx: &mut App) {
         .update(cx, |api, _| api.status = ServerStatus::Running(43210));
 }
 
-/// Whether the server would let in a call that may write from `session_id` with `token`.
+/// Whether the server would let in a call that may write with `token`.
 #[cfg(test)]
-pub(crate) fn lets_writes_in(session_id: &str, token: &str, cx: &App) -> bool {
+pub(crate) fn lets_writes_in(token: &str, cx: &App) -> bool {
     let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
-    hub.begin_write(session_id, token).is_some()
+    hub.begin_write(token).is_some()
 }
 
 /// The drafts whose results a Teams tool call from `session_id` brings its agent.
