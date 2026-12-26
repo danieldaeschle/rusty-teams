@@ -3,7 +3,7 @@
 //! The page comes from a loopback address instead of a file. A browser in a sandbox cannot read
 //! temporary files, and nothing private stays on the disk.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+use crate::peer_user::is_same_user;
 use crate::ui_locale::active_language;
 
 /// Long enough for a browser that has to start first.
@@ -80,8 +81,8 @@ fn random_text() -> std::io::Result<String> {
 
 /// Offers the page once, for a short time, at an address nobody can guess, and says where.
 ///
-/// Once, because the address is an argument of the browser's command line, which other users of
-/// the computer may see.
+/// Once and only to this user, because the address is an argument of the browser's command line,
+/// which other users of the computer may see.
 pub fn serve(title: &str, rows: &[PrintRow]) -> oneshot::Receiver<std::io::Result<String>> {
     let (title, language) = (title.to_owned(), active_language());
     let page = random_text().map(|nonce| (document(&title, rows, &language, &nonce), nonce));
@@ -119,8 +120,8 @@ async fn answer(listener: TcpListener, path: String, found: String) {
     loop {
         tokio::select! {
             accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => match accepted {
-                Ok((stream, _)) => {
-                    connections.spawn(answer_one(stream, wanted.clone(), found.clone()));
+                Ok((stream, peer)) => {
+                    connections.spawn(answer_one(stream, peer, wanted.clone(), found.clone()));
                 }
                 // One failed connection says nothing about the next.
                 Err(_) => tokio::time::sleep(ACCEPT_PAUSE).await,
@@ -137,6 +138,7 @@ async fn answer(listener: TcpListener, path: String, found: String) {
 /// Whether this connection got the page.
 async fn answer_one(
     mut stream: TcpStream,
+    peer: SocketAddr,
     wanted: String,
     found: Arc<Mutex<Option<String>>>,
 ) -> bool {
@@ -144,7 +146,12 @@ async fn answer_one(
     let Ok(Ok(request)) = request else {
         return false;
     };
-    let page = match request.starts_with(wanted.as_bytes()) {
+    let allowed = request.starts_with(wanted.as_bytes())
+        && match stream.local_addr() {
+            Ok(server) => is_same_user(peer, server).await,
+            Err(_) => false,
+        };
+    let page = match allowed {
         true => found.lock().ok().and_then(|mut page| page.take()),
         false => None,
     };
