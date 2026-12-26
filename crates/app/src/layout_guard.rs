@@ -307,8 +307,9 @@ pub(crate) mod frames {
         CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
-        CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
+        CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
+        CALENDAR_NEW_MEETING_TAG, CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG,
+        PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -710,6 +711,7 @@ pub(crate) mod frames {
                 &AGENTS_LIST,
                 &CALENDAR,
                 &CALENDAR_HEADER_TAG,
+                &CALENDAR_FILTER_TAG,
                 &CALENDAR_DAY_HEADERS_TAG,
                 &CALENDAR_NEW_MEETING_TAG,
                 &CALENDAR_PANE_TAG,
@@ -1483,6 +1485,7 @@ pub(crate) mod frames {
                         });
                         expected.push(CALENDAR);
                         expected.extend([CALENDAR_HEADER_TAG, CALENDAR_DAY_HEADERS_TAG]);
+                        expected.push(CALENDAR_FILTER_TAG);
                         // The calendar list pane hides on narrow windows.
                         if width >= crate::views::calendar_view::COMPACT_HEADER_WIDTH {
                             expected.extend([CALENDAR_PANE_TAG, MINI_MONTH_TAG]);

@@ -80,6 +80,7 @@ pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
 const PRIMARY_LABELS_WIDTH: f32 = 780.;
+const FILTER_LABEL_WIDTH: f32 = 140.;
 
 pub fn bind_keys(cx: &mut App) {
     bind_scopes(cx, &[Scope::Calendar]);
@@ -969,10 +970,12 @@ impl CalendarView {
             .selected(chosen.is_some())
             .map(|button| {
                 if labels.primary {
-                    button.label(match &chosen {
+                    let label = match &chosen {
                         Some(filter) => filter.label(),
                         None => tr("calendar.filter.title"),
-                    })
+                    };
+                    // A long category name must not push the other buttons out of the header.
+                    button.child(div().max_w(px(FILTER_LABEL_WIDTH)).truncate().child(label))
                 } else {
                     button.w_auto().px_2()
                 }
@@ -2726,8 +2729,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        CALENDAR_FILTER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter, CalendarView, GUTTER_WIDTH,
-        PANEL_DAY_WIDTH, SlotSelection, header_labels, menu_sections, shortened_form, source_label,
+        CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
+        CalendarView, FILTER_LABEL_WIDTH, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
+        header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::new_meeting_dialog::NEW_MEETING_SEND_TAG;
@@ -2828,6 +2832,27 @@ mod tests {
         let cleared = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
         assert_eq!(cleared.size.width, button.size.width);
         assert!(visual.debug_bounds(EVENT).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_long_filter_name_stays_inside_the_header(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        // About the narrowest header that still writes the filter's name.
+        visual.simulate_resize(size(px(1100.), px(640.)));
+        visual.run_until_parked();
+        let unnamed = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
+        let name = "A category with a very long name ".repeat(4);
+        view.update(&mut visual, |view, cx| {
+            view.pick_filter(Some(CalendarFilter::Category(name)), cx)
+        });
+        visual.run_until_parked();
+        let named = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
+        let header = visual.debug_bounds(CALENDAR_HEADER_TAG).unwrap();
+        let new_meeting = visual.debug_bounds(CALENDAR_NEW_MEETING_TAG).unwrap();
+        assert!(named.size.width > unnamed.size.width, "the name shows");
+        assert!(named.size.width < unnamed.size.width + px(FILTER_LABEL_WIDTH));
+        assert!(new_meeting.right() <= header.right());
     }
 
     #[gpui_kit::test]
