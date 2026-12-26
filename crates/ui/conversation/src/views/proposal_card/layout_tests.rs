@@ -622,6 +622,7 @@ fn a_long_draft_scrolls_in_an_open_chat_and_channel(cx: &mut TestAppContext) {
                 agent: Some("claude".to_owned()),
                 writer: None,
                 session_id: None,
+                send_at: None,
                 created_at: Utc::now(),
                 state: "pending".to_owned(),
                 resolved_at: None,

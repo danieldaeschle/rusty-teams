@@ -132,6 +132,7 @@ pub struct Proposal {
     /// Who may write on in a granted window: the verified app session or the MCP connection.
     pub writer: Option<String>,
     pub session_id: Option<String>,
+    pub send_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
 }
@@ -171,6 +172,7 @@ pub struct NewProposal {
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
+    pub send_at: Option<DateTime<Utc>>,
     pub direct: bool,
 }
 
@@ -1025,6 +1027,7 @@ impl AgentHub {
             agent: new.agent,
             writer: new.writer,
             session_id: new.session_id,
+            send_at: new.send_at,
             created_at: now_millis(),
             direct,
         };
@@ -1073,6 +1076,7 @@ impl AgentHub {
                 agent: proposal.agent.clone(),
                 session_id: proposal.session_id.clone(),
                 writer: proposal.writer.clone(),
+                send_at: proposal.send_at,
                 created_at: proposal.created_at,
                 state: STORED_STATE.to_owned(),
                 resolved_at: None,
@@ -2527,6 +2531,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
         agent: record.agent,
         writer: record.writer,
         session_id: record.session_id,
+        send_at: record.send_at,
         created_at: record.created_at,
         direct: false,
     }
@@ -3889,6 +3894,7 @@ mod tests {
                 agent: None,
                 session_id: None,
                 writer: None,
+                send_at: None,
                 created_at: now_millis(),
                 state: "sent".to_owned(),
                 resolved_at: None,

@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "Bu taslağı düzenlemeden önce geçerli taslağı tamamlayın veya temizleyin."
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
+  proposes_scheduled: "%{agent} %{time} için zamanlanmış bir ileti öneriyor"
+  schedule: Zamanla
+  send_at_past: "zamanlanan saat geçmişte"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"

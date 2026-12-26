@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 mod files;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
 use store::{MessageRecord, OutboxTarget};
@@ -110,13 +110,20 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         agent_api::fail_proposal(&conversation_id, reason, cx);
         return;
     }
+    if let Some(send_at) = entry.proposal.send_at
+        && send_at <= Utc::now()
+    {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, tr("proposal.send_at_past"), cx);
+        return;
+    }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
         .proposal
         .reply_to_message_id
         .as_deref()
         .and_then(|message_id| message(state, &conversation_id, message_id, cx));
-    if !entry.proposal.files.is_empty()
+    if (!entry.proposal.files.is_empty() || (in_channel && entry.proposal.send_at.is_some()))
         && entry.proposal.reply_to_message_id.is_some()
         && target_message.is_none()
     {
@@ -147,6 +154,11 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
+        return;
+    }
+    if let Some(send_at) = entry.proposal.send_at {
+        agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
+        schedule_queued(state, engine, delivery, send_at, cx);
         return;
     }
     if let Some(record) = delivery.record() {
@@ -196,6 +208,61 @@ pub(crate) fn delivery_result(
         Ok(Err(error)) => Err(short_error(error)),
         Err(error) => Err(short_error(error)),
     }
+}
+
+fn schedule_queued(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    delivery: Delivery,
+    send_at: DateTime<Utc>,
+    cx: &mut App,
+) {
+    let Delivery {
+        id: delivery_id,
+        conversation_id,
+        thread_root_id,
+        outgoing,
+        ..
+    } = delivery;
+    let html = outgoing.html();
+    let mentions = outgoing.mentions;
+    let quoted_ids: Vec<String> = outgoing
+        .replies
+        .into_iter()
+        .map(|reply| reply.message_id)
+        .collect();
+    let receiver = runtime::spawn(async move {
+        engine
+            .schedule_message_with_quotes(
+                &conversation_id,
+                thread_root_id.as_deref(),
+                &html,
+                &mentions,
+                &quoted_ids,
+                send_at,
+            )
+            .await
+    });
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let result = receiver.await;
+        cx.update(|cx| {
+            let delivery_result = match &result {
+                Ok(Ok((draft, _))) => {
+                    state
+                        .update(cx, |state, cx| {
+                            state.scheduled_upserted(draft.clone(), cx);
+                        })
+                        .ok();
+                    Ok(None)
+                }
+                Ok(Err(error)) => Err(short_error(error)),
+                Err(error) => Err(short_error(error)),
+            };
+            agent_api::settle_delivery(&delivery_id, delivery_result, cx);
+        });
+    })
+    .detach();
 }
 
 fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {

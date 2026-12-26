@@ -914,6 +914,7 @@ impl Commands {
             images: Some(images.collect()),
             files: Some(files.collect()),
             ask_free_writing: None,
+            send_at: None,
         };
         let result = self
             .tools

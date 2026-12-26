@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "Conclua ou limpe o rascunho atual antes de editar este."
   proposes_post: "%{agent} propõe uma postagem"
   proposes_reply: "%{agent} propõe uma resposta"
+  proposes_scheduled: "%{agent} propõe uma mensagem agendada para %{time}"
+  schedule: Agendar
+  send_at_past: "o horário agendado já passou"
   outdated: "A resposta de %{agent} está desatualizada - você respondeu às %{time}"
   could_not_send: "Não foi possível enviar - %{reason}"
   read_only: "modo somente leitura"

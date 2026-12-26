@@ -218,6 +218,8 @@ pub struct WriteMessageParams {
     pub files: Option<Vec<FileParams>>,
     /// Ask to keep writing in this conversation without review for a while, for example to follow a discussion. The review card offers the user a time window; proposal_resolved and free_writing_changed tell you whether and until when it was granted.
     pub ask_free_writing: Option<FreeWritingAskParams>,
+    /// Schedule the message for this time instead of sending now (ISO 8601 with offset, in the future). Uses Teams' scheduled send; cannot be combined with subject, images, or files.
+    pub send_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1534,6 +1536,15 @@ impl TeamsTools {
         }
         let text = params.text.trim();
         let raw_files = params.files.unwrap_or_default();
+        let raw_images = params.images.unwrap_or_default();
+        validate_send_at(
+            params.send_at,
+            Utc::now(),
+            &params.conversation_id,
+            subject.is_some(),
+            !raw_images.is_empty(),
+            !raw_files.is_empty(),
+        )?;
         if (text.is_empty() && raw_files.is_empty())
             || text.chars().count() > MAX_PROPOSAL_CHARACTERS
         {
@@ -1548,12 +1559,13 @@ impl TeamsTools {
             .await
             .map_err(failure)?;
         let (hub, source, store) = (self.hub.clone(), self.source.clone(), store.clone());
-        let (conversation_id, raw_mentions, raw_images) = (
-            params.conversation_id,
-            params.mentions.unwrap_or_default(),
-            params.images.unwrap_or_default(),
+        let (conversation_id, raw_mentions) =
+            (params.conversation_id, params.mentions.unwrap_or_default());
+        let (reply_to_message_id, session_id, send_at) = (
+            params.reply_to_message_id,
+            params.session_id,
+            params.send_at,
         );
-        let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
@@ -1605,6 +1617,7 @@ impl TeamsTools {
                     agent,
                     writer,
                     session_id,
+                    send_at,
                     direct,
                 })
                 .map_err(failure)?;
@@ -2122,6 +2135,32 @@ fn owned_recordings(
             }
         })
         .collect())
+}
+
+fn validate_send_at(
+    send_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    conversation_id: &str,
+    has_subject: bool,
+    has_images: bool,
+    has_files: bool,
+) -> Result<(), String> {
+    let Some(send_at) = send_at else {
+        return Ok(());
+    };
+    if conversation_id == "48:notes" {
+        return Err("send_at is not supported in the notes chat".to_owned());
+    }
+    if send_at <= now {
+        return Err("send_at must be in the future".to_owned());
+    }
+    if has_subject {
+        return Err("send_at cannot be combined with subject".to_owned());
+    }
+    if has_images || has_files {
+        return Err("send_at cannot be combined with images or files".to_owned());
+    }
+    Ok(())
 }
 
 fn post_subject(
@@ -3269,5 +3308,23 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(&text[found[0].clone()], "@ADA");
         assert!(text_occurrences(text, "ada", false).is_empty());
+    }
+
+    #[test]
+    fn send_at_requires_a_future_time_without_subject_images_or_files() {
+        let now = chrono::Utc::now();
+        let future = now + chrono::Duration::minutes(10);
+        let past = now - chrono::Duration::minutes(1);
+
+        assert!(super::validate_send_at(None, now, "c1", true, true, true).is_ok());
+        assert!(super::validate_send_at(Some(future), now, "c1", false, false, false).is_ok());
+        assert!(
+            super::validate_send_at(Some(future), now, "48:notes", false, false, false).is_err()
+        );
+        assert!(super::validate_send_at(Some(now), now, "c1", false, false, false).is_err());
+        assert!(super::validate_send_at(Some(past), now, "c1", false, false, false).is_err());
+        assert!(super::validate_send_at(Some(future), now, "c1", true, false, false).is_err());
+        assert!(super::validate_send_at(Some(future), now, "c1", false, true, false).is_err());
+        assert!(super::validate_send_at(Some(future), now, "c1", false, false, true).is_err());
     }
 }

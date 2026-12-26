@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: Завершите или очистите текущий черновик, прежде чем изменять этот.
   proposes_post: "%{agent} предлагает публикацию"
   proposes_reply: "%{agent} предлагает ответ"
+  proposes_scheduled: "%{agent} предлагает отложенное сообщение на %{time}"
+  schedule: Запланировать
+  send_at_past: "запланированное время уже прошло"
   outdated: "Ответ %{agent} устарел — вы уже ответили в %{time}"
   could_not_send: "Не удалось отправить — %{reason}"
   read_only: "режим только для чтения"

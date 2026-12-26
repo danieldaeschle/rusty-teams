@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: Pred úpravou tohto konceptu dokončite alebo vymažte aktuálny koncept.
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
+  proposes_scheduled: "%{agent} navrhuje naplánovanú správu na %{time}"
+  schedule: Naplánovať
+  send_at_past: "naplánovaný čas je v minulosti"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"

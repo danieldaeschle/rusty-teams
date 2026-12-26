@@ -326,7 +326,15 @@ impl ConversationView {
             self.edit_proposal(window, cx);
             return;
         }
-        if !entry.proposal.files.is_empty() {
+        if entry
+            .proposal
+            .send_at
+            .is_some_and(|send_at| send_at <= Utc::now())
+        {
+            agent_api::fail_proposal(&conversation_id, tr("proposal.send_at_past"), cx);
+            return;
+        }
+        if !entry.proposal.files.is_empty() || entry.proposal.send_at.is_some() {
             crate::agent_direct::send_message(&self.app, entry, cx);
             return;
         }

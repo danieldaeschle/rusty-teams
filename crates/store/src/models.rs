@@ -513,6 +513,7 @@ pub struct AgentProposalRecord {
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
+    pub send_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,

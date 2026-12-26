@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
   proposes_reply: "يقترح %{agent} ردًا"
+  proposes_scheduled: "%{agent} يقترح رسالة مجدولة للساعة %{time}"
+  schedule: جدولة
+  send_at_past: "الوقت المجدول في الماضي"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"

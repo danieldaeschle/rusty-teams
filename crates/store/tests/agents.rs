@@ -36,6 +36,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         agent: Some("claude".to_owned()),
         session_id: None,
         writer: None,
+        send_at: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -139,6 +140,7 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
         }],
         images: vec![image],
         subject: Some("Release plan".to_owned()),
+        send_at: Some(at(5)),
         ..proposal("p1", "c1", 1)
     };
     store.insert_agent_proposal(&rich).unwrap();

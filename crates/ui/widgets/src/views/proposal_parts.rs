@@ -126,6 +126,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             agent: None,
             writer: None,
             session_id: None,
+            send_at: None,
             created_at: Utc::now(),
             direct: false,
         },

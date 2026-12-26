@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "Schliessen Sie den aktuellen Entwurf ab oder leeren Sie ihn, bevor Sie diesen bearbeiten."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
+  proposes_scheduled: "%{agent} schlägt eine geplante Nachricht für %{time} vor"
+  schedule: Planen
+  send_at_past: "Die geplante Zeit liegt in der Vergangenheit"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"

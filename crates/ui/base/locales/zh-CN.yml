@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "请先完成或清除当前草稿，再编辑此草稿。"
   proposes_post: "%{agent} 建议发布帖子"
   proposes_reply: "%{agent} 建议这样回复"
+  proposes_scheduled: "%{agent} 提议在 %{time} 定时发送消息"
+  schedule: 定时发送
+  send_at_past: "定时时间已过"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"

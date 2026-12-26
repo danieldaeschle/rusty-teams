@@ -499,9 +499,16 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
     match &entry.status {
         ProposalStatus::Uploading => (tr("common.sending"), theme::accent_text(), None),
         ProposalStatus::Pending => (
-            match entry.proposal.subject {
-                Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
-                None => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
+            match (entry.proposal.send_at, entry.proposal.subject.as_ref()) {
+                (Some(send_at), _) => tr_with(
+                    "proposal.proposes_scheduled",
+                    &[
+                        ("agent", &agent),
+                        ("time", &crate::format::quote_time_label(send_at)),
+                    ],
+                ),
+                (None, Some(_)) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
+                (None, None) => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
             },
             theme::accent_text(),
             Some(format!(" - {}", age_label(entry.proposal.created_at, now))),
@@ -731,6 +738,8 @@ pub fn render(
                 "proposal-send",
                 if failed {
                     tr("common.retry")
+                } else if entry.proposal.send_at.is_some() {
+                    tr("proposal.schedule")
                 } else {
                     tr("common.send")
                 },
@@ -1003,5 +1012,16 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn scheduled_proposal_header_shows_the_scheduled_time() {
+        let mut entry = sample_entry("later", &[], &[]);
+        let now = Utc::now();
+        let send_at = now + chrono::Duration::hours(2);
+        entry.proposal.send_at = Some(send_at);
+        let (title, _, age) = super::header_text(&entry, now);
+        assert!(title.contains(&crate::format::quote_time_label(send_at)));
+        assert!(age.is_some());
     }
 }

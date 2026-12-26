@@ -236,6 +236,7 @@ mod tests {
                 agent: Some("claude".into()),
                 writer: None,
                 session_id: None,
+                send_at: None,
                 created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
                 direct: false,
             },

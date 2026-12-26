@@ -2063,6 +2063,9 @@ proposal:
   composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
   proposes_reply: "%{agent} proponuje odpowiedź"
+  proposes_scheduled: "%{agent} proponuje zaplanowaną wiadomość na %{time}"
+  schedule: Zaplanuj
+  send_at_past: "zaplanowany czas już minął"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
