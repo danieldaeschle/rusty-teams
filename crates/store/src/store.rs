@@ -33,9 +33,10 @@ fn report_slow_lock(message: String) {
     }
 }
 
+/// Where the app keeps the home org's data. On Windows the local folder, not the roaming one.
 pub fn default_database_path(account: &crate::account::Account) -> Result<PathBuf> {
-    let directories = account.dirs().ok_or(Error::NoDataDirectory)?;
-    Ok(directories.data_dir().join(DATABASE_FILE))
+    let folder = account.data_local_dir().ok_or(Error::NoDataDirectory)?;
+    Ok(folder.join(DATABASE_FILE))
 }
 
 pub struct Store {
