@@ -500,6 +500,9 @@ pub enum MessageVerb {
         /// Marks the chat as unread from this message on.
         #[arg(long, value_name = "off", group = "mark")]
         read: Option<Off>,
+        /// You hear of new replies to this post. Only in a channel.
+        #[arg(long, value_name = "on|off", group = "mark")]
+        followed: Option<Switch>,
     },
     /// Sends a message, or a new post in a channel.
     Send {
@@ -1057,12 +1060,14 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             message,
             saved,
             read,
+            followed,
         } => {
             let asked = json!({
                 "conversation": conversation,
                 "message": message,
                 "saved": saved.map(|saved| saved == Switch::On),
                 "read": read.map(|Off::Off| false),
+                "followed": followed.map(|followed| followed == Switch::On),
             });
             let done = client.ask("message", "set", &asked).await?;
             printer.single(&done, fields)
@@ -1306,6 +1311,7 @@ mod tests {
         assert!(parses("teams message list --state scheduled --until +7d"));
         assert!(!parses("teams message list --state later"));
         assert!(parses("teams message set 19:x 1 --saved off"));
+        assert!(parses("teams message set 19:x 1 --followed on"));
         assert!(!parses("teams message set 19:x 1"));
         assert!(parses(
             "teams message forward 19:x 1 --to 19:y --comment see"

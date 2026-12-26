@@ -542,6 +542,16 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("saving messages")) })
     }
 
+    /// The user hears of new replies to this post in a channel.
+    fn set_post_followed<'a>(
+        &'a self,
+        _channel_id: &'a str,
+        _post_id: &'a str,
+        _followed: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("following posts")) })
+    }
+
     /// The link that opens this message in Teams.
     fn message_link<'a>(
         &'a self,

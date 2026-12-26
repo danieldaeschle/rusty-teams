@@ -628,6 +628,21 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn set_post_followed<'a>(
+        &'a self,
+        channel_id: &'a str,
+        post_id: &'a str,
+        followed: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .set_post_followed(channel_id, post_id, followed)
+                .await
+                .map(drop)
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
     fn set_saved<'a>(
         &'a self,
         conversation_id: &'a str,

@@ -189,6 +189,17 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(ids) })
     }
 
+    fn set_post_followed<'a>(
+        &'a self,
+        _channel_id: &'a str,
+        post_id: &'a str,
+        followed: bool,
+    ) -> SourceFuture<'a, ()> {
+        let change = (post_id.to_owned(), Some("followed".to_owned()), followed);
+        self.saved_changes.lock().unwrap().push(change);
+        Box::pin(async { Ok(()) })
+    }
+
     fn set_saved<'a>(
         &'a self,
         _conversation_id: &'a str,
@@ -3683,6 +3694,26 @@ async fn the_command_saves_messages_it_may_read() {
         assert_eq!(status, 404, "{answer}");
     }
     assert!(harness.saved_changes.lock().unwrap().is_empty());
+
+    let posts = harness.store.messages(CHANNEL, None, 50).unwrap();
+    let post = posts
+        .iter()
+        .find(|post| post.reply_to_id.is_none())
+        .unwrap();
+    for (conversation, message, expected) in [
+        (CHANNEL, post.message_id.as_str(), 200),
+        (CHANNEL, "unknown", 404),
+        (ALLOWED_CHAT, message.as_str(), 400),
+    ] {
+        let asked = json!({"conversation": conversation, "message": message, "followed": true});
+        let (status, answer) = command(&harness, "message/set", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    let changes: Vec<_> = std::mem::take(&mut *harness.saved_changes.lock().unwrap());
+    assert_eq!(
+        changes,
+        [(post.message_id.clone(), Some("followed".to_owned()), true)]
+    );
 
     let asked = json!({"conversation": ALLOWED_CHAT, "message": message});
     let (_, item) = command(&harness, "message/get", asked).await;

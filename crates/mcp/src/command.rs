@@ -637,6 +637,7 @@ struct MessageChangeAsked {
     message: String,
     saved: Option<bool>,
     read: Option<bool>,
+    followed: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1963,7 +1964,11 @@ impl Commands {
             self.save_message(&asked, saved).await?;
             done["saved"] = json!(saved);
         }
-        if asked.read.is_none() && asked.saved.is_none() {
+        if let Some(followed) = asked.followed {
+            self.follow_post(&asked, followed).await?;
+            done["followed"] = json!(followed);
+        }
+        if asked.read.is_none() && asked.saved.is_none() && asked.followed.is_none() {
             return Err(Failure::argument("nothing to change"));
         }
         Ok(done)
@@ -1984,6 +1989,28 @@ impl Commands {
             .created_at;
         self.source
             .mark_unread_from(conversation, time)
+            .await
+            .map_err(Failure::from_source)
+    }
+
+    async fn follow_post(&self, asked: &MessageChangeAsked, followed: bool) -> Result<(), Failure> {
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Channel {
+            return Err(Failure::argument("only posts in a channel can be followed"));
+        }
+        let post = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .filter(|message| !message.deleted)
+            .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+        if let Some(root_id) = post.reply_to_id {
+            return Err(Failure::argument(format!(
+                "this is a reply, follow its post {root_id}"
+            )));
+        }
+        self.source
+            .set_post_followed(&asked.conversation, &asked.message, followed)
             .await
             .map_err(Failure::from_source)
     }
