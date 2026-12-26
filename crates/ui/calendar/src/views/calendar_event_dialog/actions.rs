@@ -1,5 +1,6 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
+use app_base::print_page::PrintRow;
 use chatsvc::{
     CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
     ShowAs,
@@ -12,14 +13,16 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex};
 use gpui_kit::*;
 
-use super::{EventPeek, reminder_label};
+use super::{EventPeek, is_organizer, reminder_label};
 use crate::CalendarState;
 use crate::call::can_forward;
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::event_change::{can_change_own_copy, can_propose_time, toggled_category};
+use crate::external_browser;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::forward_meeting_dialog::open_forward_meeting;
+use crate::views::meeting_print::MeetingPrint;
 use crate::views::new_chat::{Pick, email_pick};
 use crate::views::new_meeting_dialog::{MeetingCopy, open_meeting_copy, show_as_label};
 use crate::views::propose_time_dialog::open_propose_time;
@@ -30,6 +33,7 @@ const REMINDER_MINUTES: [u32; 11] = [0, 5, 10, 15, 30, 60, 120, 720, 1440, 2880,
 const WEEK_MINUTES: u32 = 10080;
 pub(crate) const SWATCH_SIZE: f32 = 10.;
 const DIVIDER_HEIGHT: f32 = 20.;
+pub(crate) const PRINT_TAG: &str = "calendar-peek/print";
 
 pub(crate) fn confirm_delete(
     calendar: Entity<CalendarState>,
@@ -72,6 +76,56 @@ fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) 
             })
         })
         .collect()
+}
+
+/// What the details show, as the printed new meeting form has it, with the organizer and the text.
+fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (start, end) = all_day_dates(event, Local);
+        let last = (end - Duration::days(1)).max(start);
+        (
+            start.and_time(NaiveTime::MIN),
+            last.and_time(NaiveTime::MIN),
+        )
+    } else {
+        let local = |moment: chrono::DateTime<Utc>| moment.with_timezone(&Local).naive_local();
+        (local(event.start), local(event.end))
+    };
+    let people = |required| {
+        let guests = (event.attendees.iter())
+            .filter(|attendee| attendee.required == required && !is_organizer(event, attendee));
+        guests.map(|attendee| attendee.name.clone()).collect()
+    };
+    let mut rows = MeetingPrint {
+        title: event.subject.clone(),
+        places: event.location.iter().cloned().collect(),
+        start,
+        end,
+        all_day,
+        zone: None,
+        show_as: event.show_as,
+        required: people(true),
+        optional: people(false),
+    }
+    .rows(true);
+    let mut add = |label: &str, values: Vec<String>| {
+        if !values.is_empty() {
+            rows.push(PrintRow {
+                label: tr(label),
+                values,
+            });
+        }
+    };
+    let organizer = (!organizer.is_empty()).then(|| organizer.to_owned());
+    add("calendar.peek.organizer", organizer.into_iter().collect());
+    let text = match &event.body_html {
+        Some(html) => chatsvc::reusable_event_text(html),
+        None => event.body_preview.clone().unwrap_or_default(),
+    };
+    let lines = text.trim().lines().map(str::to_owned).collect();
+    add("calls.meeting.details", lines);
+    rows
 }
 
 pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<MeetingCopy> {
@@ -160,7 +214,7 @@ impl EventPeek {
             meeting.push(self.forward_button(cx));
         }
         meeting.extend(self.duplicate_button(cx));
-        let file = vec![self.save_file_button(cx)];
+        let file = vec![self.print_button(cx), self.save_file_button(cx)];
         [answers, meeting, self.own_copy_actions(cx), file]
             .into_iter()
             .filter(|group| !group.is_empty())
@@ -293,6 +347,32 @@ impl EventPeek {
             actions.extend(self.categories_button(busy, cx));
         }
         actions
+    }
+
+    /// Teams' "Print".
+    fn print_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-print")
+            .debug_selector(|| PRINT_TAG.into())
+            .ghost()
+            .icon(IconName::Printer)
+            .tooltip(tr("calls.meeting.print"))
+            .on_click(cx.listener(|this, _, _, cx| this.print(cx)))
+            .into_any_element()
+    }
+
+    fn print(&self, cx: &mut Context<Self>) {
+        let rows = printed_rows(&self.event, &self.organizer_label());
+        let served = app_base::print_page::serve(&self.subject_label(), &rows);
+        let state = self.state.clone();
+        // The card may be closed before the browser opens.
+        cx.spawn(async move |_, cx| {
+            let served = served.await;
+            state.update(cx, |state, cx| match served {
+                Ok(Ok(url)) => external_browser::open_url(cx, &state.store.clone(), &url),
+                _ => state.raise_notice(tr("calls.meeting.print_failed"), None, cx),
+            });
+        })
+        .detach();
     }
 
     /// Teams' "Save as .ics".
@@ -510,9 +590,9 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::{EventAttendee, EventReminder, ResponseType};
+    use chatsvc::{CalendarEvent, EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_people, reminder_choices};
+    use super::{REMINDER_MINUTES, copied_people, printed_rows, reminder_choices};
 
     #[test]
     fn a_copy_invites_everyone_but_the_user() {
@@ -534,6 +614,39 @@ mod tests {
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].name, "Ann");
         assert_eq!(people[0].mail.as_deref(), Some("ann@example.com"));
+    }
+
+    #[test]
+    fn the_printed_event_has_its_people_and_its_text() {
+        let person = |name: &str, required, response| EventAttendee {
+            name: name.into(),
+            address: None,
+            response,
+            required,
+        };
+        let event = CalendarEvent {
+            subject: "Review".into(),
+            location: Some("Room 2".into()),
+            attendees: vec![
+                person("Ann", true, ResponseType::Organizer),
+                person("Bo", true, ResponseType::Accepted),
+                person("Cy", false, ResponseType::NotResponded),
+            ],
+            body_html: Some("<p>First</p><p>Second</p>".into()),
+            ..Default::default()
+        };
+        let values: Vec<_> = printed_rows(&event, "Ann")
+            .into_iter()
+            .map(|row| row.values)
+            .collect();
+        assert_eq!(values.len(), 8);
+        assert_eq!(values[0], ["Room 2"]);
+        assert_eq!(values[4], ["Bo"]);
+        assert_eq!(values[5], ["Cy"]);
+        assert_eq!(values[6], ["Ann"]);
+        let lines: Vec<_> = values[7].iter().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, ["First", "Second"]);
+        assert_eq!(printed_rows(&CalendarEvent::default(), "").len(), 3);
     }
 
     #[test]

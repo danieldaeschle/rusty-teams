@@ -13,6 +13,6 @@ pub mod person_color_dialog;
 mod propose_time_dialog;
 pub mod rsvp_menu;
 
-pub(crate) use app_people::views::{new_chat, new_meeting_dialog};
+pub(crate) use app_people::views::{meeting_print, new_chat, new_meeting_dialog};
 pub(crate) use app_ui_kit::{image_memory, scroll_edge, widgets};
 pub(crate) use app_widgets::views::{avatar, meeting_options, proposal_parts, shortcuts};
