@@ -1384,6 +1384,7 @@ pub fn save_unconfirmed_panel_sessions(
 
 pub fn load_settings(store: &Store) -> AgentSettings {
     let mut moved = false;
+    let recorded = read_meta(store, DESTINATIONS_KEY);
     let settings = store
         .meta(SETTINGS_KEY)
         .ok()
@@ -1392,10 +1393,10 @@ pub fn load_settings(store: &Store) -> AgentSettings {
             let mut settings = AgentSettings::from_json(&json).ok()?;
             let unknown = AgentSettings::saved_without_protocol(&json);
             if !unknown.is_empty() {
-                let known = match read_meta(store, DESTINATIONS_KEY) {
-                    // This version never saved them: nothing was told under a revision.
-                    Ok(None) => None,
-                    Ok(known) => known,
+                let known = match &recorded {
+                    // The first start of this version: no panel has told an agent anything.
+                    Ok(None) if matches!(store.meta(PANEL_SESSIONS_KEY), Ok(None)) => None,
+                    Ok(known) => Some(known.clone().unwrap_or_default()),
                     Err(error) => {
                         log::warn!("agents: could not read whom they talked to: {error}");
                         Some(BTreeMap::new())
@@ -1425,6 +1426,12 @@ pub fn load_settings(store: &Store) -> AgentSettings {
     if moved {
         // The next start is to find the same revisions.
         save_settings(store, &settings);
+    } else if matches!(recorded, Ok(None))
+        && let Ok(destinations) = serde_json::to_string(&settings.destinations())
+    {
+        // Before the panel can tell an agent anything: the user need not change a setting, or have
+        // any saved, before an earlier version gives one another account.
+        let _ = store.set_meta(DESTINATIONS_KEY, &destinations);
     }
     settings
 }
@@ -1753,6 +1760,28 @@ mod tests {
                 .iter()
                 .all(|agent| agent.destination_revision == 0)
         );
+        // It saves nothing but that, and the panel is used. An earlier version then changes them.
+        save_earlier(&store, &changed_there);
+        let after = destinations(&load_settings(&store));
+        for (agent, kept) in [false, false, false, true, true].into_iter().enumerate() {
+            let same = after[agent] == first.agents[agent].destination();
+            assert_eq!(same, kept, "{agent}");
+        }
+        // That could not be saved, but a transcript was: it is nobody's.
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(SETTINGS_KEY, &settings.to_json()).unwrap();
+        save_earlier(&store, &|_| {});
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let agents = load_settings(&store).agents;
+        assert!(agents.iter().all(|agent| agent.destination_revision != 0));
+        // Without any settings the default agents are the ones known.
+        let store = Store::open_in_memory().unwrap();
+        let before = load_settings(&store);
+        store.set_meta(SETTINGS_KEY, &before.to_json()).unwrap();
+        save_earlier(&store, &|agents| agents[0]["command"] = "other".into());
+        let after = load_settings(&store);
+        assert_ne!(after.agents[0].destination_revision, 0);
+        assert_eq!(after.agents[1], before.agents[1]);
     }
 
     #[test]
