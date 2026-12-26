@@ -1250,6 +1250,7 @@ impl AgentHub {
         let Some(delivery) = state
             .deliveries
             .iter_mut()
+            .rev()
             .find(|delivery| delivery.outbox_id == outbox_id)
         else {
             return;
