@@ -2395,7 +2395,11 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
-        .bottom_aligned(self.in_pane || (in_feed && self.channel_kind(cx) == ChannelKind::Threads))
+        // With the newest post on top the composer is on top too: the posts stay under it.
+        .bottom_aligned(
+            self.in_pane
+                || (in_feed && !newest_on_top && self.channel_kind(cx) == ChannelKind::Threads),
+        )
         .jump_button(!newest_on_top)
         .force_jump_button(detached)
         .with_jump_button_label(jump::jump_to_newest_label())

@@ -6755,6 +6755,34 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_short_threads_channel_with_the_newest_post_on_top_keeps_its_posts_under_the_composer(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(1600.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx);
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let composer = visual.debug_bounds(COMPOSER_BOX_TAG).expect("composer");
+        let first = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .min_by_key(|bubble| bubble.top())
+            .expect("a post");
+        assert!(
+            first.top() - composer.bottom() < px(120.),
+            "the newest post {first:?} must follow the composer {composer:?} that sits above it"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_long_threads_channel_still_fills_the_view(cx: &mut TestAppContext) {
         let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);

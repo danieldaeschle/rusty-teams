@@ -3,8 +3,8 @@ use std::{ops::Range, rc::Rc, time::Duration};
 use gpui::{
     AnyElement, App, Axis, Context, ElementId, Entity, FollowMode, Hsla, InteractiveElement as _,
     IntoElement, ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px, rems,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::motion::{Transition, transition};
 

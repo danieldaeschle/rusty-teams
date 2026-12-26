@@ -129,9 +129,18 @@ impl ConversationView {
 
     /// Gives the composer its subject line in a Threads channel and takes it away elsewhere.
     pub(super) fn sync_chat_subject(&mut self, cx: &mut Context<Self>) {
-        let subject = self.chat_composer(cx).then(|| self.subject.clone());
-        self.composer
-            .update(cx, |composer, cx| composer.set_chat_subject(subject, cx));
+        let chat = self.chat_composer(cx);
+        let subject = chat.then(|| self.subject.clone());
+        self.composer.update(cx, |composer, cx| {
+            if chat {
+                // A card that was open when the channel became a Threads channel goes away.
+                composer.set_post_layout(None, cx);
+            }
+            composer.set_chat_subject(subject, cx)
+        });
+        if chat && self.new_post_open {
+            self.new_post_open = false;
+        }
     }
 
     fn mark_new_post_open(&mut self, cx: &mut Context<Self>) {
