@@ -2065,9 +2065,6 @@ proposal:
   composer_busy: Finish or clear the current draft before editing this one.
   proposes_post: "%{agent} proposes a post"
   proposes_reply: "%{agent} proposes a reply"
-  proposes_scheduled: "%{agent} proposes a scheduled message for %{time}"
-  schedule: Schedule
-  send_at_past: "scheduled time is in the past"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
   read_only: "read-only mode"

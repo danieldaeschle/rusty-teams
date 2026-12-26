@@ -336,7 +336,7 @@ impl ConversationView {
             .send_at
             .is_some_and(|send_at| send_at <= Utc::now())
         {
-            agent_api::fail_proposal(&conversation_id, tr("proposal.send_at_past"), cx);
+            agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
             return false;
         }
         if !entry.proposal.files.is_empty() || entry.proposal.send_at.is_some() {

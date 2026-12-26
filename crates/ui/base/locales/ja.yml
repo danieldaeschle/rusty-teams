@@ -1792,9 +1792,6 @@ proposal:
   days_ago: "%{count} 日前"
   proposes_post: "%{agent} が投稿を提案しています"
   proposes_reply: "%{agent} が返信を提案しています"
-  proposes_scheduled: "%{agent} が %{time} に送信予約メッセージを提案しています"
-  schedule: 予約送信
-  send_at_past: "予約時刻が過去です"
   outdated: "%{agent} の返信は古くなっています - あなたは %{time} に返信済みです"
   could_not_send: "送信できませんでした - %{reason}"
   mentions: "メンション: %{names}"

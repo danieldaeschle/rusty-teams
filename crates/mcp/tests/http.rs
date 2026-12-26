@@ -1960,6 +1960,48 @@ async fn without_review_messages_and_reactions_go_out_directly() {
 }
 
 #[tokio::test]
+async fn write_message_send_at_waits_for_review_and_keeps_the_time() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let send_at = chrono::Utc::now() + chrono::Duration::days(1);
+    let (is_error, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Tomorrow then", "send_at": send_at.to_rfc3339()}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["state"], "pending");
+    assert_eq!(
+        body["send_at"]
+            .as_str()
+            .unwrap()
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap(),
+        send_at
+    );
+    let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(pending.send_at, Some(send_at));
+    assert!(!pending.direct);
+
+    for bad in [
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Too late", "send_at": (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339()}),
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Too far", "send_at": (chrono::Utc::now() + chrono::Duration::days(8)).to_rfc3339()}),
+        json!({"conversation_id": ALLOWED_CHAT, "text": "With a file", "send_at": send_at.to_rfc3339(), "files": [{"name": "a.txt", "data_base64": "aGk="}]}),
+    ] {
+        let (is_error, body) = call(&client, "write_message", bad).await;
+        assert!(is_error, "{body}");
+        assert!(body.contains("send_at"), "{body}");
+    }
+    // The refused writes did not replace the scheduled draft.
+    assert_eq!(
+        harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().id,
+        pending.id
+    );
+}
+
+#[tokio::test]
 async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;

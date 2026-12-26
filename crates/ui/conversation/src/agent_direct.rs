@@ -114,7 +114,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         && send_at <= Utc::now()
     {
         agent_api::hold_for_review(&conversation_id, cx);
-        agent_api::fail_proposal(&conversation_id, tr("proposal.send_at_past"), cx);
+        agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
         return false;
     }
     let in_channel = destination == Destination::Channel;

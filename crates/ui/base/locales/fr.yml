@@ -2065,9 +2065,6 @@ proposal:
   composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
   proposes_reply: "%{agent} propose une réponse"
-  proposes_scheduled: "%{agent} propose un message planifié pour %{time}"
-  schedule: Planifier
-  send_at_past: "l'heure planifiée est passée"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"

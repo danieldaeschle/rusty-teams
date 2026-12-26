@@ -2065,9 +2065,6 @@ proposal:
   composer_busy: "Hãy hoàn tất hoặc xóa bản nháp hiện tại trước khi chỉnh sửa bản này."
   proposes_post: "%{agent} đề xuất một bài đăng"
   proposes_reply: "%{agent} đề xuất một phản hồi"
-  proposes_scheduled: "%{agent} đề xuất tin nhắn đã lên lịch lúc %{time}"
-  schedule: Lên lịch
-  send_at_past: "thời gian đã lên lịch ở trong quá khứ"
   outdated: "Phản hồi của %{agent} đã cũ - bạn đã trả lời lúc %{time}"
   could_not_send: "Không gửi được - %{reason}"
   read_only: "chế độ chỉ đọc"

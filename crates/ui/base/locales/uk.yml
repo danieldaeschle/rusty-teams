@@ -2065,9 +2065,6 @@ proposal:
   composer_busy: "Завершіть або очистьте поточну чернетку, перш ніж змінювати цю."
   proposes_post: "%{agent} пропонує допис"
   proposes_reply: "%{agent} пропонує відповідь"
-  proposes_scheduled: "%{agent} пропонує заплановане повідомлення на %{time}"
-  schedule: Запланувати
-  send_at_past: "запланований час уже минув"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
   read_only: "режим лише читання"
