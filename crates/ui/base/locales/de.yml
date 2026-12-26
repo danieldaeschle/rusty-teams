@@ -521,7 +521,7 @@ settings:
     organize: "Meine Chatliste ordnen"
     organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Niemand sonst merkt es"
     manage: "Gruppenchats ändern"
-    manage_detail: "Der Befehl «teams» kann Gruppenchats umbenennen, Personen hinzufügen und entfernen und Chats verlassen. Sie bestätigen jede Änderung auf einer Karte im Chat"
+    manage_detail: "Der Befehl «teams» kann Chats starten, Gruppenchats umbenennen, Personen hinzufügen und entfernen, Nachrichten anheften und Chats verlassen. Sie bestätigen jede Änderung auf einer Karte in der App"
     status: "Meinen Status setzen"
     status_detail: "Der Befehl «teams» kann Ihren Status, Ihre Statusmeldung und Ihren Arbeitsort setzen. Sie bestätigen jede Änderung auf einer Karte über der Chatliste"
     calls: "Anrufe"

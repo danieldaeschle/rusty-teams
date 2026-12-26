@@ -423,6 +423,17 @@ pub enum ReviewedChange {
     AddPeople(Vec<ProposalMention>),
     RemovePeople(Vec<ProposalMention>),
     Leave,
+    /// For everybody in the chat.
+    PinMessage {
+        message_id: String,
+        preview: String,
+        pinned: bool,
+    },
+    /// A chat with one person, or a group.
+    NewChat {
+        people: Vec<ProposalMention>,
+        title: Option<String>,
+    },
     SetStatus(StatusChange),
     ResetStatus,
     SetAbsence(AbsenceChange),
@@ -450,6 +461,7 @@ impl ReviewedChange {
                 | Self::AddPeople(_)
                 | Self::RemovePeople(_)
                 | Self::Leave
+                | Self::PinMessage { .. }
                 | Self::Call { .. }
         )
     }

@@ -521,7 +521,7 @@ settings:
     organize: "Sohbet listemi düzenle"
     organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Başka kimse fark etmez"
     manage: "Grup sohbetlerini değiştir"
-    manage_detail: "\"teams\" komutu grup sohbetlerini yeniden adlandırabilir, kişi ekleyip çıkarabilir ve sohbetlerden ayrılabilir. Her değişikliği sohbetteki bir kartta onaylarsınız"
+    manage_detail: "\"teams\" komutu sohbet başlatabilir, grup sohbetlerini yeniden adlandırabilir, kişi ekleyip çıkarabilir, iletileri sabitleyebilir ve sohbetlerden ayrılabilir. Her değişikliği uygulamadaki bir kartta onaylarsınız"
     status: "Durumumu ayarla"
     status_detail: "\"teams\" komutu durumunuzu, durum iletinizi ve çalışma yerinizi ayarlayabilir. Her değişikliği sohbet listesinin üstündeki bir kartta onaylarsınız"
     calls: "Aramalar"

@@ -103,6 +103,7 @@ impl AgentPolicy {
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
             }
+            ReviewedChange::NewChat { .. } => self.enabled && self.manage,
             change if change.is_personal() => self.enabled && self.status,
             _ => self.can_manage(ConversationKind::Chat, conversation_id),
         }

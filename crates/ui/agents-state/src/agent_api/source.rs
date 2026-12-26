@@ -899,6 +899,23 @@ impl TeamsSource for AppSource {
                     Ok(())
                 }
                 ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::PinMessage {
+                    message_id,
+                    pinned: true,
+                    ..
+                } => engine.pin_message(conversation_id, &message_id).await,
+                ReviewedChange::PinMessage { message_id, .. } => {
+                    unpin(engine.as_ref(), conversation_id, &message_id).await
+                }
+                ReviewedChange::NewChat { people, title } => {
+                    let ids: Vec<String> =
+                        (people.into_iter()).map(|person| person.user_id).collect();
+                    match ids.as_slice() {
+                        [one] => engine.create_one_on_one(one).await,
+                        ids => engine.create_group(ids, title.as_deref()).await,
+                    }
+                    .map(drop)
+                }
                 ReviewedChange::Respond(response) => {
                     let reply = match response.answer {
                         MeetingAnswer::Yes => chatsvc::Reply::Accept,
@@ -1375,6 +1392,15 @@ fn attendee_response(response: ResponseType) -> &'static str {
         ResponseType::Tentative => "tentative",
         ResponseType::Declined => "declined",
         ResponseType::NotResponded => "none",
+    }
+}
+
+/// The pin itself has to be named too, and only Teams knows it.
+async fn unpin(engine: &Engine, chat_id: &str, message_id: &str) -> teams_core::Result<()> {
+    let pins = engine.pinbar(chat_id).await?.messages;
+    match pins.into_iter().find(|pin| pin.message_id == message_id) {
+        Some(pin) => (engine.unpin_message(chat_id, message_id, pin.parent_id.as_deref())).await,
+        None => Ok(()),
     }
 }
 

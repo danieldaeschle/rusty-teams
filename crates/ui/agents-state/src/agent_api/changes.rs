@@ -31,6 +31,9 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddPeople(_) => "state.label.add_people",
         ReviewedChange::RemovePeople(_) => "state.label.remove_from_chat",
         ReviewedChange::Leave => "state.label.leave_chat",
+        ReviewedChange::PinMessage { pinned: true, .. } => "message_menu.pin",
+        ReviewedChange::PinMessage { pinned: false, .. } => "message_menu.unpin",
+        ReviewedChange::NewChat { .. } => "sidebar.new_chat",
         ReviewedChange::SetStatus(_) => "state.label.status",
         ReviewedChange::ResetStatus => "status_menu.reset_status",
         ReviewedChange::SetAbsence(_) => "out_of_office.turn_on",
@@ -227,6 +230,15 @@ async fn set_status(engine: &Engine, change: Option<StatusChange>) -> teams_core
 pub fn detail(change: &ReviewedChange) -> Option<String> {
     match change {
         ReviewedChange::Rename(title) => Some(title.clone()),
+        ReviewedChange::PinMessage { preview, .. } => Some(preview.clone()),
+        ReviewedChange::NewChat { people, title } => {
+            let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+            let names = names.join(", ");
+            Some(match title {
+                Some(title) => format!("{title}\n{names}"),
+                None => names,
+            })
+        }
         ReviewedChange::AddPeople(people) | ReviewedChange::RemovePeople(people) => {
             let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
             Some(names.join(", "))

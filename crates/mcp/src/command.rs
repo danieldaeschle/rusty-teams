@@ -210,6 +210,7 @@ async fn answer(
             Err(error) => Err(error),
         },
         ("conversation", "rename") => parse(&body).and_then(|asked| commands.rename(asked)),
+        ("conversation", "create") => parse(&body).and_then(|asked| commands.create_chat(asked)),
         ("conversation", "leave") => parse(&body).and_then(|asked| commands.leave(asked)),
         ("member", "add") => parse(&body).and_then(|asked| commands.add_members(asked)),
         ("member", "remove") => parse(&body).and_then(|asked| commands.remove_members(asked)),
@@ -559,6 +560,12 @@ struct SetCallAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct CreateChatAsked {
+    people: Vec<String>,
+    title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct MeetingIdAsked {
     meeting: String,
 }
@@ -656,6 +663,8 @@ struct MessageChangeAsked {
     saved: Option<bool>,
     read: Option<bool>,
     followed: Option<bool>,
+    /// Everybody in the chat sees it, so it waits for the user and cannot be combined.
+    pinned: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -825,6 +834,19 @@ fn kind_word(kind: ConversationKind) -> &'static str {
 }
 
 const MAX_LOCATION: usize = 255;
+const MAX_PIN_PREVIEW: usize = 200;
+
+fn chat_title(title: &str) -> Result<String, Failure> {
+    let title = title.trim();
+    let length = title.chars().count();
+    if !(1..=MAX_TITLE).contains(&length) || title.contains([':', '\n', '\r']) {
+        return Err(Failure::argument(format!(
+            "the title needs 1 to {MAX_TITLE} characters on one line, without a colon"
+        )));
+    }
+    Ok(title.to_owned())
+}
+
 const CALENDAR_DETAILS_DISABLED: &str =
     "The calendar details are turned off (enable them in rusty-teams Settings > MCP and CLI)";
 
@@ -1263,16 +1285,64 @@ impl Commands {
 
     fn rename(&self, asked: RenameAsked) -> Answer {
         self.managed(&asked.conversation)?;
-        let title = asked.title.trim().to_owned();
-        if title.is_empty()
-            || title.chars().count() > MAX_TITLE
-            || title.contains([':', '\n', '\r'])
-        {
-            return Err(Failure::argument(format!(
-                "the title needs 1 to {MAX_TITLE} characters on one line, without a colon"
-            )));
-        }
+        let title = chat_title(&asked.title)?;
         self.propose(asked.conversation, ReviewedChange::Rename(title))
+    }
+
+    fn create_chat(&self, asked: CreateChatAsked) -> Answer {
+        if !self.policy().manage {
+            return Err(Failure::new("access_off", MANAGE_DISABLED));
+        }
+        let known = self.known_people()?;
+        let people = self.named(asked.people, |id| {
+            if self.is_me(id) {
+                return Err(Failure::argument("you are in the chat anyway"));
+            }
+            Ok(known.get(id).map(|person| person.name.clone()))
+        })?;
+        let title = asked.title.as_deref().map(chat_title).transpose()?;
+        if people.len() == 1 {
+            if title.is_some() {
+                return Err(Failure::argument("only a group has a title"));
+            }
+            if let Some(chat) = known
+                .get(&people[0].user_id)
+                .and_then(|one| one.chat_id.as_ref())
+            {
+                return Err(Failure::argument(format!(
+                    "you have a chat with this person already: {chat}"
+                )));
+            }
+        }
+        self.propose(String::new(), ReviewedChange::NewChat { people, title })
+    }
+
+    fn pin_message(&self, asked: MessageChangeAsked, pinned: bool) -> Answer {
+        if asked.read.is_some() || asked.saved.is_some() || asked.followed.is_some() {
+            return Err(Failure::argument(
+                "--pinned waits for you in the app, so change the rest in another command",
+            ));
+        }
+        if !self.policy().manage {
+            return Err(Failure::new("access_off", MANAGE_DISABLED));
+        }
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Chat {
+            return Err(Failure::argument("this works for chats only"));
+        }
+        let message = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .filter(|message| !message.deleted)
+            .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+        let text = store::plain_text(&message.body_html);
+        let change = ReviewedChange::PinMessage {
+            message_id: asked.message,
+            preview: text.chars().take(MAX_PIN_PREVIEW).collect(),
+            pinned,
+        };
+        self.propose(asked.conversation, change)
     }
 
     fn leave(&self, asked: LeaveAsked) -> Answer {
@@ -1969,6 +2039,9 @@ impl Commands {
     }
 
     async fn change_message(&self, asked: MessageChangeAsked) -> Answer {
+        if let Some(pinned) = asked.pinned {
+            return self.pin_message(asked, pinned);
+        }
         self.may_organize()?;
         if asked.read == Some(true) {
             return Err(Failure::argument(READ_IN_APP));

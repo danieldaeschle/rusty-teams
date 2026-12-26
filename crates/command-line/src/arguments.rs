@@ -232,6 +232,17 @@ pub enum ConversationVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Starts a chat with one person, or a group. You confirm it in the app.
+    Create {
+        /// Their ids, as in `person search`.
+        #[arg(long = "member", value_name = "PERSON", required = true, num_args = 1..)]
+        members: Vec<String>,
+        /// The name of a group.
+        #[arg(long)]
+        title: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Leaves a group chat. You confirm it in the app.
     Leave {
         conversation: String,
@@ -489,7 +500,7 @@ pub enum MessageVerb {
         conversation: String,
         message: String,
     },
-    /// Changes only what you see. Nobody else notices.
+    /// Changes only what you see, except --pinned.
     #[command(group = clap::ArgGroup::new("mark").required(true).multiple(true))]
     Set {
         conversation: String,
@@ -503,6 +514,12 @@ pub enum MessageVerb {
         /// You hear of new replies to this post. Only in a channel.
         #[arg(long, value_name = "on|off", group = "mark")]
         followed: Option<Switch>,
+        /// For everybody in the chat. You confirm it in the app.
+        #[arg(long, value_name = "on|off", group = "mark",
+            conflicts_with_all = ["saved", "read", "followed"])]
+        pinned: Option<Switch>,
+        #[command(flatten)]
+        review: Review,
     },
     /// Sends a message, or a new post in a channel.
     Send {
@@ -717,6 +734,21 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 )
                 .await?;
             printer.single(&item, fields)
+        }
+        ConversationVerb::Create {
+            members,
+            title,
+            review,
+        } => {
+            let asked = json!({"people": members, "title": title});
+            write::run(
+                &client,
+                ["conversation", "create"],
+                &asked,
+                &review,
+                printer,
+            )
+            .await
         }
         ConversationVerb::Leave {
             conversation,
@@ -1061,6 +1093,8 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             saved,
             read,
             followed,
+            pinned,
+            review,
         } => {
             let asked = json!({
                 "conversation": conversation,
@@ -1068,7 +1102,11 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 "saved": saved.map(|saved| saved == Switch::On),
                 "read": read.map(|Off::Off| false),
                 "followed": followed.map(|followed| followed == Switch::On),
+                "pinned": pinned.map(|pinned| pinned == Switch::On),
             });
+            if pinned.is_some() {
+                return write::run(&client, ["message", "set"], &asked, &review, printer).await;
+            }
             let done = client.ask("message", "set", &asked).await?;
             printer.single(&done, fields)
         }
@@ -1312,6 +1350,12 @@ mod tests {
         assert!(!parses("teams message list --state later"));
         assert!(parses("teams message set 19:x 1 --saved off"));
         assert!(parses("teams message set 19:x 1 --followed on"));
+        assert!(parses("teams message set 19:x 1 --pinned on --no-wait"));
+        assert!(!parses("teams message set 19:x 1 --pinned on --saved on"));
+        assert!(parses(
+            "teams conversation create --member a b --title Plan"
+        ));
+        assert!(!parses("teams conversation create --title Plan"));
         assert!(!parses("teams message set 19:x 1"));
         assert!(parses(
             "teams message forward 19:x 1 --to 19:y --comment see"

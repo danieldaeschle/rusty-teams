@@ -521,7 +521,7 @@ settings:
     organize: "Organize my chat list"
     organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. Nobody else notices"
     manage: "Change group chats"
-    manage_detail: "The \"teams\" command can rename group chats, add and remove people, and leave chats. You confirm every change on a card in the chat"
+    manage_detail: "The \"teams\" command can start chats, rename group chats, add and remove people, pin messages and leave chats. You confirm every change on a card in the app"
     status: "Set my status"
     status_detail: "The \"teams\" command can set your status, status message and work location. You confirm every change on a card above the chat list"
     calls: "Calls"

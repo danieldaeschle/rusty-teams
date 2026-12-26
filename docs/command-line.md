@@ -148,13 +148,15 @@ Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `
 ## Change a group chat
 
 ```bash
+teams conversation create --member "PERSON_ID" "PERSON_ID" --title "Release 43"
 teams conversation set "19:abc@thread.v2" --title "Release 43"
 teams member add "19:abc@thread.v2" "PERSON_ID" "PERSON_ID"
 teams member remove "19:abc@thread.v2" "PERSON_ID"
+teams message set "19:abc@thread.v2" "MESSAGE_ID" --pinned on
 teams conversation leave "19:abc@thread.v2"
 ```
 
-Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat, also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
+Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat (a new chat on one above the chat list), also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
 
 ## Calendar and events
 

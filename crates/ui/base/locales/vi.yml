@@ -521,7 +521,7 @@ settings:
     organize: "Sắp xếp danh sách trò chuyện của tôi"
     organize_detail: "Lệnh \"teams\" có thể ghim, tắt tiếng và ẩn cuộc trò chuyện, thay đổi các mục, lưu tin nhắn, đọc và viết bản nháp của bạn. Không ai khác nhận thấy"
     manage: "Thay đổi trò chuyện nhóm"
-    manage_detail: "Lệnh \"teams\" có thể đổi tên trò chuyện nhóm, thêm và xóa người, và rời khỏi cuộc trò chuyện. Bạn xác nhận từng thay đổi trên thẻ trong cuộc trò chuyện"
+    manage_detail: "Lệnh \"teams\" có thể bắt đầu trò chuyện, đổi tên trò chuyện nhóm, thêm và xóa người, ghim tin nhắn và rời khỏi cuộc trò chuyện. Bạn xác nhận từng thay đổi trên thẻ trong ứng dụng"
     status: "Đặt trạng thái của tôi"
     status_detail: "Lệnh \"teams\" có thể đặt trạng thái, thông báo trạng thái và nơi làm việc của bạn. Bạn xác nhận từng thay đổi trên thẻ phía trên danh sách trò chuyện"
     calls: "Cuộc gọi"

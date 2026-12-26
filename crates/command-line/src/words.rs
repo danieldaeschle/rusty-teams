@@ -23,6 +23,7 @@ const NOUNS: &[&str] = &[
     "presence",
     "reaction",
     "recording",
+    "tab",
     "team",
     "transcript",
 ];

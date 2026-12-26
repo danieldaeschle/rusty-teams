@@ -521,7 +521,7 @@ settings:
     organize: "Organiser ma liste de conversations"
     organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Personne d'autre ne le voit"
     manage: "Modifier les conversations de groupe"
-    manage_detail: "La commande « teams » peut renommer des conversations de groupe, ajouter et retirer des personnes et quitter des conversations. Vous confirmez chaque modification sur une carte dans la conversation"
+    manage_detail: "La commande « teams » peut démarrer des conversations, renommer des conversations de groupe, ajouter et retirer des personnes, épingler des messages et quitter des conversations. Vous confirmez chaque modification sur une carte dans l'application"
     status: "Définir mon statut"
     status_detail: "La commande « teams » peut définir votre statut, votre message de statut et votre lieu de travail. Vous confirmez chaque modification sur une carte au-dessus de la liste des conversations"
     calls: "Appels"
