@@ -346,6 +346,10 @@ pub trait Remote {
         Err(Error::Unsupported("resolving a shared file"))
     }
 
+    async fn shared_file_as_html(&self, _open_url: &str) -> Result<String> {
+        Err(Error::Unsupported("reading a file as HTML"))
+    }
+
     async fn resolve_drive_item(&self, _drive_id: &str, _item_id: &str) -> Result<SharedFile> {
         Err(Error::Unsupported("resolving a drive item"))
     }
@@ -1397,6 +1401,10 @@ impl Remote for Graph {
 
     async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {
         Ok(Graph::resolve_share(self, open_url).await?)
+    }
+
+    async fn shared_file_as_html(&self, open_url: &str) -> Result<String> {
+        Ok(Graph::shared_file_as_html(self, open_url).await?)
     }
 
     async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {

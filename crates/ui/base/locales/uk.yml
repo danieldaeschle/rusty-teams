@@ -37,6 +37,7 @@ common:
   open_in_app: "Відкрити в класичній програмі"
   open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
+  stop_preview: "Зупинити перегляд"
   search: "Пошук"
   unknown: "Невідомо"
 notice:

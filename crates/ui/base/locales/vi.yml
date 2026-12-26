@@ -37,6 +37,7 @@ common:
   open_in_app: "Mở trong ứng dụng trên máy tính"
   open_in_browser: "Mở trong trình duyệt"
   preview: "Xem trước"
+  stop_preview: "Dừng xem trước"
   search: "Tìm kiếm"
   unknown: "Không xác định"
 notice:

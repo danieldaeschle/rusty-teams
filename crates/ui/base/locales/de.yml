@@ -37,6 +37,7 @@ common:
   open_in_app: "In Desktop-App öffnen"
   open_in_browser: "Im Browser öffnen"
   preview: "Vorschau"
+  stop_preview: "Vorschau stoppen"
   search: "Suchen"
   unknown: "Unbekannt"
 notice:

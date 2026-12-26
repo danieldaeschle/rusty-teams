@@ -187,16 +187,26 @@ pub fn paint_inline_image(
         top_center,
         line_height,
         px(INLINE_IMAGE_SIZE),
+        animation_epoch(),
         window,
         cx,
     )
 }
 
+/// How long one round of an animated picture takes.
+pub(crate) fn round_length(image: &RenderImage) -> Duration {
+    (0..image.frame_count())
+        .map(|frame| played_delay(Duration::from(image.delay(frame))))
+        .sum()
+}
+
+/// The animation starts with its first frame at `epoch`.
 pub(crate) fn paint_inline_frames(
     image: std::sync::Arc<RenderImage>,
     top_center: Point<Pixels>,
     line_height: Pixels,
     max_side: Pixels,
+    epoch: Instant,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -208,7 +218,6 @@ pub(crate) fn paint_inline_frames(
         let delays: Vec<Duration> = (0..image.frame_count())
             .map(|frame| played_delay(Duration::from(image.delay(frame))))
             .collect();
-        let epoch = animation_epoch();
         let elapsed = epoch.elapsed();
         let (shown, remaining) = shown_frame(&delays, elapsed);
         frame = shown;

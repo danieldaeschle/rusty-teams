@@ -524,6 +524,7 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    local_video.attach_urgent(control.urgent());
     if let Some(quality) = control.waiting_video_quality() {
         local_video.set_video_quality(quality);
     }
@@ -895,9 +896,8 @@ pub(super) async fn prepare(
         .as_ref()
         .expect("audio set above")
         .set_track_enabled(initial.track_enabled && !silence_waits);
-    if muted {
-        control.send(CallUpdate::Muted(true));
-    }
+    // The app knows how the call starts from `watch_urgent`. Told again here, it would count as a
+    // mute by someone else.
     if prepared {
         setup_step(
             control,

@@ -85,6 +85,13 @@ pub struct SoundHandle {
     stop: Arc<AtomicBool>,
 }
 
+impl SoundHandle {
+    /// The player keeps its share of the flag until the sound ends or fails.
+    pub fn is_playing(&self) -> bool {
+        Arc::strong_count(&self.stop) > 1
+    }
+}
+
 impl Drop for SoundHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -134,6 +141,16 @@ pub fn start_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_plays_until_the_player_lets_go() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let player = stop.clone();
+        let handle = SoundHandle { stop };
+        assert!(handle.is_playing());
+        drop(player);
+        assert!(!handle.is_playing());
+    }
 
     #[test]
     fn mp3_files_start_with_a_tag_or_a_frame_sync() {

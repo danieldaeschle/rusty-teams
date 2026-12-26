@@ -37,6 +37,7 @@ common:
   open_in_app: "فتح في تطبيق سطح المكتب"
   open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
+  stop_preview: "إيقاف المعاينة"
   search: "بحث"
   unknown: "غير معروف"
 notice:

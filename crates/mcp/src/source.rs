@@ -20,6 +20,13 @@ pub enum SourceError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PresenceInfo {
+    pub user_id: String,
+    pub availability: String,
+    pub activity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Meeting {
     pub title: String,
     pub start: DateTime<Utc>,
@@ -242,6 +249,8 @@ pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
     fn me_id(&self) -> Option<String>;
+
+    fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>>;
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras;
 

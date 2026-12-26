@@ -354,6 +354,7 @@ fn main() {
         diagnostics::record(format!("data folder: {error}"));
     }
     store::report_slow_locks_to(|message| diagnostics::record(message));
+    gpui_kit::report_frames_to(diagnostics::note_frame);
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
     #[cfg(target_os = "linux")]

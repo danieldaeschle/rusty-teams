@@ -428,6 +428,9 @@ impl ConversationView {
             .filter(|(_, row)| {
                 row.messages().any(|message| {
                     message.images.iter().any(|image| keys.contains(&image.url))
+                        || message.files.iter().any(|file| {
+                            file.kind == teams_core::FileKind::Loop && keys.contains(&file.open_url)
+                        })
                         || message
                             .link_preview
                             .as_ref()

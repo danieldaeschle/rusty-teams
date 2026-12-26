@@ -145,6 +145,8 @@ impl Source {
     }
 }
 
+const PREVIEW_CHECK: Duration = Duration::from_millis(200);
+
 pub struct NotificationCenter {
     app: Entity<AppState>,
     /// The home org: rings and meeting reminders come from its registration and calendar.
@@ -169,7 +171,9 @@ pub struct NotificationCenter {
     ring_tone: Option<(RingtoneCallType, SoundHandle)>,
     ringback: Option<SoundHandle>,
     reconnecting: Option<SoundHandle>,
-    preview: Option<SoundHandle>,
+    /// The sound that plays from Settings, and the button that shows it.
+    preview: Option<(&'static str, SoundHandle)>,
+    preview_ended: Task<()>,
     demo_mode: bool,
     pill: Option<OpenWindow>,
     pill_opening: bool,
@@ -364,6 +368,7 @@ impl NotificationCenter {
             ringback: None,
             reconnecting: None,
             preview: None,
+            preview_ended: Task::ready(()),
             demo_mode: app.read(cx).mode.demo,
             pill: None,
             pill_opening: false,
@@ -698,8 +703,45 @@ impl NotificationCenter {
         sound_cache::prefetch(&call_tones, cx);
     }
 
-    pub fn preview_sound(&mut self, file_name: &'static str, cx: &mut Context<Self>) {
-        self.preview = Some(sound_cache::start(file_name, false, cx));
+    /// Plays a sound for Settings. `button` shows «Stop preview» until it ends.
+    pub fn preview_sound(
+        &mut self,
+        button: &'static str,
+        file_name: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview = Some((button, sound_cache::start(file_name, false, cx)));
+        cx.notify();
+        self.preview_ended = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PREVIEW_CHECK).await;
+                let ended = this.update(cx, |center, cx| {
+                    let ended = center
+                        .preview
+                        .as_ref()
+                        .is_none_or(|(_, sound)| !sound.is_playing());
+                    if ended {
+                        center.stop_preview(cx);
+                    }
+                    ended
+                });
+                if ended.unwrap_or(true) {
+                    return;
+                }
+            }
+        });
+    }
+
+    pub fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        if self.preview.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn is_previewing(&self, button: &str) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|(playing, _)| *playing == button)
     }
 
     fn play_notification_sound(&self, cx: &App) {
@@ -3957,6 +3999,29 @@ mod tests {
             ..demo_incoming().remove(0)
         };
         center.stack.push(&post, Instant::now()).id
+    }
+
+    #[gpui_kit::test]
+    fn a_sound_preview_belongs_to_one_button_until_it_ends(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let center = window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                center.preview_sound("first", "no-such-sound.mp3", cx);
+                assert!(center.is_previewing("first"));
+                center.preview_sound("second", "no-such-sound.mp3", cx);
+                assert!(!center.is_previewing("first") && center.is_previewing("second"));
+                center.stop_preview(cx);
+                assert!(!center.is_previewing("second"));
+                center.preview_sound("first", "no-such-sound.mp3", cx);
+            });
+            center
+        });
+        window.run_until_parked();
+        window.executor().advance_clock(super::PREVIEW_CHECK * 2);
+        window.run_until_parked();
+        window.update(|_, cx| assert!(!center.read(cx).is_previewing("first")));
     }
 
     #[gpui_kit::test]

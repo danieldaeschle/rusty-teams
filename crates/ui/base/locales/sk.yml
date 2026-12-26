@@ -37,6 +37,7 @@ common:
   open_in_app: "Otvoriť v počítačovej aplikácii"
   open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
+  stop_preview: "Zastaviť ukážku"
   search: "Hľadať"
   unknown: "Neznáme"
 notice:

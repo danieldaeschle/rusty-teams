@@ -26,7 +26,7 @@ Island row (left → right):
 | Slot | Content | Notes |
 |------|---------|--------|
 | Rail | Navigation rail | Always present; selector `shell/islands/rail` |
-| Sidebar | Chat / team list | Optional; width `SIDEBAR_WIDTH` (300) |
+| Sidebar | Chat / team list | Optional; width `SIDEBAR_WIDTH` (320) |
 | Main | Exactly one primary island | Conversation, Calendar, Calls, Manage team, or Quick view |
 
 Modals and peeks render above the shell (settings, shortcuts, forward, status, agent start, calendar event peek, profile card, and similar). An active call or meeting uses a dedicated call window; the main window stays free for chat. See `GUARDRAILS.md` and ADR 0001.
@@ -63,7 +63,7 @@ Canonical values live in `crates/ui/ui-kit/src/layout.rs` and theme apply. Do no
 | Control radius | 6 | Buttons, nav items, compact chips |
 | Body text | 14 px | Default UI text size |
 | Font family | Google Sans Flex | Product UI; mono Cascadia Code / Consolas when installed |
-| `SIDEBAR_WIDTH` | 300 | Sidebar island width |
+| `SIDEBAR_WIDTH` | 320 | Sidebar island width |
 | `RAIL_ITEM_WIDTH` | 52 | Rail item hit target, as in Teams |
 | `RAIL_ITEM_HEIGHT` | 48 | Rail item hit target, as in Teams |
 | `RAIL_WIDTH` | 68 | As in Teams, 8 px beside an item |

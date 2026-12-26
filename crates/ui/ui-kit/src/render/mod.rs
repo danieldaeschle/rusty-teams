@@ -23,5 +23,5 @@ pub use elements::{
     render_blocks_in_full, render_blocks_with_images, render_code_row, render_table,
     table_preferred_width,
 };
-pub(crate) use selectable::paint_inline_frames;
 pub use selectable::paint_inline_image;
+pub(crate) use selectable::{paint_inline_frames, round_length};

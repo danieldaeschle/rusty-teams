@@ -28,6 +28,7 @@ log = "0.4"
 mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tempfile.workspace = true

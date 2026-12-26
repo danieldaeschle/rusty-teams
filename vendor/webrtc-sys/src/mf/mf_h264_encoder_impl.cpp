@@ -312,6 +312,22 @@ int32_t MFH264EncoderImpl::InitEncode(const VideoCodec* inst,
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
 
+  // Logs every way out, also a slow failure that falls back to software.
+  struct InitTimer {
+    int width;
+    int height;
+    std::chrono::steady_clock::time_point started =
+        std::chrono::steady_clock::now();
+    ~InitTimer() {
+      RTC_LOG(LS_INFO) << "MFH264: InitEncode " << width << "x" << height
+                       << " took "
+                       << std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - started)
+                              .count()
+                       << " ms";
+    }
+  } init_timer{inst->width, inst->height};
+
   Release();
 
   HRESULT hr_com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

@@ -37,6 +37,7 @@ common:
   open_in_app: "Otwórz w aplikacji klasycznej"
   open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
+  stop_preview: "Zatrzymaj podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
 notice:

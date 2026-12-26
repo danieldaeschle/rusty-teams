@@ -354,6 +354,7 @@ dependencies = [
  "mcp",
  "serde",
  "serde_json",
+ "session",
  "store",
  "teams-core",
  "tempfile",
@@ -9614,6 +9615,7 @@ version = "0.12.0"
 dependencies = [
  "chrono",
  "directories",
+ "flate2",
  "keyring",
  "log",
  "rusqlite",
