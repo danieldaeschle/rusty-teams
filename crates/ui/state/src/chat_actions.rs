@@ -550,7 +550,12 @@ impl AppState {
         text: String,
         cx: &mut Context<Self>,
     ) -> Result<(), DraftRefused> {
-        self.check_drafted_chat(&people)?;
+        // The agent heard of an existing chat before. When it came up since, the text still opens
+        // in New chat: the user asked for it.
+        match self.check_drafted_chat(&people) {
+            Ok(()) | Err(DraftRefused::ChatExists(_)) => {}
+            Err(refused) => return Err(refused),
+        }
         let start = NewChatStart {
             people,
             group_name,
@@ -912,7 +917,7 @@ mod tests {
                 ..chat("19:ann_me@unq.gbl.spaces", "oneOnOne")
             }];
             assert_eq!(
-                state.start_drafted_chat(vec![member("ann")], None, "Hi".into(), cx),
+                state.check_drafted_chat(&[member("ann")]),
                 Err(DraftRefused::ChatExists("19:ann_me@unq.gbl.spaces".into()))
             );
             assert!(!state.new_chat);

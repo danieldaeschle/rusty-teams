@@ -336,6 +336,7 @@ pub struct AppState {
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
+    pub(crate) waiting_notice: Option<Notice>,
     pub connection_banner: crate::connection_banner::BannerTiming,
     pub live_retry: Option<Arc<tokio::sync::Notify>>,
     pub notice_count: u64,
@@ -845,6 +846,7 @@ impl AppState {
             bot_apps_pending: HashSet::new(),
             user_apps: None,
             notice: None,
+            waiting_notice: None,
             connection_banner: Default::default(),
             live_retry: None,
             notice_count: 0,

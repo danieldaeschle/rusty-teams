@@ -23,9 +23,20 @@ pub fn offer(draft: mcp::NewChatDraft, cx: &mut App) -> Result<(), Option<DraftR
             display_name: person.name.clone(),
         })
         .collect();
-    let names: Vec<&str> = draft
-        .people
-        .iter()
+    handle.0.clone().update(cx, |state, cx| {
+        state.check_drafted_chat(&people).map_err(Some)?;
+        show(draft, people, state, cx);
+        Ok(())
+    })
+}
+
+fn show(
+    draft: mcp::NewChatDraft,
+    people: Vec<store::MemberRecord>,
+    state: &mut AppState,
+    cx: &mut Context<AppState>,
+) {
+    let names: Vec<&str> = (draft.people.iter())
         .map(|person| person.name.as_str())
         .collect();
     let text = tr_with(
@@ -35,20 +46,16 @@ pub fn offer(draft: mcp::NewChatDraft, cx: &mut App) -> Result<(), Option<DraftR
             ("people", &truncated(&names.join(", "), PEOPLE_CHARS)),
         ],
     );
-    let action = NoticeAction::new(&tr("common.open"), {
-        let (people, topic, text) = (people.clone(), draft.topic.clone(), draft.text.clone());
-        move |state: &mut AppState, cx| {
-            let opened = state.start_drafted_chat(people.clone(), topic.clone(), text.clone(), cx);
-            if opened == Err(DraftRefused::NewChatOpen) {
-                state.raise_notice(tr("proposal.composer_busy"), None, cx);
-            }
+    let action = NoticeAction::new(&tr("common.open"), move |state, cx| {
+        let (topic, text) = (draft.topic.clone(), draft.text.clone());
+        let opened = state.start_drafted_chat(people.clone(), topic, text, cx);
+        if opened == Err(DraftRefused::NewChatOpen) {
+            // The offer stays until the user is done with the chat that is open.
+            show(draft.clone(), people.clone(), state, cx);
+            state.raise_notice(tr("proposal.composer_busy"), None, cx);
         }
     });
-    handle.0.clone().update(cx, |state, cx| {
-        state.check_drafted_chat(&people).map_err(Some)?;
-        state.raise_notice_for(OFFER_DURATION, text, Some(action), cx);
-        Ok(())
-    })
+    state.raise_lasting_notice(OFFER_DURATION, text, action, cx);
 }
 
 /// What draft_new_chat tells the agent when the app did not open New chat. A chat the user has

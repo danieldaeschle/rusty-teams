@@ -73,6 +73,8 @@ pub struct Notice {
     pub id: u64,
     pub text: String,
     pub action: Option<NoticeAction>,
+    /// Comes back after a short notice that took its place.
+    lasting: bool,
 }
 
 /// The error text for a toast or a status line: typed errors of the crates without i18n are
@@ -103,23 +105,45 @@ impl AppState {
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
-        self.raise_notice_for(NOTICE_DURATION, text, action, cx);
+        if let Some(lasting) = self.notice.take_if(|notice| notice.lasting) {
+            self.waiting_notice = Some(lasting);
+        }
+        self.show_notice(NOTICE_DURATION, false, text, action, cx);
     }
 
-    /// For a notice whose action exists nowhere else, so the user needs time to see it.
-    pub fn raise_notice_for(
+    /// For a notice whose action exists nowhere else: the user needs time to see it, and other
+    /// notices only cover it. A new one takes the place of the last.
+    pub fn raise_lasting_notice(
         &mut self,
         duration: Duration,
+        text: String,
+        action: NoticeAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.waiting_notice = None;
+        self.show_notice(duration, true, text, Some(action), cx);
+    }
+
+    fn show_notice(
+        &mut self,
+        duration: Duration,
+        lasting: bool,
         text: String,
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
         self.notice_count += 1;
         let id = self.notice_count;
-        self.notice = Some(Notice { id, text, action });
+        self.notice = Some(Notice {
+            id,
+            text,
+            action,
+            lasting,
+        });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             this.update(cx, |state, cx| {
+                state.waiting_notice.take_if(|notice| notice.id == id);
                 if state.notice.as_ref().is_some_and(|notice| notice.id == id) {
                     state.dismiss_notice(cx);
                 }
@@ -133,6 +157,7 @@ impl AppState {
 
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
         if self.notice.take().is_some() {
+            self.notice = self.waiting_notice.take();
             cx.emit(crate::app_state::AppEvent::Status);
             cx.notify();
         }
@@ -142,6 +167,7 @@ impl AppState {
         let Some(notice) = self.notice.take() else {
             return;
         };
+        self.notice = self.waiting_notice.take();
         cx.emit(crate::app_state::AppEvent::Status);
         cx.notify();
         if let Some(action) = notice.action {
@@ -152,7 +178,49 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_details, short_error, truncated};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::{NOTICE_DURATION, NoticeAction, error_details, short_error, truncated};
+    use crate::app_state::{AppState, Mode};
+
+    #[gpui_kit::test]
+    fn a_lasting_notice_comes_back_after_a_short_one(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let shown = |cx: &mut TestAppContext| {
+            app.read_with(cx, |state, _| {
+                state.notice.as_ref().map(|notice| notice.text.clone())
+            })
+        };
+        let raise = |cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                let action = NoticeAction::new("Open", |_, _| {});
+                state.raise_lasting_notice(Duration::from_secs(60), "draft".into(), action, cx);
+            })
+        };
+        raise(cx);
+        app.update(cx, |state, cx| {
+            state.raise_notice("copied".into(), None, cx);
+            state.raise_notice("copied again".into(), None, cx);
+        });
+        assert_eq!(shown(cx).as_deref(), Some("copied again"));
+        cx.executor().advance_clock(NOTICE_DURATION);
+        cx.run_until_parked();
+        assert_eq!(shown(cx).as_deref(), Some("draft"));
+
+        app.update(cx, |state, cx| state.dismiss_notice(cx));
+        assert_eq!(shown(cx), None);
+
+        raise(cx);
+        cx.executor().advance_clock(Duration::from_secs(58));
+        app.update(cx, |state, cx| state.raise_notice("late".into(), None, cx));
+        cx.executor().advance_clock(NOTICE_DURATION);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), None, "its time ran out behind the other one");
+    }
 
     #[test]
     fn short_titles_pass_through() {
