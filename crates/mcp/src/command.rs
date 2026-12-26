@@ -2485,6 +2485,7 @@ impl Commands {
         let params = WriteMessageParams {
             conversation_id: asked.conversation,
             text: asked.text,
+            messages: None,
             reply_to_message_id: asked.reply_to,
             subject: asked.subject,
             session_id: None,

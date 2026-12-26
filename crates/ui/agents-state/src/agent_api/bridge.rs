@@ -109,8 +109,14 @@ fn entry(
     status: ProposalStatus,
     store: &Store,
 ) -> ProposalEntry {
+    let message_bodies = proposal
+        .messages
+        .iter()
+        .map(|text| Arc::new(body_blocks(text, &proposal.mentions)))
+        .collect();
     ProposalEntry {
         body: Arc::new(body_blocks(&proposal.text, &proposal.mentions)),
+        message_bodies,
         mention_labels: mention_labels(&proposal, store),
         proposal,
         images,

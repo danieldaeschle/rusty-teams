@@ -146,6 +146,8 @@ pub struct Proposal {
     pub send_at: Option<DateTime<Utc>>,
     /// The message this forwards; the text is the comment to it.
     pub forward: Option<ForwardedFrom>,
+    /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
+    pub messages: Vec<String>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -169,7 +171,7 @@ impl Proposal {
     /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
     /// be edited there, and it stays a draft until Teams has taken it.
     pub fn goes_as_it_is(&self) -> bool {
-        self.send_at.is_some() || self.forward.is_some()
+        self.send_at.is_some() || self.forward.is_some() || !self.messages.is_empty()
     }
 
     /// The text, or the file names of a draft that only has files.
@@ -201,6 +203,7 @@ pub struct NewProposal {
     pub subject: Option<String>,
     pub send_at: Option<DateTime<Utc>>,
     pub forward: Option<ForwardedFrom>,
+    pub messages: Vec<String>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -601,6 +604,14 @@ pub enum EventKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         feedback: Option<String>,
     },
+    MessageBatch {
+        proposal_id: String,
+        conversation_id: String,
+        sent: Vec<String>,
+        held: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     ReactionResolved {
         proposal_id: String,
         conversation_id: String,
@@ -716,7 +727,7 @@ fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -
 
 impl EventKind {
     /// The names of the kinds, as `type` in JSON.
-    pub const TYPES: [&'static str; 11] = [
+    pub const TYPES: [&'static str; 12] = [
         "new_message",
         "user_typing",
         "user_sent",
@@ -724,6 +735,7 @@ impl EventKind {
         "reaction_resolved",
         "message_change_resolved",
         "reaction_changed",
+        "message_batch",
         "proposal_held",
         "free_writing_changed",
         "meeting_resolved",
@@ -762,6 +774,7 @@ impl EventKind {
     pub fn proposal_id(&self) -> Option<&str> {
         match self {
             EventKind::ProposalResolved { proposal_id, .. }
+            | EventKind::MessageBatch { proposal_id, .. }
             | EventKind::ReactionResolved { proposal_id, .. }
             | EventKind::ChangeResolved { proposal_id, .. }
             | EventKind::MessageChangeResolved { proposal_id, .. } => Some(proposal_id),
@@ -778,6 +791,9 @@ impl EventKind {
             | EventKind::UserTyping { conversation_id }
             | EventKind::UserSent { conversation_id }
             | EventKind::ProposalResolved {
+                conversation_id, ..
+            }
+            | EventKind::MessageBatch {
                 conversation_id, ..
             }
             | EventKind::ProposalHeld {
@@ -1363,6 +1379,7 @@ impl AgentHub {
             text: new.text,
             send_at: new.send_at,
             forward: new.forward,
+            messages: new.messages,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1392,6 +1409,7 @@ impl AgentHub {
                 send_at: proposal.send_at,
                 forward: (proposal.forward.as_ref())
                     .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
+                messages: proposal.messages.clone(),
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1515,6 +1533,22 @@ impl AgentHub {
 
     pub fn may_upload(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
         may_upload(&self.lock(), proposal, target)
+    }
+
+    pub fn may_continue_direct(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+        if !proposal.direct {
+            return true;
+        }
+        let state = self.lock();
+        let kind = match target {
+            store::OutboxTarget::Flat => crate::ConversationKind::Chat,
+            store::OutboxTarget::Thread | store::OutboxTarget::Post => {
+                crate::ConversationKind::Channel
+            }
+        };
+        let conversation_id = &proposal.conversation_id;
+        effective_policy(&state).can_write(kind, conversation_id)
+            && !needs_review(&state, conversation_id, proposal.writer.as_deref())
     }
 
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
@@ -2674,6 +2708,29 @@ impl AgentHub {
         self.announce(state, proposal, outcome, feedback, suppress_outcome);
     }
 
+    pub fn report_message_batch(
+        &self,
+        proposal_id: &str,
+        conversation_id: &str,
+        sent: Vec<String>,
+        held: Vec<String>,
+        reason: Option<String>,
+    ) {
+        let mut state = self.lock();
+        push_event(
+            &mut state,
+            EventKind::MessageBatch {
+                proposal_id: proposal_id.to_owned(),
+                conversation_id: conversation_id.to_owned(),
+                sent,
+                held,
+                reason,
+            },
+        );
+        drop(state);
+        self.wake.notify_waiters();
+    }
+
     /// Tells the agent what became of the draft, without storing its state.
     fn announce(
         &self,
@@ -2991,6 +3048,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             conversation_id,
             message_id,
         }),
+        messages: record.messages,
         mentions: record
             .mentions
             .into_iter()
@@ -4383,6 +4441,7 @@ mod tests {
                 text: "x".to_owned(),
                 send_at: None,
                 forward: None,
+                messages: Vec::new(),
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),

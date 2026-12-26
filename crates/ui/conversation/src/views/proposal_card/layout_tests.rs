@@ -619,6 +619,7 @@ fn a_long_draft_scrolls_in_an_open_chat_and_channel(cx: &mut TestAppContext) {
                 text: long_text(),
                 send_at: None,
                 forward: None,
+                messages: Vec::new(),
                 mentions: Vec::new(),
                 images: vec![picture.clone(), picture.clone()],
                 agent: Some("claude".to_owned()),

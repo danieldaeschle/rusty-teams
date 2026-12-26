@@ -41,7 +41,7 @@ pub use source::{
     PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
     SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
-pub use tools::without_hidden_characters;
+pub use tools::{mentioned_at, without_hidden_characters};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {
