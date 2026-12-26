@@ -1463,6 +1463,8 @@ agents:
     empty: Nenhuma execução de agente ainda. Passe o mouse sobre uma mensagem e clique no botão do robô.
     running: Em execução
     show: Mostrar
+    cancel_follow_up: "Cancelar retomada"
+    follow_ups: "Retomadas"
   settings:
     note: "Os agentes recebem a mensagem, o remetente e até 20 mensagens anteriores. Nada é enviado ao Teams sem você."
     on_this_computer: NESTE COMPUTADOR
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Será reativada às %{time} - %{reason}"
   revision_requested: "Alterações solicitadas - %{feedback}"
   woke_up: "Reativada - %{reason}"
+  follows_up: "Retoma às %{time} se ninguém responder"
+  followed_up: "Retomado - ninguém respondeu"
+  follow_up_replied: "Retomada descartada - alguém respondeu"
+  follow_up_unreadable: "Retomada descartada - conversa ilegível"
   age_now: "agora"
   age_minutes: "%{n}min"
   age_hours: "%{n}h"

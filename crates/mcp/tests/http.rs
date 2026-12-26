@@ -1119,6 +1119,7 @@ async fn lists_all_tools_and_marks_reads_read_only() {
             "create_meeting",
             "draft_new_chat",
             "schedule_wakeup",
+            "follow_up",
         ]
         .contains(&tool.name.as_ref());
         assert_eq!(read_only == Some(true), !writes, "{}", tool.name);
@@ -1142,6 +1143,7 @@ async fn lists_all_tools_and_marks_reads_read_only() {
             "draft_new_chat",
             "edit_message",
             "find_availability",
+            "follow_up",
             "get_file",
             "get_image",
             "get_presence",
@@ -2199,6 +2201,38 @@ async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
     let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
     assert!(error, "{body}");
     assert!(body.contains("prompt"), "{body}");
+}
+
+#[tokio::test]
+async fn follow_ups_require_the_callers_own_session_and_a_readable_chat() {
+    let harness = Harness::start(true).await;
+    let wakeable = AppSession {
+        can_be_woken: true,
+        ..AppSession::default()
+    };
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "first".to_owned(),
+            wakeable,
+        )]));
+    let first = harness
+        .client_with_token(&harness.hub.session_token("first"))
+        .await;
+    let global = harness.client().await;
+    let args = |conversation: &str| {
+        json!({
+            "session_id": "first", "conversation_id": conversation,
+            "after_seconds": 3600, "prompt": "nudge them",
+        })
+    };
+    let (error, body) = call(&first, "follow_up", args(ALLOWED_CHAT)).await;
+    assert!(!error, "{body}");
+    assert!(body.contains("due_at"), "{body}");
+    let (error, body) = call(&global, "follow_up", args(ALLOWED_CHAT)).await;
+    assert!(error, "{body}");
+    let (error, body) = call(&first, "follow_up", args("19:unknown@thread.v2")).await;
+    assert!(error, "{body}");
 }
 
 #[tokio::test]

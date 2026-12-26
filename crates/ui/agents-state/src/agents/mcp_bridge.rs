@@ -20,6 +20,18 @@ pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
     crate::agent_api::chat_allowed(conversation_id, cx)
 }
 
+pub fn me_id(cx: &App) -> Option<String> {
+    crate::agent_api::me_id(cx)
+}
+
+pub fn fetch_newest(conversation_id: &str, cx: &App) -> Option<Task<bool>> {
+    crate::agent_api::fetch_newest(conversation_id, cx)
+}
+
+pub fn conversation_readable(conversation_id: &str, cx: &App) -> bool {
+    crate::agent_api::conversation_readable(conversation_id, cx)
+}
+
 pub fn allow_chat(conversation_id: &str, cx: &mut App) {
     crate::agent_api::allow_chat(conversation_id, cx);
 }

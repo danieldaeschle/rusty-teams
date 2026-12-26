@@ -14,10 +14,15 @@ const ANSWER_TEMPLATE: &str = concat!(
     "The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message.",
     " Then write my reply with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". Never send anything any other way. {extra}"
 );
-/// A macro, because `concat!` takes only literals.
+/// Macros, because `concat!` takes only literals.
+macro_rules! follow_up_hint {
+    () => {
+        " To come back when nobody replied in a conversation, call `follow_up` the same way."
+    };
+}
 macro_rules! wakeup_hint {
     () => {
-        " To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart."
+        concat!(" To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart.", follow_up_hint!())
     };
 }
 const BUILD_TEMPLATE: &str = concat!(
@@ -181,6 +186,12 @@ impl AgentAction {
                     LEGACY_BUILD_TEMPLATE,
                     BUILD_TEMPLATE,
                 );
+                // The default up to 0.13, before `follow_up`.
+                replace(
+                    &mut self.prompt_template,
+                    &BUILD_TEMPLATE.replace(follow_up_hint!(), ""),
+                    BUILD_TEMPLATE,
+                );
                 // `working_dir` stays: resume runs in the action's folder, so moving it would orphan old sessions.
                 replace(&mut self.extra_args, LEGACY_BUILD_ARGS, BUILD_ARGS);
             }
@@ -208,6 +219,10 @@ mod tests {
             extra_args: LEGACY_BUILD_ARGS.to_string(),
             ..AgentAction::build_this("claude")
         };
+        build.migrate_defaults();
+        assert_eq!(build.prompt_template, BUILD_TEMPLATE);
+        build.prompt_template = BUILD_TEMPLATE.replace(follow_up_hint!(), "");
+        assert_ne!(build.prompt_template, BUILD_TEMPLATE);
         build.migrate_defaults();
         assert_eq!(build, AgentAction::build_this("claude"));
     }

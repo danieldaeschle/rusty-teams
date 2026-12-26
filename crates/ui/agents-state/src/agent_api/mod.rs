@@ -351,6 +351,34 @@ pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
         && (policy.write || policy.granted.contains(conversation_id))
 }
 
+pub fn me_id(cx: &App) -> Option<String> {
+    let api = handle(cx)?;
+    mcp::TeamsSource::me_id(api.read(cx).source.as_ref())
+}
+
+/// Gets what was written there meanwhile, for example while the app was closed. None in the demo.
+pub fn fetch_newest(conversation_id: &str, cx: &App) -> Option<Task<bool>> {
+    let api = handle(cx)?.read(cx);
+    if api.demo {
+        return None;
+    }
+    let source = api.source.clone();
+    let ids = vec![conversation_id.to_owned()];
+    let receiver = runtime::spawn(async move {
+        mcp::TeamsSource::refresh_recent(source.as_ref(), ids)
+            .await
+            .is_ok()
+    });
+    Some(cx.background_spawn(async move { receiver.await.unwrap_or(false) }))
+}
+
+pub fn conversation_readable(conversation_id: &str, cx: &App) -> bool {
+    let Some(api) = handle(cx) else {
+        return false;
+    };
+    api.read(cx).hub.conversation_authorized(conversation_id)
+}
+
 pub fn allow_chat(conversation_id: &str, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
@@ -997,6 +1025,29 @@ impl AgentApi {
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
                 cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
+            }
+            return;
+        }
+        if let mcp::UiEvent::FollowUpScheduled(follow_up) = event {
+            if let Some(runs) = crate::agents::runs_handle(cx) {
+                cx.defer(move |cx| {
+                    runs.update(cx, |runs, cx| runs.schedule_follow_up(follow_up, cx))
+                });
+            }
+            return;
+        }
+        if let mcp::UiEvent::MessageArrived {
+            conversation_id,
+            sender_is_me,
+            created_at,
+        } = event
+        {
+            if let Some(runs) = crate::agents::runs_handle(cx) {
+                cx.defer(move |cx| {
+                    runs.update(cx, |runs, cx| {
+                        runs.message_arrived(&conversation_id, sender_is_me, created_at, cx)
+                    })
+                });
             }
             return;
         }

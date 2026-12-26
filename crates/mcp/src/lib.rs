@@ -17,7 +17,7 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AgentHub, AppSession, CaptionLine, DeliveryResult, DraftPerson, Event, EventKind,
+    AgentHub, AppSession, CaptionLine, DeliveryResult, DraftPerson, Event, EventKind, FollowUp,
     ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingOutcome, MeetingProposal, MessageAction,
     NewChatDraft, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage,
     ProposalMention, ReactionOutcome, ReactionProposal, Revision, UiEvent, Wakeup,

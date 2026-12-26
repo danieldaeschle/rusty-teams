@@ -24,7 +24,7 @@ use crate::runtime;
 
 mod wakeups;
 
-pub use wakeups::{HeldRevision, PendingWakeup};
+pub use wakeups::{HeldRevision, PendingFollowUp, PendingWakeup};
 
 const STEP_LIMIT: usize = 50;
 const VISIBLE_STEPS: usize = 6;
@@ -332,6 +332,7 @@ pub struct AgentRuns {
     progress_saved_at: Option<Instant>,
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
+    follow_ups: Vec<PendingFollowUp>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
 }
@@ -344,6 +345,7 @@ impl AgentRuns {
         let settings = run_store::load_settings(&store);
         let mut runs = run_store::load_runs(&store);
         let wakeups = wakeups::load(&store);
+        let follow_ups = wakeups::load_follow_ups(&store);
         let interrupted = runs.iter().any(AgentRun::is_running);
         let infos: Vec<RestoreInfo> = runs
             .iter()
@@ -397,6 +399,7 @@ impl AgentRuns {
             progress_saved_at: None,
             progress_unsaved: false,
             wakeups,
+            follow_ups,
             held_revisions: HashMap::new(),
             resuming_revisions: HashMap::new(),
         };
@@ -404,6 +407,7 @@ impl AgentRuns {
         agent_runs.ensure_ticking(cx);
         agent_runs.start_resumes(cx);
         agent_runs.arm_wakeups(cx);
+        agent_runs.arm_follow_ups(cx);
         agent_runs
     }
 
@@ -1319,6 +1323,9 @@ impl AgentRuns {
         }
         if let Some(session_id) = self.get(run_id).map(|run| run.session_id.clone()) {
             self.cancel_wakeup(&session_id, cx);
+            if self.latest_run_of(&session_id) == Some(run_id) {
+                self.cancel_follow_ups_of(&session_id, cx);
+            }
         }
         if let Some(stop) = self.stops.remove(&run_id) {
             self.stopping.insert(run_id);
@@ -1422,6 +1429,9 @@ impl AgentRuns {
         run.dismissed = true;
         let session_id = run.session_id.clone();
         self.cancel_wakeup(&session_id, cx);
+        if self.latest_run_of(&session_id) == Some(run_id) {
+            self.cancel_follow_ups_of(&session_id, cx);
+        }
         self.persist(cx);
         cx.notify();
     }
@@ -2373,6 +2383,63 @@ pub(super) mod tests {
                 let runs = runs.read(cx);
                 assert!(runs.held_revisions.is_empty());
                 assert!(runs.get(first + 1).is_none());
+            });
+        }
+
+        #[gpui_kit::test]
+        fn a_reply_drops_the_follow_up_and_the_users_message_rearms_it(cx: &mut TestAppContext) {
+            let (app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
+            let first = cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
+                })
+                .unwrap()
+            });
+            wait_until_finished(cx, &runs, first);
+            let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
+            let follow_up = |due_in: i64| mcp::FollowUp {
+                session_id: session_id.clone(),
+                conversation_id: "19:chat".to_owned(),
+                after_seconds: 3600,
+                base_at: chrono::Utc::now(),
+                due_at: chrono::Utc::now() + chrono::Duration::seconds(due_in),
+                prompt: "nudge them".to_owned(),
+            };
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.schedule_follow_up(follow_up(3600), cx);
+                    // A reply from before the base message does not drop it.
+                    let base = runs.follow_ups[0].base_at.unwrap();
+                    runs.message_arrived(
+                        "19:chat",
+                        false,
+                        base - chrono::Duration::seconds(60),
+                        cx,
+                    );
+                    assert_eq!(runs.follow_ups.len(), 1);
+                    // The user's own later message restarts the silence count.
+                    let sent = chrono::Utc::now() + chrono::Duration::seconds(600);
+                    runs.message_arrived("19:chat", true, sent, cx);
+                    assert_eq!(runs.follow_ups[0].base_at, Some(sent));
+                    assert_eq!(
+                        runs.follow_ups[0].due_at,
+                        sent + chrono::Duration::seconds(3600)
+                    );
+                    // Anybody else writing after the base drops it.
+                    runs.message_arrived(
+                        "19:chat",
+                        false,
+                        sent + chrono::Duration::seconds(60),
+                        cx,
+                    );
+                    assert!(runs.follow_ups.is_empty());
+                    // And a pending one survives a restart.
+                    runs.schedule_follow_up(follow_up(3600), cx);
+                })
+            });
+            let reloaded = cx.update(|cx| cx.new(|cx| AgentRuns::new(app.clone(), cx)));
+            cx.update(|cx| {
+                assert_eq!(reloaded.read(cx).follow_ups_of(&session_id).len(), 1);
             });
         }
 

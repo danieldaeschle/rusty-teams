@@ -16,7 +16,8 @@ pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR, answers_wit
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
 pub use context::{
-    MessageContext, ThreadMessage, build_prompt, build_session_prompt, build_wakeup_prompt,
+    MessageContext, ThreadMessage, build_follow_up_prompt, build_prompt, build_session_prompt,
+    build_wakeup_prompt,
 };
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};

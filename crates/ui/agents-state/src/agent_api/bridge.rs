@@ -165,6 +165,8 @@ pub fn apply(
         }
         UiEvent::MeetingProposalsChanged
         | UiEvent::WakeupScheduled(_)
+        | UiEvent::FollowUpScheduled(_)
+        | UiEvent::MessageArrived { .. }
         | UiEvent::RevisionRequested(_)
         | UiEvent::AgentListening { .. }
         | UiEvent::NewChatDrafted(_)

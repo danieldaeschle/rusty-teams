@@ -1463,6 +1463,8 @@ agents:
     empty: Noch keine Agent-Läufe. Zeigen Sie auf eine Nachricht und klicken Sie auf die Roboter-Schaltfläche.
     running: Läuft
     show: Anzeigen
+    cancel_follow_up: "Nachhaken abbrechen"
+    follow_ups: "Nachhaken"
   settings:
     note: "Agents erhalten die Nachricht, den Absender und bis zu 20 frühere Nachrichten. Ohne Sie wird nichts an Teams gesendet."
     on_this_computer: AUF DIESEM COMPUTER
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Wacht um %{time} auf - %{reason}"
   revision_requested: "Änderung gewünscht - %{feedback}"
   woke_up: "Aufgewacht - %{reason}"
+  follows_up: "Hakt um %{time} nach, wenn niemand antwortet"
+  followed_up: "Nachgehakt - niemand hat geantwortet"
+  follow_up_replied: "Nachhaken verworfen - jemand hat geantwortet"
+  follow_up_unreadable: "Nachhaken verworfen - Chat nicht mehr lesbar"
   age_now: "jetzt"
   age_minutes: "%{n} Min."
   age_hours: "%{n} Std."

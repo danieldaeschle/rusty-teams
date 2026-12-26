@@ -1463,6 +1463,8 @@ agents:
     empty: 暂无智能体运行记录。将鼠标悬停在消息上，然后单击机器人按钮。
     running: 正在运行
     show: 显示
+    cancel_follow_up: "取消跟进"
+    follow_ups: "跟进"
   settings:
     note: "智能体会收到这条消息、发件人信息以及之前最多 20 条消息。默认由你审核后发送。关闭审核或临时授权免审后，智能体可直接发送。"
     on_this_computer: 此计算机上
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "将在 %{time} 唤醒 · %{reason}"
   revision_requested: "已要求修改：%{feedback}"
   woke_up: "已唤醒 · %{reason}"
+  follows_up: "若无人回复，将于 %{time} 跟进"
+  followed_up: "已跟进 - 无人回复"
+  follow_up_replied: "跟进已取消 - 有人回复了"
+  follow_up_unreadable: "跟进已取消 - 聊天不可读"
   age_now: "刚刚"
   age_minutes: "%{n} 分钟前"
   age_hours: "%{n} 小时前"
