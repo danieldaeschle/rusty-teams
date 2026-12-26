@@ -60,6 +60,7 @@ const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const CALLS_DISABLED: &str =
     "calls are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const SETTINGS_DISABLED: &str = "the app settings are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const RUNS_DISABLED: &str =
     "agent runs are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const STATUS_DISABLED: &str =
@@ -211,6 +212,18 @@ async fn answer(
         ("app", "report") => commands.ask_app(AppRequest::Report).await,
         ("org", "list") => match parse(&body) {
             Ok(asked) => commands.orgs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "list") => match parse(&body) {
+            Ok(asked) => commands.settings(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "get") => match parse(&body) {
+            Ok(asked) => commands.setting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "set") => match parse(&body) {
+            Ok(asked) => commands.change_setting(asked).await,
             Err(error) => Err(error),
         },
         ("agent", "list") => match parse(&body) {
@@ -651,6 +664,17 @@ struct EditMeetingAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct SettingAsked {
+    key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChangeSettingAsked {
+    key: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct RunsAsked {
     /// Only those that run now.
     #[serde(default)]
@@ -1004,6 +1028,7 @@ impl Commands {
                 "status": policy.status,
                 "calls": policy.calls,
                 "runs": policy.runs,
+                "settings": policy.settings,
             },
         }))
     }
@@ -1015,6 +1040,40 @@ impl Commands {
     async fn orgs(&self, asked: Page) -> Answer {
         let orgs = self.ask_app(AppRequest::Orgs).await?;
         asked.cut(orgs.as_array().cloned().unwrap_or_default())
+    }
+
+    async fn all_settings(&self) -> Result<Vec<Value>, Failure> {
+        let policy = self.policy();
+        if !policy.enabled || !policy.settings {
+            return Err(Failure::new("access_off", SETTINGS_DISABLED));
+        }
+        let settings = self.ask_app(AppRequest::Settings).await?;
+        Ok(settings.as_array().cloned().unwrap_or_default())
+    }
+
+    async fn settings(&self, asked: Page) -> Answer {
+        asked.cut(self.all_settings().await?)
+    }
+
+    async fn setting(&self, asked: SettingAsked) -> Answer {
+        let mut settings = self.all_settings().await?.into_iter();
+        settings
+            .find(|setting| setting["key"] == asked.key.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no setting {}", asked.key)))
+    }
+
+    async fn change_setting(&self, asked: ChangeSettingAsked) -> Answer {
+        let ChangeSettingAsked { key, value } = asked;
+        self.setting(SettingAsked { key: key.clone() }).await?;
+        let change = AppRequest::SetSetting {
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let changed = self.ask_app(change).await?;
+        if changed.is_null() {
+            return Err(Failure::argument(format!("{key} cannot be {value:?}")));
+        }
+        Ok(changed)
     }
 
     fn may_use_runs(&self) -> Result<(), Failure> {

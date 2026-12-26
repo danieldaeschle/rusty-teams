@@ -43,6 +43,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: OrgVerb,
     },
+    /// Notifications, sounds and the tray on this device.
+    Setting {
+        #[command(subcommand)]
+        verb: SettingVerb,
+    },
     /// The agents you set up.
     Agent {
         #[command(subcommand)]
@@ -336,6 +341,25 @@ pub enum TeamVerb {
     List {
         #[command(flatten)]
         extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SettingVerb {
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    Get {
+        /// Its `key` in `setting list`.
+        key: String,
+    },
+    /// Works at once.
+    Set {
+        /// Its `key` in `setting list`.
+        key: String,
+        /// on, off, or a name like the one it has now.
+        value: String,
     },
 }
 
@@ -927,6 +951,32 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
     .await
 }
 
+pub async fn setting(verb: SettingVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let item = match verb {
+        SettingVerb::List { extents } => {
+            return list(
+                &client,
+                ["setting", "list"],
+                asked([]),
+                &extents,
+                printer,
+                |item| format!("{}: {}", text_of(item, "key"), text_of(item, "value")),
+            )
+            .await;
+        }
+        SettingVerb::Get { key } => {
+            let asked = json!({"key": key});
+            client.ask("setting", "get", &asked).await?
+        }
+        SettingVerb::Set { key, value } => {
+            let asked = json!({"key": key, "value": value});
+            client.ask("setting", "set", &asked).await?
+        }
+    };
+    printer.single(&item, fields)
+}
+
 pub async fn org(verb: OrgVerb, printer: &mut Printer) -> Result<(), Failure> {
     let OrgVerb::List { extents } = verb;
     list(
@@ -1498,6 +1548,10 @@ mod tests {
         assert!(parses("teams calendar list"));
         assert!(parses("teams calendar set ID --shown off"));
         assert!(parses("teams agent list"));
+        assert!(parses("teams setting list"));
+        assert!(parses("teams setting get all_off"));
+        assert!(parses("teams setting set all_off on"));
+        assert!(!parses("teams setting set all_off"));
         assert!(parses("teams run list --running --limit 3"));
         assert!(parses("teams run get 7"));
         assert!(parses("teams run stop 7"));

@@ -27,6 +27,7 @@ const NOUNS: &[&str] = &[
     "reaction",
     "recording",
     "run",
+    "setting",
     "tab",
     "team",
     "transcript",

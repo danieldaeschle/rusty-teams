@@ -346,6 +346,13 @@ pub enum AppRequest {
         followed: Option<bool>,
         speed_dial: Option<bool>,
     },
+    /// The settings of this device, each with `key` and `value`.
+    Settings,
+    /// Answers null when there is no such setting, or it cannot have this value.
+    SetSetting {
+        key: String,
+        value: String,
+    },
     Agents,
     /// The runs of the agents, the newest first.
     Runs,

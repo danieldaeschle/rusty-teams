@@ -884,6 +884,10 @@ impl NotificationCenter {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
             }
+            AppEvent::DeviceSettings(settings) if *source == self.home => {
+                let settings = (**settings).clone();
+                self.update_settings(cx, |current| *current = settings);
+            }
             // Also from a chat window of another org, which the main window then shows.
             AppEvent::ShowConversation if !self.main_window_active(cx) => {
                 self.raise_main_window(cx)

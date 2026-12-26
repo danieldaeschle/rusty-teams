@@ -208,6 +208,16 @@ teams run start answer "19:abc@thread.v2" "MESSAGE_ID"
 
 Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. `run start` takes the `id` of an action from `agent list` and opens the dialog for this message in the app, where you start the agent yourself.
 
+## Settings of this device
+
+```bash
+teams setting list
+teams setting set all_off on
+teams setting set corner top_left
+```
+
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and it works at once. A switch is `on` or `off`. What the command itself may do is not among them.
+
 ## Export a chat with its pictures and files
 
 ```bash

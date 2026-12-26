@@ -4,6 +4,7 @@ use gpui_kit::App;
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::CallSummary;
+use state::notify::settings as device_settings;
 
 use crate::app_state::AppEvent;
 
@@ -19,6 +20,22 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
+        AppRequest::Settings => return Ok(settings(&app.read(cx).store)),
+        AppRequest::SetSetting { key, value } => {
+            return Ok(app.update(cx, |state, cx| {
+                let current = device_settings::load(&state.store);
+                let wanted = match value.as_str() {
+                    "on" => "true",
+                    "off" => "false",
+                    other => other,
+                };
+                let Some(changed) = device_settings::changed(&current, key, wanted) else {
+                    return Value::Null;
+                };
+                cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                json!({"key": key, "value": shown(wanted)})
+            }));
+        }
         AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
         AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
         AppRequest::AskToRun {
@@ -45,6 +62,8 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             AppRequest::Orgs
             | AppRequest::Report
             | AppRequest::Agents
+            | AppRequest::Settings
+            | AppRequest::SetSetting { .. }
             | AppRequest::Runs
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
@@ -107,6 +126,21 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
         })
         .map(call_now);
     serde_json::to_value(call).map_err(|error| error.to_string())
+}
+
+fn settings(store: &store::Store) -> Value {
+    let items = device_settings::items(&device_settings::load(store)).into_iter();
+    items
+        .map(|(key, value)| json!({"key": key, "value": shown(&value)}))
+        .collect()
+}
+
+fn shown(value: &str) -> &str {
+    match value {
+        "true" => "on",
+        "false" => "off",
+        other => other,
+    }
 }
 
 fn orgs(orgs: &app_base::orgs::Orgs) -> Value {

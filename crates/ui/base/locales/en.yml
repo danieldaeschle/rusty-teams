@@ -530,6 +530,8 @@ settings:
     calls_detail: "The \"teams\" command can read your call list and the running call, hang up, and turn the microphone and camera off. It cannot turn them on. It calls a chat only after you confirm it"
     runs: "Agent runs"
     runs_detail: "The \"teams\" command can list your agents and their runs in the chats you allowed, read what a run answered, and stop it. It cannot start one"
+    app_settings: "App settings"
+    app_settings_detail: "The \"teams\" command can read and change the notification, sound and tray settings of this device. It cannot change what is allowed here"
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"

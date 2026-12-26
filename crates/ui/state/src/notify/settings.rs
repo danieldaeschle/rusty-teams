@@ -20,6 +20,30 @@ pub fn save(store: &Store, settings: &Settings) {
 }
 
 fn serialize(settings: &Settings) -> String {
+    let lines = items(settings).into_iter();
+    lines
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `settings` with one of its [`items`] changed. None for an unknown key or a value it cannot have.
+pub fn changed(settings: &Settings, key: &str, value: &str) -> Option<Settings> {
+    let mut items = items(settings);
+    items.iter_mut().find(|(known, _)| known == key)?.1 = value.to_owned();
+    let text: Vec<String> = (items.iter())
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    let changed = Settings {
+        account: settings.account.clone(),
+        ..parse(&text.join("\n"))
+    };
+    // A value that does not exist was left out or replaced.
+    (self::items(&changed) == items).then_some(changed)
+}
+
+/// Every setting of this device by its key, with its value as text.
+pub fn items(settings: &Settings) -> Vec<(String, String)> {
     let sounds = &settings.sounds;
     let ringtones = RingtoneCallType::ALL.map(|call_type| {
         (
@@ -67,9 +91,7 @@ fn serialize(settings: &Settings) -> String {
     ]
     .into_iter()
     .chain(ringtones)
-    .map(|(key, value)| format!("{key}={value}"))
-    .collect::<Vec<_>>()
-    .join("\n")
+    .collect()
 }
 
 fn parse(text: &str) -> Settings {
@@ -190,6 +212,26 @@ mod tests {
     fn empty_or_garbage_gives_defaults() {
         assert_eq!(parse(""), Settings::default());
         assert_eq!(parse("junk\ncorner=nowhere"), Settings::default());
+    }
+
+    #[test]
+    fn one_setting_is_changed_by_its_key() {
+        let settings = Settings::default();
+        let quiet = changed(&settings, "all_off", "true").unwrap();
+        assert!(quiet.all_off);
+        assert_eq!(changed(&quiet, "all_off", "false"), Some(settings.clone()));
+        let corner = changed(&settings, "corner", Corner::TopLeft.key()).unwrap();
+        assert_eq!(corner.corner, Corner::TopLeft);
+        for (key, value) in [
+            ("all_off", "maybe"),
+            ("corner", "nowhere"),
+            ("sound_type", "nothing"),
+            ("ringtone.regular", "nothing"),
+            ("unknown", "true"),
+            ("sound", "true\nall_off=true"),
+        ] {
+            assert_eq!(changed(&settings, key, value), None, "{key}={value}");
+        }
     }
 
     #[test]

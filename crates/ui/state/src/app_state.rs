@@ -177,6 +177,8 @@ pub enum AppEvent {
     },
     /// For the calendar of this org, which lives above this crate.
     Calendar(CalendarRequest),
+    /// The `teams` command changed the notification settings of this device.
+    DeviceSettings(Box<crate::notify::rules::Settings>),
     /// The `teams` command ticks or unticks one of the other Outlook calendars.
     ShowCalendar {
         calendar_id: String,

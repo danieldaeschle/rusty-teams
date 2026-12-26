@@ -530,6 +530,8 @@ settings:
     calls_detail: "Lệnh \"teams\" có thể đọc danh sách cuộc gọi và cuộc gọi đang diễn ra, gác máy, tắt micrô và camera. Lệnh không thể bật chúng. Lệnh chỉ gọi một cuộc trò chuyện sau khi bạn xác nhận"
     runs: "Lượt chạy trợ lý AI"
     runs_detail: "Lệnh \"teams\" có thể liệt kê các trợ lý AI và lượt chạy của chúng trong các cuộc trò chuyện bạn cho phép, đọc câu trả lời của một lượt chạy và dừng nó. Lệnh không thể bắt đầu lượt chạy"
+    app_settings: "Cài đặt ứng dụng"
+    app_settings_detail: "Lệnh \"teams\" có thể đọc và thay đổi cài đặt thông báo, âm thanh và khay hệ thống của thiết bị này. Lệnh không thể thay đổi những gì được phép ở đây"
     review: "Duyệt trước khi gửi"
     review_off: "Tắt: trợ lý AI gửi và bày tỏ cảm xúc ngay lập tức dưới danh nghĩa của bạn"
     review_on: "Thẻ phía trên khung soạn thảo, ghi chú dưới tin nhắn. Bạn quyết định"

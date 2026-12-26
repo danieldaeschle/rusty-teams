@@ -530,6 +530,8 @@ settings:
     calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz. Bir sohbeti yalnızca siz onaylayınca arar"
     runs: "Agent çalıştırmaları"
     runs_detail: "\"teams\" komutu agent'larınızı ve izin verdiğiniz sohbetlerdeki çalıştırmalarını listeleyebilir, bir çalıştırmanın yanıtını okuyabilir ve onu durdurabilir. Yeni bir çalıştırma başlatamaz"
+    app_settings: "Uygulama ayarları"
+    app_settings_detail: "\"teams\" komutu bu cihazın bildirim, ses ve sistem tepsisi ayarlarını okuyabilir ve değiştirebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin

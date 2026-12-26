@@ -72,6 +72,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Draft { verb } => arguments::draft(verb, &mut printer).await,
         Noun::Team { verb } => arguments::team(verb, &mut printer).await,
         Noun::Org { verb } => arguments::org(verb, &mut printer).await,
+        Noun::Setting { verb } => arguments::setting(verb, &mut printer).await,
         Noun::Agent { verb } => run::agent(verb, &mut printer).await,
         Noun::Run { verb } => run::run(verb, &mut printer).await,
         Noun::Tab { verb } => arguments::tab(verb, &mut printer).await,

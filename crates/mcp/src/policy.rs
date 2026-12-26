@@ -51,6 +51,8 @@ pub struct AgentPolicy {
     pub calls: bool,
     /// See the agents, their runs and what they answered, and stop a run.
     pub runs: bool,
+    /// Read and change the settings of the app on this device.
+    pub settings: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -73,6 +75,7 @@ impl Default for AgentPolicy {
             status: false,
             calls: false,
             runs: false,
+            settings: false,
             granted: BTreeSet::new(),
         }
     }
@@ -281,6 +284,7 @@ mod tests {
                 && !policy.status
                 && !policy.calls
                 && !policy.runs
+                && !policy.settings
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);
