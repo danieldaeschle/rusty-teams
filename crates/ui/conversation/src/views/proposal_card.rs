@@ -767,6 +767,7 @@ pub fn render(
             entry.message_bodies.is_empty() && !entry.proposal.text.is_empty(),
             |draft| draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx)),
         )
+        .children(entry.proposal.gif.as_ref().map(gif_preview))
         .when(!labels.is_empty(), |draft| {
             draft.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(
@@ -798,7 +799,6 @@ pub fn render(
         .children(quote)
         .children(scheduled)
         .child(draft)
-        .children(entry.proposal.gif.as_ref().map(gif_preview))
         .children(images);
     let chips_shown = allow_chips.is_some();
     let session = entry
