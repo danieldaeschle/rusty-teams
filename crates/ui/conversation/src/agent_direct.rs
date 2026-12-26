@@ -98,24 +98,24 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
     }
 }
 
-pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
+pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) -> bool {
     let conversation_id = entry.proposal.conversation_id.clone();
     let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
     let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
         agent_api::hold_for_review(&conversation_id, cx);
-        return;
+        return false;
     };
     if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, reason, cx);
-        return;
+        return false;
     }
     if let Some(send_at) = entry.proposal.send_at
         && send_at <= Utc::now()
     {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, tr("proposal.send_at_past"), cx);
-        return;
+        return false;
     }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
@@ -129,7 +129,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
-        return;
+        return false;
     }
     let Route {
         target,
@@ -154,18 +154,19 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
-        return;
+        return true;
     }
     if let Some(send_at) = entry.proposal.send_at {
         agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
         schedule_queued(state, engine, delivery, send_at, cx);
-        return;
+        return true;
     }
     if let Some(record) = delivery.record() {
         state.read(cx).store.put_outbox(&record).ok();
     }
     agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
+    true
 }
 
 /// Why the draft's files cannot go to this conversation: the composer refuses them there too.
