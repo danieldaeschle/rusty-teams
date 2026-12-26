@@ -1839,6 +1839,7 @@ fn end_share_sound(s: &mut setup::DriveState, rule: MicRule) {
         plan,
         false,
         None,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
     )
     .unwrap();
     swap_audio_track(&s.current.peer, &bridge.track).unwrap();

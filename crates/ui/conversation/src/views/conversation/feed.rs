@@ -264,11 +264,19 @@ impl ConversationView {
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
             self.open_thread(root_id, window, cx);
-            if let Some(quote) = quote {
-                let added = self
-                    .composer
-                    .update(cx, |composer, cx| composer.add_reply(quote, cx));
-                self.note_added_reply(added, cx);
+            // The quote belongs to the thread, so it goes in the composer of the pane.
+            if let Some(quote) = quote
+                && let Some(pane) = self.thread_pane.as_ref().map(|pane| pane.view.clone())
+            {
+                pane.update(cx, |pane, cx| {
+                    let added = pane.composer.update(cx, |composer, cx| {
+                        if composer.is_editing() {
+                            composer.cancel_edit(window, cx);
+                        }
+                        composer.add_reply(quote, cx)
+                    });
+                    pane.note_added_reply(added, cx);
+                });
             }
             return;
         }
@@ -486,8 +494,16 @@ impl ConversationView {
             self.close_reply_editor(cx);
             return true;
         }
+        if self.in_pane {
+            cx.emit(super::thread_pane::PaneEvent::Close);
+            return true;
+        }
         if self.new_post_open && self.in_feed() {
             self.cancel_new_post(window, cx);
+            return true;
+        }
+        if self.thread_pane.is_some() {
+            self.close_thread_pane(Some(window), cx);
             return true;
         }
         if matches!(
@@ -547,12 +563,15 @@ impl ConversationView {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
         if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
-            // The reply goes into the main composer: an edit still open there would take it.
+            // The thread opens beside the posts, in a view with a composer of its own. An edit
+            // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {
                 if composer.is_editing() {
                     composer.cancel_edit(window, cx);
                 }
             });
+            self.open_thread_pane(root_id, false, window, cx);
+            return;
         }
         self.enter_thread_mode(root_id.clone(), cx);
         self.reload_pending(cx);
@@ -564,6 +583,13 @@ impl ConversationView {
 
     /// Root post of the channel conversation on screen.
     pub fn open_thread_root(&self) -> Option<String> {
+        self.pane_root()
+            .map(str::to_owned)
+            .or_else(|| self.mode_thread_root())
+    }
+
+    /// The thread that fills the whole view, not the one in the pane.
+    pub(super) fn mode_thread_root(&self) -> Option<String> {
         match &self.current.as_ref()?.mode {
             ViewMode::Thread(root_id) => Some(root_id.clone()),
             ViewMode::Flat | ViewMode::ThreadList => None,
@@ -602,7 +628,16 @@ impl ConversationView {
             return;
         }
         if open.is_some() {
-            self.back_to_threads(cx);
+            if self.pane_root().is_some() {
+                // Going on to another thread keeps the pane's place; going back to the posts closes it.
+                if root_id.is_some() {
+                    self.leave_thread_pane(cx);
+                } else {
+                    self.close_thread_pane(Some(window), cx);
+                }
+            } else {
+                self.back_to_threads(cx);
+            }
         }
         // A thread opened offline may have only replies cached: any message of it will do.
         let Some(root_id) = root_id else { return };

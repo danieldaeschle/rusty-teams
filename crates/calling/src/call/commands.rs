@@ -774,7 +774,10 @@ pub(super) async fn on_command(
                     }
                 }
             } else if direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                // Off is off at once; the offer that says so waits for the running change.
+                s.camera_stop_untold = true;
+                s.local_video.stop_camera();
+                control.send(CallUpdate::Camera(false));
             } else if direct {
                 s.local_video.stop_camera();
                 match offer_same_peer(
@@ -1776,12 +1779,8 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::EndMeeting) => {
-            silence_for_hold(
-                true,
-                s.muted,
-                live.audio.as_ref(),
-                s.software_audio.as_ref(),
-            );
+            silence_for_hold(true, true, live.audio.as_ref(), s.software_audio.as_ref());
+            control.command_done();
             stop_local_publish(
                 &mut s.local_video,
                 &s.remote,
@@ -1824,12 +1823,8 @@ pub(super) async fn hangup(
     state: &mut CallState,
 ) -> DriveStep {
     // The window closes now, so nobody may hear the user during the steps below.
-    silence_for_hold(
-        true,
-        s.muted,
-        live.audio.as_ref(),
-        s.software_audio.as_ref(),
-    );
+    silence_for_hold(true, true, live.audio.as_ref(), s.software_audio.as_ref());
+    control.command_done();
     // Stop publishing before leave so remotes do not keep a frozen camera tile.
     let control = &*control;
     leave_then(

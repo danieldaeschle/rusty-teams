@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: Zobacz wszystkich na tym czacie
     back: Wstecz
     pinned_post: Przypięty wpis
+  thread_pane:
+    threads: "Wątki"
+    new: "Nowy wątek"
+    send_to: "Wyślij do: tylko wątek"
+    close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału
     conversation: Konwersacja

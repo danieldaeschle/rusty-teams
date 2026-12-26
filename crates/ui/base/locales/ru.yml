@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: Показать всех участников этого чата
     back: Назад
     pinned_post: Закрепленная публикация
+  thread_pane:
+    threads: "Цепочки"
+    new: "Новая цепочка"
+    send_to: "Отправить в: только цепочка"
+    close: "Закрыть цепочку"
   header:
     back_to_channel: Назад к каналу
     conversation: Беседа
