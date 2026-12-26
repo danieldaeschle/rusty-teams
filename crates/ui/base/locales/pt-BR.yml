@@ -519,7 +519,7 @@ settings:
     port_invalid: "Insira uma porta de 1 a 65535. Nada foi salvo."
     removing: "Removendo..."
     organize: "Organizar minha lista de chats"
-    organize_detail: "O comando \"teams\" pode fixar, silenciar e ocultar conversas, alterar suas seções, salvar mensagens, e ler e escrever seus rascunhos. Ninguém mais percebe"
+    organize_detail: "O comando \"teams\" pode fixar, silenciar e ocultar conversas, alterar suas seções, salvar mensagens, e ler e escrever seus rascunhos. Também altera quem você segue e sua discagem rápida. Ninguém mais percebe"
     manage: "Alterar chats em grupo"
     manage_detail: "O comando \"teams\" pode iniciar chats, renomear chats em grupo, adicionar e remover pessoas, fixar mensagens e sair de chats. Você confirma cada alteração em um cartão no aplicativo"
     status: "Definir meu status"

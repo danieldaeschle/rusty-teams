@@ -330,6 +330,14 @@ pub enum CallRequest {
     Decline,
     /// Opens the screen before a meeting, by its link or its chat.
     Join(String),
+    /// Tells the user when somebody is available, or keeps them on speed dial. Both are kept only
+    /// in the app.
+    KeepPerson {
+        user_id: String,
+        name: String,
+        followed: Option<bool>,
+        speed_dial: Option<bool>,
+    },
     /// Shows a conversation in the main window, at a message or at its end.
     Show {
         conversation_id: String,

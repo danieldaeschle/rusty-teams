@@ -519,7 +519,7 @@ settings:
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
     removing: "Usuwanie..."
     organize: "Porządkowanie mojej listy czatów"
-    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Nikt inny tego nie widzi"
+    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Zmienia też, kogo obserwujesz, oraz szybkie wybieranie. Nikt inny tego nie widzi"
     manage: "Zmienianie czatów grupowych"
     manage_detail: "Polecenie „teams” może rozpoczynać czaty, zmieniać nazwy czatów grupowych, dodawać i usuwać osoby, przypinać wiadomości oraz opuszczać czaty. Każdą zmianę potwierdzasz na karcie w aplikacji"
     status: "Ustawianie mojego statusu"

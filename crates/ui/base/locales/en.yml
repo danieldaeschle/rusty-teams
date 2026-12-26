@@ -519,7 +519,7 @@ settings:
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
     removing: "Removing..."
     organize: "Organize my chat list"
-    organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. Nobody else notices"
+    organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. It also changes whom you follow and your speed dial. Nobody else notices"
     manage: "Change group chats"
     manage_detail: "The \"teams\" command can start chats, rename group chats, add and remove people, pin messages and leave chats. You confirm every change on a card in the app"
     status: "Set my status"

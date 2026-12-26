@@ -250,6 +250,10 @@ async fn answer(
             Ok(asked) => commands.person(asked).await,
             Err(error) => Err(error),
         },
+        ("person", "set") => match parse(&body) {
+            Ok(asked) => commands.keep_person(asked).await,
+            Err(error) => Err(error),
+        },
         ("person", "search") => parse(&body).and_then(|asked| commands.people(asked)),
         ("presence", "get") => match parse(&body) {
             Ok(asked) => commands.presence(asked).await,
@@ -516,6 +520,13 @@ struct PeopleAsked {
 #[derive(Debug, Deserialize)]
 struct PersonAsked {
     person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct KeepPersonAsked {
+    person: String,
+    followed: Option<bool>,
+    speed_dial: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1639,6 +1650,31 @@ impl Commands {
             item.extend(details);
         }
         Ok(item)
+    }
+
+    async fn keep_person(&self, asked: KeepPersonAsked) -> Answer {
+        self.may_organize()?;
+        if asked.followed.is_none() && asked.speed_dial.is_none() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        let person = self.known_people()?.remove(&asked.person);
+        if self.is_me(&asked.person) {
+            return Err(Failure::argument("this is you"));
+        }
+        let person =
+            person.ok_or_else(|| Failure::not_found(format!("no person {}", asked.person)))?;
+        let keep = CallRequest::KeepPerson {
+            user_id: asked.person.clone(),
+            name: person.name,
+            followed: asked.followed,
+            speed_dial: asked.speed_dial,
+        };
+        (self.hub.ask_call(keep).await).map_err(|error| Failure::new("unavailable", error))?;
+        Ok(json!({
+            "id": asked.person,
+            "followed": asked.followed,
+            "speed_dial": asked.speed_dial,
+        }))
     }
 
     fn tabs(&self, asked: TabsAsked) -> Answer {

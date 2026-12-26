@@ -378,6 +378,17 @@ pub enum PersonVerb {
         /// Its id, as in `person search`, or `me`.
         person: String,
     },
+    /// Changes what the app keeps about somebody. Nobody else notices.
+    #[command(group = clap::ArgGroup::new("keep").required(true).multiple(true))]
+    Set {
+        /// Their id, as in `person search`.
+        person: String,
+        /// The app tells you when they are available or offline.
+        #[arg(long, value_name = "on|off", group = "keep")]
+        followed: Option<Switch>,
+        #[arg(long, value_name = "on|off", group = "keep")]
+        speed_dial: Option<Switch>,
+    },
     /// By a part of the name.
     Search {
         query: String,
@@ -936,6 +947,20 @@ pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failu
     let client = Client::new()?;
     let (query, extents) = match verb {
         PersonVerb::Search { query, extents } => (query, extents),
+        PersonVerb::Set {
+            person,
+            followed,
+            speed_dial,
+        } => {
+            let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
+            let asked = json!({
+                "person": person,
+                "followed": on(followed),
+                "speed_dial": on(speed_dial),
+            });
+            let done = client.ask("person", "set", &asked).await?;
+            return printer.single(&done, fields);
+        }
         PersonVerb::Get { person } => {
             let item = (client.ask("person", "get", &json!({"person": person}))).await?;
             return printer.single(&item, fields);
@@ -1409,6 +1434,8 @@ mod tests {
         assert!(!parses("teams file add 19:x"));
         assert!(!parses("teams app open"));
         assert!(parses("teams person get me"));
+        assert!(parses("teams person set ID --followed on --speed-dial off"));
+        assert!(!parses("teams person set ID"));
         assert!(parses("teams tab list 19:x --limit 5"));
         assert!(parses("teams meeting delete ID --no-wait"));
         assert!(parses(

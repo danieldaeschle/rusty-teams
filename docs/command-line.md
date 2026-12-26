@@ -81,7 +81,7 @@ teams member list "19:abc@thread.v2" --presence -o json | jq -r '.items[] | sele
 
 Works for the members of a chat you allowed, not for channels. `availability` is empty for people whose status Teams does not tell.
 
-`person get` shows what the profile card shows: mail address, phone, job, manager, time zone, status message and automatic reply. `person get me` is you. `person search`, `person get` and `presence get` know only the people in chats you allowed, not everybody in your organization. `chat_id` is your chat with that person, when you allowed it. `presence get` without a person is your own status.
+`person get` shows what the profile card shows: mail address, phone, job, manager, time zone, status message and automatic reply. `person get me` is you. `person set ID --followed on` tells you when somebody is available, `--speed-dial on` puts them on your speed dial; both stay in the app and need **Organize my chat list**. `person search`, `person get` and `presence get` know only the people in chats you allowed, not everybody in your organization. `chat_id` is your chat with that person, when you allowed it. `presence get` without a person is your own status.
 
 ```bash
 teams presence set --status dnd --message "In focus time" --for 2h

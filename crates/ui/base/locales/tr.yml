@@ -519,7 +519,7 @@ settings:
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
     removing: Kaldırılıyor...
     organize: "Sohbet listemi düzenle"
-    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Başka kimse fark etmez"
+    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Kimleri takip ettiğinizi ve hızlı aramanızı da değiştirir. Başka kimse fark etmez"
     manage: "Grup sohbetlerini değiştir"
     manage_detail: "\"teams\" komutu sohbet başlatabilir, grup sohbetlerini yeniden adlandırabilir, kişi ekleyip çıkarabilir, iletileri sabitleyebilir ve sohbetlerden ayrılabilir. Her değişikliği uygulamadaki bir kartta onaylarsınız"
     status: "Durumumu ayarla"

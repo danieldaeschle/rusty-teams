@@ -519,7 +519,7 @@ settings:
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
     organize: "Usporiadať môj zoznam chatov"
-    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Nikto iný si to nevšimne"
+    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Mení aj to, koho sledujete, a rýchlu voľbu. Nikto iný si to nevšimne"
     manage: "Meniť skupinové chaty"
     manage_detail: "Príkaz „teams“ môže začať chaty, premenovať skupinové chaty, pridávať a odstraňovať ľudí, pripínať správy a opúšťať chaty. Každú zmenu potvrdíte na karte v aplikácii"
     status: "Nastavovať môj stav"

@@ -3731,6 +3731,27 @@ async fn the_command_shows_a_known_person_and_the_tabs_of_a_channel() {
     let (status, _) = command(&harness, "person/get", json!({"person": "user-eve"})).await;
     assert_eq!(status, 404);
 
+    for (person, change, expected) in [
+        ("user-ada", json!({"followed": true}), 403),
+        ("user-ada", json!({}), 400),
+        ("user-eve", json!({"followed": true}), 404),
+        ("user-me", json!({"speed_dial": true}), 400),
+        // No app runs behind this server, so nobody answers what passed the checks.
+        ("user-ada", json!({"speed_dial": true}), 502),
+    ] {
+        if expected != 403 {
+            let policy = harness.hub.saved_policy();
+            harness.hub.set_policy(AgentPolicy {
+                organize: true,
+                ..policy
+            });
+        }
+        let mut asked = change;
+        asked["person"] = json!(person);
+        let (status, answer) = command(&harness, "person/set", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+
     let tab = store::ChannelTabRecord {
         tab_id: "t1".into(),
         name: "Plan".into(),

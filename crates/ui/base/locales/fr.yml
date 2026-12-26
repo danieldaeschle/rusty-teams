@@ -519,7 +519,7 @@ settings:
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
     removing: "Suppression..."
     organize: "Organiser ma liste de conversations"
-    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Personne d'autre ne le voit"
+    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Elle modifie aussi les personnes que vous suivez et votre numérotation abrégée. Personne d'autre ne le voit"
     manage: "Modifier les conversations de groupe"
     manage_detail: "La commande « teams » peut démarrer des conversations, renommer des conversations de groupe, ajouter et retirer des personnes, épingler des messages et quitter des conversations. Vous confirmez chaque modification sur une carte dans l'application"
     status: "Définir mon statut"

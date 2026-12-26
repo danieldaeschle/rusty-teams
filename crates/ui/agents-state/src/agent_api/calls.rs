@@ -37,6 +37,22 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                 }
                 state.call_summary()
             }
+            CallRequest::KeepPerson {
+                user_id,
+                name,
+                followed,
+                speed_dial,
+            } => {
+                if let Some(followed) = followed {
+                    state.set_presence_followed(&user_id, &name, followed, cx);
+                }
+                match speed_dial {
+                    Some(true) => state.add_to_speed_dial(&user_id, &name, cx),
+                    Some(false) => state.remove_from_speed_dial(&user_id, cx),
+                    None => {}
+                }
+                None
+            }
             CallRequest::Show {
                 conversation_id,
                 message_id,
