@@ -157,3 +157,16 @@ fn opencode_jsonl_parses_steps_text_session_and_finish() {
     );
     assert!(parser.finish().is_empty());
 }
+
+#[test]
+fn an_opencode_run_that_only_used_tools_succeeds_without_text() {
+    let mut parser = OutputParser::new(OutputFormat::OpenCodeJsonl);
+    parser.feed(r#"{"type":"tool_use","part":{"tool":"teams_write_message"}}"#);
+    let stopped = parser.feed(r#"{"type":"step_finish","part":{"reason":"tool-calls"}}"#);
+    assert!(stopped.is_empty());
+    assert_eq!(
+        parser.feed(r#"{"type":"step_finish","part":{"reason":"stop"}}"#),
+        vec![RunEvent::Final(String::new())]
+    );
+    assert!(parser.finish().is_empty());
+}

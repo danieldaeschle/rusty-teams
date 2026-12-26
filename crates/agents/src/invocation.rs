@@ -428,12 +428,15 @@ fn resume_with_flag(
         } else if profile.output == crate::profile::OutputFormat::OpenCodeJsonl
             && !profile.command.contains(OPENCODE_SESSION_FLAG)
         {
-            if profile.command.contains("{prompt}") {
-                profile
-                    .command
-                    .replace("{prompt}", &format!("{OPENCODE_SESSION_FLAG} {{prompt}}"))
-            } else {
-                format!("{} {OPENCODE_SESSION_FLAG}", profile.command)
+            // Before the prompt with its quotes, else the option becomes a part of the prompt.
+            let prompt = ["\"{prompt}\"", "'{prompt}'", "{prompt}"]
+                .into_iter()
+                .find(|prompt| profile.command.contains(prompt));
+            match prompt {
+                Some(prompt) => {
+                    (profile.command).replace(prompt, &format!("{OPENCODE_SESSION_FLAG} {prompt}"))
+                }
+                None => format!("{} {OPENCODE_SESSION_FLAG}", profile.command),
             }
         } else {
             profile.command.clone()
@@ -1369,5 +1372,24 @@ mod tests {
         .unwrap();
         assert!(resumed.run.args.contains(&"--session".to_string()));
         assert!(resumed.run.args.contains(&"ses_abc_123".to_string()));
+
+        for command in [
+            "opencode run --format json \"{prompt}\"",
+            "opencode run --format json '{prompt}'",
+            "opencode run --format json {prompt}",
+        ] {
+            let quoted = AgentProfile {
+                command: command.to_owned(),
+                ..AgentProfile::opencode_host()
+            };
+            let resumed =
+                resume_invocation(&quoted, &action, "go on", "ses_1", None, None).unwrap();
+            let args: Vec<&str> = resumed.run.args.iter().map(String::as_str).collect();
+            assert_eq!(
+                args,
+                ["run", "--format", "json", "--session", "ses_1", "go on"],
+                "{command}"
+            );
+        }
     }
 }

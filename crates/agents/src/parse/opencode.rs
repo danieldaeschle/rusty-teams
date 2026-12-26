@@ -38,11 +38,10 @@ pub(super) fn parse_line(
             }
         }
         Some("step_finish") => {
-            if value.pointer("/part/reason").and_then(Value::as_str) == Some("stop")
-                && let Some(text) = last_text.take()
-            {
+            // Without text when the agent only used tools, such as writing the message itself.
+            if value.pointer("/part/reason").and_then(Value::as_str) == Some("stop") {
                 *saw_final = true;
-                events.push(RunEvent::Final(text));
+                events.push(RunEvent::Final(last_text.take().unwrap_or_default()));
             }
         }
         Some("error") => {
