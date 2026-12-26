@@ -2084,6 +2084,7 @@ conversation:
   beginning: "Это начало беседы"
   no_posts: "В этом канале пока нет публикаций"
 proposal:
+  no_urgent: "В этом чате нельзя отправлять срочные сообщения"
   send_and_allow: Отправить и разрешить на
   pill_unreact: "убрать %{emoji}"
   pill_delete: "удалить это сообщение"

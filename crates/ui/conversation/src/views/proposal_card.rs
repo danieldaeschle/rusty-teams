@@ -377,7 +377,7 @@ pub fn outgoing_for(
         images,
         files: Vec::new(),
         link_preview: None,
-        importance: Default::default(),
+        importance: entry.proposal.importance,
     }
 }
 
@@ -709,6 +709,10 @@ pub fn render(
         .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |draft| draft.opacity(0.6))
+        .children(super::message_row::importance_header(
+            entry.proposal.importance,
+            true,
+        ))
         .children(subject)
         .children(documents)
         .when(!entry.message_bodies.is_empty(), |draft| {
@@ -943,13 +947,15 @@ mod tests {
 
     #[test]
     fn send_hands_images_and_mentions_to_the_outgoing_message() {
-        let entry = sample_entry(
+        let mut entry = sample_entry(
             "Thanks @Ada Example and @Bo",
             &[("u1", "Ada Example"), ("u2", "Bo")],
             &[sample_png(2, 0), sample_png(3, 0)],
         );
+        entry.proposal.importance = store::MessageImportance::High;
         assert!(!needs_upload(&entry, Destination::Chat));
         let outgoing = outgoing_for(&entry, None, Destination::Chat);
+        assert_eq!(outgoing.extras().importance, Some("high"));
         assert_eq!(
             outgoing.mentions,
             [

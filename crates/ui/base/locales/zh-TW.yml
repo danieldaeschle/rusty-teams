@@ -2084,6 +2084,7 @@ conversation:
   beginning: "這是對話的開端"
   no_posts: "這個頻道還沒有貼文"
 proposal:
+  no_urgent: "此聊天無法傳送緊急訊息"
   send_and_allow: 傳送並允許期間為
   pill_unreact: "移除 %{emoji}"
   pill_delete: "刪除這則訊息"

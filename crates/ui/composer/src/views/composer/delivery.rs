@@ -48,6 +48,10 @@ impl Composer {
         allowed_importance(self.importance, self.urgent_availability(cx))
     }
 
+    pub fn set_importance(&mut self, importance: MessageImportance) {
+        self.importance = importance;
+    }
+
     pub(super) fn reset_importance(&mut self) {
         self.importance = MessageImportance::Normal;
         self.delivery_menu = false;

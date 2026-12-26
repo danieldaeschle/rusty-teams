@@ -22,7 +22,7 @@ use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
+use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageImportance, MessageRecord, RecentScope, Store};
 
 use crate::auth::Caller;
 use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
@@ -216,6 +216,8 @@ pub struct WriteMessageParams {
     pub reply_to_message_id: Option<String>,
     /// Subject of a new channel post. Only for a channel without reply_to_message_id.
     pub subject: Option<String>,
+    /// "important" marks the message as important. "urgent" also notifies everyone in a chat every 2 minutes for 20 minutes: only when the user asked for it. Not with messages or send_at.
+    pub importance: Option<String>,
     /// Send later with Teams' scheduled send: ISO 8601 with offset, in the future and at most 7 days ahead. The same review as a normal write applies; accepting schedules it in Teams instead of sending now. Not with images, files or a subject, and not in the notes chat.
     pub send_at: Option<DateTime<Utc>>,
     /// Your session id, so the user can tell messages of different sessions apart.
@@ -1641,6 +1643,10 @@ impl TeamsTools {
             kind,
             params.reply_to_message_id.is_some(),
         )?;
+        let importance = message_importance(params.importance.as_deref(), kind)?;
+        if importance.is_marked() && (params.send_at.is_some() || params.messages.is_some()) {
+            return Err("importance cannot be combined with messages or send_at".to_owned());
+        }
         if let Some(send_at) = params.send_at {
             check_send_at(
                 send_at,
@@ -1740,6 +1746,7 @@ impl TeamsTools {
                     send_at,
                     forward: None,
                     messages,
+                    importance,
                     mentions,
                     images,
                     files,
@@ -2329,6 +2336,23 @@ fn owned_recordings(
 }
 
 const MAX_PROPOSAL_MESSAGES: usize = 3;
+
+fn message_importance(
+    asked: Option<&str>,
+    kind: ConversationKind,
+) -> Result<MessageImportance, String> {
+    match asked {
+        None | Some("normal") => Ok(MessageImportance::Normal),
+        Some("important") => Ok(MessageImportance::High),
+        Some("urgent") if kind == ConversationKind::Channel => {
+            Err("urgent messages work only in chats".to_owned())
+        }
+        Some("urgent") => Ok(MessageImportance::Urgent),
+        Some(other) => Err(format!(
+            "importance must be normal, important or urgent, not {other}"
+        )),
+    }
+}
 
 fn validate_messages(
     raw_messages: Option<Vec<String>>,

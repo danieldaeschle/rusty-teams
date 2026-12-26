@@ -514,6 +514,7 @@ pub struct AgentProposalRecord {
     pub forward: Option<(String, String)>,
     /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,

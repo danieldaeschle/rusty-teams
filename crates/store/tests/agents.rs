@@ -34,6 +34,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         send_at: None,
         forward: None,
         messages: Vec::new(),
+        importance: Default::default(),
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),
@@ -143,6 +144,7 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
         images: vec![image],
         subject: Some("Release plan".to_owned()),
         messages: vec!["one".to_owned(), "two".to_owned()],
+        importance: store::MessageImportance::Urgent,
         ..proposal("p1", "c1", 1)
     };
     store.insert_agent_proposal(&rich).unwrap();

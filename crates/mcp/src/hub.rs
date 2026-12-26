@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use store::MessageImportance;
 use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
@@ -116,6 +117,9 @@ pub struct Revision {
     pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
+    /// `high` or `urgent`, as Teams names them.
+    #[serde(default)]
+    pub importance: Option<String>,
     /// The scheduled send the draft asked for, so the rewrite can keep it.
     #[serde(default)]
     pub send_at: Option<DateTime<Utc>>,
@@ -148,6 +152,7 @@ pub struct Proposal {
     pub forward: Option<ForwardedFrom>,
     /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -204,6 +209,7 @@ pub struct NewProposal {
     pub send_at: Option<DateTime<Utc>>,
     pub forward: Option<ForwardedFrom>,
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -1407,6 +1413,7 @@ impl AgentHub {
             send_at: new.send_at,
             forward: new.forward,
             messages: new.messages,
+            importance: new.importance,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1437,6 +1444,7 @@ impl AgentHub {
                 forward: (proposal.forward.as_ref())
                     .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
                 messages: proposal.messages.clone(),
+                importance: proposal.importance,
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1807,6 +1815,7 @@ impl AgentHub {
             ),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
+            importance: proposal.importance.stored().map(str::to_owned),
             send_at: proposal.send_at,
             asked_at: now_millis(),
             delivered: false,
@@ -3116,6 +3125,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             message_id,
         }),
         messages: record.messages,
+        importance: record.importance,
         mentions: record
             .mentions
             .into_iter()
@@ -4587,6 +4597,7 @@ mod tests {
                 send_at: None,
                 forward: None,
                 messages: Vec::new(),
+                importance: Default::default(),
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),

@@ -2084,6 +2084,7 @@ conversation:
   beginning: "Dies ist der Anfang der Unterhaltung"
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
+  no_urgent: "In diesem Chat sind keine dringenden Nachrichten möglich"
   send_and_allow: Senden und erlauben für
   pill_unreact: "%{emoji} entfernen"
   pill_delete: "diese Nachricht löschen"

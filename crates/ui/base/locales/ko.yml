@@ -2084,6 +2084,7 @@ conversation:
   beginning: "대화의 시작입니다"
   no_posts: "이 채널에 아직 게시물이 없습니다"
 proposal:
+  no_urgent: "이 채팅에서는 긴급 메시지를 보낼 수 없습니다"
   send_and_allow: "보내고 허용할 기간"
   pill_unreact: "%{emoji} 제거"
   pill_delete: "이 메시지 삭제"

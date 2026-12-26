@@ -2084,6 +2084,7 @@ conversation:
   beginning: Konuşmanın başlangıcı burası
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
+  no_urgent: "Bu sohbette acil ileti gönderilemez"
   send_and_allow: Gönder ve şu süre izin ver
   pill_unreact: "%{emoji} tepkisini kaldır"
   pill_delete: "bu mesajı sil"

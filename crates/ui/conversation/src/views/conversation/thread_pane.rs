@@ -899,7 +899,7 @@ mod tests {
                     "an answer",
                     &[],
                     (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );
@@ -935,7 +935,7 @@ mod tests {
                     "an answer",
                     &[],
                     (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );
@@ -972,7 +972,7 @@ mod tests {
                     "an answer",
                     &[],
                     (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );

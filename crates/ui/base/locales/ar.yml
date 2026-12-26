@@ -2084,6 +2084,7 @@ conversation:
   beginning: "هذه بداية المحادثة"
   no_posts: "لا توجد منشورات في هذه القناة بعد"
 proposal:
+  no_urgent: "لا يمكن إرسال رسائل عاجلة في هذه المحادثة"
   send_and_allow: "إرسال والسماح لمدة"
   pill_unreact: "إزالة %{emoji}"
   pill_delete: "حذف هذه الرسالة"

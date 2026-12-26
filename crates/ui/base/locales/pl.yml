@@ -2084,6 +2084,7 @@ conversation:
   beginning: "To jest początek rozmowy"
   no_posts: "Brak wpisów w tym kanale"
 proposal:
+  no_urgent: "W tym czacie nie można wysyłać pilnych wiadomości"
   send_and_allow: Wyślij i zezwól na
   pill_unreact: "usuń %{emoji}"
   pill_delete: "usuń tę wiadomość"

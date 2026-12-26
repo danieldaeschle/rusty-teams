@@ -821,6 +821,7 @@ struct SendAsked {
     text: String,
     reply_to: Option<String>,
     subject: Option<String>,
+    importance: Option<String>,
     #[serde(default)]
     images: Vec<String>,
     #[serde(default)]
@@ -2693,6 +2694,7 @@ impl Commands {
             messages: None,
             reply_to_message_id: asked.reply_to,
             subject: asked.subject,
+            importance: asked.importance,
             session_id: None,
             mentions: None,
             images: Some(images.collect()),

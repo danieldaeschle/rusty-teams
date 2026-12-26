@@ -2084,6 +2084,7 @@ conversation:
   beginning: "Đây là phần đầu của cuộc hội thoại"
   no_posts: "Chưa có bài đăng nào trong kênh này"
 proposal:
+  no_urgent: "Không thể gửi tin nhắn khẩn trong cuộc trò chuyện này"
   send_and_allow: "Gửi và cho phép trong"
   pill_unreact: "gỡ %{emoji}"
   pill_delete: "xóa tin nhắn này"

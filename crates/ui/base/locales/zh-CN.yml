@@ -2084,6 +2084,7 @@ conversation:
   beginning: "这是对话的开头"
   no_posts: "此频道中暂无帖子"
 proposal:
+  no_urgent: "此聊天无法发送紧急消息"
   send_and_allow: 发送并允许免审
   pill_unreact: "移除 %{emoji}"
   pill_delete: "删除这条消息"

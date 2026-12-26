@@ -218,6 +218,23 @@ pub enum AppVerb {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Importance {
+    Normal,
+    Important,
+    Urgent,
+}
+
+impl Importance {
+    fn word(self) -> &'static str {
+        match self {
+            Importance::Normal => "normal",
+            Importance::Important => "important",
+            Importance::Urgent => "urgent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum Kind {
     Chat,
     Meeting,
@@ -615,6 +632,9 @@ pub enum MessageVerb {
         /// The title of a new post in a channel.
         #[arg(long)]
         subject: Option<String>,
+        /// Urgent notifies everyone in the chat every 2 minutes for 20 minutes.
+        #[arg(long)]
+        importance: Option<Importance>,
         /// A picture in the message, up to 4.
         #[arg(long = "image", value_name = "PATH")]
         images: Vec<String>,
@@ -623,7 +643,7 @@ pub enum MessageVerb {
         files: Vec<String>,
         /// Teams sends it at this time, at most 7 days ahead. Only with text.
         #[arg(long, value_name = "T", value_parser = time::parse,
-            conflicts_with_all = ["images", "files", "subject"])]
+            conflicts_with_all = ["images", "files", "subject", "importance"])]
         at: Option<DateTime<Utc>>,
         #[command(flatten)]
         review: Review,
@@ -1290,6 +1310,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             text,
             reply_to,
             subject,
+            importance,
             images,
             files,
             at,
@@ -1300,6 +1321,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("text", json!(write::text(text)?)),
                 ("reply_to", json!(reply_to)),
                 ("subject", json!(subject)),
+                ("importance", json!(importance.map(Importance::word))),
                 ("images", json!(write::absolute(images)?)),
                 ("files", json!(write::absolute(files)?)),
                 ("at", json!(at)),
@@ -1571,6 +1593,11 @@ mod tests {
         assert!(!parses("teams calendar set ID"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
+        assert!(parses("teams message send 19:x hi --importance urgent"));
+        assert!(!parses("teams message send 19:x hi --importance high"));
+        assert!(!parses(
+            "teams message send 19:x hi --importance important --at +1h"
+        ));
         assert!(parses("teams app report"));
         assert!(parses("teams app update"));
         assert!(parses("teams app quit"));

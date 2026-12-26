@@ -2084,6 +2084,7 @@ conversation:
   beginning: "Це початок розмови"
   no_posts: "У цьому каналі ще немає дописів"
 proposal:
+  no_urgent: "У цьому чаті не можна надсилати термінові повідомлення"
   send_and_allow: Надіслати й дозволити на
   pill_unreact: "видалити %{emoji}"
   pill_delete: "видалити це повідомлення"

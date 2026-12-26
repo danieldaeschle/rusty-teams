@@ -470,7 +470,7 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
-    content = content.children(importance_header(row, extras.compact));
+    content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
             .as_ref()
@@ -671,8 +671,11 @@ fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
-pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> {
-    let label = importance_label(row.importance)?;
+pub(super) fn importance_header(
+    importance: store::MessageImportance,
+    compact: bool,
+) -> Option<Div> {
+    let label = importance_label(importance)?;
     Some(
         div()
             .debug_selector(|| IMPORTANCE_LABEL_TAG.into())

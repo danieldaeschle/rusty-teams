@@ -1819,6 +1819,7 @@ conversation:
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今
