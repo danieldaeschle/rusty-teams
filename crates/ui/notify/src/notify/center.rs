@@ -785,7 +785,9 @@ impl NotificationCenter {
     pub fn desktop_sound_available(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.desktop.is_some()
+            self.desktop
+                .as_ref()
+                .is_some_and(DesktopNotifications::connected)
         }
         #[cfg(not(target_os = "linux"))]
         {

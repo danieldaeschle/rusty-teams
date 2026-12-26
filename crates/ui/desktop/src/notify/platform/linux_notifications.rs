@@ -257,6 +257,11 @@ impl DesktopNotifications {
         true
     }
 
+    /// Whether a notification daemon has answered, so it can be left to play the sound.
+    pub fn connected(&self) -> bool {
+        !self.failed() && self.startup.lock().is_ok_and(|startup| startup.is_none())
+    }
+
     /// Whether the connected notification daemon advertises `actions`, so incoming call and
     /// meeting desktop notifications can carry Accept/Decline/Join/Snooze buttons on their own.
     pub fn supports_actions(&self) -> bool {
