@@ -2990,7 +2990,7 @@ shared_tab:
   access_org: "Kuruluş"
   access_specific: "Belirli kişiler"
   access_existing: "Mevcut erişim"
-  access_embed: "Ekle"
+  access_embed: "Yerleştirme bağlantısı"
   access_no_download: "Bu bağlantıyla indirme engellendi"
   access_inherited: "Devralınan"
   folder_archive_download: "Klasörü indir (ZIP)"

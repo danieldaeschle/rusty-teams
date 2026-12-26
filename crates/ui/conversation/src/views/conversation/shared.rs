@@ -2325,6 +2325,16 @@ impl ConversationView {
     }
 
     pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // A drop or a previously opened file picker can bypass the row
+        // command dispatcher. Never start a new upload behind this panel.
+        if self
+            .shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| self.access_panel_current(panel, cx))
+        {
+            return;
+        }
         if self.shared.mutation_running.is_some() {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(tr("shared_tab.change_running"), None, cx)
@@ -2982,6 +2992,14 @@ mod tests {
                     Some("Alex Demo")
                 );
                 assert!(view.access_panel_current(panel, cx));
+                // In a writable view the read-only overview still blocks
+                // new drops, without cancelling existing upload work.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                view.shared.uploads_running = 1;
+                view.upload_paths(vec![std::path::PathBuf::from("synthetic-blocked-drop")], cx);
+                assert_eq!(view.shared.uploads_running, 1);
+                view.shared.uploads_running = 0;
+                view.app.update(cx, |state, _| state.mode.read_only = true);
                 // A stale row command behind the visible panel is ignored.
                 view.run_shared(SharedCommand::Open(folder_index, generation), window, cx);
                 assert_eq!(view.shared.path.as_ref().unwrap().current(), &parent);
@@ -2996,6 +3014,13 @@ mod tests {
                     .cancelled
                     .clone();
                 previous.store(true, Ordering::Release);
+                // Once the stored panel is stale, it no longer hides
+                // the library or prevents a new file drop.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                let missing = tempfile::tempdir().unwrap().path().join("not-present");
+                view.upload_paths(vec![missing], cx);
+                assert_eq!(view.shared.uploads_running, 1);
+                view.app.update(cx, |state, _| state.mode.read_only = true);
                 view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
                 let current = view.shared.access_overview.as_ref().unwrap();
                 assert!(!Arc::ptr_eq(&previous, &current.cancelled));

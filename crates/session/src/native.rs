@@ -84,6 +84,8 @@ impl SharedFailure {
 pub(crate) struct NativeHttp {
     client: reqwest::Client,
     tokens: Mutex<HashMap<TokenKey, HeldToken>>,
+    // Only the explicit access overview schedules a deferred, scoped refresh.
+    access_refresh: Mutex<HashMap<TokenKey, Arc<Instant>>>,
     /// One lookup per scope at a time: callers that miss together share its answer.
     lookups: Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
     /// When a scope's last lookup failed, whether it was forced, and its auth failure detail:
@@ -143,6 +145,7 @@ impl NativeHttp {
         Some(NativeHttp {
             client,
             tokens: Mutex::new(HashMap::new()),
+            access_refresh: Mutex::new(HashMap::new()),
             lookups: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
             max_bytes,
@@ -183,6 +186,57 @@ impl NativeHttp {
             .lock()
             .expect("token lock")
             .remove(&TokenKey::of(scope));
+    }
+
+    /// Do not evict a token already replaced by a concurrent lookup. A
+    /// rejected access-overview token schedules refresh on the next explicit
+    /// overview only; the current request is never retried.
+    pub(crate) fn reject_access_overview_token(&self, scope: &Scope, rejected: &str) {
+        let key = TokenKey::of(scope);
+        let mut tokens = self.tokens.lock().expect("token lock");
+        if tokens.get(&key).is_some_and(|held| held.token != rejected) {
+            return;
+        }
+        tokens.remove(&key);
+        self.access_refresh
+            .lock()
+            .expect("access refresh lock")
+            .insert(key, Arc::new(Instant::now()));
+    }
+
+    pub(crate) async fn access_overview_token(
+        &self,
+        session: &Session,
+        scope: &Scope,
+    ) -> Option<(App, String)> {
+        let key = TokenKey::of(scope);
+        let marker = self
+            .access_refresh
+            .lock()
+            .expect("access refresh lock")
+            .get(&key)
+            .cloned();
+        let credential = if let Some(marker) = &marker {
+            if let Some(held) = self.held(scope, Some(**marker)) {
+                held
+            } else {
+                self.token(session, scope, true).await?
+            }
+        } else {
+            self.token(session, scope, false).await?
+        };
+        // Failure or cancellation leaves the request for refresh pending.
+        // A later rejection must not be cleared by a prior lookup.
+        if let Some(marker) = marker {
+            let mut pending = self.access_refresh.lock().expect("access refresh lock");
+            if pending
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &marker))
+            {
+                pending.remove(&key);
+            }
+        }
+        Some(credential)
     }
 
     /// The held token, if still usable. With `fresh_since`, only one a forced lookup got after
@@ -1212,6 +1266,114 @@ mod tests {
             .await;
         assert_eq!(answer, Err("no refresh token"));
         assert!(native.held(&scope, None).is_none());
+    }
+
+    #[test]
+    fn access_overview_401_marks_only_rejected_scope_and_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let different_tenant = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let other_scope = Scope::graph("User.Read");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let fresh = token_expiring_at(now + 7200);
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.keep(&other_scope, App::Teams, &rejected, Duration::ZERO, false);
+        different_tenant.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.reject_access_overview_token(&scope, &rejected);
+        assert!(native.held(&scope, None).is_none());
+        let mark = native
+            .access_refresh
+            .lock()
+            .unwrap()
+            .get(&TokenKey::of(&scope))
+            .cloned()
+            .unwrap();
+        assert!(native.held(&other_scope, None).is_some());
+        assert!(different_tenant.held(&scope, None).is_some());
+        assert!(different_tenant.access_refresh.lock().unwrap().is_empty());
+        native.keep(&scope, App::Teams, &fresh, Duration::ZERO, true);
+        native.reject_access_overview_token(&scope, &rejected);
+        assert_eq!(native.held(&scope, Some(*mark)).unwrap().1, fresh);
+        assert!(Arc::ptr_eq(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .get(&TokenKey::of(&scope))
+                .unwrap(),
+            &mark
+        ));
+        native.reject_access_overview_token(&scope, &fresh);
+        assert!(native.held(&scope, None).is_none());
+        assert!(!Arc::ptr_eq(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .get(&TokenKey::of(&scope))
+                .unwrap(),
+            &mark
+        ));
+    }
+
+    #[tokio::test]
+    async fn access_overview_401_refreshes_only_on_the_next_explicit_lookup() {
+        use crate::session::SessionConfig;
+        use crate::test_tab::ScriptedTab;
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let fresh = token_expiring_at(now + 7200);
+        let tab = ScriptedTab::answering(vec![json!(fresh)]);
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                native_http: true,
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            rejected
+        );
+        native.reject_access_overview_token(&scope, &rejected);
+        assert!(tab.expressions().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh
+        );
+        let calls = tab.expressions();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("\"forceRefresh\":true"));
+        assert!(native.access_refresh.lock().unwrap().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh
+        );
+        assert_eq!(tab.expressions().len(), 1);
     }
 
     #[test]

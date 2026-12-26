@@ -382,16 +382,17 @@ impl Session {
         let client = strict_content::client().ok_or(AccessOverviewError::Unavailable)?;
         let deadline = strict_permissions::deadline();
         let scope = Scope::graph("Files.ReadWrite");
-        let Some((_, token)) = tokio::time::timeout_at(deadline, native.token(self, &scope, false))
-            .await
-            .map_err(|_| AccessOverviewError::Limit)?
+        let Some((_, token)) =
+            tokio::time::timeout_at(deadline, native.access_overview_token(self, &scope))
+                .await
+                .map_err(|_| AccessOverviewError::Limit)?
         else {
             return Err(AccessOverviewError::Unavailable);
         };
         if !strict_content::current(self, expected_key, cancelled) {
             return Err(AccessOverviewError::Stopped);
         }
-        strict_permissions::read(
+        let result = strict_permissions::read(
             client,
             self,
             expected_key,
@@ -403,7 +404,13 @@ impl Session {
             &token,
             deadline,
         )
-        .await
+        .await;
+        if matches!(result, Err(AccessOverviewError::Unauthorized))
+            && strict_content::current(self, expected_key, cancelled)
+        {
+            native.reject_access_overview_token(&scope, &token);
+        }
+        result
     }
 
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]

@@ -414,15 +414,21 @@ async fn get_json(
     let length = response.headers().get_all(CONTENT_LENGTH);
     let mut values = length.iter();
     if let Some(value) = values.next() {
-        if value
+        let digits = value
             .to_str()
             .ok()
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|s| s.parse::<usize>().ok())
-            .is_none_or(|n| n > MAX_RESPONSE)
-            || values.next().is_some()
-        {
+            .ok_or(AccessOverviewError::InvalidResponse)?;
+        if values.next().is_some() {
             return Err(AccessOverviewError::InvalidResponse);
+        }
+        // A syntactically valid decimal above usize::MAX is also oversized.
+        if digits
+            .parse::<usize>()
+            .ok()
+            .is_none_or(|n| n > MAX_RESPONSE)
+        {
+            return Err(AccessOverviewError::Limit);
         }
     }
     let mut bytes = Vec::new();
@@ -714,6 +720,35 @@ mod tests {
             );
             assert_eq!(requests.await.unwrap().len(), 2);
         }
+    }
+
+    #[tokio::test]
+    async fn access_overview_native_oversize_content_length_is_limit() {
+        let session = session().await;
+        let cancelled = AtomicBool::new(false);
+        let declared = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            MAX_RESPONSE + 1
+        );
+        let (base, requests) = fixture(vec![declared]).await;
+        assert_eq!(
+            read_from(
+                strict_content::client().unwrap(),
+                &session,
+                session.cache_key(),
+                "b!drive",
+                "parent",
+                "file",
+                "Report.docx",
+                &cancelled,
+                "synthetic-token",
+                deadline(),
+                &base,
+            )
+            .await,
+            Err(AccessOverviewError::Limit)
+        );
+        assert_eq!(requests.await.unwrap().len(), 1);
     }
 
     #[tokio::test]
