@@ -282,34 +282,57 @@ pub async fn undelete_message(
         .await
 }
 
-pub async fn set_reaction(
-    messages: &PersonalMessages,
+/// The emotion keys that add a reaction. Teams names a reaction by its emoticon id (`fire`, `ok`),
+/// and the Teams client looks that id up when it draws the pill: a glyph sent as the key has no
+/// picture there. A glyph the emoticon catalog has no id for goes as it is.
+fn emotion_keys_to_add(reaction_type: &str) -> Vec<String> {
+    let mut keys = crate::reaction_keys_to_send(reaction_type);
+    if keys.is_empty() {
+        keys.push(reaction_type.to_owned());
+    }
+    keys
+}
+
+/// The emotion keys that remove a reaction: the ids [`crate::reaction_keys`] names (for a skin tone
+/// the toned id and the plain ones), and the glyph itself, which is the key a reaction was stored
+/// under before the ids were sent.
+fn emotion_keys_to_remove(reaction_type: &str) -> Vec<String> {
+    let mut keys = crate::reaction_keys(reaction_type);
+    if !keys.iter().any(|key| key.as_str() == reaction_type) {
+        keys.push(reaction_type.to_owned());
+    }
+    keys
+}
+
+pub async fn set_reaction<T: MessageTransport>(
+    messages: &Messages<T>,
     conversation_id: &str,
     message_id: &str,
     reaction_type: &str,
 ) -> ChatResult<()> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::React)?;
     messages
-        .set_emotion(
+        .set_first_accepted_emotion(
             &ConversationRef::chat(conversation_id),
             message_id,
-            reaction_type,
+            &emotion_keys_to_add(reaction_type),
         )
         .await
 }
 
-pub async fn unset_reaction(
-    messages: &PersonalMessages,
+pub async fn unset_reaction<T: MessageTransport>(
+    messages: &Messages<T>,
     conversation_id: &str,
     message_id: &str,
     reaction_type: &str,
 ) -> ChatResult<()> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::React)?;
+    let keys = emotion_keys_to_remove(reaction_type);
     messages
-        .unset_emotion(
+        .unset_emotions(
             &ConversationRef::chat(conversation_id),
             message_id,
-            reaction_type,
+            &keys.iter().map(String::as_str).collect::<Vec<_>>(),
         )
         .await
 }
@@ -358,6 +381,33 @@ mod tests {
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
         }
+    }
+
+    #[test]
+    fn a_reaction_is_sent_under_its_emoticon_id() {
+        assert_eq!(emotion_keys_to_add("\u{1F525}"), ["fire"]);
+        assert_eq!(emotion_keys_to_add("\u{1F44C}"), ["ok"]);
+        assert_eq!(emotion_keys_to_add("\u{1F44D}"), ["like", "yes"]);
+        assert_eq!(
+            emotion_keys_to_add("\u{2764}\u{FE0F}"),
+            ["heart", "rainbowheart2", "cactuslove"]
+        );
+        assert_eq!(emotion_keys_to_add("\u{1F44D}\u{1F3FB}"), ["yes-tone1"]);
+    }
+
+    #[test]
+    fn a_glyph_without_an_emoticon_id_is_sent_as_itself() {
+        assert_eq!(emotion_keys_to_add("\u{1FAE9}"), ["\u{1FAE9}"]);
+    }
+
+    #[test]
+    fn removing_a_reaction_also_clears_the_glyph_it_was_stored_under() {
+        assert_eq!(emotion_keys_to_remove("\u{1F525}"), ["fire", "\u{1F525}"]);
+        assert_eq!(
+            emotion_keys_to_remove("\u{1F44D}\u{1F3FB}"),
+            ["yes-tone1", "like", "yes", "\u{1F44D}\u{1F3FB}"]
+        );
+        assert_eq!(emotion_keys_to_remove("\u{1FAE9}"), ["\u{1FAE9}"]);
     }
 
     #[test]
