@@ -5,6 +5,7 @@ use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::CallSummary;
 use state::notify::settings as device_settings;
+use store::Store;
 
 use crate::app_state::AppEvent;
 
@@ -13,6 +14,10 @@ use crate::app_state::AppEvent;
 pub struct AppControl {
     pub quit: fn(&mut App) -> &'static str,
     pub update: fn(&mut App) -> Result<&'static str, &'static str>,
+    /// The settings that apply in the whole program, by key.
+    pub settings: fn(&App) -> Vec<(&'static str, String)>,
+    /// False when the setting cannot have this value.
+    pub set_setting: fn(&str, &str, &Store, &mut App) -> bool,
 }
 
 impl Global for AppControl {}
@@ -51,8 +56,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
-        AppRequest::Settings => return Ok(settings(&app.read(cx).store)),
+        AppRequest::Settings => return Ok(settings(&app.read(cx).store, cx)),
         AppRequest::SetSetting { key, value } => {
+            if let Some(control) = cx.try_global::<AppControl>().copied()
+                && (control.settings)(cx).iter().any(|(known, _)| known == key)
+            {
+                let store = app.read(cx).store.clone();
+                let set = (control.set_setting)(key, value, &store, cx);
+                return Ok(set
+                    .then(|| json!({"key": key, "value": value}))
+                    .unwrap_or_default());
+            }
             return Ok(app.update(cx, |state, cx| {
                 let current = device_settings::load(&state.store);
                 let wanted = match value.as_str() {
@@ -161,9 +175,16 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     serde_json::to_value(call).map_err(|error| error.to_string())
 }
 
-fn settings(store: &store::Store) -> Value {
-    let items = device_settings::items(&device_settings::load(store)).into_iter();
-    items
+fn settings(store: &Store, cx: &App) -> Value {
+    let of_program = cx
+        .try_global::<AppControl>()
+        .map(|control| (control.settings)(cx))
+        .unwrap_or_default();
+    let of_program = of_program
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value));
+    of_program
+        .chain(device_settings::items(&device_settings::load(store)))
         .map(|(key, value)| json!({"key": key, "value": shown(&value)}))
         .collect()
 }

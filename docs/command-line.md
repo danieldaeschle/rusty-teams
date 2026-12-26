@@ -219,9 +219,11 @@ Turn on **Agent runs** in Settings first. `run list` shows the runs about conver
 teams setting list
 teams setting set all_off on
 teams setting set corner top_left
+teams setting set theme light
+teams setting set language de
 ```
 
-Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and it works at once. A switch is `on` or `off`. What the command itself may do is not among them.
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones, the tray, the theme (`system`, `light`, `dark`, `contrast`) and the language (`auto` or a code such as `de`), and it works at once. A switch is `on` or `off`. What the command itself may do is not among them.
 
 ## Export a chat with its pictures and files
 

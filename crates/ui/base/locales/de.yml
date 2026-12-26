@@ -531,7 +531,7 @@ settings:
     runs: "Agent-Ausführungen"
     runs_detail: "Der Befehl «teams» kann Ihre Agents und deren Ausführungen in den erlaubten Chats auflisten, die Antwort einer Ausführung lesen und sie stoppen. Starten kann er keine"
     app_settings: "App-Einstellungen"
-    app_settings_detail: "Der Befehl «teams» kann die Einstellungen dieses Geräts für Benachrichtigungen, Töne und Infobereich lesen und ändern. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
+    app_settings_detail: "Der Befehl «teams» kann die Einstellungen dieses Geräts für Benachrichtigungen, Töne, Infobereich, Design und Sprache lesen und ändern. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
     review: "Vor dem Senden prüfen"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"

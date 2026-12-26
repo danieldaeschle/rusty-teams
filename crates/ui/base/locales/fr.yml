@@ -531,7 +531,7 @@ settings:
     runs: "Exécutions des agents"
     runs_detail: "La commande « teams » peut lister vos agents et leurs exécutions dans les conversations autorisées, lire la réponse d'une exécution et l'arrêter. Elle ne peut pas en démarrer"
     app_settings: "Paramètres de l'application"
-    app_settings_detail: "La commande « teams » peut lire et modifier les paramètres de cet appareil pour les notifications, les sons et la zone de notification. Elle peut aussi quitter l'application et installer les mises à jour. Elle ne peut pas modifier ce qui est autorisé ici"
+    app_settings_detail: "La commande « teams » peut lire et modifier les paramètres de cet appareil pour les notifications, les sons, la zone de notification, le thème et la langue. Elle peut aussi quitter l'application et installer les mises à jour. Elle ne peut pas modifier ce qui est autorisé ici"
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"

@@ -531,7 +531,7 @@ settings:
     runs: "Execuções de agentes"
     runs_detail: "O comando \"teams\" pode listar seus agentes e as execuções deles nos chats permitidos, ler a resposta de uma execução e interrompê-la. Ele não pode iniciar uma"
     app_settings: "Configurações do aplicativo"
-    app_settings_detail: "O comando \"teams\" pode ler e alterar as configurações de notificações, sons e bandeja deste dispositivo. Ele também pode encerrar o aplicativo e instalar atualizações. Ele não pode alterar o que é permitido aqui"
+    app_settings_detail: "O comando \"teams\" pode ler e alterar as configurações de notificações, sons, bandeja, tema e idioma deste dispositivo. Ele também pode encerrar o aplicativo e instalar atualizações. Ele não pode alterar o que é permitido aqui"
     review: "Revisar antes de enviar"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"
