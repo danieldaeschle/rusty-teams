@@ -752,6 +752,7 @@ calls:
     reconnecting: 再接続しています...
     microphone: マイク
     speaker: スピーカー
+    mute_speaker: "スピーカーをミュート"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中

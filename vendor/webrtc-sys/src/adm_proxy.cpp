@@ -159,7 +159,7 @@ bool AdmProxy::InitPlatformAdm() {
   // WebRTC registered its audio transport before the ADM existed,
   // pass it along so recorded audio actually reaches the pipeline
   if (audio_transport_) {
-    platform_adm_->RegisterAudioCallback(audio_transport_);
+    platform_adm_->RegisterAudioCallback(&playout_gain_);
   }
 
   // Re-apply any device selection made before the ADM existed
@@ -523,16 +523,18 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
   return RunOnWorker([this, transport] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     audio_transport_ = transport;
+    playout_gain_.SetTransport(transport);
+    webrtc::AudioTransport* const scaled = transport ? &playout_gain_ : nullptr;
 
     // Register with both ADMs so they're ready when we switch modes
     if (synthetic_adm_) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
 #if defined(WEBRTC_WIN)
-    converted_playout_.SetTransport(transport);
+    converted_playout_.SetTransport(scaled);
 #endif
     if (platform_adm_) {
-      platform_adm_->RegisterAudioCallback(transport);
+      platform_adm_->RegisterAudioCallback(scaled);
     }
     return 0;
   });

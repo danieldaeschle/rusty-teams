@@ -98,6 +98,8 @@ impl AudioSetup {
         );
         if platform_acquired {
             factory.set_adm_playout_enabled(has_output);
+            // The call before may have ended with the speaker muted.
+            factory.set_adm_playout_gain(1.0);
             // Opening the microphone here would block WebRTC's worker thread, and with it the
             // offer or answer. Only a call that already records (a consult call runs next to it)
             // has the device open, so there it is selected at once.

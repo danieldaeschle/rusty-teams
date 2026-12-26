@@ -846,6 +846,7 @@ calls:
     reconnecting: Riconnessione in corso...
     microphone: Microfono
     speaker: Altoparlante
+    mute_speaker: "Disattiva l'altoparlante"
     return_main: Torna alla riunione principale
     breakout_room: Sala per sottogruppi
     on_hold: In attesa

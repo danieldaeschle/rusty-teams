@@ -846,6 +846,7 @@ calls:
     reconnecting: Повторное подключение...
     microphone: Микрофон
     speaker: Динамик
+    mute_speaker: "Отключить звук динамика"
     return_main: Вернуться в главное собрание
     breakout_room: Переговорная комната
     on_hold: На удержании

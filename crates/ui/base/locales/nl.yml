@@ -550,6 +550,7 @@ calls:
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
     speaker: Luidspreker
+    mute_speaker: "Luidspreker dempen"
     return_main: Terug naar de hoofdvergadering
     breakout_room: Deelsessie
     on_hold: In de wacht

@@ -35,6 +35,7 @@ use super::call_organizer::{
 };
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
 use super::call_share_prompt::{ShareStart, start_share};
+use super::call_speaker::{SpeakerVolume, speaker_volume_item};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_timer::meeting_timer_line;
 use super::call_toolbar::{
@@ -1261,6 +1262,7 @@ fn devices_menu(
     app: &Entity<AppState>,
     model: &CallModel,
     meter: Entity<MicLevelMeter>,
+    volume: Entity<SpeakerVolume>,
     max_height: f32,
 ) -> PopupMenu {
     if model.audio_off {
@@ -1306,7 +1308,7 @@ fn devices_menu(
     for item in outputs {
         popup = popup.item(item);
     }
-    popup
+    popup.item(speaker_volume_item(app, volume))
 }
 
 fn mic_menu_button(app: &Entity<AppState>, fullscreen: bool) -> impl IntoElement {
@@ -1318,13 +1320,14 @@ fn mic_menu_button(app: &Entity<AppState>, fullscreen: bool) -> impl IntoElement
                 return popup;
             }
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
+            let volume = cx.new(|cx| SpeakerVolume::new(app.clone(), window, cx));
             let state = app.read(cx);
             let Some(call) = state.call.as_ref() else {
                 return popup;
             };
             let max_height =
                 header_menu_max_height(f32::from(window.viewport_size().height), fullscreen);
-            devices_menu(popup, &app, &call.model, meter, max_height)
+            devices_menu(popup, &app, &call.model, meter, volume, max_height)
         },
     )
 }
