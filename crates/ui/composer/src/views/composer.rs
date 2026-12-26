@@ -33,6 +33,8 @@ mod menu_press;
 pub mod plus_menu;
 mod post;
 pub mod rewrite;
+#[cfg(any(test, feature = "test-support"))]
+pub use post::CHAT_SUBJECT_TAG;
 pub use post::SUBJECT_PLACEHOLDER;
 #[cfg(any(test, feature = "test-support"))]
 pub use post::{
@@ -337,6 +339,8 @@ pub struct Composer {
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
+    /// The subject line of a chat-style channel composer: it shows under the format bar, or while it has text.
+    chat_subject: Option<Entity<InputState>>,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
@@ -500,6 +504,7 @@ impl Composer {
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
+            chat_subject: None,
             announcement: None,
             audience: None,
             active_cell: None,
@@ -1532,7 +1537,7 @@ impl Composer {
             replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
-                post: edit.post && self.post_layout(),
+                post: edit.post && self.subject_applies(),
                 ..edit
             }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),

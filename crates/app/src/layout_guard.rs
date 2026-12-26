@@ -6588,7 +6588,7 @@ pub(crate) mod frames {
     ) {
         use crate::chat_settings_actions::ChannelPostOrder;
 
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
@@ -6606,7 +6606,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn the_footer_of_a_threads_post_opens_its_thread(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
@@ -6634,10 +6634,12 @@ pub(crate) mod frames {
             pane.top() >= main.top() && pane.bottom() <= main.bottom() + px(INSET_TOLERANCE),
             "pane {pane:?} must stay inside the main island {main:?}"
         );
-        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        // The pane has a timeline and a composer with the same tags as the channel, so the footer
+        // of a post stands for the column of the channel.
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
         assert!(
-            composer.right() <= pane.left() + px(INSET_TOLERANCE),
-            "the channel composer {composer:?} must end where the pane {pane:?} starts"
+            footer.right() <= pane.left() + px(INSET_TOLERANCE),
+            "the channel column {footer:?} must end where the pane {pane:?} starts"
         );
     }
 
@@ -6723,7 +6725,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn a_short_threads_channel_rests_against_its_composer(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         // Tall enough that the few demo posts do not fill it.
@@ -6754,7 +6756,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn a_long_threads_channel_still_fills_the_view(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(560.)));
@@ -6829,7 +6831,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn a_threads_post_has_a_reply_in_thread_button_that_opens_its_thread(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
