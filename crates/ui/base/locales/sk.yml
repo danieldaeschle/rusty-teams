@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: Zobraziť všetkých v tomto chate
     back: Späť
     pinned_post: Pripnutý príspevok
+  thread_pane:
+    threads: "Vlákna"
+    new: "Nové vlákno"
+    send_to: "Odoslať do: iba vlákno"
+    close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál
     conversation: Konverzácia

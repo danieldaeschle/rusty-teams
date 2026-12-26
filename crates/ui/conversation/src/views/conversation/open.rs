@@ -15,6 +15,7 @@ use crate::rows::{
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::ChannelKind;
 use crate::sidebar_model::channel_unread;
 use crate::views::app_hooks::{UserActive, UserInputHandle};
 use app_ui_kit::copy_guard::{allow, block};
@@ -60,6 +61,7 @@ impl ConversationView {
         self.composer.update(cx, |composer, cx| {
             composer.leave_conversation(&next_conversation_id, cx)
         });
+        self.leave_thread_pane(cx);
         self.close_new_post(cx);
         self.feed_stash = None;
         self.feed_at_top = true;
@@ -162,6 +164,7 @@ impl ConversationView {
         }
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
+        self.reopen_thread_pane(window, cx);
         app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
     }
     /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
@@ -628,6 +631,25 @@ impl ConversationView {
             .reply_to_id
             .clone()
             .unwrap_or_else(|| message_id.to_owned());
+        // A thread of a Threads channel shows in the pane, beside the posts.
+        let in_pane = self.pinned_thread.is_none()
+            && !self.pinned
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| matches!(current.selection, Selection::Channel(_)))
+            && self.channel_kind(cx) == ChannelKind::Threads;
+        if in_pane {
+            self.loading_post = None;
+            self.select_pane(ChannelPane::Posts, cx);
+            self.enter_feed_mode();
+            self.stop_typing(cx);
+            self.reload_pending(cx);
+            self.rebuild(true, cx);
+            let target_id = reply_id.unwrap_or_else(|| message_id.to_owned());
+            self.jump_into_pane(row_key, target_id, refresh_replies, cx);
+            return;
+        }
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -824,7 +846,7 @@ impl ConversationView {
             state.refresh_partner_absence(&conversation_id, cx);
             state.refresh_language_stamps(&conversation_id, cx);
         });
-        if let Some(root_id) = self.open_thread_root() {
+        if let Some(root_id) = self.mode_thread_root() {
             self.refresh_thread(root_id, cx);
         }
         self.rebuild_in_background(cx);

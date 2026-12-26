@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: Переглянути всіх у цьому чаті
     back: Назад
     pinned_post: Закріплений допис
+  thread_pane:
+    threads: "Гілки"
+    new: "Нова гілка"
+    send_to: "Надіслати до: лише гілка"
+    close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу
     conversation: Розмова

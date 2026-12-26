@@ -196,6 +196,7 @@ impl ConversationView {
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
         if self.channel_details_open {
+            self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             self.refresh_shared_items(cx);

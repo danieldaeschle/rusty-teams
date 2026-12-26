@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: "Ver todas as pessoas neste chat"
     back: "Voltar"
     pinned_post: "Postagem fixada"
+  thread_pane:
+    threads: "Threads"
+    new: "Novo thread"
+    send_to: "Enviar para: somente o thread"
+    close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"
     conversation: "Conversa"

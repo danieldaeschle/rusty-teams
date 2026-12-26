@@ -1944,6 +1944,11 @@ conversation:
     see_all_people: 查看此聊天中的所有人
     back: 返回
     pinned_post: 已固定的帖子
+  thread_pane:
+    threads: "会话"
+    new: "新会话"
+    send_to: "发送到：仅会话"
+    close: "关闭会话"
   header:
     back_to_channel: 返回频道
     conversation: 对话
