@@ -5,6 +5,7 @@ pub mod extras;
 pub mod files;
 pub mod image_scale;
 pub mod meetings;
+mod new_chat;
 pub mod pending;
 pub mod source;
 
@@ -26,7 +27,6 @@ use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
-use state::chat_actions::DraftRefused;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
@@ -959,8 +959,16 @@ impl AgentApi {
         }
         if let mcp::UiEvent::NewChatDrafted(draft) = event {
             let id = draft.id.clone();
-            let answer = open_drafted_chat(draft, cx)
-                .map_err(|refused| drafted_chat_refusal(refused, &self.hub.policy()));
+            if !self.hub.new_chat_waits(&id) {
+                return;
+            }
+            let policy = self.hub.policy();
+            // The addresses were looked up since the first check.
+            let answer = if policy.enabled && policy.write {
+                new_chat::offer(draft, cx).map_err(|refused| new_chat::refusal(refused, &policy))
+            } else {
+                Err("writing is turned off".to_owned())
+            };
             self.hub.new_chat_answered(&id, answer);
             return;
         }
@@ -1256,50 +1264,5 @@ mod tests {
             })
         });
         assert!(captions(cx).is_empty());
-    }
-}
-
-/// An agent's draft_new_chat: New chat with the people, group name and message filled in.
-fn open_drafted_chat(draft: mcp::NewChatDraft, cx: &mut App) -> Result<(), Option<DraftRefused>> {
-    let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() else {
-        return Err(None);
-    };
-    let people = draft
-        .people
-        .into_iter()
-        .map(|person| store::MemberRecord {
-            user_id: Some(person.user_id),
-            display_name: person.name,
-        })
-        .collect();
-    handle
-        .0
-        .clone()
-        .update(cx, |state, cx| {
-            state.start_drafted_chat(people, draft.topic, draft.text, cx)
-        })
-        .map_err(Some)
-}
-
-/// What draft_new_chat tells the agent when the app did not open New chat. A chat the user has
-/// not shared with agents is not named.
-fn drafted_chat_refusal(refused: Option<DraftRefused>, policy: &mcp::AgentPolicy) -> String {
-    match refused {
-        None => "rusty-teams is not ready to open the New chat screen".to_owned(),
-        Some(DraftRefused::ReadOnly) => "rusty-teams is read-only".to_owned(),
-        Some(DraftRefused::NewChatOpen) => {
-            "the user has the New chat screen open: ask them to send or close it first".to_owned()
-        }
-        Some(DraftRefused::ChatExists(chat_id))
-            if policy.can_write(mcp::ConversationKind::Chat, &chat_id) =>
-        {
-            format!(
-                "a chat with this person exists: use write_message with conversation_id {chat_id}"
-            )
-        }
-        Some(DraftRefused::ChatExists(_)) => {
-            "a chat with this person exists and the user has not allowed agents to write there"
-                .to_owned()
-        }
     }
 }

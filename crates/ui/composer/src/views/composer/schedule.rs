@@ -70,6 +70,11 @@ fn menu_row(id: ElementId, highlighted: bool) -> Stateful<Div> {
         .hover(|row| row.bg(theme::popup_hover()))
 }
 
+pub(super) fn scheduled_content(outgoing: &crate::outgoing::Outgoing) -> (String, Vec<String>) {
+    let quoted = (outgoing.replies.iter()).map(|reply| reply.message_id.clone());
+    (outgoing.html(), quoted.collect())
+}
+
 impl Composer {
     pub(super) fn schedule_blocker(&self, cx: &App) -> Option<String> {
         let state = self.app.read(cx);
@@ -77,8 +82,6 @@ impl Composer {
         let outgoing = self.compose(cx);
         if state.mode.read_only && !state.mode.demo {
             Some(tr("composer.schedule.blocked_read_only"))
-        } else if self.inline {
-            Some(tr("composer.schedule.blocked_reply"))
         } else if conversation_id == NOTES_CHAT_ID {
             Some(tr("composer.schedule.blocked_notes"))
         } else if conversation_id.is_empty() {
@@ -87,8 +90,6 @@ impl Composer {
             Some(tr("composer.schedule.blocked_editing"))
         } else if outgoing.has_attachments() || self.has_attachments(cx) {
             Some(tr("composer.schedule.blocked_files"))
-        } else if self.has_replies() {
-            Some(tr("composer.schedule.blocked_replies"))
         } else if self.current_draft(cx).is_blank() {
             Some(tr("composer.schedule.blocked_blank"))
         } else {
@@ -254,7 +255,7 @@ impl Composer {
         }
         self.importance = store::MessageImportance::Normal;
         let outgoing = self.compose(cx);
-        self.scheduling = Some(outgoing.html());
+        self.scheduling = Some(scheduled_content(&outgoing));
         self.scheduling_for = self.conversation_id.clone();
         self.close_schedule(window, cx);
         cx.emit(ComposerEvent::Schedule {
@@ -292,7 +293,8 @@ impl Composer {
                 .update(cx, |state, cx| state.refresh_local_previews(cx));
             return;
         }
-        if scheduled.as_deref() != Some(self.compose(cx).html().as_str()) {
+        // What the user changed meanwhile stays.
+        if scheduled != Some(scheduled_content(&self.compose(cx))) {
             return;
         }
         self.load_draft(

@@ -656,6 +656,21 @@ impl<R: Remote> SyncEngine<R> {
         Ok(Some(record))
     }
 
+    /// Loads those of the messages that are not stored here. Fails when one cannot be had.
+    pub async fn load_missing_messages(
+        &self,
+        conversation_id: &str,
+        message_ids: &[String],
+    ) -> Result<()> {
+        let known = self.store.messages_by_id(conversation_id, message_ids)?;
+        for id in message_ids.iter().filter(|id| !known.contains_key(*id)) {
+            self.refresh_message(conversation_id, id)
+                .await?
+                .ok_or_else(|| Error::UnknownConversation(id.clone()))?;
+        }
+        Ok(())
+    }
+
     pub async fn open_post(
         &self,
         conversation_id: &str,

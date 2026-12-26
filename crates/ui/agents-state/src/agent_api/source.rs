@@ -10,18 +10,19 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, CreatedMeeting, DirectoryPerson, EncodedImage, Meeting, MeetingAttendee,
-    MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ReadReceiptInfo,
-    ReceiptReaderInfo, SavedFile, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, EncodedImage, FolderEdit,
+    ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
+    PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::CoreEvent;
+use teams_core::{CoreEvent, FolderChange};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
 use crate::backend::Engine;
+use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
 
 /// Meeting details asked for at the same time: a busy two months can hold hundreds.
 const DETAIL_REQUESTS: usize = 6;
@@ -483,6 +484,194 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(meeting_transcript(transcript))
+        })
+    }
+
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
+        Box::pin(async move {
+            let saved = self
+                .engine()?
+                .list_saved()
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(saved
+                .into_iter()
+                .map(|entry| SavedInfo {
+                    conversation_id: entry.conversation_id,
+                    message_id: entry.message_id,
+                    root_id: entry.root_id,
+                    sender: entry.author_name,
+                    sender_id: entry.author_id,
+                    preview: entry.preview,
+                    saved_at: entry.saved_at,
+                })
+                .collect())
+        })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<ScheduledInfo>> {
+        Box::pin(async move {
+            let drafts = self
+                .engine()?
+                .draft_list()
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            // Teams still lists a message for a moment after it went out.
+            Ok(pending_drafts(drafts.scheduled, Utc::now())
+                .into_iter()
+                .map(|draft| ScheduledInfo {
+                    conversation_id: conversation_of(&draft.inner_thread_id).to_owned(),
+                    thread_root_id: thread_root_of(&draft.inner_thread_id).map(str::to_owned),
+                    text: teams_core::scheduled_draft_record(&draft)
+                        .map(|record| teams_core::readable_text(&record))
+                        .unwrap_or_default(),
+                    send_at: draft.send_at,
+                    delivery_state: draft.delivery_state,
+                    id: draft.id,
+                })
+                .collect())
+        })
+    }
+
+    fn pinned_messages<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let ids: Vec<String> = engine
+                .pinbar(conversation_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?
+                .messages
+                .into_iter()
+                .map(|pin| pin.message_id)
+                .collect();
+            for id in &ids {
+                // A pinned message that Teams no longer gives out must not hide the others.
+                engine
+                    .load_missing_messages(conversation_id, std::slice::from_ref(id))
+                    .await
+                    .ok();
+            }
+            Ok(ids)
+        })
+    }
+
+    fn set_saved<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+        root_id: Option<&'a str>,
+        saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .set_saved(conversation_id, message_id, root_id, saved)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn message_link<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async move {
+            self.engine()?
+                .message_link(conversation_id, message_id)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn edit_folders(&self, edit: FolderEdit) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            let change = match edit {
+                FolderEdit::Create { title } => FolderChange::Create {
+                    name: title,
+                    emoji: None,
+                },
+                FolderEdit::Rename { folder_id, title } => FolderChange::Rename {
+                    folder_id,
+                    name: Some(title),
+                    emoji: None,
+                },
+                FolderEdit::Delete { folder_id } => FolderChange::Delete { folder_id },
+            };
+            self.engine()?
+                .change_folders(change)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        kind: ConversationKind,
+        change: ListChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let channel = kind == ConversationKind::Channel;
+            match change {
+                ListChange::Muted(muted) => engine.set_chat_muted(conversation_id, muted).await,
+                ListChange::Hidden(hidden) if channel => {
+                    engine.set_channel_shown(conversation_id, !hidden).await
+                }
+                ListChange::Hidden(true) => engine.hide_chat(conversation_id).await,
+                ListChange::Hidden(false) => engine.unhide_chat(conversation_id).await,
+                ListChange::Folder(Some(folder)) => {
+                    engine.move_to_folder(conversation_id, &folder, None).await
+                }
+                ListChange::Folder(None) => {
+                    let current = crate::data::folders(&self.store)
+                        .into_iter()
+                        .find(|folder| {
+                            folder.kind == crate::data::FolderKind::UserCreated
+                                && folder
+                                    .conversation_ids
+                                    .iter()
+                                    .any(|id| id == conversation_id)
+                        });
+                    match current {
+                        Some(folder) => {
+                            engine.remove_from_folder(conversation_id, &folder.id).await
+                        }
+                        None => return Ok(()),
+                    }
+                }
+                ListChange::Pinned(pinned) if channel => {
+                    engine.set_channel_pinned(conversation_id, pinned).await
+                }
+                ListChange::Pinned(pinned) => {
+                    let favorites = crate::data::folders(&self.store)
+                        .into_iter()
+                        .find(|folder| {
+                            folder.kind == crate::data::FolderKind::Favorites
+                                && folder.id != crate::data::FAVORITES_PLACEHOLDER_ID
+                        })
+                        .ok_or_else(|| {
+                            SourceError::Failed("the chat list is still loading".to_owned())
+                        })?;
+                    let inside = favorites
+                        .conversation_ids
+                        .iter()
+                        .any(|id| id == conversation_id);
+                    if inside == pinned {
+                        return Ok(());
+                    }
+                    if pinned {
+                        engine
+                            .move_to_folder(conversation_id, &favorites.id, None)
+                            .await
+                    } else {
+                        engine
+                            .remove_from_folder(conversation_id, &favorites.id)
+                            .await
+                    }
+                }
+            }
+            .map_err(|error| SourceError::Failed(error.to_string()))
         })
     }
 }

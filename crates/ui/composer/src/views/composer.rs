@@ -288,7 +288,8 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
-    scheduling: Option<String>,
+    /// The text and the quoted messages on their way to Teams.
+    scheduling: Option<(String, Vec<String>)>,
     scheduling_for: Option<String>,
     /// With the pictures in it and the places of those still loading.
     draft_before_edit: Option<(Outgoing, Vec<u64>, HashMap<u64, usize>)>,

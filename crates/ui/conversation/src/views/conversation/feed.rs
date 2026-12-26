@@ -326,6 +326,17 @@ impl ConversationView {
         self.remeasure_post(root_id, cx);
     }
 
+    /// After its reply is on its way. The user may have opened another post meanwhile, and what they
+    /// wrote since then stays.
+    pub(super) fn end_reply_editor(&mut self, composer: &Entity<Composer>, cx: &mut Context<Self>) {
+        if self.reply_composer() == Some(composer) {
+            self.close_reply_editor(cx);
+        } else if composer.read(cx).is_empty(cx) {
+            self.kept_replies
+                .retain(|_, editor| editor.composer != *composer);
+        }
+    }
+
     /// Unlike a reply the user closed, this one shows again with its channel's posts.
     pub(super) fn leave_reply_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(((conversation_id, root_id), _)) = &self.reply_editor {
@@ -390,8 +401,20 @@ impl ConversationView {
                 self.send_typing_in(root_id, *active, cx);
             }
             ComposerEvent::Edited => self.keep_reply_editor_in_view(window, cx),
-            ComposerEvent::Schedule { .. }
-            | ComposerEvent::EditLast
+            ComposerEvent::Schedule { outgoing, send_at } => {
+                let Some(root_id) = self.reply_root().cloned() else {
+                    return;
+                };
+                self.schedule_in_thread(
+                    root_id,
+                    (**outgoing).clone(),
+                    *send_at,
+                    composer.clone(),
+                    window,
+                    cx,
+                );
+            }
+            ComposerEvent::EditLast
             | ComposerEvent::FocusMessages
             | ComposerEvent::ClosePost
             | ComposerEvent::RestorePost(_) => {}

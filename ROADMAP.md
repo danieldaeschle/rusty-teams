@@ -102,7 +102,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Attach a file, paste or drag an image | Done | Images sit in the text at the cursor as a large preview and send at that spot; files via OneDrive or the channel's Files |
 | Write with Copilot | Done | Rewrite, Proofread, Adjust in the composer like Teams; chats only, needs a Microsoft 365 Copilot licence |
 | GIFs and stickers | Done | Show and send; composer picker with Emoji, GIF and Sticker tabs; GIF search needs the org to allow it |
-| Schedule send | Done | Server-side, Teams delivers. Text and formatting only for now |
+| Schedule send | Done | Server-side, Teams delivers. Text, formatting, mentions and quotes; no images or files yet |
 | Unsent messages survive a restart | Done | Sends are saved before they go out and resent on start without duplicates; failed ones keep Retry and Delete. Drafts are kept per chat and show as "Draft:" in the list |
 
 ## Message actions
@@ -238,7 +238,7 @@ After parity. Not counted in the parity score.
 | Agent permissions in Settings: chats/channels All/Selected/None, write, review before sending, calendar, transcripts | Done | Agents can search only chats and channels you allow, including chats you share with them temporarily |
 | Message review | Done | Review drafts above the composer and other changes under the message. A draft goes stale if you answer first |
 | [Write without review for a limited time](docs/agent-actions.md#message-permissions) | Done | An agent can request 5 to 480 minutes. Grant time to the writer on a draft or to all connected agents from the chat menu. Select Stop to end the window early |
-| Start a new chat from an agent | Done | `draft_new_chat` fills in the New chat screen with people by email (External too), a group name and the first message; the user presses Send |
+| Start a new chat from an agent | Done | `draft_new_chat` prepares New chat with people by email (External too), a group name and the first message; the user opens it from a notice and presses Send |
 | Find free times and organize meetings | Done | `find_availability` and `create_meeting`, off by default, reviewed on the Calendar page unless review is off |
 | Agent providers and chat runs | Done | Provider catalog in Settings > Agents, runs that answer in the chat, Write with an agent identity in the composer |
 

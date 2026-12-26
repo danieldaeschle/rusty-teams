@@ -240,8 +240,8 @@ pub struct NewReactionProposal {
     pub direct: bool,
 }
 
-/// A new chat an agent filled in: people, optional group name and message. The app opens it in
-/// its New chat screen; nothing is created or sent until the user presses Send there.
+/// A new chat an agent filled in: people, optional group name and message. The app asks the user
+/// to open it in New chat; nothing is created or sent until the user presses Send there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewChatDraft {
     /// Answer with [`AgentHub::new_chat_answered`].
@@ -249,6 +249,7 @@ pub struct NewChatDraft {
     pub people: Vec<DraftPerson>,
     pub topic: Option<String>,
     pub text: String,
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -638,7 +639,7 @@ struct HubState {
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
-    /// draft_new_chat calls waiting for the app to open New chat or say why it did not.
+    /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
     app_sessions: HashMap<String, AppSession>,
     session_tokens: HashMap<String, String>,
@@ -2079,7 +2080,12 @@ impl AgentHub {
         Some((id, receiver))
     }
 
-    /// The app opened New chat for a draft, or says why it did not.
+    /// Whether the agent still waits for an answer: it was told that a late draft was not shown.
+    pub fn new_chat_waits(&self, id: &str) -> bool {
+        self.lock().new_chat_answers.contains_key(id)
+    }
+
+    /// The app offered a draft to the user, or says why it did not.
     pub fn new_chat_answered(&self, id: &str, answer: Result<(), String>) {
         let sender = self.lock().new_chat_answers.remove(id);
         if let Some(sender) = sender {

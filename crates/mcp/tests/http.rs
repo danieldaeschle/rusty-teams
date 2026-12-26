@@ -6,12 +6,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, DirectoryPerson,
-    EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting,
-    MeetingAttendee, MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras,
-    Outcome, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo,
-    ReceiptReaderInfo, SavedFile, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn, UiEvent,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, ConversationKind, CreatedMeeting,
+    DirectoryPerson, EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo, ImageKind,
+    LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome, MentionInfo, MessageAction,
+    MessageExtras, Outcome, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,
+    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, ServerHandle, SourceError, SourceFuture,
+    TeamsSource, Transcript, TranscriptTurn, UiEvent,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -77,8 +77,27 @@ struct FakeSource {
     /// Runs once during a file download or presence lookup.
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
+    list_changes: ListChanges,
+    saved_changes: SavedChanges,
 }
 
+/// Message, first message of its thread, saved or not.
+type SavedChanges = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
+
+fn folder(id: &str, kind: &str, ids: &[&str]) -> store::FolderRecord {
+    store::FolderRecord {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        kind: kind.to_owned(),
+        expanded: true,
+        sort_type: None,
+        unread_only: false,
+        conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        emoji: None,
+    }
+}
+
+type ListChanges = Arc<Mutex<Vec<(String, mcp::ListChange)>>>;
 type DuringRequest = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
@@ -91,7 +110,10 @@ impl TeamsSource for FakeSource {
     }
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
-        assert_eq!(people, ["user-ada", "user-bob"]);
+        assert!(
+            people.iter().all(|id| id.starts_with("user-")),
+            "{people:?}"
+        );
         Box::pin(async {
             if let Some(change) = self.during_request.lock().unwrap().take() {
                 change();
@@ -104,6 +126,97 @@ impl TeamsSource for FakeSource {
                 })
                 .to_vec())
         })
+    }
+
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<mcp::SavedInfo>> {
+        let saved = |conversation: &str, message: &str| mcp::SavedInfo {
+            conversation_id: conversation.to_owned(),
+            message_id: message.to_owned(),
+            root_id: message.to_owned(),
+            sender: Some("Ada".to_owned()),
+            sender_id: Some("user-ada".to_owned()),
+            preview: "keep this".to_owned(),
+            saved_at: Utc::now(),
+        };
+        let list = vec![
+            saved(ALLOWED_CHAT, "1700000000000"),
+            saved(HIDDEN_CHAT, "1700000000001"),
+            saved("19:gone@thread.v2", "1700000000002"),
+        ];
+        Box::pin(async { Ok(list) })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<mcp::ScheduledInfo>> {
+        let scheduled = |id: &str, conversation: &str, hours: i64| mcp::ScheduledInfo {
+            id: id.to_owned(),
+            conversation_id: conversation.to_owned(),
+            thread_root_id: None,
+            text: "good morning".to_owned(),
+            send_at: Utc::now() + chrono::Duration::hours(hours),
+            delivery_state: None,
+        };
+        let list = vec![
+            scheduled("later", ALLOWED_CHAT, 48),
+            scheduled("next", ALLOWED_CHAT, 1),
+            scheduled("hidden", HIDDEN_CHAT, 1),
+        ];
+        Box::pin(async { Ok(list) })
+    }
+
+    fn pinned_messages<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        assert_eq!(conversation_id, ALLOWED_CHAT);
+        let ids = self.store.messages(conversation_id, None, 1).unwrap();
+        let mut ids: Vec<String> = ids.into_iter().map(|message| message.message_id).collect();
+        ids.push("not-stored".to_owned());
+        Box::pin(async { Ok(ids) })
+    }
+
+    fn set_saved<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        message_id: &'a str,
+        root_id: Option<&'a str>,
+        saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        let change = (message_id.to_owned(), root_id.map(str::to_owned), saved);
+        self.saved_changes.lock().unwrap().push(change);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn message_link<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
+    }
+
+    fn edit_folders(&self, edit: mcp::FolderEdit) -> SourceFuture<'_, ()> {
+        let mut folders = self.store.folders().unwrap();
+        match edit {
+            mcp::FolderEdit::Create { title } => folders.push(store::FolderRecord {
+                name: title,
+                ..folder("new", "UserCreated", &[])
+            }),
+            mcp::FolderEdit::Rename { folder_id, title } => {
+                let found = folders.iter_mut().find(|folder| folder.id == folder_id);
+                found.unwrap().name = title;
+            }
+            mcp::FolderEdit::Delete { folder_id } => folders.retain(|it| it.id != folder_id),
+        }
+        self.store.replace_folders(&folders, &[]).unwrap();
+        Box::pin(async { Ok(()) })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        _kind: ConversationKind,
+        change: mcp::ListChange,
+    ) -> SourceFuture<'a, ()> {
+        let changed = (conversation_id.to_owned(), change);
+        self.list_changes.lock().unwrap().push(changed);
+        Box::pin(async { Ok(()) })
     }
 
     fn receipts_shown(&self) -> bool {
@@ -550,6 +663,8 @@ struct Harness {
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
     ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
+    list_changes: ListChanges,
+    saved_changes: SavedChanges,
 }
 
 impl Harness {
@@ -599,6 +714,8 @@ impl Harness {
         let older_pages = OlderPages::default();
         let during_request = DuringRequest::default();
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
+        let list_changes = ListChanges::default();
+        let saved_changes = SavedChanges::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -608,6 +725,8 @@ impl Harness {
                 files: tempfile::tempdir().unwrap(),
                 during_request: during_request.clone(),
                 receipts: receipts.clone(),
+                list_changes: list_changes.clone(),
+                saved_changes: saved_changes.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -622,6 +741,8 @@ impl Harness {
             during_request,
             receipts,
             ui: std::sync::Mutex::new(receiver),
+            saved_changes,
+            list_changes,
         }
     }
 
@@ -2063,6 +2184,8 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             files: tempfile::tempdir().unwrap(),
             during_request: DuringRequest::default(),
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
+            list_changes: ListChanges::default(),
+            saved_changes: SavedChanges::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2737,6 +2860,249 @@ async fn the_command_needs_the_token() {
     assert_eq!(response.status().as_u16(), 401);
     let (status, answer) = command(&harness, "app/status", json!({})).await;
     assert_eq!((status, &answer["connected"]), (200, &json!(true)));
+}
+
+#[tokio::test]
+async fn the_command_changes_the_chat_list_only_with_its_own_right() {
+    use mcp::ListChange::{Hidden, Muted, Pinned};
+    let harness = Harness::start(true).await;
+    let mute = json!({"conversation": ALLOWED_CHAT, "muted": true});
+    let (status, answer) = command(&harness, "conversation/set", mute.clone()).await;
+    assert_eq!(status, 403, "writing does not cover it: {answer}");
+    assert_eq!(answer["error"]["code"], "access_off");
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    for (asked, expected) in [
+        (json!({"conversation": HIDDEN_CHAT, "muted": true}), 404),
+        (json!({"conversation": HIDDEN_CHAT, "hidden": false}), 404),
+        (json!({"conversation": ALLOWED_CHAT}), 400),
+        (json!({"conversation": CHANNEL, "muted": true}), 400),
+        (
+            json!({"conversation": ALLOWED_CHAT, "pinned": true, "hidden": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, "conversation/set", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    assert!(harness.list_changes.lock().unwrap().is_empty());
+
+    let (status, answer) = command(&harness, "conversation/set", mute).await;
+    assert_eq!((status, &answer["muted"]), (200, &json!(true)));
+    let hide = json!({"conversation": ALLOWED_CHAT, "hidden": true, "pinned": false});
+    let (status, _) = command(&harness, "conversation/set", hide).await;
+    assert_eq!(status, 200);
+    let changes: Vec<_> = std::mem::take(&mut *harness.list_changes.lock().unwrap());
+    let expected = [Muted(true), Pinned(false), Hidden(true)];
+    assert_eq!(
+        changes,
+        expected.map(|change| (ALLOWED_CHAT.to_owned(), change))
+    );
+}
+
+#[tokio::test]
+async fn the_command_lists_scheduled_messages_of_allowed_conversations() {
+    let harness = Harness::start(false).await;
+    let ids = |list: &Value| -> Vec<String> {
+        let items = list["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (status, list) = command(&harness, "message/list", json!({"scheduled": true})).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(ids(&list), ["next", "later"]);
+    assert_eq!(list["items"][0]["text"], "good morning");
+
+    let tomorrow = Utc::now() + chrono::Duration::hours(24);
+    let asked = json!({"conversation": ALLOWED_CHAT, "scheduled": true, "until": tomorrow});
+    let (_, list) = command(&harness, "message/list", asked).await;
+    assert_eq!(ids(&list), ["next"]);
+
+    for (asked, expected) in [
+        (json!({"conversation": HIDDEN_CHAT, "scheduled": true}), 404),
+        (json!({"scheduled": true, "saved": true}), 400),
+    ] {
+        let (status, answer) = command(&harness, "message/list", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn the_command_shows_who_is_available_in_a_chat() {
+    let harness = Harness::start(false).await;
+    let asked = json!({"conversation": ALLOWED_CHAT, "presence": true});
+    let (status, list) = command(&harness, "member/list", asked).await;
+    assert_eq!(status, 200, "{list}");
+    let person = |id: &str| {
+        let people = list["items"].as_array().unwrap();
+        people.iter().find(|person| person["id"] == id).unwrap()
+    };
+    assert_eq!(person("user-ada")["availability"], "Busy");
+    assert_eq!(person("user-ada")["activity"], "InACall");
+    assert_eq!(person("user-bob")["availability"], Value::Null);
+
+    let plain = json!({"conversation": ALLOWED_CHAT});
+    let (_, list) = command(&harness, "member/list", plain).await;
+    assert!(list["items"][0].get("availability").is_none(), "{list}");
+    let hidden = json!({"conversation": HIDDEN_CHAT, "presence": true});
+    let (status, _) = command(&harness, "member/list", hidden).await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn the_command_saves_messages_it_may_read() {
+    let harness = Harness::start(true).await;
+    let newest = |conversation: &str| {
+        let mut found = harness.store.messages(conversation, None, 1).unwrap();
+        found.pop().unwrap().message_id
+    };
+    let message = newest(ALLOWED_CHAT);
+    let save = json!({"conversation": ALLOWED_CHAT, "message": message, "saved": true});
+    let (status, _) = command(&harness, "message/set", save.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    let (status, answer) = command(&harness, "message/set", save).await;
+    assert_eq!((status, &answer["saved"]), (200, &json!(true)), "{answer}");
+
+    // Saved long ago and not stored here: the list of saved messages knows it.
+    let old = json!({"conversation": ALLOWED_CHAT, "message": "1700000000000", "saved": false});
+    let (status, answer) = command(&harness, "message/set", old).await;
+    assert_eq!(status, 200, "{answer}");
+    let changes: Vec<_> = std::mem::take(&mut *harness.saved_changes.lock().unwrap());
+    assert_eq!(
+        changes,
+        [
+            (message.clone(), None, true),
+            ("1700000000000".to_owned(), None, false)
+        ]
+    );
+
+    for (conversation, message) in [(ALLOWED_CHAT, "5"), (HIDDEN_CHAT, "1700000000001")] {
+        let asked = json!({"conversation": conversation, "message": message, "saved": false});
+        let (status, answer) = command(&harness, "message/set", asked).await;
+        assert_eq!(status, 404, "{answer}");
+    }
+    assert!(harness.saved_changes.lock().unwrap().is_empty());
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": message});
+    let (_, item) = command(&harness, "message/get", asked).await;
+    assert_eq!(item["link"], format!("https://teams.example/{message}"));
+}
+
+#[tokio::test]
+async fn the_command_changes_only_the_sections_the_user_made() {
+    let harness = Harness::start(true).await;
+    let create = json!({"title": " Release "});
+    let (status, _) = command(&harness, "folder/create", create.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    let pinned = folder("pinned", "Favorites", &[]);
+    harness.store.replace_folders(&[pinned], &[]).unwrap();
+
+    let (status, made) = command(&harness, "folder/create", create).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made, json!({"id": "new", "title": "Release"}));
+    let rename = json!({"folder": "new", "title": "Done"});
+    let (_, renamed) = command(&harness, "folder/set", rename).await;
+    assert_eq!(renamed["title"], "Done");
+
+    for (path, asked, expected) in [
+        ("folder/create", json!({"title": " "}), 400),
+        ("folder/set", json!({"folder": "pinned", "title": "x"}), 400),
+        ("folder/delete", json!({"folder": "pinned"}), 400),
+        ("folder/delete", json!({"folder": "unknown"}), 404),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "folder": "pinned"}),
+            400,
+        ),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "folder": "new", "pinned": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    assert!(harness.list_changes.lock().unwrap().is_empty());
+
+    for (asked, expected) in [("new", Some("new".to_owned())), ("none", None)] {
+        let asked = json!({"conversation": ALLOWED_CHAT, "folder": asked});
+        let (status, answer) = command(&harness, "conversation/set", asked).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["folder"], json!(expected));
+        let change = harness.list_changes.lock().unwrap().pop().unwrap().1;
+        assert_eq!(change, mcp::ListChange::Folder(expected));
+    }
+    let (status, _) = command(&harness, "folder/delete", json!({"folder": "new"})).await;
+    assert_eq!(status, 200);
+    assert_eq!(harness.store.folders().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_command_lists_the_sections_of_the_chat_list() {
+    let harness = Harness::start(false).await;
+    let sections = [
+        folder("pinned", "Favorites", &[ALLOWED_CHAT, HIDDEN_CHAT]),
+        folder("work", "UserCreated", &[]),
+    ];
+    harness.store.replace_folders(&sections, &[]).unwrap();
+    let (_, list) = command(&harness, "folder/list", json!({})).await;
+    assert_eq!(
+        list["items"][0],
+        json!({"id": "pinned", "title": "pinned", "conversation_count": 1, "own": false})
+    );
+    let asked = json!({"conversation": ALLOWED_CHAT});
+    let (_, chat) = command(&harness, "conversation/get", asked).await;
+    assert_eq!(chat["pinned"], json!(true));
+}
+
+#[tokio::test]
+async fn the_command_lists_saved_and_pinned_messages_of_allowed_conversations() {
+    let harness = Harness::start(false).await;
+    let (status, saved) = command(&harness, "message/list", json!({"saved": true})).await;
+    assert_eq!(status, 200, "{saved}");
+    let items = saved["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{saved}");
+    assert_eq!(items[0]["conversation_id"], ALLOWED_CHAT);
+    assert_eq!(items[0]["snippet"], "keep this");
+    let asked = json!({"saved": true, "since": "2024-01-01T00:00:00Z"});
+    let (_, none) = command(&harness, "message/list", asked).await;
+    assert_eq!(none["items"], json!([]));
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "pinned": true});
+    let (status, pinned) = command(&harness, "message/list", asked).await;
+    assert_eq!(status, 200, "{pinned}");
+    assert_eq!(pinned["items"].as_array().unwrap().len(), 1, "{pinned}");
+    assert!(pinned["items"][0]["id"].is_string());
+
+    for (asked, expected) in [
+        (json!({"pinned": true}), 400),
+        (json!({"conversation": HIDDEN_CHAT, "pinned": true}), 404),
+        (json!({"conversation": HIDDEN_CHAT, "saved": true}), 404),
+        (
+            json!({"conversation": ALLOWED_CHAT, "pinned": true, "saved": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, "message/list", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
 }
 
 #[tokio::test]
@@ -4971,7 +5337,7 @@ fn answer_next_draft(
 }
 
 #[tokio::test]
-async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
+async fn draft_new_chat_offers_the_filled_in_chat_and_sends_nothing() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let app = answer_next_draft(&harness, Ok(()));
@@ -4987,7 +5353,7 @@ async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
     .await;
     assert!(!error, "{text}");
     let result = json_of(&text);
-    assert_eq!(result["state"], "drafted");
+    assert_eq!(result["state"], "pending");
     assert_eq!(result["people"][1]["name"], "Bo External");
     let draft = app.await.unwrap();
     assert_eq!(draft.topic.as_deref(), Some("Planning"));

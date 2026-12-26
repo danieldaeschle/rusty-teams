@@ -516,6 +516,8 @@ settings:
     port_in_use: "%{port} numaralı bağlantı noktası başka bir program tarafından kullanılıyor. Başka bir bağlantı noktası seçin, ardından her agent için yeniden Yükle'ye basın."
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
     removing: Kaldırılıyor...
+    organize: "Sohbet listemi düzenle"
+    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir ve iletileri kaydedebilir. Başka kimse fark etmez"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
@@ -2243,8 +2245,6 @@ composer:
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
-    blocked_replies: Yanıtlar henüz zamanlanamıyor
-    blocked_reply: Yanıt zamanlamak için konuşmayı açın
     confirm: Zamanla
     custom: Özel...
     send: Gönderimi zamanla
@@ -3148,6 +3148,7 @@ agent_api:
   cannot_start_server: "MCP sunucusu %{port} numaralı bağlantı noktasında başlatılamıyor: %{error}"
   could_not_update: "%{target} güncellenemedi: %{error}"
   proposes_meeting: "%{agent} bir toplantı öneriyor: %{subject}"
+  proposes_new_chat: "%{agent}, %{people} ile yeni bir sohbet hazırladı"
   meetings_off: Toplantı düzenleme kapalı - %{subject} oluşturulmadı
   could_not_create: "%{subject} oluşturulamadı: %{reason}"
   proposes_reply: "%{agent} bir yanıt öneriyor"

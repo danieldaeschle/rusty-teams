@@ -53,7 +53,7 @@ pub(crate) const NOT_LOADED: &str =
 pub(crate) const WRITE_DISABLED: &str =
     "writing is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
-/// How long draft_new_chat waits for the app to open New chat.
+/// How long draft_new_chat waits for the app to show the draft.
 const NEW_CHAT_ANSWER: Duration = Duration::from_secs(10);
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
 const MAX_FREE_WRITING_REASON: usize = 200;
@@ -77,7 +77,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
 const MAX_POST_SUBJECT_CHARACTERS: usize = 255;
 const MAX_ARGUMENT_CHARACTERS: usize = 2_000;
-const MAX_PRESENCE_PEOPLE: usize = 20;
+pub(crate) const MAX_PRESENCE_PEOPLE: usize = 20;
 const MAX_PROPOSAL_MENTIONS: usize = 20;
 const MAX_PROPOSAL_IMAGES: usize = 4;
 const MAX_PROPOSAL_FILES: usize = 4;
@@ -551,7 +551,7 @@ impl TeamsTools {
         annotations(read_only_hint = true),
         description = "Look up current Teams presence for 1 to 20 members of one allowed chat. Returns people with user_id, availability (Available, Away, Busy, etc.) and activity (InACall, InAConferenceCall, etc. or null). Missing people have unknown presence. Requires a connection."
     )]
-    async fn get_presence(
+    pub(crate) async fn get_presence(
         &self,
         Parameters(params): Parameters<GetPresenceParams>,
     ) -> Result<String, String> {
@@ -1201,19 +1201,18 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Start a new chat with people who have no chat with the user yet: opens rusty-teams' New chat screen with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"drafted\" and the people found once the screen is open. Fails with the reason when an address matches nobody, when the user already has New chat open (their draft is never replaced), or when a 1:1 with that one person exists: for an existing chat use write_message."
+        description = "Prepare a new chat with people who have no chat with the user yet: rusty-teams shows a notice for two minutes, and its Open button opens New chat with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"pending\" and the people found; tell the user to press Open. A new draft replaces one that was not opened yet. Fails with the reason when an address matches nobody, when the user already has New chat open (their draft is never replaced), or when a 1:1 with that one person exists: for an existing chat use write_message."
     )]
     async fn draft_new_chat(
         &self,
         Parameters(params): Parameters<DraftNewChatParams>,
+        client: Peer<RoleServer>,
     ) -> Result<String, String> {
-        ensure_short(&[
-            ("agent", params.agent.as_deref().unwrap_or_default()),
-            (
-                "session_id",
-                params.session_id.as_deref().unwrap_or_default(),
-            ),
-        ])?;
+        ensure_short(&[(
+            "session_id",
+            params.session_id.as_deref().unwrap_or_default(),
+        )])?;
+        let agent = self.agent(params.session_id.as_deref(), &client);
         let policy = self.hub.policy();
         if !policy.enabled || !policy.write {
             return Err(WRITE_DISABLED.to_owned());
@@ -1253,16 +1252,17 @@ impl TeamsTools {
             people: people.clone(),
             topic: checked.topic,
             text: checked.text,
+            agent,
         }) else {
-            return Err("rusty-teams could not open the New chat screen".to_owned());
+            return Err("rusty-teams could not show the draft".to_owned());
         };
         match tokio::time::timeout(NEW_CHAT_ANSWER, answer).await {
-            Ok(Ok(Ok(()))) => Ok(render(json!({ "state": "drafted", "people": people }))),
+            Ok(Ok(Ok(()))) => Ok(render(json!({ "state": "pending", "people": people }))),
             Ok(Ok(Err(reason))) => Err(reason),
-            Ok(Err(_)) => Err("rusty-teams could not open the New chat screen".to_owned()),
+            Ok(Err(_)) => Err("rusty-teams could not show the draft".to_owned()),
             Err(_) => {
                 self.hub.forget_new_chat(&id);
-                Err("rusty-teams did not open the New chat screen in time".to_owned())
+                Err("rusty-teams did not show the draft in time".to_owned())
             }
         }
     }

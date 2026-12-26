@@ -16,7 +16,7 @@ use crate::scheduled::{conversation_of, thread_root_of};
 use crate::scheduled_rows::{
     draft_id_of, draft_key, scheduled_feed_rows, scheduled_outgoing, scheduled_rows,
 };
-use crate::views::composer::{EditPreview, Outgoing};
+use crate::views::composer::{Composer, EditPreview, Outgoing, ReplyPreview};
 
 use crate::views::message_actions::Action;
 use crate::views::message_row::{DeliveryActions, RowAction};
@@ -37,6 +37,7 @@ pub(super) enum ScheduledAction {
     Update {
         html: String,
         mentions: Vec<teams_core::MentionInput>,
+        replies: Vec<ReplyPreview>,
     },
     SendNow,
     Delete,
@@ -53,17 +54,45 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
-fn demo_draft(
-    inner_thread_id: &str,
+fn demo_content(
     html: &str,
     mentions: &[teams_core::MentionInput],
-    send_at: DateTime<Utc>,
-) -> ScheduledDraft {
-    let (html, properties) = teams_core::compose_content(html, mentions, Default::default())
+    replies: &[ReplyPreview],
+) -> (String, serde_json::Value) {
+    let quote_html: String = replies
+        .iter()
+        .map(|reply| {
+            teams_core::quote_html(&teams_core::QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: (!reply.author.is_empty()).then(|| reply.author.clone()),
+            })
+        })
+        .collect();
+    let (body, mut properties) = teams_core::compose_content(html, mentions, Default::default())
         .map_or_else(
             || (html.to_owned(), serde_json::json!({})),
             |content| (content.html, content.properties),
         );
+    if !replies.is_empty() {
+        let qtd: Vec<_> = replies
+            .iter()
+            .map(|reply| serde_json::json!({"messageId": reply.message_id}))
+            .collect();
+        properties["qtdMsgs"] =
+            serde_json::Value::String(serde_json::Value::Array(qtd).to_string());
+    }
+    (format!("{quote_html}{body}"), properties)
+}
+
+fn demo_draft(
+    inner_thread_id: &str,
+    html: &str,
+    mentions: &[teams_core::MentionInput],
+    replies: &[ReplyPreview],
+    send_at: DateTime<Utc>,
+) -> ScheduledDraft {
+    let (html, properties) = demo_content(html, mentions, replies);
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
@@ -143,44 +172,96 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(inner_thread_id), Some(conversation_id)) =
-            (self.scheduled_thread_id(), self.conversation_id())
-        else {
-            return;
-        };
-        if self.in_feed() && self.has_subject(cx) {
-            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
-            cx.notify();
-            return;
-        }
-        let html = outgoing.html();
-        let mentions = outgoing.mentions;
-        if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, &mentions, send_at);
-            self.app
-                .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-            self.finish_scheduling(&conversation_id, None, window, cx);
-            return;
-        }
-        let Some(engine) = self.scheduled_engine(cx) else {
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
+        let Some(inner_thread_id) = self.scheduled_thread_id() else {
             return;
         };
         let thread_root_id = match self.current.as_ref().map(|current| &current.mode) {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
             _ => None,
         };
+        let composer = self.composer.clone();
+        self.schedule_with_target(
+            inner_thread_id,
+            thread_root_id,
+            outgoing,
+            send_at,
+            composer,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn schedule_in_thread(
+        &mut self,
+        root_id: String,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let inner_thread_id = format!("{conversation_id};messageid={root_id}");
+        self.schedule_with_target(
+            inner_thread_id,
+            Some(root_id),
+            outgoing,
+            send_at,
+            composer,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn schedule_with_target(
+        &mut self,
+        inner_thread_id: String,
+        thread_root_id: Option<String>,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        inline_reply: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        if !inline_reply && self.in_feed() && self.has_subject(cx) {
+            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
+            cx.notify();
+            return;
+        }
+        let html = outgoing.html();
+        let mentions = outgoing.mentions;
+        let replies = outgoing.replies;
+        if self.app.read(cx).mode.demo {
+            let draft = demo_draft(&inner_thread_id, &html, &mentions, &replies, send_at);
+            self.app
+                .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
+            self.finish_scheduling(&conversation_id, None, &composer, inline_reply, window, cx);
+            return;
+        }
+        let Some(engine) = self.scheduled_engine(cx) else {
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
+            return;
+        };
+        let quoted_ids: Vec<String> = replies.into_iter().map(|reply| reply.message_id).collect();
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_rekey(
+                .schedule_message_with_quotes(
                     &target,
                     thread_root_id.as_deref(),
                     &html,
                     &mentions,
+                    &quoted_ids,
                     send_at,
                 )
                 .await
@@ -191,10 +272,17 @@ impl ConversationView {
                 Ok(Ok((draft, recovered))) => {
                     this.app
                         .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-                    this.finish_scheduling(&conversation_id, recovered.as_ref(), window, cx);
+                    this.finish_scheduling(
+                        &conversation_id,
+                        recovered.as_ref(),
+                        &composer,
+                        inline_reply,
+                        window,
+                        cx,
+                    );
                 }
-                Ok(Err(error)) => this.fail_scheduling(&short_error(&error), cx),
-                Err(error) => this.fail_scheduling(&short_error(&error), cx),
+                Ok(Err(error)) => this.fail_scheduling(&composer, &short_error(&error), cx),
+                Err(error) => this.fail_scheduling(&composer, &short_error(&error), cx),
             })
             .ok();
         })
@@ -205,30 +293,38 @@ impl ConversationView {
         &mut self,
         conversation_id: &str,
         recovered: Option<&teams_core::RecoveredChat>,
+        composer: &Entity<Composer>,
+        inline_reply: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
-        self.composer.update(cx, |composer, cx| {
+        composer.update(cx, |composer, cx| {
             composer.finish_schedule(conversation_id, recovered, window, cx)
         });
-        if self.in_feed() {
+        if inline_reply {
+            self.end_reply_editor(composer, cx);
+        } else if !inline_reply && self.in_feed() {
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);
-        if !self.feed_newest_first(cx) {
+        if !inline_reply && !self.feed_newest_first(cx) {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
     }
 
-    fn fail_scheduling(&mut self, error: &str, cx: &mut Context<Self>) {
+    fn fail_scheduling(
+        &mut self,
+        composer: &Entity<Composer>,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = Some(crate::i18n::tr_with(
             "conversation.notice.schedule_failed",
             &[("error", error)],
         ));
-        self.composer
-            .update(cx, |composer, cx| composer.fail_schedule(cx));
+        composer.update(cx, |composer, cx| composer.fail_schedule(cx));
         cx.notify();
     }
 
@@ -292,6 +388,7 @@ impl ConversationView {
             ScheduledAction::Update {
                 html: outgoing.html(),
                 mentions: outgoing.mentions,
+                replies: outgoing.replies,
             },
             window,
             cx,
@@ -351,16 +448,34 @@ impl ConversationView {
         let (call_draft, call_action) = (draft.clone(), action.clone());
         let receiver = runtime::spawn(async move {
             match call_action {
-                ScheduledAction::Update { html, mentions } => engine
-                    .update_scheduled(&call_draft, &html, &mentions)
-                    .await
-                    .map(Changed::Updated),
+                ScheduledAction::Update {
+                    html,
+                    mentions,
+                    replies,
+                } => {
+                    let quoted_ids: Vec<String> =
+                        replies.into_iter().map(|reply| reply.message_id).collect();
+                    engine
+                        .update_scheduled_with_quotes(&call_draft, &html, &mentions, &quoted_ids)
+                        .await
+                        .map(Changed::Updated)
+                }
                 ScheduledAction::SendNow => {
                     let mut outgoing = scheduled_outgoing(&call_draft);
                     outgoing.mentions = engine
                         .with_graph_ids(
                             conversation_of(&call_draft.inner_thread_id),
                             &outgoing.mentions,
+                        )
+                        .await?;
+                    // Without them the message could no longer go out as it was written.
+                    let quoted_ids: Vec<String> = (outgoing.replies.iter())
+                        .map(|reply| reply.message_id.clone())
+                        .collect();
+                    engine
+                        .load_missing_messages(
+                            conversation_of(&call_draft.inner_thread_id),
+                            &quoted_ids,
                         )
                         .await?;
                     engine.cancel_scheduled(&call_draft.id).await?;
@@ -408,12 +523,12 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ScheduledAction::Update { html, mentions } => {
-                let (html, properties) =
-                    teams_core::compose_content(html, mentions, Default::default()).map_or_else(
-                        || (html.clone(), serde_json::json!({})),
-                        |content| (content.html, content.properties),
-                    );
+            ScheduledAction::Update {
+                html,
+                mentions,
+                replies,
+            } => {
+                let (html, properties) = demo_content(html, mentions, replies);
                 let updated = ScheduledDraft {
                     html,
                     properties,

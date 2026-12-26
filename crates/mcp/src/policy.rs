@@ -39,6 +39,8 @@ pub struct AgentPolicy {
     pub calendar_details: bool,
     pub transcripts: bool,
     pub meetings: bool,
+    /// Pin, mute and hide conversations: changes only the user's own list.
+    pub organize: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -56,6 +58,7 @@ impl Default for AgentPolicy {
             calendar_details: false,
             transcripts: false,
             meetings: false,
+            organize: false,
             granted: BTreeSet::new(),
         }
     }
@@ -231,6 +234,7 @@ mod tests {
                 && !policy.calendar
                 && !policy.calendar_details
                 && !policy.transcripts
+                && !policy.organize
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);

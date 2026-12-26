@@ -103,11 +103,22 @@ impl AppState {
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
+        self.raise_notice_for(NOTICE_DURATION, text, action, cx);
+    }
+
+    /// For a notice whose action exists nowhere else, so the user needs time to see it.
+    pub fn raise_notice_for(
+        &mut self,
+        duration: Duration,
+        text: String,
+        action: Option<NoticeAction>,
+        cx: &mut Context<Self>,
+    ) {
         self.notice_count += 1;
         let id = self.notice_count;
         self.notice = Some(Notice { id, text, action });
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_DURATION).await;
+            cx.background_executor().timer(duration).await;
             this.update(cx, |state, cx| {
                 if state.notice.as_ref().is_some_and(|notice| notice.id == id) {
                     state.dismiss_notice(cx);

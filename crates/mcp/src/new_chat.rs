@@ -19,8 +19,6 @@ pub struct DraftNewChatParams {
     pub text: String,
     /// Your session id.
     pub session_id: Option<String>,
-    /// Your name.
-    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +83,6 @@ mod tests {
             topic: topic.map(str::to_owned),
             text: text.to_owned(),
             session_id: None,
-            agent: None,
         }
     }
 

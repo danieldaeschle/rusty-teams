@@ -550,6 +550,18 @@ impl AppState {
         text: String,
         cx: &mut Context<Self>,
     ) -> Result<(), DraftRefused> {
+        self.check_drafted_chat(&people)?;
+        let start = NewChatStart {
+            people,
+            group_name,
+            text: Some(text),
+        };
+        self.start_chat(start, cx);
+        Ok(())
+    }
+
+    /// Whether `start_drafted_chat` would open New chat for these people now.
+    pub fn check_drafted_chat(&self, people: &[MemberRecord]) -> Result<(), DraftRefused> {
         if self.mode.read_only {
             return Err(DraftRefused::ReadOnly);
         }
@@ -567,12 +579,6 @@ impl AppState {
         {
             return Err(DraftRefused::ChatExists(chat.id.clone()));
         }
-        let start = NewChatStart {
-            people,
-            group_name,
-            text: Some(text),
-        };
-        self.start_chat(start, cx);
         Ok(())
     }
 
