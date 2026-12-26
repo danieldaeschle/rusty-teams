@@ -5,7 +5,7 @@ use std::time::Duration;
 use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeZone as _, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -38,7 +38,7 @@ use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
 use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at};
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
-    calendar_index, event_look, hour_label, month_shown, week_days,
+    calendar_index, event_look, hour_label, month_shown, secondary_hour_label, week_days,
 };
 use crate::event_change::can_move_series;
 use crate::i18n::tr;
@@ -526,6 +526,24 @@ impl CalendarView {
         cx.notify();
     }
 
+    fn current_gutter_width(&self, cx: &App) -> f32 {
+        let prefs = &self.calendar.read(cx).calendar_prefs;
+        let secondary_tz = prefs
+            .show_secondary_time_zone
+            .then_some(prefs.secondary_time_zone.as_deref())
+            .flatten()
+            .and_then(chatsvc::ical::resolve_tzid);
+        match secondary_tz {
+            Some(tz) => {
+                let twelve_hour = format::twelve_hour_clock();
+                let (_, minute) = chatsvc::ical::hour_minute_in_zone(tz, Utc::now());
+                let local_minute = Local::now().minute();
+                gutter_width_for(true, twelve_hour && minute != local_minute)
+            }
+            None => gutter_width_for(false, false),
+        }
+    }
+
     fn drag_event_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let content = self.content_position(position);
         let (hour_height, step) = (self.hour_height, self.step_minutes());
@@ -533,7 +551,7 @@ impl CalendarView {
         let panels = self.panel_scroll.bounds();
         let visible = self.scroll.bounds().contains(&position)
             && panels.contains(&position)
-            && position.x >= panels.left() + px(gutter_width());
+            && position.x >= panels.left() + px(self.current_gutter_width(cx));
         let date = self
             .day_columns
             .borrow()
@@ -703,7 +721,7 @@ impl CalendarView {
     }
 
     /// The picked block: an accent fill and bar, with its times when there is room.
-    fn selection_block(&self, selection: &SlotSelection) -> Div {
+    fn selection_block(&self, selection: &SlotSelection, gutter: f32) -> Div {
         let row = self.hour_height;
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
@@ -716,7 +734,7 @@ impl CalendarView {
             .left_0()
             .right_0()
             .px(px(BLOCK_GAP))
-            .child(record_in_sight(&self.selection_in_sight))
+            .child(record_in_sight(&self.selection_in_sight, gutter))
             .child(
                 h_flex()
                     .size_full()
@@ -940,7 +958,13 @@ impl CalendarView {
     }
 
     /// Day number above the full weekday name; today in the accent colour with its bar.
-    fn day_headers(&self, panels: &[Panel], today: NaiveDate) -> impl IntoElement {
+    fn day_headers(
+        &self,
+        panels: &[Panel],
+        today: NaiveDate,
+        gutter: f32,
+        zone_labels: Option<(String, String)>,
+    ) -> impl IntoElement {
         h_flex()
             .relative()
             .debug_selector(|| CALENDAR_DAY_HEADERS_TAG.into())
@@ -948,7 +972,7 @@ impl CalendarView {
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
-            .child(div().w(px(gutter_width())).flex_none())
+            .child(div().w(px(gutter)).flex_none())
             .children(panels.iter().enumerate().map(|(index, panel)| {
                 panel_box(index)
                     .h_full()
@@ -998,19 +1022,40 @@ impl CalendarView {
                             )
                     }))
             }))
-            .child(self.pinned_gutter())
+            .child(self.pinned_gutter(gutter).when_some(
+                zone_labels,
+                |strip, (secondary_label, local_label)| {
+                    let col = base_gutter_width();
+                    let zone_cell = |label: String, w: f32| {
+                        div().w(px(w)).pr(px(8.)).flex().justify_end().child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .text_size(theme::text_caption())
+                                .text_color(theme::text_muted())
+                                .child(label),
+                        )
+                    };
+                    strip.flex().items_end().pb(px(4.)).child(
+                        h_flex()
+                            .w_full()
+                            .child(zone_cell(secondary_label, gutter - col))
+                            .child(zone_cell(local_label, col)),
+                    )
+                },
+            ))
     }
 
     /// Name of each calendar in its colour, with the X that hides it. A narrow window has no
     /// calendar list to bring one back, so no X either.
-    fn panel_titles(&self, panels: &[Panel], compact: bool) -> impl IntoElement {
+    fn panel_titles(&self, panels: &[Panel], compact: bool, gutter: f32) -> impl IntoElement {
         h_flex()
             .relative()
             .h(px(PANEL_TITLE_HEIGHT))
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
-            .child(div().w(px(gutter_width())).flex_none())
+            .child(div().w(px(gutter)).flex_none())
             .children(panels.iter().enumerate().map(|(index, panel)| {
                 let (state, person) = (self.calendar.clone(), panel.person.clone());
                 panel_box(index)
@@ -1060,16 +1105,16 @@ impl CalendarView {
                         )
                     })
             }))
-            .child(self.pinned_gutter())
+            .child(self.pinned_gutter(gutter))
     }
 
     /// Covers the space over the hour labels while the calendars scroll sideways under it.
-    fn pinned_gutter(&self) -> Div {
+    fn pinned_gutter(&self, gutter: f32) -> Div {
         div()
             .absolute()
             .top_0()
             .left(px(self.panel_offset()))
-            .w(px(gutter_width()))
+            .w(px(gutter))
             .h_full()
             .bg(theme::surface())
             .block_mouse_except_scroll()
@@ -1080,7 +1125,7 @@ impl CalendarView {
         -f32::from(scroll_offset(&self.panel_scroll).x)
     }
 
-    fn all_day_row(&self, panels: &[Panel], send_response: bool) -> Option<Div> {
+    fn all_day_row(&self, panels: &[Panel], send_response: bool, gutter: f32) -> Option<Div> {
         // Each all-day event, and each timed one of a day or longer, is one bar over the days it
         // covers. As in Teams, the bar shows no start time here; the month view's bar does.
         let bars: Vec<_> = panels
@@ -1104,7 +1149,7 @@ impl CalendarView {
                 .flex_none()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(div().w(px(gutter_width())).flex_none())
+                .child(div().w(px(gutter)).flex_none())
                 .children(
                     panels
                         .iter()
@@ -1203,7 +1248,7 @@ impl CalendarView {
                             )
                         }),
                 )
-                .child(self.pinned_gutter()),
+                .child(self.pinned_gutter(gutter)),
         )
     }
 
@@ -1357,6 +1402,8 @@ impl CalendarView {
         today: NaiveDate,
         now: DateTime<Utc>,
         send_response: bool,
+        gutter: f32,
+        secondary_hours: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let row = self.hour_height;
@@ -1415,7 +1462,7 @@ impl CalendarView {
                     .relative()
                     .h(px(total_height))
                     .w_full()
-                    .child(div().w(px(gutter_width())).flex_none())
+                    .child(div().w(px(gutter)).flex_none())
                     .children(panels.iter().enumerate().map(|(index, panel)| {
                         let own = panel.person.is_none();
                         panel_box(index)
@@ -1473,7 +1520,9 @@ impl CalendarView {
                                     .children(
                                         selection
                                             .filter(|selection| own && selection.date == day.date)
-                                            .map(|selection| self.selection_block(&selection)),
+                                            .map(|selection| {
+                                                self.selection_block(&selection, gutter)
+                                            }),
                                     )
                                     .children(
                                         day.blocks
@@ -1558,17 +1607,44 @@ impl CalendarView {
                                     })
                             }))
                     }))
-                    .child(self.pinned_gutter().children((0..24).map(|hour| {
-                        div()
-                            .h(px(row))
-                            .pt(px(2.))
-                            .pr(px(8.))
-                            .flex()
-                            .justify_end()
-                            .text_size(theme::text_caption())
-                            .text_color(theme::text_muted())
-                            .when(hour > 0, |label| label.child(hour_label(hour, twelve_hour)))
-                    }))),
+                    .child(self.pinned_gutter(gutter).map(|strip| {
+                        let hour_cell = |text: Option<String>, w: f32| {
+                            div()
+                                .w(px(w))
+                                .h(px(row))
+                                .pt(px(2.))
+                                .pr(px(8.))
+                                .flex()
+                                .justify_end()
+                                .text_size(theme::text_caption())
+                                .text_color(theme::text_muted())
+                                .children(text)
+                        };
+                        let col = base_gutter_width();
+                        if let Some(sec_hours) = secondary_hours {
+                            let sec_col = gutter - col;
+                            strip.child(
+                                h_flex()
+                                    .w_full()
+                                    .child(v_flex().w(px(sec_col)).children((0..24).map(|hour| {
+                                        let label = (hour > 0)
+                                            .then(|| sec_hours.get(hour as usize).cloned())
+                                            .flatten();
+                                        hour_cell(label, sec_col)
+                                    })))
+                                    .child(v_flex().w(px(col)).children((0..24).map(|hour| {
+                                        let label =
+                                            (hour > 0).then(|| hour_label(hour, twelve_hour));
+                                        hour_cell(label, col)
+                                    }))),
+                            )
+                        } else {
+                            strip.children((0..24).map(|hour| {
+                                let label = (hour > 0).then(|| hour_label(hour, twelve_hour));
+                                hour_cell(label, col)
+                            }))
+                        }
+                    })),
             )
     }
 }
@@ -1660,13 +1736,26 @@ fn panel_box(index: usize) -> Div {
         .when(index > 0, |panel| panel.ml(px(PANEL_GAP)))
 }
 
-/// Width of the column of hour labels.
-fn gutter_width() -> f32 {
+/// Width of one column of hour labels.
+fn base_gutter_width() -> f32 {
     if format::twelve_hour_clock() && format::writes_units() {
         UNIT_GUTTER_WIDTH
     } else {
         GUTTER_WIDTH
     }
+}
+
+/// Width of the time strip on the left of the day/week grid.
+fn gutter_width_for(two_zones: bool, fractional_12h: bool) -> f32 {
+    if !two_zones {
+        return base_gutter_width();
+    }
+    let sec_col = if fractional_12h {
+        UNIT_GUTTER_WIDTH
+    } else {
+        base_gutter_width()
+    };
+    base_gutter_width() + sec_col
 }
 
 /// The form times of a picked block, shortened as Teams web shortens a meeting made from the grid
@@ -1695,14 +1784,14 @@ fn shortened_form<Tz: chrono::TimeZone + Copy>(
     }
 }
 
-fn record_in_sight(in_sight: &Rc<Cell<bool>>) -> impl IntoElement {
+fn record_in_sight(in_sight: &Rc<Cell<bool>>, gutter: f32) -> impl IntoElement {
     let in_sight = in_sight.clone();
     canvas(
         move |bounds, window, _| {
             let mut visible = window.content_mask().bounds;
             // The hour labels cover the left edge while the calendars scroll sideways.
-            visible.origin.x += px(gutter_width());
-            visible.size.width -= px(gutter_width());
+            visible.origin.x += px(gutter);
+            visible.size.width -= px(gutter);
             in_sight.set(!visible.intersect(&bounds).is_empty());
         },
         |_, _, _, _| {},
@@ -2113,7 +2202,42 @@ impl Render for CalendarView {
                 },
             );
         }
-        let panels_width = panels_min_width(panels.len(), dates.len(), gutter_width());
+        let secondary_tz = state
+            .calendar_prefs
+            .show_secondary_time_zone
+            .then_some(state.calendar_prefs.secondary_time_zone.as_deref())
+            .flatten()
+            .and_then(chatsvc::ical::resolve_tzid);
+        let anchor_date = dates.first().copied().unwrap_or(today);
+        let anchor_midnight = anchor_date
+            .and_hms_opt(0, 0, 0)
+            .and_then(|dt| Local.from_local_datetime(&dt).earliest())
+            .map_or(now, |dt| dt.with_timezone(&Utc));
+        let (zone_labels, secondary_hours, fractional_12h) = match secondary_tz {
+            Some(tz) => {
+                let noon = anchor_midnight + chrono::Duration::hours(12);
+                let labels = (
+                    chatsvc::ical::zone_short_name(tz, noon),
+                    chatsvc::ical::computer_zone_short_name(noon),
+                );
+                let twelve_hour = format::twelve_hour_clock();
+                let mut has_minutes = false;
+                let hours = (0..24)
+                    .map(|hour| {
+                        let moment = anchor_midnight + chrono::Duration::hours(i64::from(hour));
+                        let (sec_h, sec_m) = chatsvc::ical::hour_minute_in_zone(tz, moment);
+                        if sec_m != 0 {
+                            has_minutes = true;
+                        }
+                        secondary_hour_label(sec_h, sec_m, twelve_hour)
+                    })
+                    .collect();
+                (Some(labels), Some(hours), twelve_hour && has_minutes)
+            }
+            None => (None, None, false),
+        };
+        let gutter = gutter_width_for(secondary_tz.is_some(), fractional_12h);
+        let panels_width = panels_min_width(panels.len(), dates.len(), gutter);
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
         let people_notice = (!show_picker)
@@ -2271,10 +2395,10 @@ impl Render for CalendarView {
                                 .when(side_by_side, |rows| {
                                     rows.flex_none()
                                         .min_w(px(panels_width))
-                                        .child(self.panel_titles(&panels, compact))
+                                        .child(self.panel_titles(&panels, compact, gutter))
                                 })
-                                .child(self.day_headers(&panels, today))
-                                .children(self.all_day_row(&panels, send_response))
+                                .child(self.day_headers(&panels, today, gutter, zone_labels))
+                                .children(self.all_day_row(&panels, send_response, gutter))
                                 .child(self.grid(
                                     &panels,
                                     &layout,
@@ -2282,6 +2406,8 @@ impl Render for CalendarView {
                                     today,
                                     now,
                                     send_response,
+                                    gutter,
+                                    secondary_hours,
                                     cx,
                                 ));
                             calendar.child(

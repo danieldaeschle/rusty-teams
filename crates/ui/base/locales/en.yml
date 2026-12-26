@@ -258,6 +258,11 @@ settings:
     weekend_detail: What Today shows in Work week when today is not a work day
     weekend_next: Show next week
     weekend_this: Show this week
+    secondary_time_zone: Other time zone
+    secondary_time_zone_detail: Show a second hour column beside your local time in day and week views
+    secondary_time_zone_none: None
+    show_secondary_time_zone: Show in calendar
+    show_secondary_time_zone_detail: Display the second time zone in the calendar time strip
     open_expanded: Open meeting details in the full view
     open_expanded_detail: A click on a meeting skips the small card
     work_hours_not_saved: Work hours were not saved to your mailbox.
