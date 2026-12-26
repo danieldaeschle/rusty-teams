@@ -2255,7 +2255,27 @@ async fn schedule_message_writes_quoted_replies_to_draft_properties_and_preserve
     let updated_qtd: Vec<serde_json::Value> =
         serde_json::from_str(updated.properties["qtdMsgs"].as_str().unwrap()).unwrap();
     assert_eq!(updated_qtd[0]["messageId"], "m0001");
+
+    // Written on another device, about a message this app never loaded.
+    let mut elsewhere = draft.clone();
+    elsewhere.html = draft.html.replace("m0001", "m0999");
+    let updated = engine
+        .update_scheduled_with_quotes(&elsewhere, "<p>new</p>", &[], &["m0999".to_owned()])
+        .await
+        .unwrap();
+    assert!(
+        updated.html.contains("original question"),
+        "{}",
+        updated.html
+    );
+    assert!(
+        updated.properties["qtdMsgs"]
+            .as_str()
+            .unwrap()
+            .contains("m0999")
+    );
 }
+
 #[tokio::test]
 async fn forward_converts_the_comment_and_fetches_the_target() {
     let fake = Arc::new(Fake::default());

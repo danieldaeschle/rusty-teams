@@ -11,7 +11,7 @@ use crate::mapping::message_record;
 use crate::mentions::{MentionInput, apply_mentions};
 use crate::native::graph_message;
 use crate::remote::Remote;
-use crate::teams_quote::{TeamsQuote, chatsvc_mention_html, message_properties, teams_quote};
+use crate::teams_quote::{TeamsQuote, chatsvc_mention_html, message_properties};
 
 /// A draft as Teams stores it.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,17 +29,16 @@ pub fn compose_content(
     compose_content_with_quotes(html, mentions, importance, &[])
 }
 
-/// `compose_content` with optional quoted reply records prepended and stored in `qtdMsgs`.
-pub fn compose_content_with_quotes(
+/// `compose_content` with quotes in front, also stored in `qtdMsgs`.
+pub(crate) fn compose_content_with_quotes(
     html: &str,
     mentions: &[MentionInput],
     importance: MessageImportance,
-    quoted: &[MessageRecord],
+    quotes: &[TeamsQuote],
 ) -> Option<ComposeContent> {
     let (html, mentions) = apply_mentions(html, mentions);
-    let quotes: Vec<TeamsQuote> = quoted.iter().filter_map(teams_quote).collect();
     let properties = message_properties(
-        &quotes,
+        quotes,
         &mentions,
         importance.stored(),
         &Value::Array(Vec::new()),

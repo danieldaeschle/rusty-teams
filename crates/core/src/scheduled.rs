@@ -1,6 +1,6 @@
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
-use store::{MessageImportance, MessageRecord};
+use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
 use crate::compose_drafts::{ComposeContent, compose_content_with_quotes};
@@ -8,6 +8,7 @@ use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::{MentionInput, ensure_allowed_in_chat};
 use crate::remote::Remote;
+use crate::teams_quote::{stored_quotes, teams_quote};
 
 pub const NOTES_CHAT_ID: &str = "48:notes";
 
@@ -56,7 +57,14 @@ impl<R: Remote> SyncEngine<R> {
         let attempt = match self.inner_thread_id(conversation_id, thread_root_id) {
             Ok((id, conversation)) => {
                 let content = self
-                    .scheduled_content(conversation_id, &conversation, html, mentions, quoted_ids)
+                    .scheduled_content(
+                        conversation_id,
+                        &conversation,
+                        html,
+                        mentions,
+                        quoted_ids,
+                        "",
+                    )
                     .await?;
                 let name = self.display_name().await?;
                 self.remote
@@ -76,6 +84,7 @@ impl<R: Remote> SyncEngine<R> {
                         html,
                         mentions,
                         quoted_ids,
+                        "",
                     )
                     .await?;
                 let name = self.display_name().await?;
@@ -133,7 +142,14 @@ impl<R: Remote> SyncEngine<R> {
             Err(_) => Conversation::Chat,
         };
         let content = self
-            .scheduled_content(conversation_id, &conversation, html, mentions, quoted_ids)
+            .scheduled_content(
+                conversation_id,
+                &conversation,
+                html,
+                mentions,
+                quoted_ids,
+                &draft.html,
+            )
             .await?;
         let display_name = self.display_name().await?;
         self.remote
@@ -152,6 +168,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         quoted_ids: &[String],
+        saved_html: &str,
     ) -> Result<ComposeContent> {
         let mentions = match conversation {
             Conversation::Chat => {
@@ -163,11 +180,17 @@ impl<R: Remote> SyncEngine<R> {
         let quoted = if quoted_ids.is_empty() {
             Vec::new()
         } else {
-            let mut known = self.store.messages_by_id(conversation_id, quoted_ids)?;
+            // A quote the draft already has stays, also when its message is not stored here.
+            let mut saved = stored_quotes(saved_html);
+            let known = self.store.messages_by_id(conversation_id, quoted_ids)?;
             quoted_ids
                 .iter()
-                .filter_map(|id| known.remove(id))
-                .collect::<Vec<MessageRecord>>()
+                .filter_map(|id| {
+                    saved
+                        .remove(id)
+                        .or_else(|| known.get(id).and_then(teams_quote))
+                })
+                .collect()
         };
         compose_content_with_quotes(html, &mentions, MessageImportance::Normal, &quoted).ok_or(
             Error::Unsupported("a team or tag mention in a scheduled message"),
