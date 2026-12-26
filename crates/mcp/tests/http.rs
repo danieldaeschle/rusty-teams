@@ -3443,6 +3443,20 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
     let (_, list) = command(&harness, "call/list", json!({"missed": true})).await;
     let items = list["items"].as_array().unwrap();
     assert_eq!((items.len(), &items[0]["id"]), (1, &json!("c1")), "{list}");
+    for (path, asked, expected) in [
+        ("call/start", json!({"conversation": HIDDEN_CHAT}), 404),
+        ("call/start", json!({"conversation": CHANNEL}), 400),
+        ("call/join", json!({"target": HIDDEN_CHAT}), 404),
+        ("call/start", json!({"conversation": ALLOWED_CHAT}), 200),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    let pending = harness.hub.pending_changes();
+    let call = mcp::ReviewedChange::Call { video: false };
+    assert_eq!(pending[0].change, call);
+    assert!(harness.hub.policy().can_change(&call, ALLOWED_CHAT));
+    assert!(!harness.hub.policy().can_change(&call, HIDDEN_CHAT));
     for asked in [
         json!({}),
         json!({"mic": true}),

@@ -836,7 +836,8 @@ impl TeamsSource for AppSource {
                         .await
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
-                ReviewedChange::SetStatus(_)
+                ReviewedChange::Call { .. }
+                | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)
                 | ReviewedChange::ClearAbsence => {

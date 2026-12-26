@@ -8,7 +8,7 @@ use crate::app_state::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
     pub title: String,
-    /// connecting, connected or reconnecting.
+    /// ringing, connecting, connected or reconnecting.
     pub state: &'static str,
     pub conversation_id: Option<String>,
     pub incoming: bool,
@@ -40,6 +40,46 @@ impl AppState {
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
         })
+    }
+
+    /// The call that rings, None without one.
+    pub fn ringing_summary(&self) -> Option<CallSummary> {
+        let entry = self.rings.get(self.rings.first_ringing_id()?)?;
+        let (conversation_id, model) = self.incoming_call_model(entry);
+        Some(CallSummary {
+            title: model.title,
+            state: "ringing",
+            conversation_id,
+            incoming: true,
+            muted: false,
+            camera_on: false,
+            sharing: false,
+            on_hold: false,
+            recording: false,
+        })
+    }
+
+    /// Calls the chat with the microphone and the camera off, unless `video` asks for the
+    /// camera. False when no call started; a notice says why.
+    pub fn call_chat_quietly(
+        &mut self,
+        conversation_id: &str,
+        video: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if video {
+            self.start_chat_video_call(conversation_id, cx);
+        } else {
+            self.start_chat_call(conversation_id, cx);
+        }
+        let started = self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.conversation_id.as_deref() == Some(conversation_id));
+        if started {
+            self.quiet_call(true, false, cx);
+        }
+        started
     }
 
     /// Never turns anything on. The summary already shows what was asked for: the call itself

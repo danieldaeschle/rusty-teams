@@ -525,7 +525,7 @@ settings:
     status: "Meinen Status setzen"
     status_detail: "Der Befehl «teams» kann Ihren Status, Ihre Statusmeldung und Ihren Arbeitsort setzen. Sie bestätigen jede Änderung auf einer Karte über der Chatliste"
     calls: "Anrufe"
-    calls_detail: "Der Befehl «teams» kann Ihre Anrufliste und den laufenden Anruf lesen, auflegen und Mikrofon und Kamera ausschalten. Einschalten kann er sie nicht"
+    calls_detail: "Der Befehl «teams» kann Ihre Anrufliste und den laufenden Anruf lesen, auflegen und Mikrofon und Kamera ausschalten. Einschalten kann er sie nicht. Einen Chat ruft er nur an, wenn Sie es bestätigen"
     review: "Vor dem Senden prüfen"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"

@@ -86,6 +86,22 @@ pub enum CallVerb {
     Get,
     /// Hangs up.
     Leave,
+    /// Refuses the call that rings.
+    Decline,
+    /// Opens the screen before a meeting in the app, where you join.
+    Join {
+        /// The link of a meeting, or a meeting chat.
+        target: String,
+    },
+    /// Calls the people of a chat, with your microphone off. You confirm it in the app.
+    Start {
+        conversation: String,
+        /// Also with your camera.
+        #[arg(long)]
+        video: bool,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Turns the microphone or the camera off. On is only possible in the app.
     #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
     Set {
@@ -243,6 +259,16 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
         }
         CallVerb::Get => ("get", json!({})),
         CallVerb::Leave => ("leave", json!({})),
+        CallVerb::Decline => ("decline", json!({})),
+        CallVerb::Join { target } => ("join", json!({"target": target})),
+        CallVerb::Start {
+            conversation,
+            video,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "video": video});
+            return write::run(&client, ["call", "start"], &asked, &review, printer).await;
+        }
         CallVerb::Set { mic, camera } => {
             let off = |part: Option<Off>| part.map(|Off::Off| false);
             ("set", json!({"mic": off(mic), "camera": off(camera)}))

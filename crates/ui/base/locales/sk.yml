@@ -525,7 +525,7 @@ settings:
     status: "Nastavovať môj stav"
     status_detail: "Príkaz „teams“ môže nastaviť váš stav, správu o stave a miesto práce. Každú zmenu potvrdíte na karte nad zoznamom chatov"
     calls: "Hovory"
-    calls_detail: "Príkaz „teams“ môže čítať zoznam hovorov a prebiehajúci hovor, zavesiť a vypnúť mikrofón a kameru. Zapnúť ich nemôže"
+    calls_detail: "Príkaz „teams“ môže čítať zoznam hovorov a prebiehajúci hovor, zavesiť a vypnúť mikrofón a kameru. Zapnúť ich nemôže. Do chatu zavolá len po vašom potvrdení"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"

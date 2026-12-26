@@ -8,6 +8,12 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
+    if let CallRequest::Join(target) = &request
+        && target.starts_with("https://")
+        && teams_core::parse_meeting_link(target).is_none()
+    {
+        return Err("this is not the link of a meeting".to_owned());
+    }
     Ok(app
         .update(cx, |state, cx| match request {
             CallRequest::Get => state.call_summary(),
@@ -17,6 +23,19 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                     state.leave_call(cx);
                 }
                 summary
+            }
+            CallRequest::Decline => {
+                let ringing = state.ringing_summary();
+                state.decline_ringing_call(cx);
+                ringing
+            }
+            CallRequest::Join(target) => {
+                if target.starts_with("https://") {
+                    state.join_meeting_link(&target, cx);
+                } else {
+                    state.join_chat_meeting(&target, cx);
+                }
+                state.call_summary()
             }
             CallRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
         })

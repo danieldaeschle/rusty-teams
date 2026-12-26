@@ -46,7 +46,8 @@ pub struct AgentPolicy {
     pub manage: bool,
     /// Set the user's own status. Always with a review.
     pub status: bool,
-    /// See the call list and the running call, hang up, turn the microphone and camera off.
+    /// See the call list and the running call, hang up, turn the microphone and camera off, open
+    /// the screen before a meeting. Starting a call always has a review.
     pub calls: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
@@ -96,13 +97,16 @@ impl AgentPolicy {
     pub fn can_change(&self, change: &ReviewedChange, conversation_id: &str) -> bool {
         match change {
             ReviewedChange::Respond(_) => self.can_organize_meetings(),
+            ReviewedChange::Call { .. } => {
+                self.calls && self.can_read(ConversationKind::Chat, conversation_id)
+            }
             change if change.is_personal() => self.enabled && self.status,
             _ => self.can_manage(ConversationKind::Chat, conversation_id),
         }
     }
 
     pub fn can_propose_changes(&self) -> bool {
-        self.enabled && (self.manage || self.status || self.meetings)
+        self.enabled && (self.manage || self.status || self.meetings || self.calls)
     }
 
     pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {

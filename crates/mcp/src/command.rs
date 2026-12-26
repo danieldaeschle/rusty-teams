@@ -309,6 +309,12 @@ async fn answer(
         },
         ("call", "get") => commands.call(CallRequest::Get).await,
         ("call", "leave") => commands.call(CallRequest::Leave).await,
+        ("call", "decline") => commands.call(CallRequest::Decline).await,
+        ("call", "join") => match parse(&body) {
+            Ok(asked) => commands.join_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "start") => parse(&body).and_then(|asked| commands.start_call(asked)),
         ("call", "set") => match parse(&body) {
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
@@ -495,6 +501,18 @@ struct CallsAsked {
     missed: bool,
     #[serde(flatten)]
     page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct JoinCallAsked {
+    target: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartCallAsked {
+    conversation: String,
+    #[serde(default)]
+    video: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2287,6 +2305,36 @@ impl Commands {
             .map_err(|error| Failure::new("unavailable", error))?
             .ok_or_else(|| Failure::not_found("there is no call"))?;
         serde_json::to_value(call).map_err(Failure::internal)
+    }
+
+    /// Nobody notices anything before the user joins on that screen.
+    async fn join_call(&self, asked: JoinCallAsked) -> Answer {
+        self.may_use_calls()?;
+        if !asked.target.starts_with("https://") {
+            let store = self.store()?;
+            if self.readable(&store, &asked.target)? == ConversationKind::Channel {
+                return Err(Failure::argument(
+                    "use the link of the meeting, not its channel",
+                ));
+            }
+        }
+        self.hub
+            .ask_call(CallRequest::Join(asked.target))
+            .await
+            .map_err(|error| Failure::new("unavailable", error))?;
+        Ok(json!({"state": "opened"}))
+    }
+
+    fn start_call(&self, asked: StartCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Chat {
+            return Err(Failure::argument(
+                "only chats can be called, use call join for a meeting",
+            ));
+        }
+        let change = ReviewedChange::Call { video: asked.video };
+        self.propose(asked.conversation, change)
     }
 
     /// Turning them on would let others hear or see the user, so that stays in the app.

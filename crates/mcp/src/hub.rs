@@ -316,13 +316,20 @@ pub struct StatusChange {
     pub for_seconds: Option<u64>,
 }
 
-/// What the command wants to know of the running call, or do to it. Only what makes the user
-/// less visible, so it runs at once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the command wants to know of the running call, or do to it. These run at once: they make
+/// the user less visible, or open a screen where the user decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallRequest {
     Get,
     Leave,
-    TurnOff { microphone: bool, camera: bool },
+    TurnOff {
+        microphone: bool,
+        camera: bool,
+    },
+    /// Refuses the call that rings.
+    Decline,
+    /// Opens the screen before a meeting, by its link or its chat.
+    Join(String),
 }
 
 /// The running call. None in an answer: there is no call.
@@ -393,6 +400,10 @@ pub enum ReviewedChange {
     SetAbsence(AbsenceChange),
     ClearAbsence,
     Respond(MeetingResponse),
+    /// Of the chat it waits in: its people ring.
+    Call {
+        video: bool,
+    },
 }
 
 impl ReviewedChange {
@@ -400,7 +411,11 @@ impl ReviewedChange {
     pub fn is_personal(&self) -> bool {
         !matches!(
             self,
-            Self::Rename(_) | Self::AddPeople(_) | Self::RemovePeople(_) | Self::Leave
+            Self::Rename(_)
+                | Self::AddPeople(_)
+                | Self::RemovePeople(_)
+                | Self::Leave
+                | Self::Call { .. }
         )
     }
 }

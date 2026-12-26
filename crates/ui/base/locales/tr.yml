@@ -525,7 +525,7 @@ settings:
     status: "Durumumu ayarla"
     status_detail: "\"teams\" komutu durumunuzu, durum iletinizi ve çalışma yerinizi ayarlayabilir. Her değişikliği sohbet listesinin üstündeki bir kartta onaylarsınız"
     calls: "Aramalar"
-    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz"
+    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz. Bir sohbeti yalnızca siz onaylayınca arar"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin

@@ -2542,7 +2542,10 @@ impl AppState {
         self.one_on_one_chat_with_mri(&missed.caller_mri)
     }
 
-    fn incoming_call_model(&self, entry: &super::ring::RingEntry) -> (Option<String>, CallModel) {
+    pub(super) fn incoming_call_model(
+        &self,
+        entry: &super::ring::RingEntry,
+    ) -> (Option<String>, CallModel) {
         let conversation_id = self.conversation_of_ring(&entry.ring);
         let title = conversation_id
             .as_deref()

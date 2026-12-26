@@ -525,7 +525,7 @@ settings:
     status: "Ustawianie mojego statusu"
     status_detail: "Polecenie „teams” może ustawiać status, komunikat o statusie i miejsce pracy. Każdą zmianę potwierdzasz na karcie nad listą czatów"
     calls: "Połączenia"
-    calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Nie może ich włączyć"
+    calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Nie może ich włączyć. Dzwoni do czatu tylko po Twoim potwierdzeniu"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

@@ -40,6 +40,8 @@ pub fn action_label(change: &ReviewedChange) -> String {
             MeetingAnswer::No => "calendar.peek.decline",
             MeetingAnswer::Maybe => "calendar.peek.tentative_action",
         },
+        ReviewedChange::Call { video: true } => "calls.chrome.video_call",
+        ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
     })
 }
 
@@ -206,7 +208,10 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         ReviewedChange::SetStatus(change) => Some(status_detail(change)),
         ReviewedChange::SetAbsence(change) => Some(absence_detail(change)),
         ReviewedChange::Respond(response) => Some(response_detail(response)),
-        ReviewedChange::Leave | ReviewedChange::ResetStatus | ReviewedChange::ClearAbsence => None,
+        ReviewedChange::Leave
+        | ReviewedChange::ResetStatus
+        | ReviewedChange::ClearAbsence
+        | ReviewedChange::Call { .. } => None,
     }
 }
 
@@ -313,6 +318,18 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
     } = proposal;
     if !hub.policy().can_change(&change, &conversation_id) {
         hub.resolve_change(&id, ChangeOutcome::Discarded, None);
+        return;
+    }
+    if let ReviewedChange::Call { video } = change {
+        let started = app.update(cx, |state, cx| {
+            state.call_chat_quietly(&conversation_id, video, cx)
+        });
+        let outcome = if started {
+            ChangeOutcome::Done
+        } else {
+            ChangeOutcome::Failed
+        };
+        hub.resolve_change(&id, outcome, None);
         return;
     }
     let Some(engine) = engine else {
