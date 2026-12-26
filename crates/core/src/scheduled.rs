@@ -1,9 +1,10 @@
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
+use graph::FileReference;
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
-use crate::compose_drafts::{ComposeContent, compose_content};
+use crate::compose_drafts::{ComposeContent, compose_content_with_files};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::{MentionInput, ensure_allowed_in_chat};
@@ -33,10 +34,30 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         send_at: DateTime<Utc>,
     ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
+        self.schedule_message_with_files(
+            conversation_id,
+            thread_root_id,
+            html,
+            mentions,
+            &[],
+            send_at,
+        )
+        .await
+    }
+
+    pub async fn schedule_message_with_files(
+        &self,
+        conversation_id: &str,
+        thread_root_id: Option<&str>,
+        html: &str,
+        mentions: &[MentionInput],
+        files: &[FileReference],
+        send_at: DateTime<Utc>,
+    ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
         let attempt = match self.inner_thread_id(conversation_id, thread_root_id) {
             Ok((id, conversation)) => {
                 let content = self
-                    .scheduled_content(conversation_id, &conversation, html, mentions)
+                    .scheduled_content(conversation_id, &conversation, html, mentions, files)
                     .await?;
                 let name = self.display_name().await?;
                 self.remote
@@ -50,7 +71,13 @@ impl<R: Remote> SyncEngine<R> {
             Err(error) if thread_root_id.is_none() => {
                 let chat = self.recover_one_on_one(conversation_id, error).await?;
                 let content = self
-                    .scheduled_content(&chat.conversation_id, &Conversation::Chat, html, mentions)
+                    .scheduled_content(
+                        &chat.conversation_id,
+                        &Conversation::Chat,
+                        html,
+                        mentions,
+                        files,
+                    )
                     .await?;
                 let name = self.display_name().await?;
                 let draft = self
@@ -81,6 +108,17 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
     ) -> Result<ScheduledDraft> {
+        self.update_scheduled_with_files(draft, html, mentions, &[])
+            .await
+    }
+
+    pub async fn update_scheduled_with_files(
+        &self,
+        draft: &ScheduledDraft,
+        html: &str,
+        mentions: &[MentionInput],
+        files: &[FileReference],
+    ) -> Result<ScheduledDraft> {
         let conversation_id = draft
             .inner_thread_id
             .split_once(";messageid=")
@@ -96,7 +134,7 @@ impl<R: Remote> SyncEngine<R> {
             Err(_) => Conversation::Chat,
         };
         let content = self
-            .scheduled_content(conversation_id, &conversation, html, mentions)
+            .scheduled_content(conversation_id, &conversation, html, mentions, files)
             .await?;
         let display_name = self.display_name().await?;
         self.remote
@@ -114,6 +152,7 @@ impl<R: Remote> SyncEngine<R> {
         conversation: &Conversation,
         html: &str,
         mentions: &[MentionInput],
+        files: &[FileReference],
     ) -> Result<ComposeContent> {
         let mentions = match conversation {
             Conversation::Chat => {
@@ -122,9 +161,9 @@ impl<R: Remote> SyncEngine<R> {
             }
             Conversation::Channel { .. } => self.with_chatsvc_ids(mentions)?,
         };
-        compose_content(html, &mentions, MessageImportance::Normal).ok_or(Error::Unsupported(
-            "a team or tag mention in a scheduled message",
-        ))
+        compose_content_with_files(html, &mentions, MessageImportance::Normal, files).ok_or(
+            Error::Unsupported("a team or tag mention in a scheduled message"),
+        )
     }
 
     fn inner_thread_id(

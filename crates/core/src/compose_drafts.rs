@@ -1,9 +1,11 @@
 use chatsvc::{ComposeDraft, DraftList, ScheduledDraft};
+use graph::FileReference;
 use scraper::node::Element;
 use scraper::{ElementRef, Html};
 use serde_json::Value;
 use store::{MessageImportance, MessageRecord};
 
+use crate::chat_send::files_property;
 use crate::emoticon_tags::CUSTOM_ITEMTYPE;
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -26,13 +28,19 @@ pub fn compose_content(
     mentions: &[MentionInput],
     importance: MessageImportance,
 ) -> Option<ComposeContent> {
+    compose_content_with_files(html, mentions, importance, &[])
+}
+
+/// `compose_content` with attached OneDrive/SharePoint `files` serialized into `properties.files`.
+pub fn compose_content_with_files(
+    html: &str,
+    mentions: &[MentionInput],
+    importance: MessageImportance,
+    files: &[FileReference],
+) -> Option<ComposeContent> {
     let (html, mentions) = apply_mentions(html, mentions);
-    let properties = message_properties(
-        &[],
-        &mentions,
-        importance.stored(),
-        &Value::Array(Vec::new()),
-    )?;
+    let properties =
+        message_properties(&[], &mentions, importance.stored(), &files_property(files))?;
     Some(ComposeContent {
         html: chatsvc_mention_html(&html, &mentions),
         properties,

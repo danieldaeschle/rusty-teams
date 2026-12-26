@@ -159,7 +159,8 @@ pub use chatsvc::{
 };
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{
-    ComposeContent, compose_content, compose_draft_record, scheduled_draft_record,
+    ComposeContent, compose_content, compose_content_with_files, compose_draft_record,
+    scheduled_draft_record,
 };
 pub use copy_restriction::copy_blocked;
 pub use default_reactions::{

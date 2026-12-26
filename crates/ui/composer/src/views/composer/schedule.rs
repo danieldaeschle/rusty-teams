@@ -85,11 +85,14 @@ impl Composer {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
-        } else if outgoing.has_attachments() || self.has_attachments(cx) {
+        } else if !outgoing.images.is_empty()
+            || self.tray.blocks_send()
+            || (self.has_attachments(cx) && outgoing.files.is_empty())
+        {
             Some(tr("composer.schedule.blocked_files"))
         } else if self.has_replies() {
             Some(tr("composer.schedule.blocked_replies"))
-        } else if self.current_draft(cx).is_blank() {
+        } else if self.current_draft(cx).is_blank() && outgoing.files.is_empty() {
             Some(tr("composer.schedule.blocked_blank"))
         } else {
             None

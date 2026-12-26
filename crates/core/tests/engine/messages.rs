@@ -2217,6 +2217,45 @@ async fn schedule_message_rejects_notes_and_chat_threads() {
     ));
     assert!(fake.scheduled.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_update() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let file = teams_core::FileReference {
+        attachment_id: "f1".to_owned(),
+        content_url: "https://contoso.sharepoint.com/plan.docx".to_owned(),
+        name: "plan.docx".to_owned(),
+    };
+
+    let send_at = base();
+    let (draft, recovered) = engine
+        .schedule_message_with_files(
+            CHAT,
+            None,
+            "<p>see attached</p>",
+            &[],
+            std::slice::from_ref(&file),
+            send_at,
+        )
+        .await
+        .unwrap();
+    assert!(recovered.is_none());
+    let files: Vec<serde_json::Value> =
+        serde_json::from_str(draft.properties["files"].as_str().unwrap()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["id"], "f1");
+    assert_eq!(files[0]["fileName"], "plan.docx");
+
+    let updated = engine
+        .update_scheduled_with_files(&draft, "<p>updated</p>", &[], &[file])
+        .await
+        .unwrap();
+    let updated_files: Vec<serde_json::Value> =
+        serde_json::from_str(updated.properties["files"].as_str().unwrap()).unwrap();
+    assert_eq!(updated_files.len(), 1);
+    assert_eq!(updated_files[0]["id"], "f1");
+}
 #[tokio::test]
 async fn forward_converts_the_comment_and_fetches_the_target() {
     let fake = Arc::new(Fake::default());

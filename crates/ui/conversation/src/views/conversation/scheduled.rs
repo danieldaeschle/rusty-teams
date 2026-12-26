@@ -37,6 +37,7 @@ pub(super) enum ScheduledAction {
     Update {
         html: String,
         mentions: Vec<teams_core::MentionInput>,
+        files: Vec<teams_core::FileReference>,
     },
     SendNow,
     Delete,
@@ -53,17 +54,28 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
+fn non_empty_scheduled_html(html: &str) -> String {
+    if html.is_empty() {
+        "<p></p>".to_owned()
+    } else {
+        html.to_owned()
+    }
+}
+
 fn demo_draft(
     inner_thread_id: &str,
     html: &str,
     mentions: &[teams_core::MentionInput],
+    files: &[teams_core::FileReference],
     send_at: DateTime<Utc>,
 ) -> ScheduledDraft {
-    let (html, properties) = teams_core::compose_content(html, mentions, Default::default())
-        .map_or_else(
-            || (html.to_owned(), serde_json::json!({})),
-            |content| (content.html, content.properties),
-        );
+    let body = non_empty_scheduled_html(html);
+    let (html, properties) =
+        teams_core::compose_content_with_files(&body, mentions, Default::default(), files)
+            .map_or_else(
+                || (body, serde_json::json!({})),
+                |content| (content.html, content.properties),
+            );
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
@@ -155,10 +167,15 @@ impl ConversationView {
             cx.notify();
             return;
         }
-        let html = outgoing.html();
+        let html = non_empty_scheduled_html(&outgoing.html());
         let mentions = outgoing.mentions;
+        let files: Vec<teams_core::FileReference> = outgoing
+            .files
+            .into_iter()
+            .map(|file| file.reference)
+            .collect();
         if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, &mentions, send_at);
+            let draft = demo_draft(&inner_thread_id, &html, &mentions, &files, send_at);
             self.app
                 .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
             self.finish_scheduling(&conversation_id, None, window, cx);
@@ -176,11 +193,12 @@ impl ConversationView {
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_rekey(
+                .schedule_message_with_files(
                     &target,
                     thread_root_id.as_deref(),
                     &html,
                     &mentions,
+                    &files,
                     send_at,
                 )
                 .await
@@ -272,11 +290,10 @@ impl ConversationView {
         let Some(edit) = outgoing.edit.as_ref() else {
             return;
         };
-        let changeable = self
-            .scheduled_draft(&edit.message_id, cx)
-            .is_some_and(|draft| {
-                !draft.id.is_empty() && !self.scheduled_in_flight.contains(&draft.id)
-            });
+        let existing = self.scheduled_draft(&edit.message_id, cx);
+        let changeable = existing.as_ref().is_some_and(|draft| {
+            !draft.id.is_empty() && !self.scheduled_in_flight.contains(&draft.id)
+        });
         if !changeable {
             self.restore_unsent(
                 &crate::i18n::tr("conversation.notice.scheduled_edit_lost"),
@@ -287,11 +304,23 @@ impl ConversationView {
             );
             return;
         }
+        let html = non_empty_scheduled_html(&outgoing.html());
+        let files: Vec<teams_core::FileReference> = if outgoing.files.is_empty() {
+            existing
+                .map(|draft| scheduled_outgoing(&draft).files)
+                .unwrap_or_default()
+        } else {
+            outgoing.files
+        }
+        .into_iter()
+        .map(|file| file.reference)
+        .collect();
         self.change_scheduled(
             &edit.message_id.clone(),
             ScheduledAction::Update {
-                html: outgoing.html(),
+                html,
                 mentions: outgoing.mentions,
+                files,
             },
             window,
             cx,
@@ -351,8 +380,12 @@ impl ConversationView {
         let (call_draft, call_action) = (draft.clone(), action.clone());
         let receiver = runtime::spawn(async move {
             match call_action {
-                ScheduledAction::Update { html, mentions } => engine
-                    .update_scheduled(&call_draft, &html, &mentions)
+                ScheduledAction::Update {
+                    html,
+                    mentions,
+                    files,
+                } => engine
+                    .update_scheduled_with_files(&call_draft, &html, &mentions, &files)
                     .await
                     .map(Changed::Updated),
                 ScheduledAction::SendNow => {
@@ -408,12 +441,21 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ScheduledAction::Update { html, mentions } => {
-                let (html, properties) =
-                    teams_core::compose_content(html, mentions, Default::default()).map_or_else(
-                        || (html.clone(), serde_json::json!({})),
-                        |content| (content.html, content.properties),
-                    );
+            ScheduledAction::Update {
+                html,
+                mentions,
+                files,
+            } => {
+                let (html, properties) = teams_core::compose_content_with_files(
+                    html,
+                    mentions,
+                    Default::default(),
+                    files,
+                )
+                .map_or_else(
+                    || (html.clone(), serde_json::json!({})),
+                    |content| (content.html, content.properties),
+                );
                 let updated = ScheduledDraft {
                     html,
                     properties,
