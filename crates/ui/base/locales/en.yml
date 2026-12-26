@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Turn off effects"
     turn_off_incoming: "Turn off incoming video"
     video: "Video"
+  alone:
+    title: "You're the only one left in this meeting"
+    detail: "You leave by yourself in %{minutes} minutes if you don't answer."
+    detail_one: "You leave by yourself within a minute if you don't answer."
+    stay: "Stay"
   hold:
     local_detail: "%{name} cannot hear you and you cannot hear them."
     remote_detail: "%{name} put the call on hold."

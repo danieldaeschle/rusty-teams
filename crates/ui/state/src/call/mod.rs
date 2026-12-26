@@ -32,8 +32,8 @@ pub mod target;
 pub mod view_actions;
 
 pub use app_call_model::{
-    agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,
-    end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
+    agenda, alone, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style,
+    demo, end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
     preview, record_rights, recording_menu, report, ring, share_view, side_panel, slot_select,
     stage_layout, stage_split, transcript, view_settings, week_grid,
 };

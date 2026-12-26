@@ -22,8 +22,8 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
-    return_button, room_chip, whiteboard_stage,
+    alone_overlay, consent_overlay, consult_banner, held_meeting_banner, hold_panel,
+    recording_chip, return_button, room_chip, whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
@@ -1916,7 +1916,8 @@ pub fn render_call_view(
         .children(state.transfer_picker.clone())
         .children(share_panel(app, call, call_width))
         .children(options_dialog(app, call))
-        .children(consent_overlay(app, model));
+        .children(consent_overlay(app, model))
+        .children(alone_overlay(app, call));
     Some(call_view.into_any_element())
 }
 

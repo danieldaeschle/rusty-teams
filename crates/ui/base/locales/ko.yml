@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "효과 끄기"
     turn_off_incoming: "수신 비디오 끄기"
     video: "비디오"
+  alone:
+    title: "이 모임에 혼자 남아 있습니다"
+    detail: "응답하지 않으면 %{minutes}분 후 자동으로 나갑니다."
+    detail_one: "응답하지 않으면 1분 안에 자동으로 나갑니다."
+    stay: "계속 있기"
   hold:
     local_detail: "%{name} 님과 서로의 목소리를 들을 수 없습니다."
     remote_detail: "%{name} 님이 통화를 보류했습니다."

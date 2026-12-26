@@ -1009,6 +1009,11 @@ calls:
     title: "通話の正常性"
     turn_off_effects: "効果をオフにする"
     turn_off_incoming: "受信ビデオをオフにする"
+  alone:
+    title: "この会議に残っているのはあなただけです"
+    detail: "応答がない場合、%{minutes} 分後に自動的に退出します。"
+    detail_one: "応答がない場合、1 分以内に自動的に退出します。"
+    stay: "残る"
   hold:
     local_detail: "%{name} にはあなたの声が聞こえず、あなたにも相手の声は聞こえません。"
     remote_detail: "%{name} が通話を保留にしました。"

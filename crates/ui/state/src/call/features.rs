@@ -1,6 +1,9 @@
+use std::time::Instant;
+
 use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState};
 use gpui_kit::*;
 
+use super::alone::AloneStep;
 use super::background::BackgroundPick;
 use super::demo::DemoCall;
 use super::health::HealthBanner;
@@ -291,6 +294,49 @@ impl AppState {
         }
     }
 
+    /// Asks who is the only one left in a meeting whether to stay, and leaves without an answer.
+    pub fn check_alone_in_meeting(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &call.model;
+        let in_room = model
+            .breakout
+            .as_ref()
+            .is_some_and(|room| room.main.is_some());
+        let applies = model.kind == CallKind::Meeting
+            && model.is_live()
+            && !model.lobby
+            && model.hold == HoldState::Active
+            && !in_room
+            && !call.pending_leave;
+        let step = if applies {
+            let others = model.present_others() > 0;
+            call.alone_watch.step(others, now)
+        } else {
+            call.alone_watch.pause();
+            AloneStep::Wait
+        };
+        let minutes = match step {
+            AloneStep::Ask(minutes) => Some(minutes),
+            AloneStep::Wait | AloneStep::Leave => None,
+        };
+        if std::mem::replace(&mut call.alone_minutes, minutes) != minutes {
+            cx.notify();
+        }
+        if step == AloneStep::Leave {
+            self.leave_call(cx);
+        }
+    }
+
+    pub fn stay_alone_in_meeting(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.alone_watch.stay();
+            call.alone_minutes = None;
+            cx.notify();
+        }
+    }
+
     pub fn transfer_candidates(&self) -> Vec<TransferCandidate> {
         let peer = self
             .call
@@ -523,6 +569,47 @@ mod tests {
             state.set_meeting_timer_draft(90_000, cx);
             state.start_meeting_timer(cx);
             assert!(!state.call.as_ref().unwrap().timer_setup_open);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn who_is_left_alone_in_a_meeting_is_asked_and_leaves_without_an_answer(
+        cx: &mut TestAppContext,
+    ) {
+        let app = connected_meeting_app(cx);
+        let start = std::time::Instant::now();
+        let minute = |count: u64| start + std::time::Duration::from_secs(count * 60);
+        app.update(cx, |state, cx| {
+            let minutes = |state: &AppState| state.call.as_ref().unwrap().alone_minutes;
+            let guest = calling::RosterEntry {
+                mri: "8:orgid:guest".into(),
+                display_name: "Guest".into(),
+                ..Default::default()
+            };
+            let roster = |state: &mut AppState, people| {
+                let model = &mut state.call.as_mut().unwrap().model;
+                model.apply(CallUpdate::Roster(people));
+            };
+            roster(state, vec![guest.clone()]);
+            state.check_alone_in_meeting(start, cx);
+            roster(state, Vec::new());
+            state.check_alone_in_meeting(start, cx);
+            state.check_alone_in_meeting(minute(9), cx);
+            assert_eq!(minutes(state), None);
+            state.check_alone_in_meeting(minute(11), cx);
+            assert_eq!(minutes(state), Some(2));
+            state.stay_alone_in_meeting(cx);
+            state.check_alone_in_meeting(minute(60), cx);
+            assert_eq!(minutes(state), None);
+            assert!(!state.call.as_ref().unwrap().pending_leave);
+
+            roster(state, vec![guest]);
+            state.check_alone_in_meeting(minute(61), cx);
+            roster(state, Vec::new());
+            state.check_alone_in_meeting(minute(62), cx);
+            state.check_alone_in_meeting(minute(75), cx);
+            assert_eq!(minutes(state), None);
+            assert!(state.call.as_ref().unwrap().pending_leave);
         });
     }
 

@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Wyłącz efekty"
     turn_off_incoming: "Wyłącz przychodzące wideo"
     video: "Wideo"
+  alone:
+    title: "Tylko Ty jesteś na tym spotkaniu"
+    detail: "Bez odpowiedzi opuścisz spotkanie automatycznie za %{minutes} min."
+    detail_one: "Bez odpowiedzi opuścisz spotkanie automatycznie w ciągu minuty."
+    stay: "Zostań"
   hold:
     local_detail: "%{name} nie słyszy Cię, a Ty nie słyszysz tej osoby."
     remote_detail: "%{name} wstrzymuje połączenie."

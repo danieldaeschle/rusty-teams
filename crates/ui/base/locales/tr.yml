@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: Efektleri kapat
     turn_off_incoming: Gelen görüntüyü kapat
     video: "Video"
+  alone:
+    title: "Bu toplantıda yalnız siz kaldınız"
+    detail: "Yanıt vermezseniz %{minutes} dakika içinde otomatik olarak ayrılırsınız."
+    detail_one: "Yanıt vermezseniz bir dakika içinde otomatik olarak ayrılırsınız."
+    stay: "Kal"
   hold:
     local_detail: "%{name} sizi duyamıyor, siz de onu duyamıyorsunuz."
     remote_detail: "%{name} aramayı beklemeye aldı."

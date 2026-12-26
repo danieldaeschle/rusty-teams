@@ -15,7 +15,7 @@ use super::camera_menu::CameraMenu;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{CallModel, RecordAction, RecordingChip};
+use crate::call::{ActiveCall, CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
@@ -295,67 +295,100 @@ pub fn consent_overlay(app: &Entity<AppState>, model: &CallModel) -> Option<AnyE
         return None;
     }
     let app = app.clone();
-    Some(
-        div()
-            .id("call-consent-layer")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("call-consent-backdrop")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(black().opacity(BACKDROP_OPACITY))
-                    .occlude(),
-            )
-            .child(
-                v_flex()
-                    .id("call-consent-card")
-                    .w(px(CARD_WIDTH))
-                    .max_w(relative(1.))
-                    .p(px(20.))
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .dialog_surface()
-                    .text_color(theme::text())
-                    .occlude()
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(div().size(px(10.)).rounded_full().bg(theme::red()))
-                            .child(
-                                div()
-                                    .text_size(theme::text_heading())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tr("calls.chrome.recording_notice")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme::text_label())
-                            .text_color(theme::text_muted())
-                            .child(tr("calls.chrome.recording_accept_hint")),
-                    )
-                    .child(
-                        h_flex().w_full().justify_end().child(
-                            Button::new("call-consent-ok")
-                                .label(tr("common.ok"))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |state, cx| state.accept_recording_notice(cx))
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element(),
-    )
+    let title = h_flex()
+        .gap(px(8.))
+        .items_center()
+        .child(div().size(px(10.)).rounded_full().bg(theme::red()))
+        .child(card_title(tr("calls.chrome.recording_notice")));
+    let accept = Button::new("call-consent-ok")
+        .label(tr("common.ok"))
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.accept_recording_notice(cx)));
+    Some(call_card(
+        "call-consent",
+        title,
+        tr("calls.chrome.recording_accept_hint"),
+        h_flex().child(accept),
+    ))
+}
+
+/// Everybody else left the meeting: stay, or leave now or when nobody answers.
+pub fn alone_overlay(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
+    let minutes = call
+        .alone_minutes
+        .filter(|_| !call.model.consent_required)?;
+    let (stay_app, leave_app) = (app.clone(), app.clone());
+    let detail = if minutes == 1 {
+        tr("calls.alone.detail_one")
+    } else {
+        tr_with("calls.alone.detail", &[("minutes", &minutes.to_string())])
+    };
+    let stay = Button::new("call-alone-stay")
+        .label(tr("calls.alone.stay"))
+        .on_click(move |_, _, cx| {
+            stay_app.update(cx, |state, cx| state.stay_alone_in_meeting(cx));
+        });
+    let leave = Button::new("call-alone-leave")
+        .label(tr("common.leave"))
+        .danger()
+        .on_click(move |_, _, cx| leave_app.update(cx, |state, cx| state.leave_call(cx)));
+    Some(call_card(
+        "call-alone",
+        card_title(tr("calls.alone.title")),
+        detail,
+        h_flex().gap(px(8.)).child(stay).child(leave),
+    ))
+}
+
+fn card_title(text: String) -> Div {
+    div()
+        .text_size(theme::text_heading())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// A question that covers the whole call until it is answered.
+fn call_card(name: &'static str, title: Div, detail: String, buttons: Div) -> AnyElement {
+    div()
+        .id(name)
+        .debug_selector(move || name.into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id((name, 1usize))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(black().opacity(BACKDROP_OPACITY))
+                .occlude(),
+        )
+        .child(
+            v_flex()
+                .id((name, 2usize))
+                .w(px(CARD_WIDTH))
+                .max_w(relative(1.))
+                .p(px(20.))
+                .gap(px(12.))
+                .rounded(px(10.))
+                .dialog_surface()
+                .text_color(theme::text())
+                .occlude()
+                .child(title)
+                .child(
+                    div()
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted())
+                        .child(detail),
+                )
+                .child(h_flex().w_full().justify_end().child(buttons)),
+        )
+        .into_any_element()
 }
 
 pub fn confirm_record_action(

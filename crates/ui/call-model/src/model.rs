@@ -98,6 +98,9 @@ pub struct ActiveCall {
     pub timer_setup_open: bool,
     /// The timer seen counting down here: only then its end plays the chime.
     pub timer_counting: Option<u64>,
+    pub alone_watch: crate::alone::AloneWatch,
+    /// Everybody else left and the user is asked whether to stay: the minutes left to answer.
+    pub alone_minutes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -203,6 +206,8 @@ impl ActiveCall {
             timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
             timer_setup_open: false,
             timer_counting: None,
+            alone_watch: Default::default(),
+            alone_minutes: None,
         }
     }
 

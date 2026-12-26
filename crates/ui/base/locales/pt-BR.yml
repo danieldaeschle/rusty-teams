@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Desativar efeitos"
     turn_off_incoming: "Desativar vídeo de entrada"
     video: "Vídeo"
+  alone:
+    title: "Só você está nesta reunião"
+    detail: "Se você não responder, sairá automaticamente em %{minutes} minutos."
+    detail_one: "Se você não responder, sairá automaticamente em até um minuto."
+    stay: "Ficar"
   hold:
     local_detail: "%{name} não pode ouvir você, e você não pode ouvir essa pessoa."
     remote_detail: "%{name} colocou a chamada em espera."

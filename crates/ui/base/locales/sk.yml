@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Vypnúť efekty"
     turn_off_incoming: "Vypnúť prichádzajúce video"
     video: "Video"
+  alone:
+    title: "V tejto schôdzi ste zostali sami"
+    detail: "Ak neodpoviete, schôdzu automaticky opustíte o %{minutes} min."
+    detail_one: "Ak neodpoviete, schôdzu automaticky opustíte do minúty."
+    stay: "Zostať"
   hold:
     local_detail: "Používateľ %{name} vás nepočuje a vy nepočujete jeho."
     remote_detail: "Používateľ %{name} podržal hovor."

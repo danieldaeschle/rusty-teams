@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Effekte ausschalten"
     turn_off_incoming: "Eingehendes Video ausschalten"
     video: "Video"
+  alone:
+    title: "Sie sind allein in dieser Besprechung"
+    detail: "Ohne Antwort verlassen Sie die Besprechung in %{minutes} Minuten automatisch."
+    detail_one: "Ohne Antwort verlassen Sie die Besprechung innerhalb einer Minute automatisch."
+    stay: "Bleiben"
   hold:
     local_detail: "%{name} und Sie können sich gegenseitig nicht hören."
     remote_detail: "%{name} hat den Anruf gehalten."

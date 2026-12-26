@@ -1,4 +1,5 @@
 pub mod agenda;
+pub mod alone;
 pub mod background;
 pub mod bubbles;
 pub mod calendar_list;

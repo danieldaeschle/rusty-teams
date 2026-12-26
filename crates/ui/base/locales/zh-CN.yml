@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "关闭效果"
     turn_off_incoming: "停止接收视频"
     video: "视频"
+  alone:
+    title: "此会议中只剩你一人"
+    detail: "如果你不回应，将在 %{minutes} 分钟后自动离开。"
+    detail_one: "如果你不回应，将在一分钟内自动离开。"
+    stay: "留下"
   hold:
     local_detail: "%{name} 听不到你的声音，你也听不到对方的声音。"
     remote_detail: "%{name} 已将通话置于保持状态。"

@@ -1152,6 +1152,11 @@ calls:
     turn_off_effects: "Tắt hiệu ứng"
     turn_off_incoming: "Tắt video đến"
     video: "Video"
+  alone:
+    title: "Chỉ còn bạn trong cuộc họp này"
+    detail: "Nếu không trả lời, bạn sẽ tự động rời đi sau %{minutes} phút."
+    detail_one: "Nếu không trả lời, bạn sẽ tự động rời đi trong vòng một phút."
+    stay: "Ở lại"
   hold:
     local_detail: "%{name} không nghe thấy bạn và bạn không nghe thấy họ."
     remote_detail: "%{name} đã giữ máy."
