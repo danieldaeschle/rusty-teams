@@ -21,6 +21,18 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
         AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
         AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
+        AppRequest::AskToRun {
+            action_id,
+            conversation_id,
+            message_id,
+        } => {
+            let request = crate::agents::runs::StartRequest {
+                action_id: action_id.clone(),
+                conversation_id: conversation_id.clone(),
+                message_id: message_id.clone(),
+            };
+            return Ok(super::agent_runs::ask_to_run(&app, request, cx));
+        }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
@@ -34,6 +46,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::Report
             | AppRequest::Agents
             | AppRequest::Runs
+            | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
             AppRequest::Leave => {

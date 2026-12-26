@@ -3711,10 +3711,23 @@ async fn meeting_options_are_checked_and_wait_for_the_user() {
 #[tokio::test]
 async fn agent_runs_need_their_own_right() {
     let harness = Harness::start(true).await;
-    let paths = ["agent/list", "run/list", "run/get", "run/stop"];
+    let paths = ["agent/list", "run/list", "run/get", "run/stop", "run/start"];
+    let start = |chat: &str| json!({"run": "7", "action": "answer", "conversation": chat, "message": "none"});
     for path in paths {
-        let (status, _) = command(&harness, path, json!({"run": "7"})).await;
+        let (status, _) = command(&harness, path, start(ALLOWED_CHAT)).await;
         assert_eq!(status, 403, "{path}");
+    }
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        runs: true,
+        ..policy
+    });
+    for chat in [HIDDEN_CHAT, ALLOWED_CHAT] {
+        let (status, body) = command(&harness, "run/start", start(chat)).await;
+        assert_eq!(
+            status, 404,
+            "a hidden chat, then a message that is not there: {body}"
+        );
     }
 }
 

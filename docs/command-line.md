@@ -203,9 +203,10 @@ teams agent list
 teams run list --running
 teams run get 7
 teams run stop 7
+teams run start answer "19:abc@thread.v2" "MESSAGE_ID"
 ```
 
-Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. Starting a run is only possible in the app.
+Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. `run start` takes the `id` of an action from `agent list` and opens the dialog for this message in the app, where you start the agent yourself.
 
 ## Export a chat with its pictures and files
 

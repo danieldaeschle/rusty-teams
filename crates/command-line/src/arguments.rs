@@ -1501,6 +1501,7 @@ mod tests {
         assert!(parses("teams run list --running --limit 3"));
         assert!(parses("teams run get 7"));
         assert!(parses("teams run stop 7"));
+        assert!(parses("teams run start answer 19:abc@thread.v2 m1"));
         assert!(!parses("teams calendar set ID"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));

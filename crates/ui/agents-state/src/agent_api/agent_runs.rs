@@ -1,19 +1,50 @@
 //! The agents and their runs for the `teams` command.
 
-use gpui_kit::App;
+use gpui_kit::{App, Entity};
 use serde_json::{Value, json};
 
-use crate::agents::runs::{AgentRun, RunState};
+use crate::agents::runs::{AgentRun, AgentRunsEvent, RunState, StartRequest};
 use crate::agents::runs_handle;
+use crate::app_state::{AppState, selection_for_or_store};
 
 pub(super) fn agents(cx: &App) -> Value {
     let Some(runs) = runs_handle(cx) else {
         return json!([]);
     };
-    let agents = runs.read(cx).settings().agents.iter();
+    let settings = runs.read(cx).settings();
+    let actions = |agent_id: &str| -> Value {
+        let of_agent = (settings.actions.iter()).filter(|action| action.agent_id == agent_id);
+        of_agent
+            .map(|action| {
+                let title = crate::agents::display_action_label(&action.label);
+                json!({"id": action.id, "title": title})
+            })
+            .collect()
+    };
+    let agents = settings.agents.iter();
     agents
-        .map(|agent| json!({"id": agent.id, "name": agent.name}))
+        .map(|agent| json!({"id": agent.id, "name": agent.name, "actions": actions(&agent.id)}))
         .collect()
+}
+
+/// Shows the message and the start dialog for it. Nothing runs before the user starts it there.
+pub(super) fn ask_to_run(app: &Entity<AppState>, request: StartRequest, cx: &mut App) -> Value {
+    let Some(runs) = runs_handle(cx) else {
+        return Value::Null;
+    };
+    let actions = &runs.read(cx).settings().actions;
+    if !actions.iter().any(|action| action.id == request.action_id) {
+        return Value::Null;
+    }
+    app.update(cx, |state, cx| {
+        let selection =
+            selection_for_or_store(&state.sidebar, &state.store, &request.conversation_id);
+        if let Some(selection) = selection {
+            state.open_message(selection, request.message_id.clone(), cx);
+        }
+    });
+    runs.update(cx, |_, cx| cx.emit(AgentRunsEvent::StartRequested(request)));
+    json!("opened")
 }
 
 pub(super) fn runs(cx: &App) -> Value {

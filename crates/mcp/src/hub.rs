@@ -349,6 +349,13 @@ pub enum AppRequest {
     Agents,
     /// The runs of the agents, the newest first.
     Runs,
+    /// Opens the dialog where the user starts an agent on a message. Answers null without such an
+    /// action.
+    AskToRun {
+        action_id: String,
+        conversation_id: String,
+        message_id: String,
+    },
     /// Answers null when there is no such run, or it is not running.
     StopRun(u64),
     /// Ticks one of the other calendars of the mailbox in the app's calendar, or unticks it.

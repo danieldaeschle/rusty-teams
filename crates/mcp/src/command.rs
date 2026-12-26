@@ -225,6 +225,10 @@ async fn answer(
             Ok(asked) => commands.run(asked).await,
             Err(error) => Err(error),
         },
+        ("run", "start") => match parse(&body) {
+            Ok(asked) => commands.ask_to_run(asked).await,
+            Err(error) => Err(error),
+        },
         ("run", "stop") => match parse(&body) {
             Ok(asked) => commands.stop_run(asked).await,
             Err(error) => Err(error),
@@ -661,6 +665,13 @@ struct RunAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct StartRunAsked {
+    action: String,
+    conversation: String,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ShowCalendarAsked {
     calendar: String,
     shown: bool,
@@ -1064,17 +1075,38 @@ impl Commands {
         Ok(json!({"id": run["id"], "state": "stopping"}))
     }
 
-    async fn open(&self, asked: OpenAsked) -> Answer {
+    /// An agent runs programs on this computer, so only the user starts one, in the app.
+    async fn ask_to_run(&self, asked: StartRunAsked) -> Answer {
+        self.may_use_runs()?;
+        self.known_message(&asked.conversation, Some(&asked.message))?;
+        let ask = AppRequest::AskToRun {
+            action_id: asked.action.clone(),
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        if self.ask_app(ask).await?.is_null() {
+            return Err(Failure::not_found(format!("no action {}", asked.action)));
+        }
+        Ok(json!({"state": "opened"}))
+    }
+
+    /// A conversation the user allowed, and a message of it that is still there.
+    fn known_message(&self, conversation: &str, message: Option<&String>) -> Result<(), Failure> {
         let store = self.store()?;
-        self.readable(&store, &asked.conversation)?;
-        if let Some(message) = &asked.message {
+        self.readable(&store, conversation)?;
+        if let Some(message) = message {
             store
-                .messages_by_id(&asked.conversation, std::slice::from_ref(message))
+                .messages_by_id(conversation, std::slice::from_ref(message))
                 .map_err(Failure::internal)?
                 .remove(message)
                 .filter(|message| !message.deleted)
                 .ok_or_else(|| Failure::not_found(format!("no message {message}")))?;
         }
+        Ok(())
+    }
+
+    async fn open(&self, asked: OpenAsked) -> Answer {
+        self.known_message(&asked.conversation, asked.message.as_ref())?;
         let show = AppRequest::Show {
             conversation_id: asked.conversation,
             message_id: asked.message,
