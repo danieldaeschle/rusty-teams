@@ -1578,7 +1578,7 @@ impl Composer {
         (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
     }
 
-    /// A scheduled message that keeps its files needs no text.
+    /// A scheduled message that keeps its files or pictures needs no text.
     fn edits_scheduled_files(&self, cx: &App) -> bool {
         let Some(edit) = (self.editing.as_ref()).filter(|edit| edit.scheduled.is_some()) else {
             return false;
@@ -1589,6 +1589,7 @@ impl Composer {
                 !crate::scheduled_rows::scheduled_outgoing(draft)
                     .files
                     .is_empty()
+                    || !teams_core::scheduled_pictures(&draft.html).is_empty()
             })
     }
 

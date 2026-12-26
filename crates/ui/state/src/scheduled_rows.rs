@@ -160,6 +160,14 @@ fn rows_where(
                 "state.scheduled.row_time",
                 &[("when", &scheduled_label(draft.send_at, now))],
             );
+            if let Some(record) = teams_core::scheduled_draft_record(draft) {
+                row.images = teams_core::images(&record);
+                if !row.images.is_empty() {
+                    let spans = teams_core::html_to_spans(&record.body_html);
+                    row.blocks = crate::render::layout_message_blocks(&spans);
+                    row.jumbo = None;
+                }
+            }
             row.reply_root = thread_root_of(&draft.inner_thread_id).map(str::to_owned);
             row
         })
@@ -318,6 +326,15 @@ mod tests {
             outgoing.files[0].reference.content_url,
             "https://contoso.sharepoint.com/plan.docx"
         );
+    }
+
+    #[test]
+    fn a_scheduled_message_shows_its_picture() {
+        let mut item = draft("p", "chat", 30, false);
+        item.html = r#"<p>look</p><p><img itemtype="http://schema.skype.com/AMSImage" src="https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/imgpsh_fullsize" itemid="0-a" alt="image"></p>"#.to_owned();
+        let rows = scheduled_rows(&[item], "chat", "chat", Some("me"), now(), None);
+        assert_eq!(rows[0].images.len(), 1);
+        assert!(rows[0].images[0].url.contains("0-a"));
     }
 
     #[test]

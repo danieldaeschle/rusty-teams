@@ -2243,7 +2243,6 @@ composer:
     bad_time: "Wpisz godzinę, np. 14:30."
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
-    blocked_images: "Nie można jeszcze planować wiadomości z obrazami"
     blocked_upload: "Jeden z plików nie został jeszcze przekazany"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"

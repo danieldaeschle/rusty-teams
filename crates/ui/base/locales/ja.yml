@@ -1951,7 +1951,6 @@ composer:
     bad_time: "14:30 のように時刻を入力してください。"
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
-    blocked_images: "画像を含むメッセージはまだスケジュールできません"
     blocked_upload: "まだアップロードされていないファイルがあります"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"

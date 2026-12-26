@@ -95,11 +95,7 @@ impl Composer {
             Some(tr("composer.schedule.blocked_editing"))
         } else if self.tray.blocks_send() {
             Some(tr("composer.schedule.blocked_upload"))
-        } else if !outgoing.images.is_empty()
-            || (self.has_attachments(cx) && outgoing.files.is_empty())
-        {
-            Some(tr("composer.schedule.blocked_images"))
-        } else if self.current_draft(cx).is_blank() && outgoing.files.is_empty() {
+        } else if self.current_draft(cx).is_blank() && !outgoing.has_attachments() {
             Some(tr("composer.schedule.blocked_blank"))
         } else {
             None

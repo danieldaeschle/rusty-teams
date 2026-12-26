@@ -2254,7 +2254,7 @@ async fn schedule_message_writes_quoted_replies_to_draft_properties_and_preserve
             &[],
             teams_core::ScheduledExtras {
                 quoted_ids: &["m0001".to_owned()],
-                files: &[],
+                ..Default::default()
             },
             send_at,
         )
@@ -2316,8 +2316,8 @@ async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_upda
             "<p>see attached</p>",
             &[],
             teams_core::ScheduledExtras {
-                quoted_ids: &[],
                 files: std::slice::from_ref(&file),
+                ..Default::default()
             },
             base(),
         )
@@ -2336,6 +2336,48 @@ async fn schedule_message_writes_files_to_draft_properties_and_preserves_on_upda
         .unwrap();
     assert!(updated.html.contains("updated"));
     assert_eq!(updated.properties["files"], draft.properties["files"]);
+}
+
+#[tokio::test]
+async fn pictures_of_a_scheduled_message_are_uploaded_and_survive_an_edit_and_send_now() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let image = teams_core::HostedImage {
+        content_type: "image/png".to_owned(),
+        bytes: Arc::new(vec![1, 2, 3]),
+    };
+    let (draft, _) = engine
+        .schedule_message_with_extras(
+            CHAT,
+            None,
+            "<p>look <img src=\"../hostedContents/1/$value\"> here</p>",
+            &[],
+            teams_core::ScheduledExtras {
+                images: std::slice::from_ref(&image),
+                ..Default::default()
+            },
+            base(),
+        )
+        .await
+        .unwrap();
+    assert!(draft.html.contains("0-ams"), "{}", draft.html);
+    assert!(!draft.html.contains("hostedContents"), "{}", draft.html);
+
+    let updated = engine
+        .update_scheduled(&draft, "<p>new text</p>", &[])
+        .await
+        .unwrap();
+    assert!(
+        updated.html.starts_with("<p>new text</p><p><img"),
+        "{}",
+        updated.html
+    );
+    assert_eq!(updated.html.matches("<img").count(), 1);
+
+    engine.send_scheduled_as_stored(&draft).await.unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!((posts[0].0.as_str(), &posts[0].1), (CHAT, &draft.html));
 }
 
 #[tokio::test]

@@ -252,6 +252,7 @@ impl ConversationView {
             return;
         }
         let html = scheduled_html(&outgoing);
+        let images = outgoing.extras().images;
         let mentions = outgoing.mentions;
         let replies = outgoing.replies;
         let files: Vec<teams_core::FileReference> = (outgoing.files.into_iter())
@@ -287,6 +288,7 @@ impl ConversationView {
                     teams_core::ScheduledExtras {
                         quoted_ids: &quoted_ids,
                         files: &files,
+                        images: &images,
                     },
                     send_at,
                 )
@@ -487,6 +489,15 @@ impl ConversationView {
                         .await
                         .map(Changed::Updated)
                 }
+                // The compose box cannot hold its pictures, so it goes out as Teams stored it.
+                ScheduledAction::SendNow
+                    if !teams_core::scheduled_pictures(&call_draft.html).is_empty() =>
+                {
+                    engine
+                        .send_scheduled_as_stored(&call_draft)
+                        .await
+                        .map(|()| Changed::Deleted)
+                }
                 ScheduledAction::SendNow => {
                     let mut outgoing = scheduled_outgoing(&call_draft);
                     outgoing.mentions = engine
@@ -555,7 +566,8 @@ impl ConversationView {
                 mentions,
                 replies,
             } => {
-                let (html, mut properties) = demo_content(html, mentions, replies, &[]);
+                let (mut html, mut properties) = demo_content(html, mentions, replies, &[]);
+                html.push_str(&teams_core::scheduled_pictures(&draft.html));
                 if let Some(files) = draft.properties.get("files") {
                     properties["files"] = files.clone();
                 }

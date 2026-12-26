@@ -2243,7 +2243,6 @@ composer:
     bad_time: "Zadajte čas v tvare 14:30."
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
-    blocked_images: "Správy s obrázkami zatiaľ nemožno naplánovať"
     blocked_upload: "Jeden zo súborov ešte nie je nahratý"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"

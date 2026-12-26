@@ -1496,6 +1496,11 @@ impl Remote for Handle {
         })
     }
 
+    async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
+        self.record(format!("cancel scheduled {draft_id}"));
+        Ok(())
+    }
+
     async fn update_scheduled(
         &self,
         draft: &chatsvc::ScheduledDraft,

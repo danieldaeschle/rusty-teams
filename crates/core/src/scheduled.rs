@@ -1,9 +1,10 @@
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
-use graph::FileReference;
+use graph::{FileReference, HostedImage};
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
+use crate::chat_send::{image_file_name, with_ams_images};
 use crate::compose_drafts::{ComposeContent, compose_content_with_extras};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
@@ -19,6 +20,41 @@ pub struct ScheduledExtras<'a> {
     pub quoted_ids: &'a [String],
     /// Uploaded already: Teams only gets their links.
     pub files: &'a [FileReference],
+    /// In the order of their `../hostedContents/{n}/$value` places in the text.
+    pub images: &'a [HostedImage],
+}
+
+const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
+const EMOJI_ITEMTYPES: [&str; 2] = [
+    "http://schema.skype.com/Emoji",
+    crate::emoticon_tags::CUSTOM_ITEMTYPE,
+];
+
+/// The pictures of a scheduled message as Teams stored them, without those of its quotes. The
+/// compose box cannot hold them, so an edit puts them back after the text.
+pub fn scheduled_pictures(html: &str) -> String {
+    let mut own = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<blockquote") {
+        let tag_end = rest[start..]
+            .find('>')
+            .map_or(rest.len(), |end| start + end);
+        let end = rest[start..]
+            .find("</blockquote>")
+            .map_or(rest.len(), |end| start + end);
+        let quoted = rest[start..tag_end].contains(REPLY_ITEMTYPE);
+        own.push_str(&rest[..if quoted { start } else { end }]);
+        rest = rest[end..].strip_prefix("</blockquote>").unwrap_or("");
+    }
+    own.push_str(rest);
+    own.match_indices("<img")
+        .filter_map(|(start, _)| {
+            let end = own[start..].find('>')? + start + 1;
+            let tag = &own[start..end];
+            (!EMOJI_ITEMTYPES.iter().any(|emoji| tag.contains(emoji)))
+                .then(|| format!("<p>{tag}</p>"))
+        })
+        .collect()
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -65,8 +101,9 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<(ScheduledDraft, Option<RecoveredChat>)> {
         let attempt = match self.inner_thread_id(conversation_id, thread_root_id) {
             Ok((id, conversation)) => {
+                let html = self.with_uploaded_images(&id, html, extras.images).await?;
                 let content = self
-                    .scheduled_content(conversation_id, &conversation, html, mentions, extras, "")
+                    .scheduled_content(conversation_id, &conversation, &html, mentions, extras, "")
                     .await?;
                 let name = self.display_name().await?;
                 self.remote
@@ -79,11 +116,14 @@ impl<R: Remote> SyncEngine<R> {
             Ok(draft) => Ok((draft, None)),
             Err(error) if thread_root_id.is_none() => {
                 let chat = self.recover_one_on_one(conversation_id, error).await?;
+                let html = self
+                    .with_uploaded_images(&chat.conversation_id, html, extras.images)
+                    .await?;
                 let content = self
                     .scheduled_content(
                         &chat.conversation_id,
                         &Conversation::Chat,
-                        html,
+                        &html,
                         mentions,
                         extras,
                         "",
@@ -122,7 +162,7 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    /// Its files stay as they are: an edit cannot change them.
+    /// Its files and pictures stay: an edit cannot change them.
     pub async fn update_scheduled_with_quotes(
         &self,
         draft: &ScheduledDraft,
@@ -146,7 +186,7 @@ impl<R: Remote> SyncEngine<R> {
         };
         let extras = ScheduledExtras {
             quoted_ids,
-            files: &[],
+            ..Default::default()
         };
         let mut content = self
             .scheduled_content(
@@ -158,6 +198,7 @@ impl<R: Remote> SyncEngine<R> {
                 &draft.html,
             )
             .await?;
+        content.html.push_str(&scheduled_pictures(&draft.html));
         if let Some(files) = draft.properties.get("files") {
             content.properties["files"] = files.clone();
         }
@@ -165,6 +206,52 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .update_scheduled(draft, &content.html, &content.properties, &display_name)
             .await
+    }
+
+    /// Posts a scheduled message now exactly as Teams stored it, and then takes the scheduled one
+    /// away. In this order nothing is lost: when only the second step fails, it still shows.
+    pub async fn send_scheduled_as_stored(&self, draft: &ScheduledDraft) -> Result<()> {
+        let (conversation_id, root_id) = match draft.inner_thread_id.split_once(";messageid=") {
+            Some((conversation_id, root_id)) => (conversation_id, Some(root_id)),
+            None => (draft.inner_thread_id.as_str(), None),
+        };
+        let conversation = match root_id {
+            Some(root_id) => ConversationRef::channel_reply(conversation_id, root_id),
+            None => match self.resolve_stored(conversation_id) {
+                Ok(Conversation::Channel { .. }) if !is_meeting_thread(conversation_id) => {
+                    ConversationRef::channel_root(conversation_id)
+                }
+                _ => ConversationRef::chat(conversation_id),
+            },
+        };
+        let name = self.display_name().await?;
+        self.remote
+            .post_chatsvc_message(&conversation, &draft.html, &name, &draft.properties)
+            .await?;
+        self.cancel_scheduled(&draft.id).await?;
+        if let Err(error) = self.fetch_newer(conversation_id).await {
+            self.report(format!("cannot refresh after sending now: {error}"));
+        }
+        Ok(())
+    }
+
+    /// Uploads the pictures of the text and points to them. Teams keeps them with the thread, so
+    /// they are there when the message goes out.
+    async fn with_uploaded_images(
+        &self,
+        inner_thread_id: &str,
+        html: &str,
+        images: &[HostedImage],
+    ) -> Result<String> {
+        let mut uploaded = Vec::with_capacity(images.len());
+        for image in images {
+            uploaded.push(
+                self.remote
+                    .upload_ams_image(inner_thread_id, &image.bytes, &image_file_name(image))
+                    .await?,
+            );
+        }
+        Ok(with_ams_images(html, &uploaded))
     }
 
     pub async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
@@ -177,7 +264,9 @@ impl<R: Remote> SyncEngine<R> {
         conversation: &Conversation,
         html: &str,
         mentions: &[MentionInput],
-        ScheduledExtras { quoted_ids, files }: ScheduledExtras<'_>,
+        ScheduledExtras {
+            quoted_ids, files, ..
+        }: ScheduledExtras<'_>,
         saved_html: &str,
     ) -> Result<ComposeContent> {
         let mentions = match conversation {
@@ -239,5 +328,21 @@ impl<R: Remote> SyncEngine<R> {
     pub(crate) async fn display_name(&self) -> Result<String> {
         self.ensure_display_name().await?;
         Ok(self.me().map(|me| me.display_name).unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scheduled_pictures;
+
+    #[test]
+    fn the_own_pictures_are_found_without_emoji_and_quotes() {
+        let picture = r#"<img itemtype="http://schema.skype.com/AMSImage" src="https://x/1">"#;
+        let emoji = r#"<img itemtype="http://schema.skype.com/Emoji" src="https://x/smile">"#;
+        let quote = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1"><p><img src="quoted"></p></blockquote>"#;
+        let html = format!("{quote}<p>see {emoji}</p><blockquote>{picture}</blockquote>");
+        assert_eq!(scheduled_pictures(&html), format!("<p>{picture}</p>"));
+        assert_eq!(scheduled_pictures("<p>text</p>"), "");
+        assert_eq!(scheduled_pictures(quote), "");
     }
 }

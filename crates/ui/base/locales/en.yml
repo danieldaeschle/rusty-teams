@@ -2243,7 +2243,6 @@ composer:
     bad_time: "Enter a time like 14:30."
     blocked_blank: "Nothing to schedule yet"
     blocked_editing: "Can't schedule while editing"
-    blocked_images: "Can't schedule messages with images yet"
     blocked_upload: "A file is not uploaded yet"
     blocked_new_chat: "Not available in a new chat yet"
     blocked_notes: "Not available in your notes"

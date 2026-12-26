@@ -253,7 +253,7 @@ fn schedule(
                     &mentions,
                     teams_core::ScheduledExtras {
                         quoted_ids: &quoted_ids,
-                        files: &[],
+                        ..Default::default()
                     },
                     send_at,
                 )
