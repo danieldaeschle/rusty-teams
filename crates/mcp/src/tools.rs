@@ -100,9 +100,9 @@ const RECORDING_EARLY_MINUTES: i64 = 30;
 /// How long after a recording ended Teams may say that it is ready.
 const RECORDING_READY_DELAY_MINUTES: i64 = 5;
 const PEOPLE_SCAN_MESSAGES: usize = 2000;
-const DEFAULT_MEETING_DAYS: i64 = 7;
+pub(crate) const DEFAULT_MEETING_DAYS: i64 = 7;
 pub(crate) const MAX_MEETING_DAYS: i64 = 62;
-const CALENDAR_DISABLED: &str =
+pub(crate) const CALENDAR_DISABLED: &str =
     "calendar access is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 pub(crate) const TRANSCRIPTS_DISABLED: &str =
     "meeting transcripts are turned off (enable them in rusty-teams Settings > MCP and CLI)";

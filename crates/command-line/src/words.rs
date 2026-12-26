@@ -9,6 +9,7 @@ const NOUNS: &[&str] = &[
     "app",
     "attendance",
     "availability",
+    "calendar",
     "call",
     "conversation",
     "draft",

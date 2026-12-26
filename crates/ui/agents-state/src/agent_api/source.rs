@@ -10,7 +10,7 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, ConversationKind,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
     Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MeetingEdit, MessageExtras,
     PersonAvailability, PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo,
@@ -810,6 +810,50 @@ impl TeamsSource for AppSource {
                 .collect();
             calls.sort_by_key(|call| std::cmp::Reverse(call.started_at));
             Ok(calls)
+        })
+    }
+
+    fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
+        let calendars = store::load_calendar_accounts(&self.store).outlook_calendars;
+        Ok((calendars.into_iter())
+            .map(|calendar| CalendarInfo {
+                kind: match (calendar.group, calendar.shared) {
+                    (true, _) => "group",
+                    (false, true) => "shared",
+                    (false, false) => "mailbox",
+                },
+                id: calendar.id,
+                title: calendar.name,
+                shown: calendar.selected,
+            })
+            .collect())
+    }
+
+    fn other_calendar<'a>(
+        &'a self,
+        calendar_id: &'a str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<Meeting>> {
+        Box::pin(async move {
+            let accounts = store::load_calendar_accounts(&self.store);
+            let known = (accounts.outlook_calendars.into_iter())
+                .find(|calendar| calendar.id == calendar_id)
+                .ok_or_else(|| SourceError::Failed("the calendar is gone".to_owned()))?;
+            let calendar = chatsvc::OtherCalendar {
+                id: known.id,
+                name: known.name,
+                group: known.group,
+                owned: !known.shared,
+            };
+            let events = (self.calendar_api()?)
+                .other_calendar_view(&calendar, start, end)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok((events.into_iter())
+                .filter(|event| !event.cancelled)
+                .map(|event| meeting_from_event(event, false))
+                .collect())
         })
     }
 

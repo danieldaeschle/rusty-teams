@@ -79,6 +79,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Message { verb } => arguments::message(verb, &mut printer).await,
         Noun::File { verb } => arguments::file(verb, &mut printer).await,
         Noun::Reaction { verb } => arguments::reaction(verb, &mut printer).await,
+        Noun::Calendar { verb } => meeting::calendar(verb, &mut printer).await,
         Noun::Meeting { verb } => meeting::meeting(verb, &mut printer).await,
         Noun::Availability { verb } => meeting::availability(verb, &mut printer).await,
         Noun::Call { verb } => meeting::call(verb, &mut printer).await,

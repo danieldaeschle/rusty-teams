@@ -240,6 +240,25 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(calls) })
     }
 
+    fn calendars(&self) -> Result<Vec<mcp::CalendarInfo>, SourceError> {
+        Ok(vec![mcp::CalendarInfo {
+            id: "team".to_owned(),
+            title: "Team".to_owned(),
+            kind: "group",
+            shown: true,
+        }])
+    }
+
+    fn other_calendar<'a>(
+        &'a self,
+        calendar_id: &'a str,
+        _start: chrono::DateTime<Utc>,
+        _end: chrono::DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<mcp::Meeting>> {
+        assert_eq!(calendar_id, "team");
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<mcp::Invitation>> {
         let found = ["invited", "own", "cancelled"].contains(&meeting_id);
         let invitation = found.then(|| mcp::Invitation {
@@ -3500,6 +3519,28 @@ async fn an_answer_to_an_invitation_waits_for_the_user() {
         ("Sprint review", "Later")
     );
     assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+}
+
+#[tokio::test]
+async fn other_calendars_need_the_calendar_and_must_be_known() {
+    let harness = Harness::start(true).await;
+    let since = "2026-10-05T00:00:00Z";
+    let of = |calendar: &str| json!({"since": since, "calendar": calendar});
+    let policy = harness.hub.saved_policy();
+    for (calendar, path, asked, expected) in [
+        (false, "calendar/list", json!({}), 403),
+        (false, "meeting/list", of("team"), 403),
+        (true, "calendar/list", json!({}), 200),
+        (true, "meeting/list", of("team"), 200),
+        (true, "meeting/list", of("other"), 404),
+    ] {
+        harness.hub.set_policy(AgentPolicy {
+            calendar,
+            ..policy.clone()
+        });
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
 }
 
 #[tokio::test]

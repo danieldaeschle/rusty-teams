@@ -8,7 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CallVerb, MeetingVerb, RecordingVerb, TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, RecordingVerb,
+    TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -101,6 +102,11 @@ pub enum Noun {
     File {
         #[command(subcommand)]
         verb: FileVerb,
+    },
+    /// Calendars besides your own.
+    Calendar {
+        #[command(subcommand)]
+        verb: CalendarVerb,
     },
     /// Your calendar.
     Meeting {
@@ -1443,6 +1449,8 @@ mod tests {
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
+        assert!(parses("teams calendar list"));
+        assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
         assert!(parses("teams file add 19:x a.txt b.txt --no-wait"));
         assert!(!parses("teams file add 19:x"));

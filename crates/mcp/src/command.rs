@@ -32,13 +32,13 @@ use crate::source::{
     ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, SourceError, TeamsSource,
 };
 use crate::tools::{
-    AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
-    GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
-    MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT,
-    ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED,
-    TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
-    is_one_on_one_chat_id, meeting_chat_readable, mentions_in, message_view, people_of, read_files,
-    timestamp,
+    AddReactionParams, CALENDAR_DISABLED, DEFAULT_MEETING_DAYS, DeleteMessageParams,
+    EditMessageParams, FileParams, GetFileParams, GetPresenceParams, GetTranscriptParams,
+    ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, MAX_PRESENCE_PEOPLE,
+    MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT, ReadMessagesParams,
+    RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED, TeamsTools, WRITE_DISABLED,
+    WriteMessageParams, allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id,
+    meeting_chat_readable, mentions_in, message_view, people_of, read_files, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -308,6 +308,7 @@ async fn answer(
             Ok(asked) => commands.react(asked, false).await,
             Err(error) => Err(error),
         },
+        ("calendar", "list") => parse(&body).and_then(|asked| commands.calendars(asked)),
         ("meeting", "list") => match parse(&body) {
             Ok(asked) => commands.meetings(asked).await,
             Err(error) => Err(error),
@@ -764,6 +765,7 @@ struct ReactionAsked {
 struct MeetingsAsked {
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
+    calendar: Option<String>,
     #[serde(flatten)]
     page: Page,
 }
@@ -2591,6 +2593,46 @@ impl Commands {
 }
 
 impl Commands {
+    fn may_read_calendar(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.calendar {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", CALENDAR_DISABLED))
+        }
+    }
+
+    fn calendars(&self, asked: Page) -> Answer {
+        self.may_read_calendar()?;
+        let calendars = self.source.calendars().map_err(Failure::from_source)?;
+        let items = (calendars.into_iter())
+            .map(|calendar| serde_json::to_value(calendar).map_err(Failure::internal));
+        asked.cut(items.collect::<Result<_, _>>()?)
+    }
+
+    async fn other_meetings(
+        &self,
+        calendar: &str,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<Value>, Failure> {
+        self.may_read_calendar()?;
+        let known = self.source.calendars().map_err(Failure::from_source)?;
+        if !known.iter().any(|known| known.id == calendar) {
+            return Err(Failure::not_found(format!("no calendar {calendar}")));
+        }
+        let meetings = self.source.other_calendar(calendar, since, until).await;
+        // The permission may have been revoked while the calendar was read.
+        self.may_read_calendar()?;
+        (meetings.map_err(Failure::from_source)?.into_iter())
+            .map(|meeting| {
+                Ok(own_names(
+                    serde_json::to_value(meeting).map_err(Failure::internal)?,
+                ))
+            })
+            .collect()
+    }
+
     async fn meetings(&self, asked: MeetingsAsked) -> Answer {
         if let Some(until) = asked.until {
             if until <= asked.since {
@@ -2601,6 +2643,12 @@ impl Commands {
                     "at most {MAX_MEETING_DAYS} days at a time"
                 )));
             }
+        }
+        if let Some(calendar) = &asked.calendar {
+            let until =
+                (asked.until).unwrap_or(asked.since + chrono::Duration::days(DEFAULT_MEETING_DAYS));
+            let items = self.other_meetings(calendar, asked.since, until).await?;
+            return asked.page.cut(items);
         }
         let params = ListMeetingsParams {
             start: Some(asked.since),

@@ -29,6 +29,17 @@ pub struct PresenceInfo {
     pub activity: Option<String>,
 }
 
+/// A calendar of the Outlook mailbox besides the user's own, or one of a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CalendarInfo {
+    pub id: String,
+    pub title: String,
+    /// `mailbox`, `shared` or `group`.
+    pub kind: &'static str,
+    /// Its events are in the calendar of the app.
+    pub shown: bool,
+}
+
 /// What the profile card of a person shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PersonDetails {
@@ -606,6 +617,20 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// The newest first.
     fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
         Box::pin(async { Err(SourceError::Unsupported("the call list")) })
+    }
+
+    fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
+        Err(SourceError::Unsupported("calendars"))
+    }
+
+    /// The meetings of one of `calendars`, without details.
+    fn other_calendar<'a>(
+        &'a self,
+        _calendar_id: &'a str,
+        _start: DateTime<Utc>,
+        _end: DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<Meeting>> {
+        Box::pin(async { Err(SourceError::Unsupported("calendars")) })
     }
 
     /// The same meeting with its details, as `calendar` gives it.

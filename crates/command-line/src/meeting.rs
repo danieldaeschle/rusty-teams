@@ -10,6 +10,15 @@ use crate::time;
 use crate::write::{self, Review};
 
 #[derive(Debug, Subcommand)]
+pub enum CalendarVerb {
+    /// Those of your mailbox besides your own, shared ones and those of your groups.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum MeetingVerb {
     /// The earliest first. By default today and the next 7 days.
     List {
@@ -19,6 +28,9 @@ pub enum MeetingVerb {
         /// At most 62 days after --since. +7d is in 7 days.
         #[arg(long, value_name = "T", value_parser = time::parse)]
         until: Option<DateTime<Utc>>,
+        /// Of this calendar, as in `calendar list`, and not of your own.
+        #[arg(long)]
+        calendar: Option<String>,
         #[command(flatten)]
         extents: Extents,
     },
@@ -199,11 +211,13 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
         MeetingVerb::List {
             since,
             until,
+            calendar,
             extents,
         } => {
             let asked = asked([
                 ("since", json!(since.unwrap_or_else(today))),
                 ("until", json!(until)),
+                ("calendar", json!(calendar)),
             ]);
             list(
                 &client,
@@ -304,6 +318,22 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             write::run(&client, ["meeting", "respond"], &asked, &review, printer).await
         }
     }
+}
+
+pub async fn calendar(verb: CalendarVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let CalendarVerb::List { extents } = verb;
+    list(
+        &Client::new()?,
+        ["calendar", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            format!("{}  {}  {}", part("title"), part("kind"), part("id"))
+        },
+    )
+    .await
 }
 
 fn today() -> DateTime<Utc> {
