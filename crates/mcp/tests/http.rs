@@ -3709,6 +3709,16 @@ async fn meeting_options_are_checked_and_wait_for_the_user() {
 }
 
 #[tokio::test]
+async fn agent_runs_need_their_own_right() {
+    let harness = Harness::start(true).await;
+    let paths = ["agent/list", "run/list", "run/get", "run/stop"];
+    for path in paths {
+        let (status, _) = command(&harness, path, json!({"run": "7"})).await;
+        assert_eq!(status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn calls_need_their_own_right_and_nothing_is_turned_on() {
     let harness = Harness::start(true).await;
     for path in ["call/list", "call/get", "call/leave"] {

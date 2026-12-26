@@ -43,6 +43,16 @@ pub enum Noun {
         #[command(subcommand)]
         verb: OrgVerb,
     },
+    /// The agents you set up.
+    Agent {
+        #[command(subcommand)]
+        verb: crate::run::AgentVerb,
+    },
+    /// What your agents do and did.
+    Run {
+        #[command(subcommand)]
+        verb: crate::run::RunVerb,
+    },
     /// Chats, meeting chats and channels.
     Conversation {
         #[command(subcommand)]
@@ -1487,6 +1497,10 @@ mod tests {
         assert!(parses("teams meeting get ID"));
         assert!(parses("teams calendar list"));
         assert!(parses("teams calendar set ID --shown off"));
+        assert!(parses("teams agent list"));
+        assert!(parses("teams run list --running --limit 3"));
+        assert!(parses("teams run get 7"));
+        assert!(parses("teams run stop 7"));
         assert!(!parses("teams calendar set ID"));
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));

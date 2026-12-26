@@ -528,6 +528,8 @@ settings:
     status_detail: "Lệnh \"teams\" có thể đặt trạng thái, thông báo trạng thái và nơi làm việc của bạn. Bạn xác nhận từng thay đổi trên thẻ phía trên danh sách trò chuyện"
     calls: "Cuộc gọi"
     calls_detail: "Lệnh \"teams\" có thể đọc danh sách cuộc gọi và cuộc gọi đang diễn ra, gác máy, tắt micrô và camera. Lệnh không thể bật chúng. Lệnh chỉ gọi một cuộc trò chuyện sau khi bạn xác nhận"
+    runs: "Lượt chạy trợ lý AI"
+    runs_detail: "Lệnh \"teams\" có thể liệt kê các trợ lý AI và lượt chạy của chúng trong các cuộc trò chuyện bạn cho phép, đọc câu trả lời của một lượt chạy và dừng nó. Lệnh không thể bắt đầu lượt chạy"
     review: "Duyệt trước khi gửi"
     review_off: "Tắt: trợ lý AI gửi và bày tỏ cảm xúc ngay lập tức dưới danh nghĩa của bạn"
     review_on: "Thẻ phía trên khung soạn thảo, ghi chú dưới tin nhắn. Bạn quyết định"

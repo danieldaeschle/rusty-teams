@@ -346,6 +346,11 @@ pub enum AppRequest {
         followed: Option<bool>,
         speed_dial: Option<bool>,
     },
+    Agents,
+    /// The runs of the agents, the newest first.
+    Runs,
+    /// Answers null when there is no such run, or it is not running.
+    StopRun(u64),
     /// Ticks one of the other calendars of the mailbox in the app's calendar, or unticks it.
     ShowCalendar {
         calendar_id: String,

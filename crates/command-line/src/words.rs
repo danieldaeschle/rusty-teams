@@ -6,6 +6,7 @@ const WITH_VALUE: &[&str] = &["--account", "--output", "-o"];
 const NOUNS: &[&str] = &[
     "absence",
     "activity",
+    "agent",
     "app",
     "attendance",
     "availability",
@@ -25,6 +26,7 @@ const NOUNS: &[&str] = &[
     "presence",
     "reaction",
     "recording",
+    "run",
     "tab",
     "team",
     "transcript",

@@ -19,6 +19,9 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
+        AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
+        AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
+        AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -27,7 +30,11 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     let call = app
         .update(cx, |state, cx| match request {
-            AppRequest::Orgs | AppRequest::Report => None,
+            AppRequest::Orgs
+            | AppRequest::Report
+            | AppRequest::Agents
+            | AppRequest::Runs
+            | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
             AppRequest::Leave => {
                 let summary = state.call_summary();

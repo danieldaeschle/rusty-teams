@@ -196,6 +196,17 @@ teams call start "19:abc@thread.v2"
 
 Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
 
+## Agents and their runs
+
+```bash
+teams agent list
+teams run list --running
+teams run get 7
+teams run stop 7
+```
+
+Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. Starting a run is only possible in the app.
+
 ## Export a chat with its pictures and files
 
 ```bash

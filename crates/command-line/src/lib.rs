@@ -7,6 +7,7 @@ mod event;
 mod failure;
 mod meeting;
 mod output;
+mod run;
 mod save;
 mod time;
 mod words;
@@ -71,6 +72,8 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Draft { verb } => arguments::draft(verb, &mut printer).await,
         Noun::Team { verb } => arguments::team(verb, &mut printer).await,
         Noun::Org { verb } => arguments::org(verb, &mut printer).await,
+        Noun::Agent { verb } => run::agent(verb, &mut printer).await,
+        Noun::Run { verb } => run::run(verb, &mut printer).await,
         Noun::Tab { verb } => arguments::tab(verb, &mut printer).await,
         Noun::Member { verb } => arguments::member(verb, &mut printer).await,
         Noun::Activity { verb } => arguments::activity(verb, &mut printer).await,

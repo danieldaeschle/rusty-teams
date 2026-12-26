@@ -60,6 +60,8 @@ const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const CALLS_DISABLED: &str =
     "calls are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const RUNS_DISABLED: &str =
+    "agent runs are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const STATUS_DISABLED: &str =
     "setting the status is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 /// As in Teams.
@@ -209,6 +211,22 @@ async fn answer(
         ("app", "report") => commands.ask_app(AppRequest::Report).await,
         ("org", "list") => match parse(&body) {
             Ok(asked) => commands.orgs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("agent", "list") => match parse(&body) {
+            Ok(asked) => commands.agents(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "list") => match parse(&body) {
+            Ok(asked) => commands.runs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "get") => match parse(&body) {
+            Ok(asked) => commands.run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "stop") => match parse(&body) {
+            Ok(asked) => commands.stop_run(asked).await,
             Err(error) => Err(error),
         },
         ("app", "open") => match parse(&body) {
@@ -629,6 +647,20 @@ struct EditMeetingAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct RunsAsked {
+    /// Only those that run now.
+    #[serde(default)]
+    running: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunAsked {
+    run: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ShowCalendarAsked {
     calendar: String,
     shown: bool,
@@ -960,6 +992,7 @@ impl Commands {
                 "manage": policy.manage,
                 "status": policy.status,
                 "calls": policy.calls,
+                "runs": policy.runs,
             },
         }))
     }
@@ -971,6 +1004,64 @@ impl Commands {
     async fn orgs(&self, asked: Page) -> Answer {
         let orgs = self.ask_app(AppRequest::Orgs).await?;
         asked.cut(orgs.as_array().cloned().unwrap_or_default())
+    }
+
+    fn may_use_runs(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.runs {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", RUNS_DISABLED))
+        }
+    }
+
+    async fn agents(&self, asked: Page) -> Answer {
+        self.may_use_runs()?;
+        let agents = self.ask_app(AppRequest::Agents).await?;
+        asked.cut(agents.as_array().cloned().unwrap_or_default())
+    }
+
+    /// The runs about conversations the user allowed: an answer can quote what is in them.
+    async fn allowed_runs(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_runs()?;
+        let runs = self.ask_app(AppRequest::Runs).await?;
+        // The permission may have been revoked meanwhile.
+        self.may_use_runs()?;
+        let store = self.store()?;
+        let readable = |run: &Value| {
+            let conversation = run["conversation_id"].as_str().unwrap_or_default();
+            self.readable(&store, conversation).is_ok()
+        };
+        let runs = runs.as_array().cloned().unwrap_or_default();
+        Ok(runs.into_iter().filter(readable).collect())
+    }
+
+    async fn runs(&self, asked: RunsAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?;
+        runs.retain(|run| !asked.running || run["state"] == "running");
+        for run in &mut runs {
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("answer");
+            }
+        }
+        asked.page.cut(runs)
+    }
+
+    async fn run(&self, asked: RunAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?.into_iter();
+        runs.find(|run| run["id"] == asked.run.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no run {}", asked.run)))
+    }
+
+    async fn stop_run(&self, asked: RunAsked) -> Answer {
+        let run = self.run(asked).await?;
+        let id = run["id"].as_str().and_then(|id| id.parse().ok());
+        let id = id.ok_or_else(|| Failure::argument("not the id of a run"))?;
+        let stopped = self.ask_app(AppRequest::StopRun(id)).await?;
+        if stopped.is_null() {
+            return Err(Failure::argument("this run is over already"));
+        }
+        Ok(json!({"id": run["id"], "state": "stopping"}))
     }
 
     async fn open(&self, asked: OpenAsked) -> Answer {

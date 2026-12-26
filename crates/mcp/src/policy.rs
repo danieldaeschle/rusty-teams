@@ -49,6 +49,8 @@ pub struct AgentPolicy {
     /// See the call list and the running call, hang up, turn the microphone and camera off, open
     /// the screen before a meeting. Starting a call always has a review.
     pub calls: bool,
+    /// See the agents, their runs and what they answered, and stop a run.
+    pub runs: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -70,6 +72,7 @@ impl Default for AgentPolicy {
             manage: false,
             status: false,
             calls: false,
+            runs: false,
             granted: BTreeSet::new(),
         }
     }
@@ -277,6 +280,7 @@ mod tests {
                 && !policy.manage
                 && !policy.status
                 && !policy.calls
+                && !policy.runs
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);
