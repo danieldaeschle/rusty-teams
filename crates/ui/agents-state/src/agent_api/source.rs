@@ -935,6 +935,9 @@ impl TeamsSource for AppSource {
                         .await
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
+                ReviewedChange::AddFiles {
+                    channel_id, files, ..
+                } => add_files(engine.as_ref(), &channel_id, files).await,
                 ReviewedChange::EditMeeting(edit) => return self.edit_meeting(&edit).await,
                 ReviewedChange::ForwardMeeting(forward) => {
                     let people = (forward.to.iter()).map(|address| chatsvc::Attendee {
@@ -1393,6 +1396,20 @@ fn attendee_response(response: ResponseType) -> &'static str {
         ResponseType::Declined => "declined",
         ResponseType::NotResponded => "none",
     }
+}
+
+async fn add_files(
+    engine: &Engine,
+    channel_id: &str,
+    files: Vec<mcp::ProposalFile>,
+) -> teams_core::Result<()> {
+    let folder = engine.channel_library_root(channel_id).await?.folder();
+    for file in files {
+        engine
+            .upload_to_library(&folder, &file.name, &file.bytes, |_| {})
+            .await?;
+    }
+    Ok(())
 }
 
 /// The pin itself has to be named too, and only Teams knows it.

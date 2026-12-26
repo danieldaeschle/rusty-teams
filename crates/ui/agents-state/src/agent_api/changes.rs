@@ -47,6 +47,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::DeleteMeeting { cancels: false, .. } => "common.delete",
         ReviewedChange::ForwardMeeting(_) => "calendar.peek.forward",
         ReviewedChange::EditMeeting(_) => "calls.meeting.edit_title",
+        ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
     })
@@ -254,6 +255,20 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             Some(meeting_detail(&meeting.title, meeting.start, []))
         }
         ReviewedChange::EditMeeting(edit) => Some(edit_detail(edit)),
+        ReviewedChange::AddFiles { channel, files, .. } => {
+            let size = |file: &mcp::ProposalFile| {
+                app_base::format::file_size_label(file.bytes.len() as u64)
+            };
+            let lines = files
+                .iter()
+                .map(|file| format!("{} ({})", file.name, size(file)));
+            Some(
+                std::iter::once(channel.clone())
+                    .chain(lines)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
         ReviewedChange::ForwardMeeting(forward) => {
             let people = tr_with("forward.to", &[("title", &forward.to.join(", "))]);
             Some(meeting_detail(

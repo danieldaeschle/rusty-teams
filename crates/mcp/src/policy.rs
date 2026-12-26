@@ -103,6 +103,9 @@ impl AgentPolicy {
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
             }
+            ReviewedChange::AddFiles { channel_id, .. } => {
+                self.can_write(ConversationKind::Channel, channel_id)
+            }
             ReviewedChange::NewChat { .. } => self.enabled && self.manage,
             change if change.is_personal() => self.enabled && self.status,
             _ => self.can_manage(ConversationKind::Chat, conversation_id),
@@ -110,7 +113,7 @@ impl AgentPolicy {
     }
 
     pub fn can_propose_changes(&self) -> bool {
-        self.enabled && (self.manage || self.status || self.meetings || self.calls)
+        self.enabled && (self.manage || self.status || self.meetings || self.calls || self.write)
     }
 
     pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {

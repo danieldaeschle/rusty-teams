@@ -3663,6 +3663,39 @@ async fn the_command_finds_only_people_of_allowed_chats() {
 }
 
 #[tokio::test]
+async fn files_for_a_channel_wait_for_the_user() {
+    let harness = Harness::start(true).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("notes.md");
+    std::fs::write(&path, "# Notes").unwrap();
+    for (conversation, files, expected) in [
+        (HIDDEN_CHAT, json!([path]), 404),
+        (ALLOWED_CHAT, json!([path]), 400),
+        (CHANNEL, json!([]), 400),
+        (CHANNEL, json!([folder.path().join("missing")]), 400),
+        (CHANNEL, json!([path]), 200),
+    ] {
+        let asked = json!({"conversation": conversation, "files": files});
+        let (status, answer) = command(&harness, "file/add", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    let change = harness.hub.pending_changes().pop().unwrap().change;
+    assert!(change.is_personal() && harness.hub.policy().can_change(&change, ""));
+    let mcp::ReviewedChange::AddFiles { files, .. } = &change else {
+        panic!("{change:?}");
+    };
+    assert_eq!(files[0].name, "notes.md");
+    harness.hub.set_policy(AgentPolicy {
+        write: false,
+        ..harness.hub.saved_policy()
+    });
+    assert!(!harness.hub.policy().can_change(&change, ""));
+    let asked = json!({"conversation": CHANNEL, "files": [path]});
+    let (status, _) = command(&harness, "file/add", asked).await;
+    assert_eq!(status, 403);
+}
+
+#[tokio::test]
 async fn the_command_opens_only_what_it_may_read() {
     let harness = Harness::start(true).await;
     let newest = harness.store.messages(ALLOWED_CHAT, None, 1).unwrap();

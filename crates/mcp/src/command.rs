@@ -37,7 +37,8 @@ use crate::tools::{
     MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT,
     ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED,
     TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
-    is_one_on_one_chat_id, meeting_chat_readable, mentions_in, message_view, people_of, timestamp,
+    is_one_on_one_chat_id, meeting_chat_readable, mentions_in, message_view, people_of, read_files,
+    timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -276,6 +277,7 @@ async fn answer(
             Ok(asked) => commands.files(asked).await,
             Err(error) => Err(error),
         },
+        ("file", "add") => parse(&body).and_then(|asked| commands.add_files(asked)),
         ("file", "get") => match parse(&body) {
             Ok(asked) => commands.file(asked).await,
             Err(error) => Err(error),
@@ -561,6 +563,12 @@ struct StartCallAsked {
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddFilesAsked {
+    conversation: String,
+    files: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2250,6 +2258,38 @@ impl Commands {
             })
             .collect();
         asked.page.cut(items)
+    }
+
+    fn add_files(&self, asked: AddFilesAsked) -> Answer {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        if !self.policy().write {
+            return Err(Failure::new("access_off", WRITE_DISABLED));
+        }
+        if kind != ConversationKind::Channel {
+            return Err(Failure::argument(
+                "only channels have files of their own, use message send --file in a chat",
+            ));
+        }
+        if asked.files.is_empty() {
+            return Err(Failure::argument("name at least one file"));
+        }
+        let files = asked.files.into_iter().map(|path| FileParams {
+            path: Some(path),
+            name: None,
+            data_base64: None,
+        });
+        let files = read_files(files.collect(), 0).map_err(Failure::argument)?;
+        let channel = (store.channel(&asked.conversation))
+            .map_err(Failure::internal)?
+            .map(|channel| channel.name)
+            .unwrap_or_default();
+        let change = ReviewedChange::AddFiles {
+            channel_id: asked.conversation,
+            channel,
+            files,
+        };
+        self.propose(String::new(), change)
     }
 
     /// The pictures and files of messages, newest message first. One page looks at `limit`

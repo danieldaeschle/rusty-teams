@@ -626,6 +626,15 @@ pub enum FileVerb {
         #[command(flatten)]
         extents: Extents,
     },
+    /// Puts files into the files of a channel, up to 4. You confirm it in the app.
+    Add {
+        /// A channel.
+        conversation: String,
+        #[arg(required = true, value_name = "PATH")]
+        files: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Saves one as it was sent.
     Get {
         conversation: String,
@@ -1278,6 +1287,14 @@ pub async fn file(verb: FileVerb, printer: &mut Printer) -> Result<(), Failure> 
             )
             .await
         }
+        FileVerb::Add {
+            conversation,
+            files,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "files": write::absolute(files)?});
+            write::run(&client, ["file", "add"], &asked, &review, printer).await
+        }
         FileVerb::Get {
             conversation,
             file,
@@ -1388,6 +1405,8 @@ mod tests {
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
         assert!(parses("teams app open 19:x 1"));
+        assert!(parses("teams file add 19:x a.txt b.txt --no-wait"));
+        assert!(!parses("teams file add 19:x"));
         assert!(!parses("teams app open"));
         assert!(parses("teams person get me"));
         assert!(parses("teams tab list 19:x --limit 5"));

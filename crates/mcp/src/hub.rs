@@ -451,6 +451,12 @@ pub enum ReviewedChange {
     },
     ForwardMeeting(MeetingForward),
     EditMeeting(MeetingEdit),
+    /// Into the files of a channel. A channel shows no card, so this is among the personal ones.
+    AddFiles {
+        channel_id: String,
+        channel: String,
+        files: Vec<ProposalFile>,
+    },
     /// Of the chat it waits in: its people ring.
     Call {
         video: bool,

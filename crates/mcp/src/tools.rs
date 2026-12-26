@@ -2788,7 +2788,10 @@ fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn read_files(files: Vec<FileParams>, image_bytes: usize) -> Result<Vec<ProposalFile>, String> {
+pub(crate) fn read_files(
+    files: Vec<FileParams>,
+    image_bytes: usize,
+) -> Result<Vec<ProposalFile>, String> {
     if files.len() > MAX_PROPOSAL_FILES {
         return Err(format!("at most {MAX_PROPOSAL_FILES} files"));
     }
