@@ -3175,6 +3175,86 @@ async fn the_command_shows_activity_of_allowed_chats_and_never_sends_a_receipt()
 }
 
 #[tokio::test]
+async fn a_change_of_a_group_chat_always_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let person = |user_id: &str, name: &str| MemberRecord {
+        user_id: Some(user_id.to_owned()),
+        display_name: name.to_owned(),
+    };
+    let mut group = harness.store.chat(ALLOWED_CHAT).unwrap().unwrap();
+    group
+        .members
+        .retain(|it| it.user_id.as_deref() != Some("user-bob"));
+    let mut hidden = harness.store.chat(HIDDEN_CHAT).unwrap().unwrap();
+    hidden.members = vec![person("user-eve", "Eve Example")];
+    harness.store.upsert_chats(&[group, hidden]).unwrap();
+
+    let here = json!({"conversation": ALLOWED_CHAT});
+    let title = |title: &str| json!({"conversation": ALLOWED_CHAT, "title": title});
+    let people = |ids: &[&str]| json!({"conversation": ALLOWED_CHAT, "people": ids});
+    let (status, _) = command(&harness, "conversation/leave", here.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        manage: true,
+        review: false,
+        ..policy
+    });
+    for (path, asked, expected) in [
+        ("conversation/rename", title(" "), 400),
+        ("conversation/rename", title("a: b"), 400),
+        (
+            "conversation/leave",
+            json!({"conversation": HIDDEN_CHAT}),
+            404,
+        ),
+        ("conversation/leave", json!({"conversation": CHANNEL}), 400),
+        ("member/add", people(&["user-ada"]), 400),
+        ("member/add", people(&["user-eve"]), 404),
+        ("member/remove", people(&["user-me"]), 400),
+        ("member/remove", people(&["user-eve"]), 404),
+        ("member/remove", people(&[]), 400),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+
+    let (status, started) = command(&harness, "member/remove", people(&["user-ada"])).await;
+    assert_eq!(
+        (status, &started["state"]),
+        (200, &json!("pending")),
+        "{started}"
+    );
+    let pending = harness.hub.pending_changes();
+    let expected = mcp::ChatChange::RemovePeople(vec![ProposalMention {
+        user_id: "user-ada".to_owned(),
+        name: "Ada Example".to_owned(),
+    }]);
+    assert_eq!(pending[0].change, expected);
+    assert!(harness.hub.take_change(&pending[0].id).is_some());
+    assert!(
+        harness.hub.take_change(&pending[0].id).is_none(),
+        "ran twice"
+    );
+    // Teams takes a left chat out of the list, and the answer must still arrive.
+    harness
+        .store
+        .remove_chats(&[ALLOWED_CHAT.to_owned()])
+        .unwrap();
+    let outcome = mcp::ChangeOutcome::Failed;
+    harness
+        .hub
+        .resolve_change(&pending[0].id, outcome, Some("no right".to_owned()));
+    let wait = json!({"proposal": started["proposal_id"], "since": started["since"], "timeout_seconds": 1});
+    let (_, decided) = command(&harness, "proposal/wait", wait).await;
+    assert_eq!(
+        (&decided["state"], &decided["feedback"]),
+        (&json!("failed"), &json!("no right"))
+    );
+}
+
+#[tokio::test]
 async fn the_command_finds_only_people_of_allowed_chats() {
     let harness = Harness::start(false).await;
     let person = |user_id: &str, name: &str| MemberRecord {

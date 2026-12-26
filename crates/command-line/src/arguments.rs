@@ -189,6 +189,18 @@ pub enum ConversationVerb {
         /// Into this section of yours, or none to take it out.
         #[arg(long, group = "change")]
         folder: Option<String>,
+        /// The name of a group chat, for everybody in it. You confirm it in the app.
+        #[arg(long, group = "change",
+            conflicts_with_all = ["pinned", "muted", "hidden", "read", "folder"])]
+        title: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Leaves a group chat. You confirm it in the app.
+    Leave {
+        conversation: String,
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -254,6 +266,22 @@ pub enum MemberVerb {
         presence: bool,
         #[command(flatten)]
         extents: Extents,
+    },
+    /// Adds people to a group chat. They do not see earlier messages. You confirm it in the app.
+    Add {
+        conversation: String,
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Takes people out of a group chat. You confirm it in the app.
+    Remove {
+        conversation: String,
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -568,6 +596,23 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 .await?;
             printer.single(&item, fields)
         }
+        ConversationVerb::Leave {
+            conversation,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation});
+            write::run(&client, ["conversation", "leave"], &asked, &review, printer).await
+        }
+        ConversationVerb::Set {
+            conversation,
+            title: Some(title),
+            review,
+            ..
+        } => {
+            let asked = json!({"conversation": conversation, "title": title});
+            let command = ["conversation", "rename"];
+            write::run(&client, command, &asked, &review, printer).await
+        }
         ConversationVerb::Set {
             conversation,
             pinned,
@@ -575,6 +620,8 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
             hidden,
             read,
             folder,
+            title: None,
+            review: _,
         } => {
             let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
             let asked = json!({
@@ -728,21 +775,44 @@ pub async fn presence(verb: PresenceVerb, printer: &mut Printer) -> Result<(), F
 }
 
 pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let MemberVerb::List {
-        conversation,
-        presence,
-        extents,
-    } = verb;
     let client = Client::new()?;
+    let (verb, conversation, people, review) = match verb {
+        MemberVerb::List {
+            conversation,
+            presence,
+            extents,
+        } => return members(&client, conversation, presence, &extents, printer).await,
+        MemberVerb::Add {
+            conversation,
+            people,
+            review,
+        } => ("add", conversation, people, review),
+        MemberVerb::Remove {
+            conversation,
+            people,
+            review,
+        } => ("remove", conversation, people, review),
+    };
+    let asked = json!({"conversation": conversation, "people": people});
+    write::run(&client, ["member", verb], &asked, &review, printer).await
+}
+
+async fn members(
+    client: &Client,
+    conversation: String,
+    presence: bool,
+    extents: &Extents,
+    printer: &mut Printer,
+) -> Result<(), Failure> {
     let asked = asked([
         ("conversation", json!(conversation)),
         ("presence", json!(presence)),
     ]);
     list(
-        &client,
+        client,
         ["member", "list"],
         asked,
-        &extents,
+        extents,
         printer,
         person_line,
     )
@@ -1050,6 +1120,16 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses(
+            "teams conversation set 19:x --title Release --no-wait"
+        ));
+        assert!(!parses(
+            "teams conversation set 19:x --title Release --muted on"
+        ));
+        assert!(!parses("teams conversation set 19:x --no-wait"));
+        assert!(parses("teams conversation leave 19:x"));
+        assert!(parses("teams member add 19:x a b --timeout 10m"));
+        assert!(!parses("teams member remove 19:x"));
         assert!(parses("teams message set 19:x 1 --read off"));
         assert!(!parses("teams message set 19:x 1 --read on"));
         assert!(parses("teams conversation set 19:x --read off"));

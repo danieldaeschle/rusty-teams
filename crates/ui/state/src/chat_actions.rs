@@ -650,6 +650,11 @@ impl AppState {
         }
     }
 
+    /// The user left it, by another way than the menu.
+    pub fn chat_left(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.remove_chat_locally(chat_id, cx);
+    }
+
     fn remove_chat_locally(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         let was_selected = self.selection == Some(Selection::Chat(chat_id.to_owned()));
         let next = was_selected

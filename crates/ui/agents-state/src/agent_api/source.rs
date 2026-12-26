@@ -10,11 +10,11 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    ActivityInfo, BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo,
-    EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
-    SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    ActivityInfo, BusySlot, ChatChange, ConversationKind, CreatedMeeting, DirectoryPerson,
+    DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft,
+    MessageExtras, PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo,
+    ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
+    Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -691,6 +691,44 @@ impl TeamsSource for AppSource {
                 .mark_unread_from(conversation_id, time)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn change_chat<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        change: ChatChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            match change {
+                ChatChange::Rename(title) => engine.rename_chat(conversation_id, &title).await,
+                ChatChange::AddPeople(people) => {
+                    let people: Vec<store::MemberRecord> = (people.into_iter())
+                        .map(|person| store::MemberRecord {
+                            user_id: Some(person.user_id),
+                            display_name: person.name,
+                        })
+                        .collect();
+                    let share = chatsvc::HistoryShare::None;
+                    engine
+                        .add_chat_members(conversation_id, &people, share)
+                        .await
+                }
+                ChatChange::RemovePeople(people) => {
+                    for person in people {
+                        engine
+                            .remove_chat_member(conversation_id, &person.user_id)
+                            .await
+                            .map_err(|error| {
+                                SourceError::Failed(format!("{}: {error}", person.name))
+                            })?;
+                    }
+                    Ok(())
+                }
+                ChatChange::Leave => engine.leave_chat(conversation_id).await,
+            }
+            .map_err(|error| SourceError::Failed(error.to_string()))
         })
     }
 

@@ -518,6 +518,8 @@ settings:
     removing: Rimozione...
     organize: "Organizza il mio elenco chat"
     organize_detail: "Il comando \"teams\" può aggiungere, silenziare e nascondere conversazioni, modificare le sezioni, salvare messaggi, e leggere e scrivere le bozze. Nessun altro se ne accorge"
+    manage: "Modificare le chat di gruppo"
+    manage_detail: "Il comando \"teams\" può rinominare chat di gruppo, aggiungere e rimuovere persone e abbandonare chat. Confermi ogni modifica su una scheda nella chat"
     review: Controlla prima di inviare
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"
@@ -3160,6 +3162,7 @@ agent_api:
   not_valid: "%{path} non è valido: %{message}"
   cannot_start_server: "impossibile avviare il server MCP sulla porta %{port}: %{error}"
   could_not_update: "Impossibile aggiornare %{target}: %{error}"
+  proposes_change: "%{agent} propone: %{action}"
   proposes_meeting: "%{agent} propone una riunione: %{subject}"
   proposes_new_chat: "%{agent} ha preparato una nuova chat con %{people}"
   meetings_off: "L'organizzazione delle riunioni è disattivata - la riunione \"%{subject}\" non è stata creata"

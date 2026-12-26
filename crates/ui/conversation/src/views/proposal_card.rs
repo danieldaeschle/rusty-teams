@@ -26,7 +26,7 @@ use crate::views::proposal_parts::{picture_files, sample_entry, sample_png};
 use crate::views::scroll_edge::{EdgeTags, ScrollWithEdges, scroll_with_edges};
 use crate::views::widgets::icon;
 
-const CARD_MARGIN_X: f32 = 20.;
+pub const CARD_MARGIN_X: f32 = 20.;
 pub const CARD_MARGIN_BOTTOM: f32 = 8.;
 const CARD_PADDING: f32 = 12.;
 const CARD_RADIUS: f32 = 10.;

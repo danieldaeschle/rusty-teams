@@ -1,5 +1,6 @@
 pub mod body;
 pub mod bridge;
+pub mod changes;
 mod demo;
 pub mod extras;
 pub mod files;
@@ -84,6 +85,7 @@ pub struct AgentApi {
     reinstall_note: Option<String>,
     demo: bool,
     announced_meetings: HashSet<String>,
+    announced_changes: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
     personal_messages: bridge::PersonalMessages,
 }
@@ -205,6 +207,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         reinstall_note: None,
         demo,
         announced_meetings: HashSet::new(),
+        announced_changes: HashSet::new(),
         revision_watchers: HashMap::new(),
         personal_messages: bridge::PersonalMessages::from_now(),
     });
@@ -1068,6 +1071,22 @@ impl AgentApi {
         }
         if matches!(event, mcp::UiEvent::TypedDraftChanged) {
             cx.emit(TypedDraftChanged);
+            return;
+        }
+        if matches!(event, mcp::UiEvent::ChangeProposalsChanged) {
+            // The notice reads this entity.
+            cx.defer(|cx| {
+                let Some(api) = handle(cx) else {
+                    return;
+                };
+                let (pending, mut announced) = api.update(cx, |api, _| {
+                    let announced = std::mem::take(&mut api.announced_changes);
+                    (api.hub.pending_changes(), announced)
+                });
+                changes::announce(&mut announced, pending, cx);
+                api.update(cx, |api, _| api.announced_changes = announced);
+            });
+            cx.notify();
             return;
         }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {

@@ -23,6 +23,7 @@ const PENDING_STATE: &str = "pending";
 const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
+const MAX_PENDING_CHANGES: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FREE_WRITING_KEY: &str = "mcp.free_writing";
@@ -303,6 +304,34 @@ pub struct MeetingProposal {
     pub created_at: DateTime<Utc>,
 }
 
+/// A change of a group chat that the others in it notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatChange {
+    Rename(String),
+    /// They do not see the earlier messages.
+    AddPeople(Vec<ProposalMention>),
+    RemovePeople(Vec<ProposalMention>),
+    Leave,
+}
+
+/// Waits for the user. Not kept over a restart: whoever asked for it is told that it is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeProposal {
+    pub id: String,
+    pub conversation_id: String,
+    pub change: ChatChange,
+    pub agent: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeOutcome {
+    Done,
+    Discarded,
+    Failed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeetingOutcome {
@@ -421,6 +450,12 @@ pub enum EventKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         join_url: Option<String>,
     },
+    ChangeResolved {
+        proposal_id: String,
+        outcome: ChangeOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        feedback: Option<String>,
+    },
 }
 
 fn conversation_kind(store: &Store, conversation_id: &str) -> Result<Option<ConversationKind>, ()> {
@@ -495,7 +530,7 @@ fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -
 
 impl EventKind {
     /// The names of the kinds, as `type` in JSON.
-    pub const TYPES: [&'static str; 10] = [
+    pub const TYPES: [&'static str; 11] = [
         "new_message",
         "user_typing",
         "user_sent",
@@ -506,6 +541,7 @@ impl EventKind {
         "proposal_held",
         "free_writing_changed",
         "meeting_resolved",
+        "change_resolved",
     ];
 
     /// Visibility for the `wait_for_event` tool. The notice that a user-granted write window
@@ -513,6 +549,8 @@ impl EventKind {
     fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
+            // The chat of the change is gone once the user left it.
+            EventKind::ChangeResolved { .. } => policy.enabled && policy.manage,
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
@@ -526,6 +564,7 @@ impl EventKind {
     fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
         match self {
             EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
+            EventKind::ChangeResolved { .. } => Ok(policy.enabled && policy.manage),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
@@ -538,6 +577,7 @@ impl EventKind {
         match self {
             EventKind::ProposalResolved { proposal_id, .. }
             | EventKind::ReactionResolved { proposal_id, .. }
+            | EventKind::ChangeResolved { proposal_id, .. }
             | EventKind::MessageChangeResolved { proposal_id, .. } => Some(proposal_id),
             _ => None,
         }
@@ -545,7 +585,7 @@ impl EventKind {
 
     pub fn conversation_id(&self) -> &str {
         match self {
-            EventKind::MeetingResolved { .. } => "",
+            EventKind::MeetingResolved { .. } | EventKind::ChangeResolved { .. } => "",
             EventKind::NewMessage {
                 conversation_id, ..
             }
@@ -653,6 +693,7 @@ pub enum UiEvent {
         message_id: String,
     },
     MeetingProposalsChanged,
+    ChangeProposalsChanged,
     WakeupScheduled(Wakeup),
     FollowUpScheduled(FollowUp),
     /// A message landed in a conversation; follow-ups there count from the
@@ -684,6 +725,7 @@ struct HubState {
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
+    pending_changes: Vec<ChangeProposal>,
     /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
     app_sessions: HashMap<String, AppSession>,
@@ -2193,6 +2235,66 @@ impl AgentHub {
     /// Forgets a draft whose caller stopped waiting.
     pub(crate) fn forget_new_chat(&self, id: &str) {
         self.lock().new_chat_answers.remove(id);
+    }
+
+    pub(crate) fn propose_change(
+        &self,
+        conversation_id: String,
+        change: ChatChange,
+        agent: Option<String>,
+    ) -> Result<ChangeProposal, String> {
+        let mut state = self.lock();
+        if state.pending_changes.len() >= MAX_PENDING_CHANGES {
+            return Err(format!(
+                "{MAX_PENDING_CHANGES} changes already wait for the user's review"
+            ));
+        }
+        let proposal = ChangeProposal {
+            id: uuid::Uuid::new_v4().to_string(),
+            conversation_id,
+            change,
+            agent,
+            created_at: Utc::now(),
+        };
+        state.pending_changes.push(proposal.clone());
+        drop(state);
+        let _ = self.ui.send(UiEvent::ChangeProposalsChanged);
+        Ok(proposal)
+    }
+
+    pub fn pending_changes(&self) -> Vec<ChangeProposal> {
+        self.lock().pending_changes.clone()
+    }
+
+    /// Only once per proposal, so two clicks do not run it twice.
+    pub fn take_change(&self, proposal_id: &str) -> Option<ChangeProposal> {
+        let mut state = self.lock();
+        let index = state
+            .pending_changes
+            .iter()
+            .position(|proposal| proposal.id == proposal_id)?;
+        let proposal = state.pending_changes.remove(index);
+        drop(state);
+        let _ = self.ui.send(UiEvent::ChangeProposalsChanged);
+        Some(proposal)
+    }
+
+    /// Tells whoever asked for the change what became of it, after `take_change`.
+    pub fn resolve_change(
+        &self,
+        proposal_id: &str,
+        outcome: ChangeOutcome,
+        feedback: Option<String>,
+    ) {
+        push_event(
+            &mut self.lock(),
+            EventKind::ChangeResolved {
+                proposal_id: proposal_id.to_owned(),
+                outcome,
+                feedback,
+            },
+        );
+        self.wake.notify_waiters();
     }
 
     pub fn pending_meetings(&self) -> Vec<MeetingProposal> {

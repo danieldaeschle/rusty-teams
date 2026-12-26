@@ -127,6 +127,17 @@ Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `
 
 `draft get ID` shows what you typed in a conversation and did not send, `draft set ID TEXT` puts a text in the compose box and `draft delete ID` empties it. Nothing is sent. `get` returns plain text, and `has_more` when the draft also has pictures, files, a quote or a subject. `set` refuses to replace such a draft.
 
+## Change a group chat
+
+```bash
+teams conversation set "19:abc@thread.v2" --title "Release 43"
+teams member add "19:abc@thread.v2" "PERSON_ID" "PERSON_ID"
+teams member remove "19:abc@thread.v2" "PERSON_ID"
+teams conversation leave "19:abc@thread.v2"
+```
+
+Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat, also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
+
 ## Calendar and events
 
 ```bash

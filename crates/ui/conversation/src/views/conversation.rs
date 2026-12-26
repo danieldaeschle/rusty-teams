@@ -2600,6 +2600,12 @@ impl Render for ConversationView {
                                     .flatten(),
                             )
                             .children(
+                                self.conversation_id()
+                                    .filter(|_| !self.in_pane && !self.draft_active)
+                                    .map(|id| super::change_card::change_cards(&id, cx))
+                                    .unwrap_or_default(),
+                            )
+                            .children(
                                 (!self.in_pane)
                                     .then(|| {
                                         self.render_proposal_card(free_writing_floats, window, cx)

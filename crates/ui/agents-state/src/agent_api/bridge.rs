@@ -164,6 +164,7 @@ pub fn apply(
             reactions.remove(&(conversation_id, message_id));
         }
         UiEvent::MeetingProposalsChanged
+        | UiEvent::ChangeProposalsChanged
         | UiEvent::WakeupScheduled(_)
         | UiEvent::FollowUpScheduled(_)
         | UiEvent::MessageArrived { .. }

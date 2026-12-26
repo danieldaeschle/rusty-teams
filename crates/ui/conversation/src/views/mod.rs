@@ -2,6 +2,7 @@ pub mod attachments;
 pub mod call_card;
 pub mod call_controls;
 pub mod call_notice;
+pub mod change_card;
 pub mod chat_members;
 pub mod chat_pop_out;
 pub mod conversation;

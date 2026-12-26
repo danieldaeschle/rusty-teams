@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::hub::{AgentHub, EventKind, ForwardedFrom};
+use crate::hub::{AgentHub, ChatChange, EventKind, ForwardedFrom, ProposalMention};
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
@@ -45,6 +45,10 @@ const AGENT: &str = "command-line";
 const FAVORITES_KIND: &str = "favorite";
 /// The kinds of the sections Teams makes itself. Every other section is the user's own.
 const BUILT_IN_KINDS: [&str; 4] = [FAVORITES_KIND, "recent", "meeting", "muted"];
+const MANAGE_DISABLED: &str =
+    "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
+/// As in Teams.
+const MAX_TITLE: usize = 250;
 const READ_IN_APP: &str =
     "marking a chat as read can show others that you read it, open it in the app instead";
 /// Takes a conversation out of its section.
@@ -190,6 +194,10 @@ async fn answer(
             Ok(asked) => commands.change_list(asked).await,
             Err(error) => Err(error),
         },
+        ("conversation", "rename") => parse(&body).and_then(|asked| commands.rename(asked)),
+        ("conversation", "leave") => parse(&body).and_then(|asked| commands.leave(asked)),
+        ("member", "add") => parse(&body).and_then(|asked| commands.add_members(asked)),
+        ("member", "remove") => parse(&body).and_then(|asked| commands.remove_members(asked)),
         ("folder", "list") => parse(&body).and_then(|asked| commands.folders(asked)),
         ("folder", "create") => match parse(&body) {
             Ok(asked) => commands.create_folder(asked).await,
@@ -370,6 +378,23 @@ struct ActivitiesAsked {
 #[derive(Debug, Deserialize)]
 struct ActivityAsked {
     activity: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RenameAsked {
+    conversation: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LeaveAsked {
+    conversation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MemberChangeAsked {
+    conversation: String,
+    people: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -657,6 +682,7 @@ impl Commands {
                 "transcripts": policy.transcripts,
                 "meetings": policy.meetings,
                 "organize": policy.organize,
+                "manage": policy.manage,
             },
         }))
     }
@@ -993,6 +1019,109 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         Ok(done)
+    }
+
+    /// The members of a group chat that may be changed here.
+    fn managed(
+        &self,
+        conversation: &str,
+    ) -> Result<std::collections::HashMap<String, String>, Failure> {
+        let policy = self.policy();
+        if !policy.manage {
+            return Err(Failure::new("access_off", MANAGE_DISABLED));
+        }
+        let store = self.store()?;
+        let kind = self.readable(&store, conversation)?;
+        let chat = store.chat(conversation).map_err(Failure::internal)?;
+        match chat {
+            Some(chat)
+                if kind == ConversationKind::Chat
+                    && policy.can_manage(kind, conversation)
+                    && chat.kind.eq_ignore_ascii_case("group") =>
+            {
+                Ok(chat
+                    .members
+                    .into_iter()
+                    .filter_map(|member| Some((member.user_id?, member.display_name)))
+                    .collect())
+            }
+            _ => Err(Failure::argument("this works for group chats only")),
+        }
+    }
+
+    /// Everybody in the chat notices these, so they always wait for the user, also when the
+    /// review of messages is off.
+    fn propose(&self, conversation: String, change: ChatChange) -> Answer {
+        let since = self.hub.last_seq();
+        let proposal = self
+            .hub
+            .propose_change(conversation, change, Some(AGENT.to_owned()))
+            .map_err(|error| Failure::new("unavailable", error))?;
+        Ok(json!({"proposal_id": proposal.id, "state": "pending", "since": since}))
+    }
+
+    fn rename(&self, asked: RenameAsked) -> Answer {
+        self.managed(&asked.conversation)?;
+        let title = asked.title.trim().to_owned();
+        if title.is_empty()
+            || title.chars().count() > MAX_TITLE
+            || title.contains([':', '\n', '\r'])
+        {
+            return Err(Failure::argument(format!(
+                "the title needs 1 to {MAX_TITLE} characters on one line, without a colon"
+            )));
+        }
+        self.propose(asked.conversation, ChatChange::Rename(title))
+    }
+
+    fn leave(&self, asked: LeaveAsked) -> Answer {
+        self.managed(&asked.conversation)?;
+        self.propose(asked.conversation, ChatChange::Leave)
+    }
+
+    fn add_members(&self, asked: MemberChangeAsked) -> Answer {
+        let members = self.managed(&asked.conversation)?;
+        let known = self.known_people()?;
+        let people = self.named(asked.people, |id| {
+            if members.contains_key(id) {
+                return Err(Failure::argument(format!("{id} is in this chat already")));
+            }
+            let person = known.get(id);
+            Ok(person.map(|person| person.name.clone()))
+        })?;
+        self.propose(asked.conversation, ChatChange::AddPeople(people))
+    }
+
+    fn remove_members(&self, asked: MemberChangeAsked) -> Answer {
+        let members = self.managed(&asked.conversation)?;
+        let people = self.named(asked.people, |id| {
+            if self.is_me(id) {
+                return Err(Failure::argument("use conversation leave for yourself"));
+            }
+            Ok(members.get(id).cloned())
+        })?;
+        self.propose(asked.conversation, ChatChange::RemovePeople(people))
+    }
+
+    fn named(
+        &self,
+        ids: Vec<String>,
+        name_of: impl Fn(&str) -> Result<Option<String>, Failure>,
+    ) -> Result<Vec<ProposalMention>, Failure> {
+        if !(1..=MAX_PRESENCE_PEOPLE).contains(&ids.len()) {
+            return Err(Failure::argument(format!(
+                "name 1 to {MAX_PRESENCE_PEOPLE} people"
+            )));
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.into_iter()
+            .filter(|id| seen.insert(id.clone()))
+            .map(|id| {
+                let name =
+                    name_of(&id)?.ok_or_else(|| Failure::not_found(format!("no person {id}")))?;
+                Ok(ProposalMention { user_id: id, name })
+            })
+            .collect()
     }
 
     /// The sections of the chat list, with how many allowed conversations are in each.

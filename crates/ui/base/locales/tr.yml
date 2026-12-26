@@ -518,6 +518,8 @@ settings:
     removing: Kaldırılıyor...
     organize: "Sohbet listemi düzenle"
     organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Başka kimse fark etmez"
+    manage: "Grup sohbetlerini değiştir"
+    manage_detail: "\"teams\" komutu grup sohbetlerini yeniden adlandırabilir, kişi ekleyip çıkarabilir ve sohbetlerden ayrılabilir. Her değişikliği sohbetteki bir kartta onaylarsınız"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
@@ -3160,6 +3162,7 @@ agent_api:
   not_valid: "%{path} geçerli değil: %{message}"
   cannot_start_server: "MCP sunucusu %{port} numaralı bağlantı noktasında başlatılamıyor: %{error}"
   could_not_update: "%{target} güncellenemedi: %{error}"
+  proposes_change: "%{agent} öneriyor: %{action}"
   proposes_meeting: "%{agent} bir toplantı öneriyor: %{subject}"
   proposes_new_chat: "%{agent}, %{people} ile yeni bir sohbet hazırladı"
   meetings_off: Toplantı düzenleme kapalı - %{subject} oluşturulmadı

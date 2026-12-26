@@ -41,6 +41,8 @@ pub struct AgentPolicy {
     pub meetings: bool,
     /// Pin, mute and hide conversations: changes only the user's own list.
     pub organize: bool,
+    /// Rename group chats, change their members and leave them. Always with a review.
+    pub manage: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -59,6 +61,7 @@ impl Default for AgentPolicy {
             transcripts: false,
             meetings: false,
             organize: false,
+            manage: false,
             granted: BTreeSet::new(),
         }
     }
@@ -80,6 +83,10 @@ impl AgentPolicy {
     pub fn can_write(&self, kind: ConversationKind, conversation_id: &str) -> bool {
         self.can_read(kind, conversation_id)
             && (self.write || self.granted.contains(conversation_id))
+    }
+
+    pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {
+        self.manage && self.can_read(kind, conversation_id)
     }
 
     pub fn can_organize_meetings(&self) -> bool {
@@ -235,6 +242,7 @@ mod tests {
                 && !policy.calendar_details
                 && !policy.transcripts
                 && !policy.organize
+                && !policy.manage
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);

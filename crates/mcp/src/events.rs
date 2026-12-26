@@ -277,6 +277,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::ReactionChanged { .. } => "reaction_changed",
         EventKind::FreeWritingChanged { .. } => "free_writing_changed",
         EventKind::MeetingResolved { .. } => "meeting_resolved",
+        EventKind::ChangeResolved { .. } => "change_resolved",
     }
 }
 
