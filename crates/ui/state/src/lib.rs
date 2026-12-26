@@ -34,6 +34,7 @@ pub mod download_actions;
 mod draft_sync;
 pub mod emoji;
 pub mod external_browser;
+pub mod folder_archive;
 mod folder_login;
 pub mod forward_selection;
 pub mod google_calendar_sync;

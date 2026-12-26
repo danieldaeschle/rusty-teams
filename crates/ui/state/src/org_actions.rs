@@ -206,6 +206,16 @@ impl AppState {
         true
     }
 
+    /// Cancel foreground operations before the owning engine or organization
+    /// leaves, even when its conversation view will not render again.
+    pub(crate) fn cancel_org_foreground_operations(&mut self) {
+        for flag in self.org_leave_cancellations.drain(..) {
+            if let Some(flag) = flag.upgrade() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
@@ -224,11 +234,7 @@ impl AppState {
             self.times_left += 1;
             // Do this synchronously: the old shell may never render again, and
             // a Graph preflight can finish before another view observes us.
-            for flag in self.org_leave_cancellations.drain(..) {
-                if let Some(flag) = flag.upgrade() {
-                    flag.store(true, Ordering::Release);
-                }
-            }
+            self.cancel_org_foreground_operations();
         }
     }
 
