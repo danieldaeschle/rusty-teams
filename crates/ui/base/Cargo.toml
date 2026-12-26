@@ -35,6 +35,9 @@ sys-locale = "0.3"
 tempfile.workspace = true
 tokio.workspace = true
 url.workspace = true
+unicode-general-category = "=1.1.0"
+unicode-normalization = "=0.1.26"
+zip = { version = "=9.9.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

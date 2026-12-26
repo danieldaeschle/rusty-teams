@@ -379,6 +379,8 @@ pub struct AppState {
     pub(crate) downloads_history_loaded: bool,
     pub(crate) download_requests:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
+    pub(crate) folder_archive_cancellations:
+        HashMap<crate::downloads::DownloadKey, crate::download_actions::FolderArchiveCancellation>,
     pub call_history: Vec<teams_core::CallLogEntry>,
     /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
@@ -880,6 +882,7 @@ impl AppState {
             downloads_peek: false,
             downloads_peek_generation: 0,
             download_requests: HashMap::new(),
+            folder_archive_cancellations: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
             calendar_loads: 0,
@@ -3248,6 +3251,13 @@ impl AppState {
             }
             BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
+                if self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|previous| !Arc::ptr_eq(previous, &engine))
+                {
+                    self.cancel_org_foreground_operations();
+                }
                 self.engine = Some(engine);
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);

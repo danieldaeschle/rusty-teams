@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{
+    Arc, OnceLock, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use crate::channel_files::DownloadSource;
@@ -11,6 +14,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_state::{AppEvent, AppState, selection_for, selection_title};
 use crate::backend::Engine;
+use crate::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use crate::notice::short_error;
 use crate::runtime;
 
@@ -36,6 +40,60 @@ async fn bulk_download_permit(bulk: bool) -> Option<tokio::sync::OwnedSemaphoreP
             .await
             .expect("private bulk download semaphore is never closed"),
     )
+}
+
+// A folder archive can combine many files; one at a time across orgs. Acquire
+// before manifest preparation/picker and release on cancellation or completion.
+static FOLDER_ARCHIVE_PERMIT: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+
+pub fn try_folder_archive_permit() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    FOLDER_ARCHIVE_PERMIT
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1)))
+        .clone()
+        .try_acquire_owned()
+        .ok()
+}
+
+pub fn folder_archive_error_message(error: &FolderArchiveError) -> String {
+    use app_base::downloads::folder_zip::bridge::FolderZipBridgeError as Bridge;
+    use teams_core::{
+        FolderDownloadApiError as Api, FolderDownloadError as Operation,
+        GraphContentError as Content, LibraryManifestError,
+    };
+    let key = match error {
+        FolderArchiveError::Prepare(Api::Unsupported)
+        | FolderArchiveError::Prepare(Api::Operation(Operation::Content(
+            Content::RedirectUnsupported,
+        )))
+        | FolderArchiveError::Save(Bridge::Source(Operation::Content(
+            Content::RedirectUnsupported,
+        ))) => "shared_tab.folder_archive_unsupported",
+        FolderArchiveError::Plan(_)
+        | FolderArchiveError::Prepare(Api::Manifest(LibraryManifestError::Limit))
+        | FolderArchiveError::Prepare(Api::Operation(Operation::Limit)) => {
+            "shared_tab.folder_archive_limit"
+        }
+        FolderArchiveError::Stopped
+        | FolderArchiveError::Prepare(Api::Operation(Operation::Stopped))
+        | FolderArchiveError::Save(Bridge::Cancelled)
+        | FolderArchiveError::DemoSave(Bridge::Cancelled)
+        | FolderArchiveError::Save(Bridge::Source(
+            Operation::Stopped | Operation::Content(Content::Stopped),
+        )) => "shared_tab.folder_archive_cancelled",
+        FolderArchiveError::Save(Bridge::TimedOut)
+        | FolderArchiveError::DemoSave(Bridge::TimedOut) => "shared_tab.folder_archive_timeout",
+        _ => "shared_tab.folder_archive_failed",
+    };
+    tr(key)
+}
+
+/// The state owns the cancellation lifetime, even when the detached worker
+/// temporarily retains the engine. Dropping the owner cannot publish later.
+pub(crate) struct FolderArchiveCancellation(Arc<AtomicBool>);
+impl Drop for FolderArchiveCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// What a file download was started from, so it can run again after a failure.
@@ -173,6 +231,119 @@ pub(crate) fn load_saved_downloads(store: &store::Store) -> (downloads::Download
 }
 
 impl AppState {
+    /// Start a confirmed distinct archive job. No URL-keyed retry request:
+    /// retries require a fresh selection, manifest and approved destination.
+    pub fn start_folder_archive(
+        &mut self,
+        conversation: &str,
+        org_epoch: usize,
+        prepared: PreparedFolderArchive,
+        target: PathBuf,
+        destination: BulkDestination,
+        cancelled: Arc<AtomicBool>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if cancelled.load(Ordering::Acquire)
+            || !self.shown
+            || self.org_visibility_epoch() != org_epoch
+            || !prepared.matches(self.mode.demo, self.engine.as_ref())
+            || !destination.matches(&target)
+            || !self.register_org_leave_cancellation(org_epoch, &cancelled)
+        {
+            return false;
+        }
+        let name = prepared.suggested_name();
+        let source_title = selection_for(&self.sidebar, conversation)
+            .map(|selection| selection_title(&self.sidebar, &selection))
+            .unwrap_or_else(|| tr("common.chat"));
+        // Unique operation key; never put a signed URL, file identity, or a
+        // fabricated navigable URL into the download history.
+        let key = DownloadKey::new(
+            conversation,
+            &format!("folder-archive:{}", uuid::Uuid::new_v4()),
+            "",
+        );
+        if !self.begin_download(key.clone(), &name, &source_title, cx) {
+            return false;
+        }
+        self.folder_archive_cancellations
+            .insert(key.clone(), FolderArchiveCancellation(cancelled.clone()));
+        let engine = self.engine.clone();
+        let demo = self.mode.demo;
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+        drop(runtime::spawn(async move {
+            let _permit = permit;
+            let mut last = 0;
+            let outcome = prepared
+                .save(
+                    demo,
+                    engine.as_ref(),
+                    target,
+                    destination,
+                    cancelled,
+                    |done, total| {
+                        // At most 99 progress events, final 100 only on persisted path.
+                        let percent = if total == 0 {
+                            0
+                        } else {
+                            (done.saturating_mul(100) / total).min(99) as u8
+                        };
+                        if percent > last {
+                            last = percent;
+                            let _ = sender.send(DownloadEvent::Progress(percent));
+                        }
+                    },
+                )
+                .await
+                .map_err(|error| folder_archive_error_message(&error));
+            let _ = sender.send(DownloadEvent::Finished(outcome));
+        }));
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = receiver.recv().await {
+                let finished = matches!(&event, DownloadEvent::Finished(_));
+                if this
+                    .update(cx, |state, cx| match event {
+                        DownloadEvent::Progress(percent) => {
+                            state.set_download_progress(&key, percent, cx)
+                        }
+                        DownloadEvent::Finished(outcome) => {
+                            state.finish_download(&key, outcome, cx)
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                if finished {
+                    break;
+                }
+            }
+        })
+        .detach();
+        true
+    }
+
+    pub fn can_cancel_folder_archive(&self, key: &DownloadKey) -> bool {
+        self.folder_archive_cancellations
+            .get(key)
+            .is_some_and(|flag| !flag.0.load(Ordering::Acquire))
+            && matches!(
+                self.downloads.state(key),
+                Some(downloads::DownloadState::Saving(_))
+            )
+    }
+
+    pub fn cancel_folder_archive(&mut self, key: &DownloadKey, cx: &mut Context<Self>) {
+        if self.can_cancel_folder_archive(key) {
+            if let Some(flag) = self.folder_archive_cancellations.get(key) {
+                flag.0.store(true, Ordering::Release);
+                self.notify_downloads(cx);
+            }
+        }
+        // Keep Saving until the worker reports its actual terminal outcome.
+    }
+
     pub fn download_request(&self, key: &DownloadKey) -> Option<DownloadRequest> {
         let mut request = self.download_requests.get(key)?.clone();
         if let DownloadSource::Library(file) = &mut request.source {
@@ -411,6 +582,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let saved = outcome.is_ok();
+        self.folder_archive_cancellations.remove(key);
         self.downloads.finish(key, outcome);
         if saved {
             self.download_requests.remove(key);
@@ -520,6 +692,15 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_archive_owner_drop_cancels_worker() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let guard = FolderArchiveCancellation(cancelled.clone());
+        assert!(!cancelled.load(Ordering::Acquire));
+        drop(guard);
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn row_bulk_retry_matches_only_the_current_drive_and_item() {
