@@ -15,7 +15,7 @@ use crate::app_state::AppState;
 use crate::backend::Engine;
 use crate::i18n::tr;
 use crate::notice::short_error;
-use crate::outbox::{deliver, new_outbox_id, outbox_record};
+use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
@@ -144,6 +144,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         thread_root_id,
         outgoing: outgoing_for(&entry, quote, destination),
     };
+    agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
         return;
@@ -186,6 +187,17 @@ impl Delivery {
     }
 }
 
+pub(crate) fn delivery_result(
+    result: &Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>,
+) -> mcp::DeliveryResult {
+    match result {
+        Ok(Ok(Delivered::Complete { message_id })) => Ok(message_id.clone()),
+        Ok(Ok(Delivered::WithoutBanner)) => Ok(None),
+        Ok(Err(error)) => Err(short_error(error)),
+        Err(error) => Err(short_error(error)),
+    }
+}
+
 fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {
     let Delivery {
         id: outbox_id,
@@ -213,7 +225,9 @@ fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Deliv
     });
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let failure = match receiver.await {
+        let result = receiver.await;
+        cx.update(|cx| agent_api::settle_delivery(&outbox_id, delivery_result(&result), cx));
+        let failure = match result {
             Ok(Ok(_)) => None,
             Ok(Err(error)) => Some(short_error(&error)),
             Err(error) => Some(short_error(&error)),

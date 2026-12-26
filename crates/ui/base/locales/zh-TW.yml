@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "暫訂並提議新時間"
     decline_and_propose: "拒絕並提議新時間"
     delete_title: "刪除\"%{title}\"?"
+    cancel_meeting: "取消會議"
     duplicate: "複製會議"
     err_read_only: "唯讀模式：未變更會議"
     err_failed: "無法變更會議"

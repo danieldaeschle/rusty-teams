@@ -643,6 +643,19 @@ fn mark_proposals_seen(cx: &mut App, matches: impl Fn(&PendingProposal) -> bool)
     api.update(cx, |api, cx| api.mark_seen(fresh, cx));
 }
 
+/// The pending draft of a conversation goes out as this outbox row.
+pub fn expect_delivery(proposal_id: &str, outbox_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.expect_delivery(proposal_id, outbox_id);
+    }
+}
+
+pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.settle_delivery(outbox_id, result);
+    }
+}
+
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| api.resolve(conversation_id, outcome, cx));

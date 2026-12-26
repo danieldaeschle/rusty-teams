@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "Отметить «Под вопросом» и предложить другое время"
     decline_and_propose: "Отклонить и предложить другое время"
     delete_title: "Удалить «%{title}»?"
+    cancel_meeting: "Отменить собрание"
     duplicate: "Дублировать"
     err_read_only: "Режим только для чтения: собрание не изменено"
     err_failed: "Не удалось изменить собрание"

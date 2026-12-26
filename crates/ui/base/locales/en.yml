@@ -1423,6 +1423,7 @@ calendar:
     tentative_and_propose: "Tentative and propose new time"
     decline_and_propose: "Decline and propose new time"
     delete_title: "Delete \"%{title}\"?"
+    cancel_meeting: "Cancel meeting"
     duplicate: "Duplicate"
     err_read_only: "Read-only mode: meeting not changed"
     err_failed: "Could not change the meeting"
