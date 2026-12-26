@@ -96,6 +96,8 @@ settings:
     agent_runs: Esecuzioni agenti
   devices:
     auto_gain: Regola automaticamente la sensibilità del microfono
+    headset_buttons: "Sincronizza i pulsanti del dispositivo"
+    headset_buttons_detail: "Il pulsante di disattivazione audio di una cuffia USB disattiva il microfono nella chiamata. Disattiva l'opzione se chiamata e cuffia non coincidono"
     noise_suppression: Eliminazione del rumore
     noise_suppression_detail: Rimuove il rumore di fondo dal microfono
     off_in_music_mode: Non disponibile con la modalità musica attiva

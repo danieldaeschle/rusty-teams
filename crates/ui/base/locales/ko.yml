@@ -96,6 +96,8 @@ settings:
     agent_runs: "에이전트 실행"
   devices:
     auto_gain: "마이크 민감도 자동 조정"
+    headset_buttons: "장치 단추 동기화"
+    headset_buttons_detail: "USB 헤드셋의 음소거 단추로 통화를 음소거합니다. 통화와 헤드셋의 상태가 다르면 끄세요"
     noise_suppression: "소음 감소"
     noise_suppression_detail: "마이크에 들어오는 배경 소음을 제거합니다"
     off_in_music_mode: "음악 모드가 켜져 있는 동안 꺼짐"

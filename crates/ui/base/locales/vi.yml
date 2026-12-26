@@ -96,6 +96,8 @@ settings:
     agent_runs: "Lượt chạy trợ lý AI"
   devices:
     auto_gain: "Tự động điều chỉnh độ nhạy micrô"
+    headset_buttons: "Đồng bộ các nút của thiết bị"
+    headset_buttons_detail: "Nút tắt tiếng của tai nghe USB sẽ tắt tiếng cuộc gọi. Hãy tắt nếu cuộc gọi và tai nghe không khớp nhau"
     noise_suppression: "Khử tiếng ồn"
     noise_suppression_detail: "Loại bỏ tiếng ồn xung quanh khỏi micrô của bạn"
     off_in_music_mode: "Tắt khi chế độ âm nhạc đang bật"

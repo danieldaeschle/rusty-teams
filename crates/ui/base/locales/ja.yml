@@ -88,6 +88,8 @@ settings:
     agent_runs: "エージェントの実行"
   devices:
     auto_gain: "マイクの感度を自動調整する"
+    headset_buttons: "デバイスのボタンを同期する"
+    headset_buttons_detail: "USB ヘッドセットのミュート ボタンで通話をミュートします。通話とヘッドセットの状態が合わない場合はオフにしてください"
     noise_suppression: "ノイズ抑制"
     noise_suppression_detail: "マイクの背景ノイズを除去します"
     off_in_music_mode: "音楽モードがオンの間はオフ"

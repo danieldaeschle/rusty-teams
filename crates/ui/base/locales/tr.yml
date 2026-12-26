@@ -96,6 +96,8 @@ settings:
     agent_runs: Agent çalıştırmaları
   devices:
     auto_gain: Mikrofon hassasiyetini otomatik ayarla
+    headset_buttons: "Cihaz düğmelerini eşitle"
+    headset_buttons_detail: "USB kulaklığın sessiz düğmesi aramayı sessize alır. Arama ile kulaklık uyuşmuyorsa kapatın"
     noise_suppression: Gürültü engelleme
     noise_suppression_detail: Mikrofonunuzdaki arka plan gürültüsünü kaldırır
     off_in_music_mode: Müzik modu açıkken kapalı

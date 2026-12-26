@@ -335,7 +335,7 @@ impl DevicesView {
         let microphone_label = label_of(&inputs, &input, &tr("calls.prejoin.default_device"));
         let music_view = view.clone();
         let call_app = self.app.clone();
-        vec![
+        let mut rows = vec![
             control_row(
                 tr("calls.prejoin.speaker"),
                 "",
@@ -388,7 +388,28 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
-        ]
+        ];
+        if cfg!(windows) {
+            let before_test_call = rows.len() - 1;
+            rows.insert(
+                before_test_call,
+                self.headset_buttons_row(cx).into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn headset_buttons_row(&self, cx: &App) -> Stateful<Div> {
+        let app = self.app.clone();
+        let on = app.read(cx).headset_buttons;
+        toggle_row(
+            "settings-headset-buttons",
+            tr("settings.devices.headset_buttons"),
+            tr("settings.devices.headset_buttons_detail"),
+            theme::text_muted(),
+            on,
+        )
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_headset_buttons(!on, cx)))
     }
 
     fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {

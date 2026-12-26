@@ -96,6 +96,8 @@ settings:
     agent_runs: "Exécutions des agents"
   devices:
     auto_gain: "Régler automatiquement la sensibilité du micro"
+    headset_buttons: "Synchroniser les boutons de l'appareil"
+    headset_buttons_detail: "Le bouton muet d'un casque USB coupe le micro de l'appel. Désactivez-le si l'appel et le casque ne concordent pas"
     noise_suppression: Suppression du bruit
     noise_suppression_detail: "Supprime le bruit de fond capté par votre microphone"
     off_in_music_mode: Désactivé lorsque le mode musique est actif

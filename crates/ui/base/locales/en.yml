@@ -96,6 +96,8 @@ settings:
     agent_runs: "Agent runs"
   devices:
     auto_gain: "Automatically adjust mic sensitivity"
+    headset_buttons: "Sync device buttons"
+    headset_buttons_detail: "The mute button of a USB headset mutes the call. Turn it off if the call and the headset disagree"
     noise_suppression: "Noise suppression"
     noise_suppression_detail: "Removes background noise from your microphone"
     off_in_music_mode: "Off while music mode is on"

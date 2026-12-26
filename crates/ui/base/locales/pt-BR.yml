@@ -96,6 +96,8 @@ settings:
     agent_runs: "Execuções de agentes"
   devices:
     auto_gain: "Ajustar automaticamente a sensibilidade do microfone"
+    headset_buttons: "Sincronizar botões do dispositivo"
+    headset_buttons_detail: "O botão de mudo de um headset USB silencia a chamada. Desative se a chamada e o headset não coincidirem"
     noise_suppression: "Supressão de ruído"
     noise_suppression_detail: "Remove ruídos de fundo do seu microfone"
     off_in_music_mode: "Desativado enquanto o modo música estiver ligado"

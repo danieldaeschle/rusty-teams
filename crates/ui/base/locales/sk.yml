@@ -96,6 +96,8 @@ settings:
     agent_runs: "Spustenia agentov"
   devices:
     auto_gain: "Automaticky upravovať citlivosť mikrofónu"
+    headset_buttons: "Synchronizovať tlačidlá zariadenia"
+    headset_buttons_detail: "Tlačidlo stlmenia na USB náhlavnej súprave stlmí hovor. Vypnite, ak sa stav hovoru a súpravy líši"
     noise_suppression: "Potlačenie šumu"
     noise_suppression_detail: "Odstraňuje šum v pozadí zachytený mikrofónom"
     off_in_music_mode: "Vypnuté počas hudobného režimu"

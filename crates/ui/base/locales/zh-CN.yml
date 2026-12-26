@@ -96,6 +96,8 @@ settings:
     agent_runs: "智能体运行记录"
   devices:
     auto_gain: "自动调整麦克风灵敏度"
+    headset_buttons: "同步设备按钮"
+    headset_buttons_detail: "USB 耳机的静音按钮会将通话静音。如果通话与耳机的状态不一致，请将其关闭"
     noise_suppression: "噪音抑制"
     noise_suppression_detail: "滤除麦克风拾取的背景噪音"
     off_in_music_mode: "开启音乐模式时自动关闭"

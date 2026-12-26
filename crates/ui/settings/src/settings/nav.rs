@@ -155,7 +155,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.auto_framing"),
             tr("status_menu.test_call"),
             tr("settings.devices.report"),
-        ],
+        ]
+        .into_iter()
+        .chain(cfg!(windows).then(|| tr("settings.devices.headset_buttons")))
+        .collect(),
         SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),

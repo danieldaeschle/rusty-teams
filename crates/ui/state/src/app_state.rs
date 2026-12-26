@@ -483,6 +483,8 @@ pub struct AppState {
     pub call_speaker: crate::call::SpeakerLevel,
     /// The device that also rings on incoming calls.
     pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
+    /// Whether the mute button of a USB headset mutes the call. Windows only.
+    pub headset_buttons: bool,
     pub call_mic: calling::MicSettings,
     pub call_video_quality: calling::VideoQuality,
     pub call_effects: calling::CameraEffects,
@@ -976,6 +978,7 @@ impl AppState {
             call_output: calling::DeviceChoice::SystemDefault,
             call_speaker: crate::call::SpeakerLevel::default(),
             second_ringer: None,
+            headset_buttons: true,
             call_mic: calling::MicSettings::default(),
             call_video_quality: calling::VideoQuality::default(),
             call_effects: calling::CameraEffects::default(),
@@ -1025,6 +1028,7 @@ impl AppState {
         state.call_output = crate::call::load_output(&state.store);
         crate::call::apply_sound_output(&state.call_output);
         state.second_ringer = crate::call::second_ringer::load_second_ringer(&state.store);
+        state.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&state.store);
         state.call_mic = crate::call::load_mic(&state.store);
         state.call_video_quality = crate::call::load_video_quality(&state.store);
         state.call_effects = crate::call::load_camera_effects(&state.store);

@@ -96,6 +96,8 @@ settings:
     agent_runs: "Agent-Ausführungen"
   devices:
     auto_gain: "Mikrofonempfindlichkeit automatisch anpassen"
+    headset_buttons: "Gerätetasten synchronisieren"
+    headset_buttons_detail: "Die Stummtaste eines USB-Headsets schaltet den Anruf stumm. Schalten Sie das aus, wenn Anruf und Headset nicht übereinstimmen"
     noise_suppression: "Rauschunterdrückung"
     noise_suppression_detail: "Entfernt Hintergrundgeräusche aus Ihrem Mikrofon"
     off_in_music_mode: "Aus, solange der Musikmodus an ist"

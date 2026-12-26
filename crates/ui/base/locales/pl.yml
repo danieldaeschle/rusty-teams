@@ -96,6 +96,8 @@ settings:
     agent_runs: "Uruchomienia agentów"
   devices:
     auto_gain: "Automatycznie dostosowuj czułość mikrofonu"
+    headset_buttons: "Synchronizuj przyciski urządzenia"
+    headset_buttons_detail: "Przycisk wyciszenia zestawu słuchawkowego USB wycisza połączenie. Wyłącz, jeśli stan połączenia i zestawu się różni"
     noise_suppression: "Tłumienie szumów"
     noise_suppression_detail: "Usuwa szum tła z mikrofonu"
     off_in_music_mode: "Wyłączone, gdy tryb muzyki jest włączony"

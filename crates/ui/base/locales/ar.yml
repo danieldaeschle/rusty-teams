@@ -96,6 +96,8 @@ settings:
     agent_runs: "تنفيذات الوكلاء"
   devices:
     auto_gain: "ضبط حساسية الميكروفون تلقائياً"
+    headset_buttons: "مزامنة أزرار الجهاز"
+    headset_buttons_detail: "يكتم زر كتم الصوت في سماعة USB المكالمة. أوقف تشغيله إذا اختلفت حالة المكالمة عن السماعة"
     noise_suppression: "كبت الضوضاء"
     noise_suppression_detail: "يزيل الضوضاء الخلفية من الميكروفون"
     off_in_music_mode: "معطّل أثناء تفعيل وضع الموسيقى"

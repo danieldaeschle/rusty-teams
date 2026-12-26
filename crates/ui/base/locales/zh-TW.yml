@@ -96,6 +96,8 @@ settings:
     agent_runs: "代理程式執行紀錄"
   devices:
     auto_gain: "自動調整麥克風靈敏度"
+    headset_buttons: "同步裝置按鈕"
+    headset_buttons_detail: "USB 耳機的靜音按鈕會將通話靜音。如果通話與耳機的狀態不一致，請將其關閉"
     noise_suppression: "雜音抑制"
     noise_suppression_detail: "消除麥克風的背景雜音"
     off_in_music_mode: "音樂模式開啟時會停用"

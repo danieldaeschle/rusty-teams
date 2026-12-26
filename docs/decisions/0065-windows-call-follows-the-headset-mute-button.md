@@ -27,4 +27,5 @@ While a call runs, a watcher opens the Telephony Headset collection (0x0B/0x05) 
 - An internal microphone shares the computer's container id, so a built-in telephony collection of the same computer would be followed as well.
 - A device that keeps its own mute state and ignores the Mute LED (seen on a HiDock H1) can show the opposite of the call after a mute from the app, for example when a meeting joins muted. One more press brings them back in step, unless that press also flips the mute of the device: then the two stay apart until one of them is muted on its own.
 - Demo calls and tests do not open devices.
+- **Sync device buttons** in Settings > Devices turns it off, as in Teams, where it is on by default too. It counts for the running call at once, and the lights of the headset go off. It helps with devices that disagree with the call.
 - Windows only. Linux follows the system microphone switch (ADR 0037); macOS has no watcher.

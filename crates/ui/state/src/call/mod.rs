@@ -5,6 +5,7 @@ pub mod consult;
 pub mod device_name;
 pub mod end_actions;
 pub mod features;
+pub mod headset_buttons;
 pub mod history;
 pub mod join;
 pub mod launcher;
