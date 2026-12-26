@@ -87,8 +87,6 @@ impl Composer {
             Some(tr("composer.schedule.blocked_editing"))
         } else if outgoing.has_attachments() || self.has_attachments(cx) {
             Some(tr("composer.schedule.blocked_files"))
-        } else if self.has_replies() {
-            Some(tr("composer.schedule.blocked_replies"))
         } else if self.current_draft(cx).is_blank() {
             Some(tr("composer.schedule.blocked_blank"))
         } else {
