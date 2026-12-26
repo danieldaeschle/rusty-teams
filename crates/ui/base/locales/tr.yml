@@ -516,6 +516,8 @@ settings:
     port_in_use: "%{port} numaralı bağlantı noktası başka bir program tarafından kullanılıyor. Başka bir bağlantı noktası seçin, ardından her agent için yeniden Yükle'ye basın."
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
     removing: Kaldırılıyor...
+    organize: "Sohbet listemi düzenle"
+    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir ve gizleyebilir. Başka kimse fark etmez"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin

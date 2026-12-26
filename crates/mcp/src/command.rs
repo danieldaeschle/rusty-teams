@@ -22,13 +22,13 @@ use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
-use crate::source::{SourceError, TeamsSource};
+use crate::source::{ListChange, SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, NOT_ALLOWED,
     NOT_LOADED, ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools,
-    WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind, message_view,
-    people_of, timestamp,
+    WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
+    is_one_on_one_chat_id, message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -40,6 +40,10 @@ const MAX_SEARCH_HITS: usize = 1000;
 const PICTURE_PREFIX: &str = "picture:";
 /// Names the command on the review card, where agents have their own names.
 const AGENT: &str = "command-line";
+/// How the store names the folder a pinned chat is in.
+const FAVORITES_KIND: &str = "favorite";
+const ORGANIZE_DISABLED: &str =
+    "organizing the chat list is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const MAX_WAIT_SECONDS: u64 = 50;
 /// Teams takes a message within a second or two. After this the command ends without its id.
 const DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -175,6 +179,11 @@ async fn answer(
         ("app", "status") => commands.status(),
         ("conversation", "list") => parse(&body).and_then(|asked| commands.conversations(asked)),
         ("conversation", "get") => parse(&body).and_then(|asked| commands.conversation(asked)),
+        ("conversation", "set") => match parse(&body) {
+            Ok(asked) => commands.change_list(asked).await,
+            Err(error) => Err(error),
+        },
+        ("folder", "list") => parse(&body).and_then(|asked| commands.folders(asked)),
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
         ("member", "list") => parse(&body).and_then(|asked| commands.members(asked)),
         ("message", "list") => match parse(&body) {
@@ -295,6 +304,14 @@ struct ConversationsAsked {
 #[derive(Debug, Deserialize)]
 struct ConversationAsked {
     conversation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListChangeAsked {
+    conversation: String,
+    pinned: Option<bool>,
+    muted: Option<bool>,
+    hidden: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -493,6 +510,7 @@ impl Commands {
                 "calendar": policy.calendar,
                 "transcripts": policy.transcripts,
                 "meetings": policy.meetings,
+                "organize": policy.organize,
             },
         }))
     }
@@ -503,6 +521,12 @@ impl Commands {
         store: &Store,
     ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
         let policy = self.policy();
+        let mut pinned = store.pinned_channel_ids().map_err(Failure::internal)?;
+        for folder in store.folders().map_err(Failure::internal)? {
+            if folder.kind.to_ascii_lowercase().contains(FAVORITES_KIND) {
+                pinned.extend(folder.conversation_ids);
+            }
+        }
         let mut found: Vec<(Option<DateTime<Utc>>, Value)> = allowed_chats(store, &policy)
             .map_err(Failure::internal)?
             .into_iter()
@@ -514,6 +538,7 @@ impl Commands {
                     "last_message_at": chat.last_message_at.map(timestamp),
                     "unread": chat.unread,
                     "muted": chat.muted,
+                    "pinned": pinned.contains(&chat.id),
                 });
                 (chat.last_message_at, item)
             })
@@ -531,6 +556,7 @@ impl Commands {
                     "team": team.team.name,
                     "last_message_at": channel.last_message_at.map(timestamp),
                     "unread": channel.unread,
+                    "pinned": pinned.contains(&channel.id),
                     "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
                 });
                 found.push((channel.last_message_at, item));
@@ -595,6 +621,91 @@ impl Commands {
             item["member_count"] = json!(people.entries.len());
         }
         Ok(item)
+    }
+
+    /// Changes only the user's own list, so there is no review.
+    async fn change_list(&self, asked: ListChangeAsked) -> Answer {
+        if !self.policy().organize {
+            return Err(Failure::new("access_off", ORGANIZE_DISABLED));
+        }
+        let store = self.store()?;
+        let id = asked.conversation.as_str();
+        let stored = conversation_kind(&store, id).map_err(Failure::internal)?;
+        let kind = match stored {
+            Some(_) => self.readable(&store, id)?,
+            // A hidden chat is no longer in the store.
+            None if asked.hidden == Some(false) || is_one_on_one_chat_id(id) => {
+                let kind = ConversationKind::Chat;
+                if !self.policy().can_read(kind, id) {
+                    return Err(Failure::conversation());
+                }
+                kind
+            }
+            None => return Err(Failure::conversation()),
+        };
+        let channel = kind == ConversationKind::Channel;
+        if channel && asked.muted.is_some() {
+            return Err(Failure::argument("a channel cannot be muted"));
+        }
+        if asked.hidden == Some(true) && asked.pinned == Some(true) {
+            return Err(Failure::argument("a pinned conversation cannot be hidden"));
+        }
+        if channel && asked.hidden == Some(true) && asked.pinned.is_none() {
+            let pinned = store.pinned_channel_ids().map_err(Failure::internal)?;
+            if pinned.iter().any(|pinned| pinned == id) {
+                return Err(Failure::argument(
+                    "a pinned channel cannot be hidden, add --pinned off",
+                ));
+            }
+        }
+        // Shown again first and hidden last: the other two need the chat in the list.
+        let changes = [
+            (asked.hidden == Some(false)).then_some(ListChange::Hidden(false)),
+            asked.pinned.map(ListChange::Pinned),
+            asked.muted.map(ListChange::Muted),
+            (asked.hidden == Some(true)).then_some(ListChange::Hidden(true)),
+        ];
+        let mut done = json!({"id": id});
+        for change in changes.into_iter().flatten() {
+            self.source
+                .change_list(id, kind, change)
+                .await
+                .map_err(Failure::from_source)?;
+            let (field, on) = match change {
+                ListChange::Pinned(on) => ("pinned", on),
+                ListChange::Muted(on) => ("muted", on),
+                ListChange::Hidden(on) => ("hidden", on),
+            };
+            done[field] = json!(on);
+        }
+        if done.as_object().is_some_and(|fields| fields.len() == 1) {
+            return Err(Failure::argument("nothing to change"));
+        }
+        Ok(done)
+    }
+
+    /// The sections of the chat list, with how many allowed conversations are in each.
+    fn folders(&self, asked: Page) -> Answer {
+        let store = self.store()?;
+        let allowed: std::collections::HashSet<String> = self
+            .all_conversations(&store)?
+            .into_iter()
+            .filter_map(|(_, item)| item["id"].as_str().map(str::to_owned))
+            .collect();
+        let items = store
+            .folders()
+            .map_err(Failure::internal)?
+            .into_iter()
+            .map(|folder| {
+                let count = folder
+                    .conversation_ids
+                    .iter()
+                    .filter(|id| allowed.contains(*id))
+                    .count();
+                json!({"id": folder.id, "title": folder.name, "conversation_count": count})
+            })
+            .collect();
+        asked.cut(items)
     }
 
     fn teams(&self, asked: Page) -> Answer {

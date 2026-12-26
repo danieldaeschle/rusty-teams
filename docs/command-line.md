@@ -67,6 +67,17 @@ Exit code 0 means that you accepted it. For a message the command then waits up 
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
 
+## Organize your chat list
+
+```bash
+teams folder list
+teams conversation set "19:abc@thread.v2" --pinned on
+teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
+while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
+```
+
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
+
 ## Calendar and events
 
 ```bash

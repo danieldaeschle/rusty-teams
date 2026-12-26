@@ -7,6 +7,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use store::{MessageRecord, SavedRecording, Store};
 
+use crate::policy::ConversationKind;
+
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
 
 #[derive(Debug, thiserror::Error)]
@@ -245,6 +247,14 @@ pub struct FilePicture {
     pub height: u32,
 }
 
+/// A change of the user's own chat list. Nobody else notices it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListChange {
+    Pinned(bool),
+    Muted(bool),
+    Hidden(bool),
+}
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
@@ -359,5 +369,14 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _kind: ConversationKind,
+        _change: ListChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
     }
 }

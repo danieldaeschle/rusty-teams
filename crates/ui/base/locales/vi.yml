@@ -516,6 +516,8 @@ settings:
     port_in_use: "Cổng %{port} đang được chương trình khác sử dụng. Chọn cổng khác, rồi nhấn lại Cài đặt cho từng trợ lý AI."
     port_invalid: "Nhập cổng từ 1 đến 65535. Chưa lưu gì cả."
     removing: "Đang gỡ bỏ..."
+    organize: "Sắp xếp danh sách trò chuyện của tôi"
+    organize_detail: "Lệnh \"teams\" có thể ghim, tắt tiếng và ẩn cuộc trò chuyện. Không ai khác nhận thấy"
     review: "Duyệt trước khi gửi"
     review_off: "Tắt: trợ lý AI gửi và bày tỏ cảm xúc ngay lập tức dưới danh nghĩa của bạn"
     review_on: "Thẻ phía trên khung soạn thảo, ghi chú dưới tin nhắn. Bạn quyết định"

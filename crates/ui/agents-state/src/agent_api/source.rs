@@ -10,9 +10,10 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    BusySlot, ConversationKind, CreatedMeeting, EncodedImage, ListChange, Meeting, MeetingAttendee,
+    MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ReadReceiptInfo,
+    ReceiptReaderInfo, SavedFile, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -458,6 +459,57 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(meeting_transcript(transcript))
+        })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        kind: ConversationKind,
+        change: ListChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let channel = kind == ConversationKind::Channel;
+            match change {
+                ListChange::Muted(muted) => engine.set_chat_muted(conversation_id, muted).await,
+                ListChange::Hidden(hidden) if channel => {
+                    engine.set_channel_shown(conversation_id, !hidden).await
+                }
+                ListChange::Hidden(true) => engine.hide_chat(conversation_id).await,
+                ListChange::Hidden(false) => engine.unhide_chat(conversation_id).await,
+                ListChange::Pinned(pinned) if channel => {
+                    engine.set_channel_pinned(conversation_id, pinned).await
+                }
+                ListChange::Pinned(pinned) => {
+                    let favorites = crate::data::folders(&self.store)
+                        .into_iter()
+                        .find(|folder| {
+                            folder.kind == crate::data::FolderKind::Favorites
+                                && folder.id != crate::data::FAVORITES_PLACEHOLDER_ID
+                        })
+                        .ok_or_else(|| {
+                            SourceError::Failed("the chat list is still loading".to_owned())
+                        })?;
+                    let inside = favorites
+                        .conversation_ids
+                        .iter()
+                        .any(|id| id == conversation_id);
+                    if inside == pinned {
+                        return Ok(());
+                    }
+                    if pinned {
+                        engine
+                            .move_to_folder(conversation_id, &favorites.id, None)
+                            .await
+                    } else {
+                        engine
+                            .remove_from_folder(conversation_id, &favorites.id)
+                            .await
+                    }
+                }
+            }
+            .map_err(|error| SourceError::Failed(error.to_string()))
         })
     }
 }

@@ -6,11 +6,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, AppSession, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
-    FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee,
-    MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras, Outcome,
-    PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo,
-    SavedFile, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, AppSession, BusySlot, ConversationKind, CreatedMeeting,
+    EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting,
+    MeetingAttendee, MeetingDraft, MeetingOutcome, MentionInfo, MessageAction, MessageExtras,
+    Outcome, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo,
+    ReceiptReaderInfo, SavedFile, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -76,8 +77,10 @@ struct FakeSource {
     /// Runs once during a file download or presence lookup.
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
+    list_changes: ListChanges,
 }
 
+type ListChanges = Arc<Mutex<Vec<(String, mcp::ListChange)>>>;
 type DuringRequest = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
@@ -103,6 +106,17 @@ impl TeamsSource for FakeSource {
                 })
                 .to_vec())
         })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        _kind: ConversationKind,
+        change: mcp::ListChange,
+    ) -> SourceFuture<'a, ()> {
+        let changed = (conversation_id.to_owned(), change);
+        self.list_changes.lock().unwrap().push(changed);
+        Box::pin(async { Ok(()) })
     }
 
     fn receipts_shown(&self) -> bool {
@@ -532,6 +546,7 @@ struct Harness {
     server: ServerHandle,
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
+    list_changes: ListChanges,
 }
 
 impl Harness {
@@ -581,6 +596,7 @@ impl Harness {
         let older_pages = OlderPages::default();
         let during_request = DuringRequest::default();
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
+        let list_changes = ListChanges::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -590,6 +606,7 @@ impl Harness {
                 files: tempfile::tempdir().unwrap(),
                 during_request: during_request.clone(),
                 receipts: receipts.clone(),
+                list_changes: list_changes.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -603,6 +620,7 @@ impl Harness {
             server,
             during_request,
             receipts,
+            list_changes,
         }
     }
 
@@ -2042,6 +2060,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             files: tempfile::tempdir().unwrap(),
             during_request: DuringRequest::default(),
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
+            list_changes: ListChanges::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2716,6 +2735,76 @@ async fn the_command_needs_the_token() {
     assert_eq!(response.status().as_u16(), 401);
     let (status, answer) = command(&harness, "app/status", json!({})).await;
     assert_eq!((status, &answer["connected"]), (200, &json!(true)));
+}
+
+#[tokio::test]
+async fn the_command_changes_the_chat_list_only_with_its_own_right() {
+    use mcp::ListChange::{Hidden, Muted, Pinned};
+    let harness = Harness::start(true).await;
+    let mute = json!({"conversation": ALLOWED_CHAT, "muted": true});
+    let (status, answer) = command(&harness, "conversation/set", mute.clone()).await;
+    assert_eq!(status, 403, "writing does not cover it: {answer}");
+    assert_eq!(answer["error"]["code"], "access_off");
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    for (asked, expected) in [
+        (json!({"conversation": HIDDEN_CHAT, "muted": true}), 404),
+        (json!({"conversation": HIDDEN_CHAT, "hidden": false}), 404),
+        (json!({"conversation": ALLOWED_CHAT}), 400),
+        (json!({"conversation": CHANNEL, "muted": true}), 400),
+        (
+            json!({"conversation": ALLOWED_CHAT, "pinned": true, "hidden": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, "conversation/set", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+    assert!(harness.list_changes.lock().unwrap().is_empty());
+
+    let (status, answer) = command(&harness, "conversation/set", mute).await;
+    assert_eq!((status, &answer["muted"]), (200, &json!(true)));
+    let hide = json!({"conversation": ALLOWED_CHAT, "hidden": true, "pinned": false});
+    let (status, _) = command(&harness, "conversation/set", hide).await;
+    assert_eq!(status, 200);
+    let changes: Vec<_> = std::mem::take(&mut *harness.list_changes.lock().unwrap());
+    let expected = [Muted(true), Pinned(false), Hidden(true)];
+    assert_eq!(
+        changes,
+        expected.map(|change| (ALLOWED_CHAT.to_owned(), change))
+    );
+}
+
+#[tokio::test]
+async fn the_command_lists_the_sections_of_the_chat_list() {
+    let harness = Harness::start(false).await;
+    let section = |id: &str, kind: &str, ids: &[&str]| store::FolderRecord {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        kind: kind.to_owned(),
+        expanded: true,
+        sort_type: None,
+        unread_only: false,
+        conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        emoji: None,
+    };
+    let sections = [
+        section("pinned", "Favorites", &[ALLOWED_CHAT, HIDDEN_CHAT]),
+        section("work", "UserCreated", &[]),
+    ];
+    harness.store.replace_folders(&sections, &[]).unwrap();
+    let (_, list) = command(&harness, "folder/list", json!({})).await;
+    assert_eq!(
+        list["items"][0],
+        json!({"id": "pinned", "title": "pinned", "conversation_count": 1})
+    );
+    let asked = json!({"conversation": ALLOWED_CHAT});
+    let (_, chat) = command(&harness, "conversation/get", asked).await;
+    assert_eq!(chat["pinned"], json!(true));
 }
 
 #[tokio::test]

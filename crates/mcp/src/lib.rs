@@ -31,9 +31,10 @@ pub use settings::{
 };
 pub use source::{
     BusySlot, CreatedMeeting, EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo,
-    ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras,
-    PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo,
-    SavedFile, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    ImageKind, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft, MentionInfo,
+    MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo,
+    ReceiptReaderInfo, SavedFile, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

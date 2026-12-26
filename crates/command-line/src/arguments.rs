@@ -40,6 +40,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: ConversationVerb,
     },
+    /// The sections of your chat list.
+    Folder {
+        #[command(subcommand)]
+        verb: FolderVerb,
+    },
     /// Teams with a channel you allowed.
     Team {
         #[command(subcommand)]
@@ -146,6 +151,33 @@ pub enum ConversationVerb {
     },
     Get {
         conversation: String,
+    },
+    /// Pin, mute or hide it in your own list. Nobody else notices.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        conversation: String,
+        #[arg(long, value_name = "on|off", group = "change")]
+        pinned: Option<Switch>,
+        /// Only chats and meeting chats.
+        #[arg(long, value_name = "on|off", group = "change")]
+        muted: Option<Switch>,
+        #[arg(long, value_name = "on|off", group = "change")]
+        hidden: Option<Switch>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FolderVerb {
+    /// In the order of the chat list.
+    List {
+        #[command(flatten)]
+        extents: Extents,
     },
 }
 
@@ -389,7 +421,37 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 .await?;
             printer.single(&item, fields)
         }
+        ConversationVerb::Set {
+            conversation,
+            pinned,
+            muted,
+            hidden,
+        } => {
+            let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
+            let asked = json!({
+                "conversation": conversation,
+                "pinned": on(pinned),
+                "muted": on(muted),
+                "hidden": on(hidden),
+            });
+            let done = client.ask("conversation", "set", &asked).await?;
+            printer.single(&done, fields)
+        }
     }
+}
+
+pub async fn folder(verb: FolderVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let FolderVerb::List { extents } = verb;
+    let client = Client::new()?;
+    list(
+        &client,
+        ["folder", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+    )
+    .await
 }
 
 pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -668,5 +730,15 @@ mod tests {
             assert_eq!(arguments.output, crate::output::Format::Json);
         }
         assert!(Arguments::try_parse_from(["teams", "message", "list", "--limit", "0"]).is_err());
+    }
+
+    #[test]
+    fn a_change_of_the_list_names_what_changes() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses(
+            "teams conversation set 19:x --muted on --pinned off"
+        ));
+        assert!(!parses("teams conversation set 19:x"));
+        assert!(!parses("teams conversation set 19:x --muted yes"));
     }
 }
