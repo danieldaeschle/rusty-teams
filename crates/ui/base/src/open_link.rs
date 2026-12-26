@@ -235,6 +235,16 @@ pub fn open_notification_settings(cx: &mut App) {
     });
 }
 
+/// The page of the Windows settings where the user picks this app for a kind of link.
+pub fn open_default_apps_settings(cx: &mut App) {
+    cx.open_url(&default_apps_page(&crate::app_name()));
+}
+
+fn default_apps_page(app: &str) -> String {
+    let name = percent_encoding::utf8_percent_encode(app, percent_encoding::NON_ALPHANUMERIC);
+    format!("ms-settings:defaultapps?registeredAppUser={name}")
+}
+
 fn scheme_of(raw: &str) -> &str {
     raw.trim()
         .split_once(':')
@@ -262,6 +272,14 @@ mod tests {
         );
         assert_eq!(file_target(plan, OfficeOpen::DesktopApp, false), plan);
         assert_eq!(file_target(picture, OfficeOpen::DesktopApp, true), picture);
+    }
+
+    #[test]
+    fn the_default_apps_page_is_the_one_of_this_app() {
+        assert_eq!(
+            default_apps_page("Rusty Teams (work)"),
+            "ms-settings:defaultapps?registeredAppUser=Rusty%20Teams%20%28work%29"
+        );
     }
 
     #[test]

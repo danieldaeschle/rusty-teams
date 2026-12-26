@@ -261,6 +261,8 @@ settings:
   general:
     auto_start: Teams を自動起動する
     open_in_background: アプリケーションをバックグラウンドで開く
+    teams_links: "Teams のリンクを Rusty Teams で開く"
+    teams_links_detail: "他のアプリの会議やチャットのリンクがここで開きます。オンにすると Windows の設定が開くので、MSTEAMS リンクに Rusty Teams を選んでください"
     reopen_last_view: "前回の続きから開く"
     reopen_last_view_detail: "アプリの起動時に前回のチャット、チャネル、ビューを開きます。オフにするとチャットから始まります。この組織にのみ適用されます"
     show_in_tray: トレイにアイコンを表示する
@@ -577,6 +579,7 @@ notify:
   agent_failed: "%{agent} が失敗しました: %{action} (%{sender})"
   agent_finished: "%{agent} が完了しました: %{action} (%{sender})"
   auto_start_failed: "自動起動を変更できませんでした: %{error}"
+  teams_links_failed: "Teams のリンクを設定できませんでした: %{error}"
   sent_picture: "画像を送信しました"
   ends_current_call: "承諾すると現在の通話が終了します"
 install:

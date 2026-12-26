@@ -276,6 +276,8 @@ settings:
     os_sso: "Входити з обліковим записом Windows"
     os_sso_detail: "Вимкнено: Microsoft запитує, який обліковий запис використати. Діє з наступного входу"
     open_in_background: Відкривати застосунок у фоновому режимі
+    teams_links: "Відкривати посилання Teams у Rusty Teams"
+    teams_links_detail: "Посилання на наради й чати з інших програм відкриваються тут. Після ввімкнення відкриються параметри Windows, де потрібно вибрати Rusty Teams для посилань MSTEAMS"
     reopen_last_view: "Відкривати там, де ви зупинилися"
     reopen_last_view_detail: "Під час запуску відкриває останній чат, канал або вигляд. Якщо вимкнено, відкривається «Чат». Діє лише для цієї організації"
     show_in_tray: Показувати значок у системному треї
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent}: помилка — %{action} для %{sender}"
   agent_finished: "%{agent}: завершено — %{action} для %{sender}"
   auto_start_failed: "Не вдалося змінити автозапуск: %{error}"
+  teams_links_failed: "Не вдалося налаштувати посилання Teams: %{error}"
   sent_picture: "Надіслано зображення"
   ends_current_call: "Прийняття завершить поточний виклик"
 install:

@@ -276,6 +276,8 @@ settings:
     os_sso: "Prihlásiť sa kontom systému Windows"
     os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
+    teams_links: "Otvárať odkazy Teams v Rusty Teams"
+    teams_links_detail: "Odkazy na schôdze a chaty z iných aplikácií sa otvárajú tu. Po zapnutí sa otvoria nastavenia Windows, kde vyberiete Rusty Teams pre odkazy MSTEAMS"
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."
     show_in_tray: Zobraziť ikonu v systémovej oblasti
@@ -652,6 +654,7 @@ notify:
   agent_failed: "Agent %{agent} zlyhal: %{action} pre používateľa %{sender}"
   agent_finished: "Agent %{agent} dokončil: %{action} pre používateľa %{sender}"
   auto_start_failed: "Automatické spúšťanie sa nepodarilo zmeniť: %{error}"
+  teams_links_failed: "Odkazy Teams sa nepodarilo nastaviť: %{error}"
   sent_picture: "Odoslal obrázok"
   ends_current_call: "Prijatím sa ukončí aktuálny hovor"
 install:

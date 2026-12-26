@@ -61,6 +61,19 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
+fn teams_links_row(center: &Entity<NotificationCenter>, cx: &App) -> Stateful<Div> {
+    let on = center.read(cx).startup().teams_links;
+    let center = center.clone();
+    toggle_row(
+        "settings-teams-links",
+        tr("settings.general.teams_links"),
+        tr("settings.general.teams_links_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
+}
+
 pub fn render(
     center: &Entity<NotificationCenter>,
     app: &Entity<AppState>,
@@ -99,7 +112,10 @@ pub fn render(
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
-        .when(cfg!(windows), |rows| rows.child(os_sso_row(app, cx)))
+        .when(cfg!(windows), |rows| {
+            rows.child(teams_links_row(center, cx))
+                .child(os_sso_row(app, cx))
+        })
         .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))

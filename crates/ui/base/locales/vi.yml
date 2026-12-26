@@ -276,6 +276,8 @@ settings:
     os_sso: "Đăng nhập bằng tài khoản Windows"
     os_sso_detail: "Tắt: Microsoft hỏi dùng tài khoản nào. Áp dụng từ lần đăng nhập tiếp theo"
     open_in_background: "Mở ứng dụng ở chế độ nền"
+    teams_links: "Mở liên kết Teams trong Rusty Teams"
+    teams_links_detail: "Liên kết cuộc họp và trò chuyện từ ứng dụng khác mở tại đây. Khi bật, cài đặt Windows sẽ mở ra để bạn chọn Rusty Teams cho liên kết MSTEAMS"
     reopen_last_view: "Mở lại nơi bạn đã dừng"
     reopen_last_view_detail: "Mở cuộc trò chuyện, kênh hoặc màn hình gần nhất khi ứng dụng khởi động. Khi tắt, ứng dụng mở vào Trò chuyện. Chỉ áp dụng cho tổ chức này"
     show_in_tray: "Hiển thị biểu tượng trong khay hệ thống"
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} không thành công: %{action} cho %{sender}"
   agent_finished: "%{agent} đã hoàn tất: %{action} cho %{sender}"
   auto_start_failed: "Không thay đổi được tự khởi động: %{error}"
+  teams_links_failed: "Không thiết lập được liên kết Teams: %{error}"
   sent_picture: "Đã gửi một hình ảnh"
   ends_current_call: "Chấp nhận sẽ kết thúc cuộc gọi hiện tại"
 install:

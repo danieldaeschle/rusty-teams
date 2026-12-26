@@ -597,6 +597,30 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// Windows shows its own page then: only the user can pick the app for a kind of link.
+    pub fn set_teams_links(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !self.demo_mode {
+            if let Err(error) = app_base::link_handler::offer(on) {
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        tr_with(
+                            "notify.teams_links_failed",
+                            &[("error", &error.to_string())],
+                        ),
+                        None,
+                        cx,
+                    )
+                });
+                return;
+            }
+            if on {
+                app_base::open_link::open_default_apps_settings(cx);
+            }
+        }
+        self.startup.teams_links = on;
+        cx.notify();
+    }
+
     pub fn set_open_in_background(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.startup.open_in_background = enabled;
         self.startup.save_background(&self.app.read(cx).store);

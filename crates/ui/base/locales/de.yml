@@ -276,6 +276,8 @@ settings:
     os_sso: "Mit dem Windows-Konto anmelden"
     os_sso_detail: "Aus: Microsoft fragt, welches Konto verwendet werden soll. Gilt ab der nächsten Anmeldung"
     open_in_background: Anwendung im Hintergrund starten
+    teams_links: "Teams-Links in Rusty Teams öffnen"
+    teams_links_detail: "Besprechungs- und Chatlinks aus anderen Apps öffnen sich hier. Beim Einschalten öffnen sich die Windows-Einstellungen, dort wählen Sie Rusty Teams für MSTEAMS-Links"
     reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
     reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
     show_in_tray: Symbol im Infobereich anzeigen
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} fehlgeschlagen: %{action} für %{sender}"
   agent_finished: "%{agent} abgeschlossen: %{action} für %{sender}"
   auto_start_failed: "Autostart konnte nicht geändert werden: %{error}"
+  teams_links_failed: "Teams-Links konnten nicht eingerichtet werden: %{error}"
   sent_picture: "Hat ein Bild gesendet"
   ends_current_call: "Annehmen beendet den laufenden Anruf"
 install:

@@ -276,6 +276,8 @@ settings:
     os_sso: "تسجيل الدخول بحساب Windows"
     os_sso_detail: "عند الإيقاف، يسأل Microsoft عن الحساب المطلوب استخدامه. يسري من تسجيل الدخول التالي"
     open_in_background: فتح التطبيق في الخلفية
+    teams_links: "فتح روابط Teams في Rusty Teams"
+    teams_links_detail: "تُفتح هنا روابط الاجتماعات والدردشات من التطبيقات الأخرى. عند التشغيل تُفتح إعدادات Windows، حيث تختار Rusty Teams لروابط MSTEAMS"
     reopen_last_view: "إعادة الفتح من حيث توقفت"
     reopen_last_view_detail: "يفتح آخر دردشة أو قناة أو عرض عند بدء التطبيق. عند التعطيل يبدأ على الدردشة. ينطبق على هذه المنظمة فقط"
     show_in_tray: عرض الأيقونة في صينية النظام
@@ -652,6 +654,7 @@ notify:
   agent_failed: "فشل %{agent}: %{action} لـ %{sender}"
   agent_finished: "انتهى %{agent}: %{action} لـ %{sender}"
   auto_start_failed: "تعذّر تغيير بدء التشغيل التلقائي: %{error}"
+  teams_links_failed: "تعذّر إعداد روابط Teams: %{error}"
   sent_picture: "أرسل صورة"
   ends_current_call: "القبول ينهي المكالمة الحالية"
 install:

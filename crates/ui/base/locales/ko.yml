@@ -276,6 +276,8 @@ settings:
     os_sso: "Windows 계정으로 로그인"
     os_sso_detail: "끄면 Microsoft에서 사용할 계정을 묻습니다. 다음 로그인부터 적용됩니다"
     open_in_background: "백그라운드에서 응용 프로그램 열기"
+    teams_links: "Teams 링크를 Rusty Teams에서 열기"
+    teams_links_detail: "다른 앱의 모임 및 채팅 링크가 여기에서 열립니다. 켜면 Windows 설정이 열리며, MSTEAMS 링크에 Rusty Teams를 선택하세요"
     reopen_last_view: "마지막으로 보던 화면 다시 열기"
     reopen_last_view_detail: "앱을 시작할 때 마지막 채팅, 채널 또는 보기를 엽니다. 끄면 채팅에서 시작합니다. 이 조직에만 적용됩니다"
     show_in_tray: "트레이에 아이콘 표시"
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} 실패: %{action} (%{sender} 님)"
   agent_finished: "%{agent} 완료: %{action} (%{sender} 님)"
   auto_start_failed: "자동 시작 설정을 변경하지 못했습니다: %{error}"
+  teams_links_failed: "Teams 링크를 설정하지 못했습니다: %{error}"
   sent_picture: "이미지 보냄"
   ends_current_call: "수락하면 현재 통화가 종료됩니다"
 install:

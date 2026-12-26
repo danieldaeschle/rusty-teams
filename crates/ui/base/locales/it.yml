@@ -276,6 +276,8 @@ settings:
     os_sso: "Accedi con l'account Windows"
     os_sso_detail: "Disattivato: Microsoft chiede quale account usare. Vale dal prossimo accesso"
     open_in_background: "Apri l'applicazione in background"
+    teams_links: "Apri i link di Teams in Rusty Teams"
+    teams_links_detail: "I link a riunioni e chat di altre app si aprono qui. All'attivazione si aprono le impostazioni di Windows, dove si sceglie Rusty Teams per i link MSTEAMS"
     reopen_last_view: Riprendi da dove avevi lasciato
     reopen_last_view_detail: "Apre l'ultima chat, l'ultimo canale o l'ultima visualizzazione all'avvio dell'app. Se disattivato, l'app si apre su Chat. Vale solo per questa organizzazione"
     show_in_tray: "Mostra l'icona nell'area di notifica"
@@ -652,6 +654,7 @@ notify:
   agent_failed: "Errore di %{agent}: %{action} per %{sender}"
   agent_finished: "%{agent} ha terminato: %{action} per %{sender}"
   auto_start_failed: "Impossibile modificare l'avvio automatico: %{error}"
+  teams_links_failed: "Impossibile configurare i link di Teams: %{error}"
   sent_picture: "Ha inviato un'immagine"
   ends_current_call: Accettare termina la chiamata in corso
 install:

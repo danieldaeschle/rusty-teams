@@ -276,6 +276,8 @@ settings:
     os_sso: "使用 Windows 帳戶登入"
     os_sso_detail: "關閉後，Microsoft 會詢問要使用哪個帳戶。從下次登入起生效"
     open_in_background: 在背景中開啟應用程式
+    teams_links: "在 Rusty Teams 中開啟 Teams 連結"
+    teams_links_detail: "其他應用程式中的會議和聊天連結會在此開啟。開啟後會顯示 Windows 設定，請在其中為 MSTEAMS 連結選擇 Rusty Teams"
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
     show_in_tray: 在系統匣顯示圖示
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} 失敗：%{action}（%{sender}）"
   agent_finished: "%{agent} 已完成：%{action}（%{sender}）"
   auto_start_failed: "無法變更自動啟動設定：%{error}"
+  teams_links_failed: "無法設定 Teams 連結：%{error}"
   sent_picture: "傳送了一張圖片"
   ends_current_call: "接受會結束目前的通話"
 install:

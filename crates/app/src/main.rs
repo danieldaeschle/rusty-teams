@@ -180,7 +180,9 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 input.next();
             }
             // Opened through the remote command, on a cold start too.
-            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
+            app_base::orgs::OPEN_LINK_FLAG | app_base::link_handler::HANDLED_LINK_FLAG => {
+                arguments.open_link = input.next()
+            }
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -298,6 +300,10 @@ fn main() {
         _ => {}
     }
     let words: Vec<String> = std::env::args().skip(1).collect();
+    if app_base::link_handler::is_tampered(&words) {
+        eprintln!("not a Teams link");
+        std::process::exit(2);
+    }
     if command_line::is_command(&words) {
         app_base::shell_console::attach();
         std::process::exit(command_line::run(std::env::args_os()));
@@ -724,6 +730,8 @@ mod tests {
     fn a_meeting_link_as_the_argument_opens_it() {
         let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
         assert_eq!(parse(&[link]).unwrap().open_link.as_deref(), Some(link));
+        let handled = [app_base::link_handler::HANDLED_LINK_FLAG, link];
+        assert_eq!(parse(&handled).unwrap().open_link.as_deref(), Some(link));
     }
 
     #[test]

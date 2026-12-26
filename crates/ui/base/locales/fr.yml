@@ -276,6 +276,8 @@ settings:
     os_sso: "Se connecter avec le compte Windows"
     os_sso_detail: "Désactivé : Microsoft demande quel compte utiliser. S'applique à la prochaine connexion"
     open_in_background: "Ouvrir l'application en arrière-plan"
+    teams_links: "Ouvrir les liens Teams dans Rusty Teams"
+    teams_links_detail: "Les liens de réunion et de conversation d'autres applications s'ouvrent ici. L'activation ouvre les paramètres Windows, où vous choisissez Rusty Teams pour les liens MSTEAMS"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} a échoué : %{action} pour %{sender}"
   agent_finished: "%{agent} a terminé : %{action} pour %{sender}"
   auto_start_failed: "Impossible de modifier le démarrage automatique : %{error}"
+  teams_links_failed: "Impossible de configurer les liens Teams : %{error}"
   sent_picture: "A envoyé une image"
   ends_current_call: "Accepter met fin à l'appel en cours"
 install:

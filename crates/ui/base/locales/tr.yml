@@ -276,6 +276,8 @@ settings:
     os_sso: "Windows hesabıyla oturum aç"
     os_sso_detail: "Kapalı: Microsoft hangi hesabın kullanılacağını sorar. Bir sonraki oturum açmada geçerlidir"
     open_in_background: Uygulamayı arka planda aç
+    teams_links: "Teams bağlantılarını Rusty Teams'de aç"
+    teams_links_detail: "Diğer uygulamalardaki toplantı ve sohbet bağlantıları burada açılır. Açtığınızda Windows ayarları açılır; orada MSTEAMS bağlantıları için Rusty Teams'i seçin"
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
     show_in_tray: Simgeyi sistem tepsisinde göster
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} başarısız oldu: %{sender} için %{action}"
   agent_finished: "%{agent} tamamladı: %{sender} için %{action}"
   auto_start_failed: "Otomatik başlatma değiştirilemedi: %{error}"
+  teams_links_failed: "Teams bağlantıları ayarlanamadı: %{error}"
   sent_picture: Bir resim gönderdi
   ends_current_call: Kabul etmek mevcut aramayı sonlandırır
 install:

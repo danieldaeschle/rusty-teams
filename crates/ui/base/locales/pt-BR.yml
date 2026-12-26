@@ -276,6 +276,8 @@ settings:
     os_sso: "Entrar com a conta do Windows"
     os_sso_detail: "Desativado: a Microsoft pergunta qual conta usar. Vale a partir do próximo login"
     open_in_background: Abrir aplicativo em segundo plano
+    teams_links: "Abrir links do Teams no Rusty Teams"
+    teams_links_detail: "Links de reuniões e chats de outros aplicativos abrem aqui. Ao ativar, as configurações do Windows são abertas, onde você escolhe o Rusty Teams para links MSTEAMS"
     reopen_last_view: "Continuar de onde parou"
     reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"
     show_in_tray: Mostrar ícone na bandeja
@@ -652,6 +654,7 @@ notify:
   agent_failed: "%{agent} falhou: %{action} para %{sender}"
   agent_finished: "%{agent} terminou: %{action} para %{sender}"
   auto_start_failed: "Não foi possível alterar o início automático: %{error}"
+  teams_links_failed: "Não foi possível configurar os links do Teams: %{error}"
   sent_picture: "Enviou uma imagem"
   ends_current_call: "Aceitar encerra a chamada atual"
 install:

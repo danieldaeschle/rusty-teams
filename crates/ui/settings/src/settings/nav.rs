@@ -68,6 +68,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.sign_in_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_user_agent"),
+            #[cfg(windows)]
+            tr("settings.general.teams_links"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
