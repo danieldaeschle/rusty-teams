@@ -497,7 +497,15 @@ fn thumbnails(pictures: &[ProposalPicture]) -> Option<Div> {
 fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Option<String>) {
     let agent = agent_label(entry.proposal.agent.as_deref());
     match &entry.status {
-        ProposalStatus::Uploading => (tr("common.sending"), theme::accent_text(), None),
+        ProposalStatus::Uploading => (
+            if entry.proposal.send_at.is_some() {
+                tr("composer.plus.schedule_message")
+            } else {
+                tr("common.sending")
+            },
+            theme::accent_text(),
+            None,
+        ),
         ProposalStatus::Pending => (
             match entry.proposal.subject {
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
@@ -620,6 +628,19 @@ pub fn render(
             .text_color(theme::text_strong())
             .child(subject)
     });
+    let scheduled = entry.proposal.send_at.map(|send_at| {
+        div()
+            .w_full()
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted())
+            .child(tr_with(
+                "state.scheduled.row_time",
+                &[(
+                    "when",
+                    &crate::scheduled_rows::scheduled_label(send_at, now),
+                )],
+            ))
+    });
     let labels = entry.mention_labels.clone();
     let documents = entry.proposal.files.iter().map(|file| {
         let name = file.name.clone();
@@ -712,6 +733,7 @@ pub fn render(
         .debug_selector(|| PROPOSAL_CONTENT.into())
         .children(read_pictures)
         .children(quote)
+        .children(scheduled)
         .child(draft)
         .children(images);
     let chips_shown = allow_chips.is_some();
@@ -731,6 +753,8 @@ pub fn render(
                 "proposal-send",
                 if failed {
                     tr("common.retry")
+                } else if entry.proposal.send_at.is_some() {
+                    tr("composer.plus.schedule_message")
                 } else {
                     tr("common.send")
                 },

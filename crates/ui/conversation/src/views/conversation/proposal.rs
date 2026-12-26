@@ -326,7 +326,7 @@ impl ConversationView {
             self.edit_proposal(window, cx);
             return;
         }
-        if !entry.proposal.files.is_empty() {
+        if !entry.proposal.files.is_empty() || entry.proposal.send_at.is_some() {
             crate::agent_direct::send_message(&self.app, entry, cx);
             return;
         }
@@ -549,7 +549,11 @@ impl ConversationView {
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(conversation_id) = self.conversation_id() {
+        // While Teams is taking the draft (an upload, or a scheduled send) it can
+        // no longer be discarded; the card resolves when that finishes.
+        if let Some((conversation_id, entry)) = self.pending_proposal(cx)
+            && entry.status != agent_api::ProposalStatus::Uploading
+        {
             agent_api::resolve_proposal(&conversation_id, Outcome::Discarded, cx);
         }
     }

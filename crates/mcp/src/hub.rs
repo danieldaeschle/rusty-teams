@@ -64,7 +64,7 @@ pub struct ProposalFile {
 
 // The proposal's attachment rows already hold named blobs and are swept on resolution.
 const FILE_FORMAT: &str = "application/octet-stream";
-const UPLOAD_RUNNING: &str = "the files of your previous message in this conversation are still uploading; follow it with wait_for_event and write this one again after proposal_resolved. After proposal_held it waits for the user, and a new message would replace it";
+const UPLOAD_RUNNING: &str = "your previous message in this conversation is still uploading; follow it with wait_for_event and write this one again after proposal_resolved. After proposal_held it waits for the user, and a new message would replace it";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposalImage {
@@ -101,6 +101,9 @@ pub struct Revision {
     pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
+    /// The scheduled send the draft asked for, so the rewrite can keep it.
+    #[serde(default)]
+    pub send_at: Option<DateTime<Utc>>,
     pub asked_at: DateTime<Utc>,
     /// The feedback reached a session rusty-teams started; not sent again after a restart.
     #[serde(default)]
@@ -124,6 +127,8 @@ pub struct Proposal {
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
     pub text: String,
+    /// When Teams should send it; None sends as soon as the user accepts.
+    pub send_at: Option<DateTime<Utc>>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -164,6 +169,7 @@ pub struct NewProposal {
     pub text: String,
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
+    pub send_at: Option<DateTime<Utc>>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -1018,6 +1024,7 @@ impl AgentHub {
             reply_to_message_id: new.reply_to_message_id,
             subject: new.subject,
             text: new.text,
+            send_at: new.send_at,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1044,6 +1051,7 @@ impl AgentHub {
                 reply_to_message_id: proposal.reply_to_message_id.clone(),
                 subject: proposal.subject.clone(),
                 text: proposal.text.clone(),
+                send_at: proposal.send_at,
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1358,6 +1366,7 @@ impl AgentHub {
             ),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
+            send_at: proposal.send_at,
             asked_at: now_millis(),
             delivered: false,
         };
@@ -2513,6 +2522,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
         reply_to_message_id: record.reply_to_message_id,
         subject: record.subject,
         text: record.text,
+        send_at: record.send_at,
         mentions: record
             .mentions
             .into_iter()
@@ -3254,6 +3264,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scheduled_draft_keeps_its_send_at_through_a_restart_and_a_revision() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let send_at = now_millis() + chrono::Duration::days(1);
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".into(),
+                text: "tomorrow".into(),
+                send_at: Some(send_at),
+                ..Default::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        assert_eq!(restored.pending_proposal("c1"), Some(proposal.clone()));
+        let revision = restored.request_revision(&proposal.id, "shorter").unwrap();
+        assert_eq!(revision.send_at, Some(send_at));
+    }
+
+    #[test]
     fn ending_a_meeting_removes_only_its_captions_from_a_shared_thread() {
         let (hub, _ui, _store) = hub_with(open_policy());
         hub.push_call_caption("channel", 1, "1", "Ana", "First");
@@ -3878,6 +3908,7 @@ mod tests {
                 reply_to_message_id: None,
                 subject: None,
                 text: "x".to_owned(),
+                send_at: None,
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),

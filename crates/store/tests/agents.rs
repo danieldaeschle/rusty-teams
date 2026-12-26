@@ -31,6 +31,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         reply_to_message_id: None,
         subject: None,
         text: format!("text {id}"),
+        send_at: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),

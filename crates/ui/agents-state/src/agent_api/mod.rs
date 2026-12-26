@@ -662,6 +662,27 @@ pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     }
 }
 
+/// Resolves only if this very draft is still the one being sent: a draft discarded
+/// while Teams took it must not resolve the next draft in its conversation.
+pub fn resolve_uploading_proposal(proposal: &Proposal, outcome: Outcome, cx: &mut App) -> bool {
+    let Some(api) = handle(cx) else {
+        return false;
+    };
+    api.update(cx, |api, cx| {
+        let current = api
+            .proposals
+            .get(&proposal.conversation_id)
+            .is_some_and(|entry| {
+                entry.proposal.id == proposal.id
+                    && matches!(entry.status, ProposalStatus::Uploading)
+            });
+        if current {
+            api.resolve(&proposal.conversation_id, outcome, cx);
+        }
+        current
+    })
+}
+
 pub fn request_revision(conversation_id: &str, proposal_id: &str, feedback: &str, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
@@ -670,7 +691,11 @@ pub fn request_revision(conversation_id: &str, proposal_id: &str, feedback: &str
         let Some(entry) = api.proposals.get(conversation_id) else {
             return;
         };
-        if entry.proposal.id != proposal_id || matches!(entry.status, ProposalStatus::Stale { .. })
+        if entry.proposal.id != proposal_id
+            || matches!(
+                entry.status,
+                ProposalStatus::Stale { .. } | ProposalStatus::Uploading
+            )
         {
             return;
         }
@@ -777,9 +802,15 @@ fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<A
     if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
         return;
     }
+    let keep_send_at = revision.send_at.map_or_else(String::new, |send_at| {
+        format!(
+            " Keep send_at {} unless the feedback says otherwise.",
+            send_at.to_rfc3339()
+        )
+    });
     let prompt = format!(
-        "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.",
-        revision.conversation_id, revision.proposal_id, revision.feedback
+        "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.{}",
+        revision.conversation_id, revision.proposal_id, revision.feedback, keep_send_at
     );
     let step = tr_with(
         "agent_run.revision_requested",

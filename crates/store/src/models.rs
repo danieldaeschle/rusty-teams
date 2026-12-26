@@ -508,6 +508,8 @@ pub struct AgentProposalRecord {
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
     pub text: String,
+    /// When Teams should send it; None sends as soon as the user accepts.
+    pub send_at: Option<DateTime<Utc>>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,

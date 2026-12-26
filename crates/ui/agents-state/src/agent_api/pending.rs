@@ -17,6 +17,7 @@ const EXCERPT_CHARACTERS: usize = 120;
 pub enum PendingKind {
     Reply {
         text: String,
+        send_at: Option<DateTime<Utc>>,
     },
     Reaction {
         glyph: String,
@@ -69,7 +70,20 @@ impl PendingProposal {
 
     pub fn detail(&self) -> String {
         match &self.kind {
-            PendingKind::Reply { text } => single_line(text),
+            PendingKind::Reply { text, send_at } => match send_at {
+                Some(send_at) => format!(
+                    "{} - {}",
+                    tr_with(
+                        "state.scheduled.row_time",
+                        &[(
+                            "when",
+                            &crate::scheduled_rows::scheduled_label(*send_at, Utc::now())
+                        )],
+                    ),
+                    single_line(text)
+                ),
+                None => single_line(text),
+            },
             PendingKind::Reaction {
                 glyph,
                 excerpt: Some(excerpt),
@@ -134,6 +148,7 @@ pub fn collect(
             agent: agent_label(entry.proposal.agent.as_deref()),
             kind: PendingKind::Reply {
                 text: entry.proposal.summary(),
+                send_at: entry.proposal.send_at,
             },
             created_at: entry.proposal.created_at,
             seen: seen.contains(&entry.proposal.id),
@@ -229,6 +244,7 @@ mod tests {
                 reply_to_message_id: None,
                 subject: None,
                 text: "Looks\n good  to me".into(),
+                send_at: None,
                 mentions: Vec::new(),
                 images: Vec::new(),
                 files: Vec::new(),
