@@ -396,8 +396,8 @@ impl DownloadsDialog {
                     .items_center()
                     .gap(px(4.))
                     .child(progress)
-                    .when(can_cancel, |row| {
-                        row.child(action_button(
+                    .children(can_cancel.then(|| {
+                        action_button(
                             format!("downloads-cancel-archive-{index}"),
                             IconName::X,
                             tr("common.cancel"),
@@ -405,8 +405,8 @@ impl DownloadsDialog {
                                 this.app
                                     .update(cx, |state, cx| state.cancel_folder_archive(&key, cx))
                             }),
-                        ))
-                    })
+                        )
+                    }))
                     .into_any_element()
             }
             DownloadState::Saved(path) => {
