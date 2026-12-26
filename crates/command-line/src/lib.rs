@@ -7,7 +7,10 @@ mod failure;
 mod output;
 mod save;
 mod time;
+mod words;
 mod write;
+
+pub use words::is_command;
 
 use std::ffi::OsString;
 
@@ -17,37 +20,6 @@ use clap::error::ErrorKind;
 use arguments::{Arguments, Noun};
 use failure::Failure;
 use output::{Format, Printer};
-
-const NOUNS: &[&str] = &[
-    "app",
-    "conversation",
-    "file",
-    "help",
-    "member",
-    "message",
-    "reaction",
-    "team",
-];
-const WITH_VALUE: &[&str] = &["--account", "--output", "-o"];
-
-/// Whether these arguments (without the program's own name) are a command. Everything else starts
-/// the app, as before.
-pub fn is_command(arguments: &[String]) -> bool {
-    let mut left = arguments.iter();
-    while let Some(argument) = left.next() {
-        match argument.as_str() {
-            "--help" | "-h" | "--version" | "-V" => return true,
-            flag if WITH_VALUE.contains(&flag) => {
-                left.next();
-            }
-            flag if flag.starts_with("--account=")
-                || flag.starts_with("--output=")
-                || flag.starts_with("-o") => {}
-            word => return NOUNS.contains(&word),
-        }
-    }
-    false
-}
 
 /// Runs the command and gives its exit code.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
