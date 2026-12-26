@@ -41,6 +41,8 @@ pub enum ReportsExtent {
     All,
     /// The first page of a longer list.
     FirstPage,
+    /// The directory keeps the list to itself. Asking again does not help.
+    Withheld,
     /// The request failed, so an empty list does not mean an empty team.
     Unknown,
 }
@@ -95,16 +97,7 @@ impl Graph {
         if is_withheld(answer.status) {
             return Ok(Vec::new());
         }
-        if !answer.is_success() {
-            return Err(session::Error::api(answer.status, &request.url, answer.body).into());
-        }
-        let mut page: Page<OrgPerson> = Page::parse(answer.body, scope)?;
-        let mut reports = std::mem::take(&mut page.items);
-        while let Some(mut next) = self.next_page(&page).await? {
-            reports.append(&mut next.items);
-            page = next;
-        }
-        Ok(reports)
+        self.collect_pages(&request.url, answer, &scope).await
     }
 
     /// How many people report to each user, in the order asked. `None` where there is no answer.
@@ -165,14 +158,13 @@ fn parse_profile_details(
     })
 }
 
-/// The directory has no list for this person or keeps it to itself. Asking again does not help.
 fn is_withheld(status: u16) -> bool {
     matches!(status, 403 | 404)
 }
 
 fn first_reports(answer: ApiResponse) -> (Vec<OrgPerson>, ReportsExtent) {
     if is_withheld(answer.status) {
-        return (Vec::new(), ReportsExtent::All);
+        return (Vec::new(), ReportsExtent::Withheld);
     }
     if !answer.is_success() {
         return (Vec::new(), ReportsExtent::Unknown);
@@ -316,7 +308,10 @@ mod tests {
                 more: true
             })
         );
-        assert_eq!(first_reports(answer(403, json!({}))).1, ReportsExtent::All);
+        assert_eq!(
+            first_reports(answer(403, json!({}))).1,
+            ReportsExtent::Withheld
+        );
         assert_eq!(count_reports(answer(429, json!({}))), None);
     }
 

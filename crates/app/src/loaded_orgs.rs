@@ -213,7 +213,9 @@ impl LoadedOrgs {
                 }
             }
             // Asked for in a chat window that stayed open when the user switched orgs.
-            AppEvent::ShowConversation if state != self.shown => self.show_state(state, None, cx),
+            AppEvent::ShowConversation | AppEvent::OrgOffice(true) if state != self.shown => {
+                self.show_state(state, None, cx)
+            }
             AppEvent::Status | AppEvent::OrgMessage(_) if state == self.home => {
                 self.share_account_orgs(cx);
                 self.start_waiting(cx);

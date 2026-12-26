@@ -154,6 +154,7 @@ impl AppShell {
             || self.shortcuts_dialog.is_some()
             || self.agent_dialog.is_some()
             || self.settings_dialog.is_some()
+            || self.org_office.is_some()
             || self.profile_card.is_some()
             || self.email_prompt.is_some()
             || self.shows_cloud_picker(cx)

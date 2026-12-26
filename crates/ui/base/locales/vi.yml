@@ -3278,3 +3278,12 @@ out_of_office:
   saving: "Đang lưu..."
   save_failed: "Không lưu được cài đặt vắng mặt"
   conflict: "Cài đặt vắng mặt đã thay đổi trong Outlook. Đã tải lại cài đặt mới nhất."
+org_office:
+  alone: "Chưa có quản lý hoặc nhóm nào được ghi cho người này."
+  door: "Đến văn phòng của %{name}"
+  find_me: "Tìm tôi"
+  legend: "Màn hình sáng: đang ở bàn. Cốc: vắng mặt. Mờ: ngoại tuyến."
+  loading: "Đang tải văn phòng..."
+  open: "Mở chế độ xem văn phòng"
+  profile: "Hồ sơ"
+  team_of: "Nhóm %{count} người"

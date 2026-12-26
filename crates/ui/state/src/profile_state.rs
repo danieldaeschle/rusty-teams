@@ -212,8 +212,10 @@ impl AppState {
         match result {
             Ok(mut profile) => {
                 // A refresh reads one page again. The longer list stays until it is read anew.
-                if profile.reports_extent != ReportsExtent::All
-                    && let Some(old) = &entry.profile
+                if matches!(
+                    profile.reports_extent,
+                    ReportsExtent::FirstPage | ReportsExtent::Unknown
+                ) && let Some(old) = &entry.profile
                     && old.direct_reports.len() > profile.direct_reports.len()
                 {
                     profile.direct_reports = old.direct_reports.clone();
@@ -247,7 +249,7 @@ impl AppState {
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
         let times_left = self.times_left;
         self.with_one_on_one(user_id, cx, move |state, chat_id, cx| {
-            cx.emit(AppEvent::OrgOffice(None));
+            cx.emit(AppEvent::OrgOffice(false));
             state.show_started_chat(Selection::Chat(chat_id.to_owned()), times_left, cx)
         });
     }

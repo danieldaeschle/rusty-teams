@@ -179,8 +179,8 @@ pub enum AppEvent {
     Calendar(CalendarRequest),
     Settings(crate::settings_section::SettingsSection),
     Profile,
-    /// Show the office of this person's team, or close it.
-    OrgOffice(Option<String>),
+    /// Show the office asked for with `open_org_office`, or close the one that is open.
+    OrgOffice(bool),
     Call,
     Ring,
     LiveMeeting,
@@ -428,6 +428,7 @@ pub struct AppState {
     pub status_message_request: bool,
     pub profiles: ProfileCache,
     pub profile_request: Option<ProfileRequest>,
+    pub(crate) org_office_request: Option<String>,
     pub call: Option<ActiveCall>,
     pub held_call: Option<ActiveCall>,
     pub(crate) meeting_switch: Option<crate::call::meeting_switch::MeetingSwitch>,
@@ -925,6 +926,7 @@ impl AppState {
             status_message_request: false,
             profiles: ProfileCache::new(),
             profile_request: None,
+            org_office_request: None,
             call: None,
             call_end: None,
             held_call: None,

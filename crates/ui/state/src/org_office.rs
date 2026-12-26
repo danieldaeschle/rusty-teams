@@ -125,8 +125,14 @@ pub fn count_label(count: usize, more: bool) -> String {
 
 impl AppState {
     pub fn open_org_office(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        cx.emit(AppEvent::OrgOffice(Some(user_id.to_owned())));
+        self.org_office_request = Some(user_id.to_owned());
+        cx.emit(AppEvent::OrgOffice(true));
         cx.notify();
+    }
+
+    /// Kept until a main window takes it: the office can be asked for while there is none.
+    pub fn take_org_office_request(&mut self) -> Option<String> {
+        self.org_office_request.take()
     }
 
     pub fn org_office_of(&self, focus: &str) -> OrgOffice {
@@ -179,14 +185,19 @@ impl AppState {
     }
 
     fn load_missing_team(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        if !self.profiles.get(user_id).is_some_and(|entry| entry.failed) {
+            // Skips what is fresh. An older profile stays on screen until the new one is here.
+            self.request_profile(user_id, false, cx);
+        }
         let entry = self.profiles.entry(user_id.to_owned()).or_default();
         let Some(profile) = &entry.profile else {
-            if !entry.fetching && !entry.failed {
-                self.request_profile(user_id, false, cx);
-            }
             return;
         };
-        if profile.reports_extent == ReportsExtent::All || entry.team != Load::Idle {
+        let complete = matches!(
+            profile.reports_extent,
+            ReportsExtent::All | ReportsExtent::Withheld
+        );
+        if complete || entry.fetching || entry.team != Load::Idle {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -417,6 +428,17 @@ mod tests {
         let room = room(org_office(PRIYA_ID, &profiles, None));
         assert!(room.more);
         assert_eq!(count_label(room.team.len(), room.more), "4+");
+    }
+
+    #[test]
+    fn a_withheld_team_is_not_counted_as_complete() {
+        let mut profiles = cache(&[DEMO_USER_ID, PRIYA_ID]);
+        let priya = profiles.get_mut(PRIYA_ID).unwrap();
+        let profile = Arc::make_mut(priya.profile.as_mut().unwrap());
+        profile.direct_reports.clear();
+        profile.reports_extent = ReportsExtent::Withheld;
+        let room = room(org_office(DEMO_USER_ID, &profiles, None));
+        assert_eq!(count_label(room.team.len(), room.more), "1+");
     }
 
     #[test]

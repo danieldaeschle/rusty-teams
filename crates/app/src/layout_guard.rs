@@ -1801,6 +1801,33 @@ pub(crate) mod frames {
         visual.simulate_keystrokes("escape");
         collect(&mut visual, None);
         assert!(visual.debug_bounds(DIALOG_TAG).is_none());
+
+        // Opened from a person in the switcher, it replaces the switcher.
+        visual.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::views::actions::OpenSwitcher), cx)
+        });
+        collect(&mut visual, None);
+        visual.update(|_, cx| app.update(cx, |state, cx| state.open_org_office(PRIYA, cx)));
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DIALOG_TAG).is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(DIALOG_TAG).is_none());
+
+        // A shortcut that goes elsewhere does not act on a page hidden under it.
+        for shortcut in [
+            Box::new(crate::views::shortcuts::OpenChatsTab) as Box<dyn gpui_kit::Action>,
+            Box::new(crate::views::shortcuts::OpenCalendar),
+            Box::new(crate::views::shortcuts::FindInChat),
+        ] {
+            visual.update(|_, cx| app.update(cx, |state, cx| state.open_org_office(PRIYA, cx)));
+            collect(&mut visual, None);
+            assert!(visual.debug_bounds(DIALOG_TAG).is_some());
+            let name = shortcut.name();
+            visual.update(|window, cx| window.dispatch_action(shortcut, cx));
+            collect(&mut visual, None);
+            assert!(visual.debug_bounds(DIALOG_TAG).is_none(), "{name}");
+        }
     }
 
     #[gpui_kit::test]

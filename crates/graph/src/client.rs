@@ -262,7 +262,7 @@ impl Graph {
         Page::parse(body, scope)
     }
 
-    async fn collect_pages<T: DeserializeOwned>(
+    pub(crate) async fn collect_pages<T: DeserializeOwned>(
         &self,
         url: &str,
         answer: ApiResponse,

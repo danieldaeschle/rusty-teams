@@ -683,8 +683,8 @@ impl AppShell {
                 if matches!(event, AppEvent::Profile) {
                     this.open_profile_card(window, cx);
                 }
-                if let AppEvent::OrgOffice(person) = event {
-                    this.show_org_office(person.clone(), window, cx);
+                if let AppEvent::OrgOffice(open) = event {
+                    this.follow_org_office(*open, window, cx);
                 }
                 if shell_event(event) {
                     cx.notify();
@@ -835,6 +835,10 @@ impl AppShell {
             shell.restore_last_view(window, cx);
         }
         shell.apply_open_target(cx);
+        // Asked for in a chat window while the main window was closed.
+        cx.defer_in(window, |this, window, cx| {
+            this.follow_org_office(true, window, cx)
+        });
         // A shutdown or log-off may end the app without a quit, so a change is saved soon after it.
         // The conversation tells when a thread opens, the sidebar when the tab changes.
         let (conversation, sidebar) = (shell.conversation.clone(), shell.sidebar.clone());
@@ -1670,6 +1674,19 @@ impl AppShell {
         cx.notify();
     }
 
+    fn follow_org_office(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.show_org_office(None, window, cx);
+            return;
+        }
+        let person = self
+            .state
+            .update(cx, |state, _| state.take_org_office_request());
+        if person.is_some() {
+            self.show_org_office(person, window, cx);
+        }
+    }
+
     fn show_org_office(
         &mut self,
         person: Option<String>,
@@ -1686,10 +1703,8 @@ impl AppShell {
             }
             return;
         };
-        // The card can sit in a chat window of its own.
-        if !window.is_window_active() {
-            window.activate_window();
-        }
+        // The card can belong to a person in the switcher, which would lie above the office.
+        self.switcher = None;
         if let Some(office) = &self.org_office {
             office.update(cx, |office, cx| office.show(person, cx));
             return;
@@ -1830,13 +1845,20 @@ impl AppShell {
         }
     }
 
+    /// For shortcuts that go somewhere else in the window.
+    fn leave_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_org_office(None, window, cx);
+        self.close_lightbox(window, cx);
+    }
+
     pub(crate) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.lightbox {
             Some(lightbox) => {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
-            None if self.org_office.is_some() => {
+            // A form opened from a card above the office keeps its keys.
+            None if self.org_office.is_some() && self.state.read(cx).task_dialog.is_none() => {
                 if let Some(office) = &self.org_office {
                     window.focus(&office.focus_handle(cx), cx)
                 }
@@ -2263,8 +2285,7 @@ impl Render for AppShell {
                 this.toggle_switcher("", Goal::FirstResult, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
-                this.show_org_office(None, window, cx);
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleCallMute, _, cx| {
@@ -2294,30 +2315,30 @@ impl Render for AppShell {
                 this.toggle_shortcuts_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenActivity, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_activity(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSaved, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.open_quick_view(QuickView::Saved, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &OpenCalendar, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
                 this.calendar
                     .update(cx, |calendar, cx| calendar.focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_agents(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChatsTab, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_chats(cx));
             }))
@@ -2329,7 +2350,7 @@ impl Render for AppShell {
                     this.switcher = None;
                     cx.notify();
                 }
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.state.update(cx, |state, cx| {
                     state.close_quick_view(cx);
                     state.close_search_page(cx);
@@ -2344,7 +2365,7 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenChatFilter, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.toggle_filter_box(window, cx));
             }))
@@ -2379,23 +2400,23 @@ impl Render for AppShell {
                 this.act_on_list(SidebarView::collapse_list, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenChannelsTab, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_channels(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenCallsTab, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calls(cx));
             }))
             .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.select_adjacent(Step::Previous, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
-                this.close_lightbox(window, cx);
+                this.leave_overlays(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.select_adjacent(Step::Next, cx));
             }))
@@ -2450,7 +2471,7 @@ impl Render for AppShell {
                 change_zoom(&this.state, WindowZoom::Reset, cx)
             }))
             .on_action(cx.listener(|this, _: &JumpToLastReadOrNewest, _, cx| {
-                if this.lightbox.is_some() {
+                if this.lightbox.is_some() || this.org_office.is_some() {
                     cx.propagate();
                     return;
                 }
