@@ -209,6 +209,8 @@ async fn answer(
 ) -> Response {
     let result = match (noun.as_str(), verb.as_str()) {
         ("app", "status") => commands.status(),
+        ("app", "quit") => commands.control_app(AppRequest::Quit).await,
+        ("app", "update") => commands.control_app(AppRequest::Update).await,
         ("app", "report") => commands.ask_app(AppRequest::Report).await,
         ("org", "list") => match parse(&body) {
             Ok(asked) => commands.orgs(asked).await,
@@ -1042,11 +1044,22 @@ impl Commands {
         asked.cut(orgs.as_array().cloned().unwrap_or_default())
     }
 
-    async fn all_settings(&self) -> Result<Vec<Value>, Failure> {
+    fn may_use_settings(&self) -> Result<(), Failure> {
         let policy = self.policy();
-        if !policy.enabled || !policy.settings {
-            return Err(Failure::new("access_off", SETTINGS_DISABLED));
+        if policy.enabled && policy.settings {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", SETTINGS_DISABLED))
         }
+    }
+
+    async fn control_app(&self, request: AppRequest) -> Answer {
+        self.may_use_settings()?;
+        self.ask_app(request).await
+    }
+
+    async fn all_settings(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_settings()?;
         let settings = self.ask_app(AppRequest::Settings).await?;
         Ok(settings.as_array().cloned().unwrap_or_default())
     }

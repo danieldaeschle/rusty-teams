@@ -13,6 +13,8 @@ teams message search "release notes" --from Mara
 
 `teams org list` shows the organizations of your account. `teams app report` writes the files for a bug report on this computer and shows the folder.
 
+`teams app quit` quits the app; during a call it asks in its window first (`asking`). `teams app update` restarts the app into an update that is ready (`installing`), otherwise the app looks for one and shows the result in its window (`checking`). Both need **App settings**.
+
 `teams app open CONVERSATION [MESSAGE]` shows a conversation in the app, which marks it as read.
 
 `teams --help` lists all commands, `teams message list --help` explains one.

@@ -325,6 +325,9 @@ pub struct StatusChange {
 pub enum AppRequest {
     /// The orgs of the account.
     Orgs,
+    Quit,
+    /// Restarts into an update that is ready, or looks for one.
+    Update,
     /// Writes the files for a bug report and answers with their folder.
     Report,
     /// The running call, or null.

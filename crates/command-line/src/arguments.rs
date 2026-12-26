@@ -209,6 +209,10 @@ pub enum AppVerb {
     /// Writes the files for a bug report on this computer and shows where. Look through them
     /// before you send them.
     Report,
+    /// Restarts the app into an update that is ready. Without one the app looks for it.
+    Update,
+    /// Quits the app. During a call it asks in its window first.
+    Quit,
     /// The script that completes commands in your shell.
     Completion { shell: clap_complete::Shell },
 }
@@ -736,6 +740,14 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
             clap_complete::generate(shell, &mut Arguments::command(), "teams", &mut script);
             std::io::Write::write_all(&mut std::io::stdout(), &script)?;
             Ok(())
+        }
+        AppVerb::Update => {
+            let done = Client::new()?.ask("app", "update", &json!({})).await?;
+            printer.single(&done, |item| text_of(item, "state"))
+        }
+        AppVerb::Quit => {
+            let done = Client::new()?.ask("app", "quit", &json!({})).await?;
+            printer.single(&done, |item| text_of(item, "state"))
         }
         AppVerb::Report => {
             let done = Client::new()?.ask("app", "report", &json!({})).await?;
@@ -1560,6 +1572,8 @@ mod tests {
         assert!(parses("teams meeting list --calendar ID --until +7d"));
         assert!(parses("teams app open 19:x 1"));
         assert!(parses("teams app report"));
+        assert!(parses("teams app update"));
+        assert!(parses("teams app quit"));
         assert!(parses("teams org list"));
         assert!(parses("teams file add 19:x a.txt b.txt --no-wait"));
         assert!(!parses("teams file add 19:x"));

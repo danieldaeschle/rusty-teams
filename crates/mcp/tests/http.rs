@@ -3748,7 +3748,13 @@ async fn meeting_options_are_checked_and_wait_for_the_user() {
 #[tokio::test]
 async fn the_app_settings_need_their_own_right() {
     let harness = Harness::start(true).await;
-    for path in ["setting/list", "setting/get", "setting/set"] {
+    for path in [
+        "setting/list",
+        "setting/get",
+        "setting/set",
+        "app/quit",
+        "app/update",
+    ] {
         let asked = json!({"key": "all_off", "value": "on"});
         let (status, _) = command(&harness, path, asked).await;
         assert_eq!(status, 403, "{path}");

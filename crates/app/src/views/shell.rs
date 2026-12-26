@@ -109,6 +109,7 @@ pub struct Startup {
 pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx: &mut App) {
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
+    crate::command_control::install(cx);
     cx.set_global(AppHooks {
         raise_meeting: |state, cx| {
             if let Some(windows) = call_windows(cx)
@@ -934,6 +935,7 @@ impl AppShell {
         if !self.state.read(cx).shown {
             return;
         }
+        cx.set_global(crate::command_control::ShownShell(cx.weak_entity()));
         if matches!(
             self.update,
             UpdateStatus::Failed(_) | UpdateStatus::Installing
@@ -1030,7 +1032,11 @@ impl AppShell {
         }
     }
 
-    fn restart_into_update(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn update_status(&self) -> &UpdateStatus {
+        &self.update
+    }
+
+    pub(crate) fn restart_into_update(&mut self, cx: &mut Context<Self>) {
         if self.update == UpdateStatus::Installing {
             return;
         }

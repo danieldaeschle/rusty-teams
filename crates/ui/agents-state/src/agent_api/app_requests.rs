@@ -1,6 +1,6 @@
 //! What the `teams` command asks the app itself, mostly about the running call.
 
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::CallSummary;
@@ -8,7 +8,38 @@ use state::notify::settings as device_settings;
 
 use crate::app_state::AppEvent;
 
+/// What the program itself does for the command. Each answers with what happens now.
+#[derive(Clone, Copy)]
+pub struct AppControl {
+    pub quit: fn(&mut App) -> &'static str,
+    pub update: fn(&mut App) -> Result<&'static str, &'static str>,
+}
+
+impl Global for AppControl {}
+
+fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
+    if !matches!(request, AppRequest::Quit | AppRequest::Update) {
+        return None;
+    }
+    let Some(control) = cx.try_global::<AppControl>().copied() else {
+        return Some(Err("the app is not ready yet".to_owned()));
+    };
+    let state = if matches!(request, AppRequest::Quit) {
+        Ok((control.quit)(cx))
+    } else {
+        (control.update)(cx)
+    };
+    Some(
+        state
+            .map(|state| json!({"state": state}))
+            .map_err(str::to_owned),
+    )
+}
+
 pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
+    if let Some(answer) = control(&request, cx) {
+        return answer;
+    }
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
@@ -60,6 +91,8 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     let call = app
         .update(cx, |state, cx| match request {
             AppRequest::Orgs
+            | AppRequest::Quit
+            | AppRequest::Update
             | AppRequest::Report
             | AppRequest::Agents
             | AppRequest::Settings

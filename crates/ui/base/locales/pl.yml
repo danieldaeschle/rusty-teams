@@ -531,7 +531,7 @@ settings:
     runs: "Uruchomienia agentów"
     runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
     app_settings: "Ustawienia aplikacji"
-    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia powiadomień, dźwięków i zasobnika na tym urządzeniu. Nie może zmieniać tego, co jest tu dozwolone"
+    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia powiadomień, dźwięków i zasobnika na tym urządzeniu. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

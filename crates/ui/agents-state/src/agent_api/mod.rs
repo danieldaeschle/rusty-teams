@@ -28,6 +28,7 @@ use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
+pub use app_requests::AppControl;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;

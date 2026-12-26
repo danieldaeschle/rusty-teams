@@ -6,6 +6,7 @@
 mod account_session;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod command_control;
 #[cfg(windows)]
 mod console_starter;
 #[cfg(test)]
