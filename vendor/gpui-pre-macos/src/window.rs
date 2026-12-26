@@ -1469,7 +1469,7 @@ impl PlatformWindow for MacWindow {
             .detach();
     }
 
-    fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
+    fn move_to(&mut self, origin: Point<Pixels>) {
         let this = self.0.lock();
         let window = this.native_window;
         let closed = this.closed.clone();
@@ -1481,19 +1481,12 @@ impl PlatformWindow for MacWindow {
                         return;
                     }
                     let screen_frame = NSScreen::frame(screen);
-                    let frame = NSRect::new(
-                        NSPoint::new(
-                            screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
-                            screen_frame.origin.y + screen_frame.size.height
-                                - bounds.origin.y.as_f32() as f64
-                                - bounds.size.height.as_f32() as f64,
-                        ),
-                        NSSize::new(
-                            bounds.size.width.as_f32() as f64,
-                            bounds.size.height.as_f32() as f64,
-                        ),
+                    let top_left = NSPoint::new(
+                        screen_frame.origin.x + origin.x.as_f32() as f64,
+                        screen_frame.origin.y + screen_frame.size.height
+                            - origin.y.as_f32() as f64,
                     );
-                    window.setFrame_display_(frame, YES);
+                    window.setFrameTopLeftPoint_(top_left);
                 })
             })
             .detach();

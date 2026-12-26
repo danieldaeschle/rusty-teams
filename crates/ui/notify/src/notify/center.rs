@@ -131,13 +131,8 @@ impl OpenWindow {
         }
         self.handle
             .update(cx, |_, window, cx| {
-                window.set_bounds(Bounds::new(
-                    point(px(x as f32 / scale), px(slot.y as f32 / scale)),
-                    size(
-                        px(slot.width as f32 / scale),
-                        px(slot.height as f32 / scale),
-                    ),
-                ));
+                // The size is the card's own: with client decorations it is more than the slot.
+                window.move_to(point(px(x as f32 / scale), px(slot.y as f32 / scale)));
                 window.bounds_changed(cx);
             })
             .ok();
@@ -4165,22 +4160,16 @@ mod tests {
             open_window.place(first, first.x, 1.0, cx);
             assert_eq!(
                 any_handle
-                    .update(cx, |_, window, _| window.bounds())
+                    .update(cx, |_, window, _| window.bounds().origin)
                     .unwrap(),
-                super::Bounds::new(
-                    super::point(super::px(900.), super::px(500.)),
-                    super::size(super::px(340.), super::px(110.)),
-                )
+                super::point(super::px(900.), super::px(500.))
             );
             open_window.place(second, second.x, 1.0, cx);
             assert_eq!(
                 any_handle
-                    .update(cx, |_, window, _| window.bounds())
+                    .update(cx, |_, window, _| window.bounds().origin)
                     .unwrap(),
-                super::Bounds::new(
-                    super::point(super::px(900.), super::px(620.)),
-                    super::size(super::px(340.), super::px(110.)),
-                )
+                super::point(super::px(900.), super::px(620.))
             );
         });
     }

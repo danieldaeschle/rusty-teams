@@ -2793,9 +2793,10 @@ impl Window {
         self.platform_window.resize(size);
     }
 
-    /// Set the position and size of the window in display coordinates.
-    pub fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
-        self.platform_window.set_bounds(bounds);
+    /// Moves the top left corner of the window, in display coordinates, and keeps its size.
+    /// Does nothing on Wayland, where only the compositor places windows.
+    pub fn move_to(&mut self, origin: Point<Pixels>) {
+        self.platform_window.move_to(origin);
     }
 
     /// Returns whether or not the window is currently fullscreen

@@ -1483,29 +1483,14 @@ impl PlatformWindow for X11Window {
         xcb_flush(&self.0.xcb);
     }
 
-    fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
-        let state = self.0.state.borrow();
-        let origin = bounds.origin.to_device_pixels(state.scale_factor);
-        let size = bounds.size.to_device_pixels(state.scale_factor);
-        let x = origin.x.0;
-        let y = origin.y.0;
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
-
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let origin = origin.to_device_pixels(self.0.state.borrow().scale_factor);
+        let (x, y) = (origin.x.0, origin.y.0);
         check_reply(
-            || {
-                format!(
-                    "X11 ConfigureWindow failed. x: {}, y: {}, width: {}, height: {}",
-                    x, y, width, height
-                )
-            },
+            || format!("X11 ConfigureWindow failed. x: {x}, y: {y}"),
             self.0.xcb.configure_window(
                 self.0.x_window,
-                &xproto::ConfigureWindowAux::new()
-                    .x(x)
-                    .y(y)
-                    .width(width)
-                    .height(height),
+                &xproto::ConfigureWindowAux::new().x(x).y(y),
             ),
         )
         .log_err();
