@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const GALLERY_MAX: usize = 9;
+const GALLERY_MIN: usize = 2;
+const GALLERY_TILE_MIN: f32 = 160.;
 pub const FILMSTRIP_MAX: usize = 6;
 pub const FILMSTRIP_MIN_WIDTH: f32 = 160.;
 pub const SWAP_AFTER_SPEAKING: Duration = Duration::from_secs(2);
@@ -63,22 +65,36 @@ pub fn split_overflow(others: usize, own_cells: usize, capacity: usize) -> Overf
 }
 
 /// The first gallery page holds the own tile and the speakers; later pages hold the rest, a full grid each, like Teams.
-pub fn first_page_size(others: usize, own_cells: usize) -> usize {
-    others.min(GALLERY_MAX.saturating_sub(own_cells).max(1))
+/// `cells`: what one page holds, see [`gallery_cells`].
+pub fn first_page_size(others: usize, own_cells: usize, cells: usize) -> usize {
+    others.min(cells.saturating_sub(own_cells).max(1))
 }
 
-pub fn gallery_pages(others: usize, own_cells: usize) -> usize {
-    let rest = others - first_page_size(others, own_cells);
-    1 + rest.div_ceil(GALLERY_MAX)
+/// How many tiles fit on a page before they get too small to see anybody.
+pub fn gallery_cells(width: f32, height: f32, gap: f32) -> usize {
+    (GALLERY_MIN + 1..=GALLERY_MAX)
+        .rev()
+        .find(|cells| gallery_grid(*cells, width, height, gap).tile_width >= GALLERY_TILE_MIN)
+        .unwrap_or(GALLERY_MIN)
 }
 
-pub fn gallery_page_range(others: usize, own_cells: usize, page: usize) -> std::ops::Range<usize> {
-    let first = first_page_size(others, own_cells);
+pub fn gallery_pages(others: usize, own_cells: usize, cells: usize) -> usize {
+    let rest = others - first_page_size(others, own_cells, cells);
+    1 + rest.div_ceil(cells)
+}
+
+pub fn gallery_page_range(
+    others: usize,
+    own_cells: usize,
+    cells: usize,
+    page: usize,
+) -> std::ops::Range<usize> {
+    let first = first_page_size(others, own_cells, cells);
     if page == 0 {
         return 0..first;
     }
-    let start = (first + (page - 1) * GALLERY_MAX).min(others);
-    start..(start + GALLERY_MAX).min(others)
+    let start = (first + (page - 1) * cells).min(others);
+    start..(start + cells).min(others)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -406,16 +422,39 @@ mod tests {
     }
 
     #[test]
+    fn a_small_stage_shows_fewer_people_per_page() {
+        assert_eq!(gallery_cells(1600., 900., 20.), GALLERY_MAX);
+        assert_eq!(gallery_cells(590., 500., 20.), GALLERY_MAX);
+        for (width, height) in [(440., 500.), (272., 400.), (400., 260.), (200., 900.)] {
+            let cells = gallery_cells(width, height, 20.);
+            assert!(
+                (3..GALLERY_MAX).contains(&cells),
+                "{width}x{height}: {cells}"
+            );
+            assert!(gallery_grid(cells, width, height, 20.).tile_width >= 160.);
+            assert!(gallery_grid(cells + 1, width, height, 20.).tile_width < 160.);
+        }
+        assert_eq!(
+            gallery_cells(100., 80., 20.),
+            2,
+            "never a page for one person"
+        );
+        assert_eq!(gallery_pages(9, 1, 4), 3);
+        assert_eq!(gallery_page_range(9, 1, 4, 0), 0..3);
+        assert_eq!(gallery_page_range(9, 1, 4, 2), 7..9);
+    }
+
+    #[test]
     fn a_big_gallery_pages_through_everyone_once() {
-        assert_eq!(gallery_pages(8, 1), 1);
-        assert_eq!(gallery_pages(9, 1), 2);
-        assert_eq!(gallery_pages(9, 0), 1);
-        assert_eq!(gallery_pages(26, 1), 3);
-        assert_eq!(gallery_page_range(26, 1, 0), 0..8);
-        assert_eq!(gallery_page_range(26, 1, 1), 8..17);
-        assert_eq!(gallery_page_range(26, 1, 2), 17..26);
-        assert_eq!(gallery_page_range(0, 1, 0), 0..0);
-        assert_eq!(gallery_pages(0, 1), 1);
+        assert_eq!(gallery_pages(8, 1, GALLERY_MAX), 1);
+        assert_eq!(gallery_pages(9, 1, GALLERY_MAX), 2);
+        assert_eq!(gallery_pages(9, 0, GALLERY_MAX), 1);
+        assert_eq!(gallery_pages(26, 1, GALLERY_MAX), 3);
+        assert_eq!(gallery_page_range(26, 1, GALLERY_MAX, 0), 0..8);
+        assert_eq!(gallery_page_range(26, 1, GALLERY_MAX, 1), 8..17);
+        assert_eq!(gallery_page_range(26, 1, GALLERY_MAX, 2), 17..26);
+        assert_eq!(gallery_page_range(0, 1, GALLERY_MAX, 0), 0..0);
+        assert_eq!(gallery_pages(0, 1, GALLERY_MAX), 1);
     }
 
     #[test]

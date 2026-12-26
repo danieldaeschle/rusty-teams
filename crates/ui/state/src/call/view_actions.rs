@@ -9,7 +9,7 @@ use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
 use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
-use super::{drawn_scale, gallery_page, measured_stage, video_wants};
+use super::{drawn_scale, gallery_page, measured_stage, stage_gallery_cells, video_wants};
 use crate::app_state::{AppEvent, AppState};
 
 const CHROME_TOUCH_THROTTLE: Duration = Duration::from_millis(250);
@@ -134,10 +134,11 @@ impl AppState {
     }
 
     pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) -> bool {
-        let changed = self
-            .call
-            .as_mut()
-            .is_some_and(|call| call.model.refresh_layout(Instant::now()));
+        let changed = self.call.as_mut().is_some_and(|call| {
+            let cells = stage_gallery_cells(measured_stage(call));
+            let resized = std::mem::replace(&mut call.model.gallery_cells, cells) != cells;
+            call.model.refresh_layout(Instant::now()) || resized
+        });
         self.sync_video_wants();
         if changed {
             cx.notify();

@@ -25,7 +25,8 @@ use super::push_to_talk::PushToTalk;
 use super::report::SharedRecorder;
 use super::share_view::ShareStage;
 use super::stage_layout::{
-    FILMSTRIP_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size, split_overflow,
+    FILMSTRIP_MAX, GALLERY_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size,
+    split_overflow,
 };
 use super::transcript::{Transcript, TranscriptEntry};
 use super::view_settings::{CallLayout, ViewSettings};
@@ -409,6 +410,8 @@ pub struct CallModel {
     pub meeting_chat_post: Option<(String, String)>,
     pub view: ViewSettings,
     pub gallery_page: usize,
+    /// How many people a gallery page holds, fewer in a small window.
+    pub gallery_cells: usize,
     rotation: VisibleRotation,
     stage_speaker: Option<String>,
     recent_speakers: Vec<String>,
@@ -488,6 +491,7 @@ impl CallModel {
             meeting_chat_post: None,
             view: ViewSettings::default(),
             gallery_page: 0,
+            gallery_cells: GALLERY_MAX,
             rotation: VisibleRotation::default(),
             stage_speaker: None,
             recent_speakers: Vec::new(),
@@ -1240,7 +1244,7 @@ impl CallModel {
             _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
-                return first_page_size(others, self.own_cells());
+                return first_page_size(others, self.own_cells(), self.gallery_cells);
             }
         };
         split_overflow(others, self.own_cells(), cells).shown
@@ -2244,7 +2248,7 @@ mod tests {
     #[test]
     fn a_pinned_person_outside_the_grid_moves_into_it() {
         let mut model = crowd(12);
-        let grid = first_page_size(12, 1);
+        let grid = first_page_size(12, 1, GALLERY_MAX);
         assert_eq!(grid, 8);
         assert!(!shown_mris(&model)[..grid].contains(&"8:orgid:p11".to_owned()));
         model.toggle_pin("8:orgid:p11");
@@ -2258,7 +2262,7 @@ mod tests {
         assert_eq!(model.own_cells(), 1);
         model.view.hide_me = true;
         assert_eq!(model.own_cells(), 0);
-        assert_eq!(first_page_size(12, model.own_cells()), 9);
+        assert_eq!(first_page_size(12, model.own_cells(), GALLERY_MAX), 9);
     }
 
     #[test]
