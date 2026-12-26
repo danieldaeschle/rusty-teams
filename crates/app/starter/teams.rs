@@ -27,6 +27,11 @@ fn main() {
     };
     // The app itself runs on without the shell.
     if words::is_command(&words) {
-        exit(app.wait().ok().and_then(|status| status.code()).unwrap_or(1));
+        exit(
+            app.wait()
+                .ok()
+                .and_then(|status| status.code())
+                .unwrap_or(1),
+        );
     }
 }
