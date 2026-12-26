@@ -7,7 +7,7 @@
 //! Set the device to 192 kHz or 5.1 in the Windows sound settings to check a format that only
 //! Windows' converter can play (ADR 0078); at 48 kHz stereo only the normal path runs, so the
 //! device's format is printed too. Exits with 1 when the tone does not come out, stops for longer
-//! than 100 ms, or the reopenings leak handles.
+//! than 100 ms, the volume does not follow, or the reopenings leak handles.
 
 #[cfg(windows)]
 #[tokio::main]
@@ -127,6 +127,21 @@ mod probe {
                 }
             }
         }
+        let mut quieter = Vec::new();
+        for gain in [0.5, 0.0, 1.0] {
+            factory.set_adm_playout_gain(gain);
+            let changed = Instant::now();
+            let mut heard = Vec::new();
+            while changed.elapsed() < Duration::from_secs(2) {
+                tick.tick().await;
+                while let Some(frame) = queue.next_frame() {
+                    if changed.elapsed() > Duration::from_secs(1) {
+                        heard.extend_from_slice(&frame);
+                    }
+                }
+            }
+            quieter.push(rms(&heard));
+        }
         drop(capture);
         sender.close();
         receiver.close();
@@ -152,7 +167,16 @@ mod probe {
             played.len() as f32 / SAMPLE_RATE as f32,
             longest_gap * 20
         );
-        opened && reopened && level > AUDIBLE && clean > CLEAN && longest_gap <= LONGEST_GAP
+        println!("level at half, no and full volume: {quieter:.3?}");
+        let scaled = (0.4..0.6).contains(&(quieter[0] / level))
+            && quieter[1] < 0.001
+            && (0.9..1.1).contains(&(quieter[2] / level));
+        opened
+            && scaled
+            && reopened
+            && level > AUDIBLE
+            && clean > CLEAN
+            && longest_gap <= LONGEST_GAP
     }
 
     fn handles() -> u32 {

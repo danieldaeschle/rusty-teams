@@ -859,7 +859,7 @@ mod tests {
                 ]
             })
         };
-        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+        let send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
             let next =
                 apply_action(watcher.current(), action, watcher.next_sequence(), now).unwrap();
             watcher.record_local(operation.to_owned(), next);
@@ -900,7 +900,7 @@ mod tests {
             })
         };
         let mut watcher = MeetingTimerWatcher::default();
-        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+        let send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
             let next = apply_action(
                 watcher.current(),
                 action,
