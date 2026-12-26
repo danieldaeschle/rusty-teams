@@ -42,7 +42,8 @@ log("launches.log", tag.split("=", 1)[1])
 if flag("agent-breaks"):
     sys.exit(1)
 if agent == "claude" and "claude-lost" in args:
-    # Claude Code cannot resume this session: it ends before it says anything.
+    # Claude Code cannot resume this session.
+    sys.stderr.write("No conversation found with session ID: claude-lost\n")
     sys.exit(1)
 
 if agent == "llm":

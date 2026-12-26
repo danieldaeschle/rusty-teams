@@ -93,9 +93,19 @@ if "--resume" in sys.argv and session_id == "missing-session":
     sys.stderr.flush()
     sys.exit(1)
 
+if "--resume" in sys.argv and session_id == "unreachable-session":
+    sys.stderr.write("wrapper: the server is not reachable\n")
+    sys.exit(1)
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+if "--resume" in sys.argv and session_id == "missing-reported":
+    # As Claude Code 2.1 does, without an init first.
+    error = "No conversation found with session ID: " + session_id
+    emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": session_id, "errors": [error]})
+    sys.exit(1)
 
 emit({"type": "system", "subtype": "init", "session_id": session_id})
 
@@ -938,40 +948,57 @@ async fn claude_falls_back_with_fresh_prompt_when_resume_missing_but_keeps_sessi
         ..AgentProfile::default()
     };
 
-    // Case 1: missing persisted session -> emits SessionReset and sends `fresh_prompt`.
-    let mut session = PanelSession::start(PanelSessionConfig {
-        profile: profile.clone(),
-        working_dir: dir.path().to_string_lossy().into_owned(),
-        system_prompt: String::new(),
-        resume_session_id: Some("missing-session".to_owned()),
-        model_override: None,
-        mcp: None,
-        mcp_config_directory: None,
-    });
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let outcome = session
-        .ask(
-            "followup-only".to_owned(),
-            "FULL_CONTEXT_PROMPT".to_owned(),
-            tx,
-        )
-        .await;
-    let events: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert!(events.contains(&PanelSessionEvent::SessionReset));
-    match outcome {
-        PanelTurnOutcome::Completed {
-            final_text,
-            session_id,
-        } => {
-            assert!(
-                final_text.contains("first=FULL_CONTEXT_PROMPT"),
-                "{final_text}"
-            );
-            assert_ne!(session_id.as_deref(), Some("missing-session"));
+    // Case 1: missing persisted session -> emits SessionReset and sends `fresh_prompt`. Any other
+    // failed start keeps the session, and the question is not asked again.
+    for (saved, missing) in [
+        ("missing-session", true),
+        ("missing-reported", true),
+        ("unreachable-session", false),
+    ] {
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: profile.clone(),
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: String::new(),
+            resume_session_id: Some(saved.to_owned()),
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let outcome = session
+            .ask(
+                "followup-only".to_owned(),
+                "FULL_CONTEXT_PROMPT".to_owned(),
+                tx,
+            )
+            .await;
+        let events: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(events.contains(&PanelSessionEvent::SessionReset), missing);
+        match outcome {
+            PanelTurnOutcome::Completed {
+                final_text,
+                session_id,
+            } if missing => {
+                assert!(
+                    final_text.contains("first=FULL_CONTEXT_PROMPT"),
+                    "{final_text}"
+                );
+                assert_ne!(session_id.as_deref(), Some(saved));
+                let failed =
+                    |event: &PanelSessionEvent| matches!(event, PanelSessionEvent::TurnFailed(_));
+                assert!(!events.iter().any(failed), "{events:?}");
+            }
+            PanelTurnOutcome::Failed {
+                message,
+                session_id,
+            } if !missing => {
+                assert!(message.contains("not reachable"), "{message}");
+                assert_eq!(session_id.as_deref(), Some(saved));
+            }
+            other => panic!("{saved}: {other:?}"),
         }
-        other => panic!("expected fresh fallback completion, got {other:?}"),
+        session.shutdown();
     }
-    session.shutdown();
 
     // Case 2: healthy resumed session hits an API error -> keeps session ID and does NOT reset!
     let mut healthy = PanelSession::start(PanelSessionConfig {

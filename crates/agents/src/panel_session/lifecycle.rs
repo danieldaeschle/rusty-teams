@@ -24,6 +24,7 @@ use crate::runner::{
 /// How long an agent may take to exit by itself once its stdin is closed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const STOP_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+const STDERR_GRACE: Duration = Duration::from_millis(500);
 
 /// A running agent process and everything its teardown needs. Every exit after the launch goes
 /// through [`Self::finish`] or [`Self::kill`], so a WSL agent is also ended inside its distro.
@@ -105,6 +106,16 @@ impl AgentChild {
             .lock()
             .ok()
             .and_then(|lines| lines.back().cloned())
+    }
+
+    /// What the agent wrote to stderr last. It is read beside the agent's output: when that ended,
+    /// the reason why can still be on its way.
+    pub(super) async fn stderr_lines(&mut self) -> Vec<String> {
+        if !self.stderr_task.is_finished() {
+            let _ = tokio::time::timeout(STDERR_GRACE, &mut self.stderr_task).await;
+        }
+        let lines = self.stderr_tail.lock();
+        lines.map_or_else(|_| Vec::new(), |lines| lines.iter().cloned().collect())
     }
 
     /// `gone`: the agent's own process was seen to end.

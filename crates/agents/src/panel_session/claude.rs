@@ -11,6 +11,7 @@ use crate::panel_session::jsonrpc::interrupt_write_limit;
 use crate::panel_session::lifecycle::{
     AgentChild, resumable_session, settle_turn, show_unstreamed_answer,
 };
+use crate::panel_session::oneshot::refuses_session;
 use crate::panel_session::policy::{
     allowed_claude_tools_csv, disallowed_claude_tools_csv, friendly_tool_step,
     is_allowed_claude_tool,
@@ -78,6 +79,17 @@ struct ClaudeProcess {
 }
 
 impl ClaudeProcess {
+    /// Whether `said` is Claude Code's message that it does not have the session it was to resume.
+    fn refuses(&self, said: &str) -> bool {
+        self.resumed && !self.has_initialized && refuses_session(said, &self.launch_session_id)
+    }
+
+    /// As [`Self::refuses`], for a process that failed: it says so in its errors.
+    async fn refused_session(&mut self) -> bool {
+        let lines = self.agent.stderr_lines().await;
+        lines.iter().any(|line| self.refuses(line))
+    }
+
     /// Ends the process. Returns whether the stop is confirmed (see [`AgentChild::finish`]).
     async fn shutdown(self) -> bool {
         let Self {
@@ -604,7 +616,7 @@ async fn execute_turn(
                 message,
                 had_output,
                 keep_process,
-                resumed_before_init,
+                session_refused,
             } => {
                 // A first question that failed leaves a session too, once Claude Code named it.
                 if let Some(proc) = process.as_ref().filter(|proc| proc.has_initialized) {
@@ -614,11 +626,11 @@ async fn execute_turn(
                 if !keep_process && let Some(dead) = process.take() {
                     stopped = dead.shutdown().await;
                 }
-                // Only fall back to a fresh session when `--resume` itself failed before init
-                // (never on an API error on an already-initialized session). Not beside a process
+                // Only fall back to a fresh session when Claude Code said that it does not have the
+                // saved one: after any other failure that is still there. Not beside a process
                 // that may still run: a fresh session would work in the same folder. The fresh
                 // process does not resume, so this happens at most once per question.
-                if resumed_before_init && !had_output && stopped {
+                if session_refused && !had_output && stopped {
                     *active_session_id = None;
                     let _ = events.send(PanelSessionEvent::SessionReset);
                     continue;
@@ -653,7 +665,8 @@ enum SingleTurn {
         message: String,
         had_output: bool,
         keep_process: bool,
-        resumed_before_init: bool,
+        /// Claude Code does not have the session it was to resume.
+        session_refused: bool,
     },
 }
 
@@ -713,7 +726,7 @@ async fn run_single_turn(
             "content": prompt,
         }
     });
-    {
+    let written = {
         let write = write_json_line(&mut proc.stdin, &user_message);
         tokio::pin!(write);
         loop {
@@ -740,23 +753,19 @@ async fn run_single_turn(
                         });
                     }
                 },
-                result = &mut write => match result {
-                    Ok(()) => {
-                        proc.awaiting_first_question = false;
-                        break;
-                    }
-                    Err(message) => {
-                        return SingleTurn::Failed {
-                            message,
-                            had_output: false,
-                            keep_process: false,
-                            resumed_before_init: proc.resumed && !proc.has_initialized,
-                        };
-                    }
-                }
+                result = &mut write => break result,
             }
         }
+    };
+    if let Err(message) = written {
+        return SingleTurn::Failed {
+            message,
+            had_output: false,
+            keep_process: false,
+            session_refused: proc.refused_session().await,
+        };
     }
+    proc.awaiting_first_question = false;
 
     let mut turn = TurnReader::default();
     let mut session_reported = false;
@@ -870,7 +879,7 @@ async fn run_single_turn(
                                             message,
                                             had_output,
                                             keep_process: false,
-                                            resumed_before_init: proc.resumed && !proc.has_initialized,
+                                            session_refused: proc.refused_session().await,
                                         };
                                     }
                                     // The write was abandoned midway: the process is discarded.
@@ -911,12 +920,24 @@ async fn run_single_turn(
                                 handle_assistant_message(&value, &mut assistant_text, &mut last_step, &mut had_output, events);
                             }
                             Some("result") => {
+                                let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("");
+                                let is_error = value.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                                // It names the missing session as if it had it, and then exits.
+                                if is_error && !interrupt_requested {
+                                    let message = extract_result_error(&value, subtype);
+                                    if proc.refuses(&message) {
+                                        return SingleTurn::Failed {
+                                            message,
+                                            had_output,
+                                            keep_process: false,
+                                            session_refused: true,
+                                        };
+                                    }
+                                }
                                 proc.has_initialized = true;
                                 if let Some(id) = value.get("session_id").and_then(Value::as_str) {
                                     proc.session_id = id.to_owned();
                                 }
-                                let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("");
-                                let is_error = value.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                                 if subtype == "interrupted" || (interrupt_requested && (is_error || subtype != "success")) {
                                     let partial = if !streamed_text.is_empty() {
                                         streamed_text
@@ -959,7 +980,7 @@ async fn run_single_turn(
                                     message,
                                     had_output,
                                     keep_process: true,
-                                    resumed_before_init: false,
+                                    session_refused: false,
                                 };
                             }
                             _ => {}
@@ -992,7 +1013,7 @@ async fn run_single_turn(
                             message,
                             had_output,
                             keep_process: false,
-                            resumed_before_init: proc.resumed && !proc.has_initialized,
+                            session_refused: proc.refused_session().await,
                         };
                     }
                 }

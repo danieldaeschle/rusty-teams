@@ -330,7 +330,7 @@ impl ObservedRun {
 /// Whether output, or a line of the errors, is a CLI's message that it cannot resume `session_id` ("No conversation
 /// found with session ID: ..."). Kept narrow: an answer taken for it is asked for a second time,
 /// while a refusal in other words is only shown as the output of a failed run.
-fn refuses_session(output: &str, session_id: &str) -> bool {
+pub(super) fn refuses_session(output: &str, session_id: &str) -> bool {
     const NOUNS: [&str; 4] = ["session", "conversation", "thread", "chat"];
     const LONGEST: usize = 500;
     // Asked for each piece of an answer: a long one is not searched for where its text starts.
