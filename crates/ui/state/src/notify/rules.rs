@@ -87,6 +87,9 @@ pub struct Settings {
     pub show_in_tray: bool,
     pub close_to_tray: bool,
     pub mute_in_calls: bool,
+    /// Play Teams' own notification sounds instead of letting the OS alert sound accompany
+    /// Linux desktop notifications.
+    pub use_teams_sound: bool,
     pub sounds: SoundSettings,
 }
 
@@ -94,6 +97,12 @@ impl Settings {
     /// Linux already routes to its desktop service unless in-app delivery is forced.
     pub fn use_system_notifications(&self) -> bool {
         !self.in_app_only && (cfg!(target_os = "linux") || self.system_notifications)
+    }
+
+    /// Whether Rusty Teams plays its own notification sound instead of leaving the alert sound
+    /// to Linux desktop notifications.
+    pub fn plays_teams_notification_sound(&self) -> bool {
+        self.use_teams_sound || !cfg!(target_os = "linux") || !self.use_system_notifications()
     }
 }
 
@@ -110,6 +119,7 @@ impl Default for Settings {
             show_in_tray: true,
             close_to_tray: true,
             mute_in_calls: false,
+            use_teams_sound: true,
             sounds: SoundSettings::default(),
         }
     }

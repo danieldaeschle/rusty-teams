@@ -212,6 +212,8 @@ pub struct ToastModel {
     /// A local message reminder that came due: no reply, never bundled with new messages.
     pub reminder: bool,
     pub urgent: bool,
+    /// When true, the Linux desktop notification service plays its alert sound instead of Teams.
+    pub os_sound: bool,
     /// Set for a message of an org the window does not show; clicking switches to that org.
     pub org: Option<app_base::orgs::Org>,
     /// The loaded org whose state the message came from, when the window does not show it.
@@ -363,6 +365,7 @@ impl ToastStack {
             status_change: false,
             reminder: false,
             urgent: incoming.is_urgent(),
+            os_sound: false,
             org: None,
             source: None,
         });
@@ -407,6 +410,7 @@ impl ToastStack {
             status_change: false,
             reminder: false,
             urgent: false,
+            os_sound: false,
             org: None,
             source: None,
         });
@@ -448,6 +452,7 @@ impl ToastStack {
             status_change: true,
             reminder: false,
             urgent: false,
+            os_sound: false,
             org: None,
             source: None,
         });
@@ -483,6 +488,7 @@ impl ToastStack {
             status_change: false,
             reminder: true,
             urgent: false,
+            os_sound: false,
             org: None,
             source: None,
         });
@@ -526,6 +532,7 @@ impl ToastStack {
             status_change: false,
             reminder: false,
             urgent: false,
+            os_sound: false,
             org: Some(message.org.clone()),
             source: None,
         });

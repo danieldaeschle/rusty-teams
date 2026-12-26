@@ -39,6 +39,9 @@ pub struct BusNotification {
     pub urgency: u8,
     pub category: String,
     pub image: Option<NotificationImage>,
+    /// Ask the desktop notification daemon to stay silent (true when Teams plays its own sound
+    /// or the notification is muted/throttled).
+    pub suppress_sound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -669,6 +672,31 @@ async fn close_notification(connection: &Connection, id: u32) -> Result<(), Stri
         .map_err(|error| error.to_string())
 }
 
+fn notification_hints<'a>(note: &'a BusNotification) -> HashMap<&'a str, Value<'a>> {
+    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+    hints.insert("urgency", Value::U8(note.urgency));
+    hints.insert("category", Value::Str(note.category.as_str().into()));
+    hints.insert("desktop-entry", Value::Str(DESKTOP_ID.into()));
+    if note.suppress_sound {
+        hints.insert("suppress-sound", Value::Bool(true));
+    }
+
+    if let Some(image) = &note.image {
+        let rowstride = image.width * 4;
+        let value = Value::from((
+            image.width as i32,
+            image.height as i32,
+            rowstride as i32,
+            true,
+            8_i32,
+            4_i32,
+            image.rgba.clone(),
+        ));
+        hints.insert("image-data", value);
+    }
+    hints
+}
+
 async fn notify(
     connection: &Connection,
     note: &BusNotification,
@@ -690,25 +718,7 @@ async fn notify(
     }
     let action_refs: Vec<&str> = actions.iter().map(String::as_str).collect();
 
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-    hints.insert("urgency", Value::U8(note.urgency));
-    hints.insert("category", Value::Str(note.category.as_str().into()));
-    hints.insert("desktop-entry", Value::Str(DESKTOP_ID.into()));
-    hints.insert("suppress-sound", Value::Bool(true));
-
-    if let Some(image) = &note.image {
-        let rowstride = image.width * 4;
-        let value = Value::from((
-            image.width as i32,
-            image.height as i32,
-            rowstride as i32,
-            true,
-            8_i32,
-            4_i32,
-            image.rgba.clone(),
-        ));
-        hints.insert("image-data", value);
-    }
+    let hints = notification_hints(note);
 
     let reply = connection
         .call_method(
@@ -920,6 +930,7 @@ mod tests {
             urgency: 1,
             category: "im.received".into(),
             image: None,
+            suppress_sound: true,
         };
         let first = fingerprint(&note);
         note.image = Some(NotificationImage {
@@ -927,6 +938,8 @@ mod tests {
             height: 1,
             rgba: vec![0, 0, 0, 255],
         });
+        assert_eq!(first, fingerprint(&note));
+        note.suppress_sound = false;
         assert_eq!(first, fingerprint(&note));
         note.body = "two".into();
         assert_ne!(first, fingerprint(&note));
@@ -936,6 +949,29 @@ mod tests {
         note.message_count = Some(1);
         note.logical_key = "message:2".into();
         assert_ne!(first, fingerprint(&note));
+    }
+
+    #[test]
+    fn suppress_sound_hint_follows_the_notification_flag() {
+        let mut note = BusNotification {
+            logical_key: "message:1".into(),
+            message_count: Some(1),
+            replace_key: "conversation:a".into(),
+            summary: "Priya".into(),
+            body: "one".into(),
+            actions: Vec::new(),
+            timeout_ms: 6000,
+            urgency: 1,
+            category: "im.received".into(),
+            image: None,
+            suppress_sound: true,
+        };
+        assert_eq!(
+            notification_hints(&note).get("suppress-sound"),
+            Some(&Value::Bool(true))
+        );
+        note.suppress_sound = false;
+        assert!(!notification_hints(&note).contains_key("suppress-sound"));
     }
 
     #[test]

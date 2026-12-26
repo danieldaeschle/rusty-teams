@@ -64,6 +64,10 @@ fn serialize(settings: &Settings) -> String {
             "mute_in_calls".to_owned(),
             settings.mute_in_calls.to_string(),
         ),
+        (
+            "use_teams_sound".to_owned(),
+            settings.use_teams_sound.to_string(),
+        ),
     ]
     .into_iter()
     .chain(ringtones)
@@ -96,6 +100,7 @@ fn parse(text: &str) -> Settings {
             "show_in_tray" => settings.show_in_tray = flag,
             "close_to_tray" => settings.close_to_tray = flag,
             "mute_in_calls" => settings.mute_in_calls = flag,
+            "use_teams_sound" => settings.use_teams_sound = flag,
             _ => set_ringtone(&mut sounds.ringtones, key, value),
         }
     }
@@ -135,6 +140,7 @@ mod tests {
             show_in_tray: false,
             close_to_tray: false,
             mute_in_calls: true,
+            use_teams_sound: false,
             sounds: SoundSettings {
                 notification_sound: false,
                 notification_sound_type: AlertSound::Ping,
@@ -150,6 +156,21 @@ mod tests {
             },
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn use_teams_sound_defaults_on_and_falls_back_when_os_notifications_are_off() {
+        let defaults = parse("");
+        assert!(defaults.use_teams_sound);
+        assert!(defaults.plays_teams_notification_sound());
+        let mut os_sound = parse("use_teams_sound=false\nin_app_only=false");
+        assert!(!os_sound.use_teams_sound);
+        assert_eq!(
+            os_sound.plays_teams_notification_sound(),
+            !cfg!(target_os = "linux")
+        );
+        os_sound.in_app_only = true;
+        assert!(os_sound.plays_teams_notification_sound());
     }
 
     #[test]
