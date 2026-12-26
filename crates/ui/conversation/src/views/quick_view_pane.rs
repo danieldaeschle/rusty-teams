@@ -30,6 +30,7 @@ use crate::data::Person;
 use crate::format;
 use crate::local_previews::LocalPreview;
 use crate::reminders::ReminderSet;
+use crate::scheduled::{conversation_of, thread_root_of};
 use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_user};
 use crate::theme;
 
@@ -120,11 +121,14 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
             let LocalPreview::Draft(text) = preview else {
                 return None;
             };
+            // A draft of a channel thread opens that thread.
+            let thread_root = thread_root_of(conversation_id).map(str::to_owned);
+            let conversation_id = conversation_of(conversation_id);
             let place = place_of(sidebar, conversation_id)?;
             Some(QuickRow {
-                conversation_id: conversation_id.clone(),
-                message_id: None,
-                root_id: None,
+                conversation_id: conversation_id.to_owned(),
+                message_id: thread_root.clone(),
+                root_id: thread_root,
                 author_id: None,
                 author: place.clone(),
                 place: String::new(),
@@ -1052,6 +1056,21 @@ mod tests {
             .collect();
         assert_eq!(ids, ["m-c", "m-a"]);
         assert_eq!(rows[0].author, "Ada");
+    }
+
+    #[test]
+    fn a_thread_draft_is_listed_under_its_channel_and_opens_the_thread() {
+        let store = store::Store::open_in_memory().unwrap();
+        crate::demo::seed(&store);
+        let sidebar = store.sidebar().unwrap();
+        let previews = HashMap::from([(
+            "demo-channel-1-1;messageid=t1".to_owned(),
+            LocalPreview::Draft("a reply".to_owned()),
+        )]);
+        let rows = draft_rows(&previews, &sidebar);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].conversation_id, "demo-channel-1-1");
+        assert_eq!(rows[0].message_id.as_deref(), Some("t1"));
     }
 
     #[test]

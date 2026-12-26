@@ -235,6 +235,7 @@ pub struct Composer {
     conversation_id: Option<String>,
     #[cfg(test)]
     prefetched_channel: Option<String>,
+    /// Root post of the channel thread the box writes in: each thread keeps its own draft.
     draft_thread: Option<String>,
     inline: bool,
     replies: Vec<ReplyPreview>,
@@ -294,6 +295,9 @@ pub struct Composer {
     /// nothing here deletes them until the request has failed.
     scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
     scheduling_for: Option<String>,
+    scheduling_thread: Option<String>,
+    /// The subject of a post draft just loaded, until the view has put it in its field.
+    restored_subject: Option<Option<String>>,
     /// With the pictures in it and the places of those still loading.
     draft_before_edit: Option<(Outgoing, Vec<u64>, HashMap<u64, usize>)>,
     pending_anchors: HashMap<u64, usize>,
@@ -457,6 +461,8 @@ impl Composer {
             scheduling: None,
             scheduled_files: Vec::new(),
             scheduling_for: None,
+            scheduling_thread: None,
+            restored_subject: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
             link: ComposeLink::default(),
@@ -1240,11 +1246,6 @@ impl Composer {
         self
     }
 
-    pub fn with_draft_thread(mut self, root: Option<String>) -> Self {
-        self.draft_thread = root;
-        self
-    }
-
     /// `placeholder` runs again when the language changes.
     pub fn set_placeholder(
         &mut self,
@@ -1264,8 +1265,26 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_conversation_thread(conversation_id, None, window, cx);
+    }
+
+    /// Whether the box writes in this conversation and, for a channel, in this thread.
+    pub fn is_in(&self, conversation_id: &str, thread_root: Option<&str>) -> bool {
+        self.conversation_id.as_deref() == Some(conversation_id)
+            && self.draft_thread.as_deref() == thread_root
+    }
+
+    /// Moves the box to a conversation, or to one thread of a channel. The text typed so far
+    /// stays behind as the draft of the place it was written in.
+    pub fn set_conversation_thread(
+        &mut self,
+        conversation_id: &str,
+        thread_root: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.set_placeholder(|| tr("composer.placeholder"), window, cx);
-        if self.conversation_id.as_deref() != Some(conversation_id) {
+        if !self.is_in(conversation_id, thread_root) {
             self.save_draft_now(cx);
             self.preserve_stored_draft = None;
             self.draft_save = None;
@@ -1274,6 +1293,8 @@ impl Composer {
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
+            self.draft_thread = thread_root.map(str::to_owned);
+            self.restored_subject = None;
             self.close_rewrite();
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
@@ -1635,7 +1656,10 @@ impl Composer {
     }
 
     pub fn submit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
+        if self.scheduling.is_some()
+            && self.scheduling_for == self.conversation_id
+            && self.scheduling_thread == self.draft_thread
+        {
             return;
         }
         if self.files_refused(cx) && self.drop_refused_files(cx) {
@@ -1732,6 +1756,7 @@ impl Composer {
             self.importance = outgoing.importance;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
+                self.restored_subject = Some(outgoing.subject.clone());
                 cx.emit(ComposerEvent::RestorePost(outgoing.subject.clone()));
             }
         }

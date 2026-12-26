@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
 
+use super::drafts::stored_draft_key;
 use super::{Composer, ComposerEvent};
 use crate::i18n::tr;
 use crate::schedule_time::{
@@ -270,6 +271,7 @@ impl Composer {
         self.scheduling = Some(scheduled_content(&outgoing));
         self.scheduled_files = self.tray.hand_over_files();
         self.scheduling_for = self.conversation_id.clone();
+        self.scheduling_thread = self.draft_thread.clone();
         self.close_schedule(window, cx);
         cx.emit(ComposerEvent::Schedule {
             outgoing: Box::new(outgoing),
@@ -286,6 +288,7 @@ impl Composer {
     ) {
         let scheduled = self.scheduling.take();
         self.scheduled_files.clear();
+        let thread_root = self.scheduling_thread.take();
         // Completion can arrive before the chat redirect.
         let conversation_id = if let Some(chat) = recovered {
             self.rekey_conversation(
@@ -298,11 +301,16 @@ impl Composer {
         } else {
             conversation_id
         };
-        if self.conversation_id.as_deref() != Some(conversation_id) {
+        if !self.is_in(conversation_id, thread_root.as_deref()) {
             if recovered.is_some_and(|chat| chat.kept_target_draft) {
                 return;
             }
-            self.app.read(cx).store.delete_draft(conversation_id).ok();
+            let key = stored_draft_key(conversation_id, thread_root.as_deref());
+            // Text typed after scheduling is a new draft.
+            if !scheduled.is_some_and(|scheduled| self.stored_draft_is(&key, &scheduled, cx)) {
+                return;
+            }
+            self.app.read(cx).store.delete_draft(&key).ok();
             self.app
                 .update(cx, |state, cx| state.refresh_local_previews(cx));
             return;
