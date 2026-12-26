@@ -12,8 +12,8 @@ use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, ConversationKind, CreatedMeeting, EncodedImage, FolderEdit, ListChange, Meeting,
     MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, SourceError, SourceFuture,
-    TeamsSource, Transcript, TranscriptTurn,
+    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -22,6 +22,7 @@ use teams_core::{CoreEvent, FolderChange};
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
 use crate::backend::Engine;
+use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
 
 /// Meeting details asked for at the same time: a busy two months can hold hundreds.
 const DETAIL_REQUESTS: usize = 6;
@@ -479,6 +480,30 @@ impl TeamsSource for AppSource {
                     sender_id: entry.author_id,
                     preview: entry.preview,
                     saved_at: entry.saved_at,
+                })
+                .collect())
+        })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<ScheduledInfo>> {
+        Box::pin(async move {
+            let drafts = self
+                .engine()?
+                .draft_list()
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            // Teams still lists a message for a moment after it went out.
+            Ok(pending_drafts(drafts.scheduled, Utc::now())
+                .into_iter()
+                .map(|draft| ScheduledInfo {
+                    conversation_id: conversation_of(&draft.inner_thread_id).to_owned(),
+                    thread_root_id: thread_root_of(&draft.inner_thread_id).map(str::to_owned),
+                    text: teams_core::scheduled_draft_record(&draft)
+                        .map(|record| teams_core::readable_text(&record))
+                        .unwrap_or_default(),
+                    send_at: draft.send_at,
+                    delivery_state: draft.delivery_state,
+                    id: draft.id,
                 })
                 .collect())
         })

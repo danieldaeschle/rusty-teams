@@ -259,6 +259,19 @@ pub struct SavedInfo {
     pub saved_at: DateTime<Utc>,
 }
 
+/// A message Teams sends later for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledInfo {
+    pub id: String,
+    pub conversation_id: String,
+    /// Only in channels, for an answer in a thread.
+    pub thread_root_id: Option<String>,
+    pub text: String,
+    pub send_at: DateTime<Utc>,
+    /// What Teams says when it did not go out at its time.
+    pub delivery_state: Option<String>,
+}
+
 /// A change of the user's own chat list. Nobody else notices it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListChange {
@@ -396,6 +409,10 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// The messages the user saved, newest first, of all conversations.
     fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
         Box::pin(async { Err(SourceError::Unsupported("reading saved messages")) })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<ScheduledInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading scheduled messages")) })
     }
 
     /// The ids of the messages pinned in a conversation. Loads those that are not stored yet.

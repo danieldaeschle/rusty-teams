@@ -218,6 +218,12 @@ pub enum MemberVerb {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MessageState {
+    Sent,
+    Scheduled,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum MessageVerb {
     /// The newest first. Without a conversation: all allowed ones, by default the last 24 hours.
@@ -242,6 +248,9 @@ pub enum MessageVerb {
         /// Only what is pinned in this conversation.
         #[arg(long, requires = "conversation", conflicts_with_all = ["thread", "unread"])]
         pinned: bool,
+        /// scheduled: what you scheduled, the next one first. Its time is when it goes out.
+        #[arg(long, default_value = "sent")]
+        state: MessageState,
         #[command(flatten)]
         extents: Extents,
     },
@@ -553,6 +562,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             unread,
             saved,
             pinned,
+            state,
             extents,
         } => {
             let asked = asked([
@@ -563,6 +573,7 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("unread", json!(unread)),
                 ("saved", json!(saved)),
                 ("pinned", json!(pinned)),
+                ("scheduled", json!(state == MessageState::Scheduled)),
             ]);
             list(
                 &client,
@@ -690,10 +701,13 @@ fn message_line(item: &Value) -> String {
         Some(_) => text_of(item, "text"),
         None => text_of(item, "snippet"),
     };
+    let sender = match item["sender"].as_str() {
+        Some(_) => format!("{}: ", text_of(item, "sender")),
+        None => String::new(),
+    };
     format!(
-        "{}  {place}{}: {text}  {}",
+        "{}  {place}{sender}{text}  {}",
         moment(item, "time"),
-        text_of(item, "sender"),
         text_of(item, "id"),
     )
 }
@@ -810,6 +824,8 @@ mod tests {
         assert!(parses("teams message list 19:x --pinned"));
         assert!(!parses("teams message list --pinned"));
         assert!(!parses("teams message list 19:x --pinned --saved"));
+        assert!(parses("teams message list --state scheduled --until +7d"));
+        assert!(!parses("teams message list --state later"));
         assert!(parses("teams message set 19:x 1 --saved off"));
         assert!(!parses("teams message set 19:x 1"));
     }

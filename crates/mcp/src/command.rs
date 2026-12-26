@@ -378,6 +378,8 @@ struct MessagesAsked {
     saved: bool,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    scheduled: bool,
     #[serde(flatten)]
     page: Page,
 }
@@ -964,16 +966,20 @@ impl Commands {
     }
 
     async fn messages(&self, asked: MessagesAsked) -> Answer {
-        if asked.saved || asked.pinned {
-            if (asked.saved && asked.pinned) || asked.thread.is_some() || asked.unread {
+        let special = [asked.saved, asked.pinned, asked.scheduled];
+        if special.contains(&true) {
+            let several = special.iter().filter(|asked| **asked).count() > 1;
+            if several || asked.thread.is_some() || asked.unread {
                 return Err(Failure::argument(
-                    "--saved and --pinned cannot be combined with each other, --thread or --unread",
+                    "--saved, --pinned and --state scheduled cannot be combined with each other, --thread or --unread",
                 ));
             }
             return if asked.saved {
                 self.saved(asked).await
-            } else {
+            } else if asked.pinned {
                 self.pinned(asked).await
+            } else {
+                self.scheduled(asked).await
             };
         }
         let Some(conversation) = asked.conversation.clone() else {
@@ -1065,6 +1071,48 @@ impl Commands {
                             "snippet": message.preview,
                         })
                     })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    /// What the user scheduled, the next one first.
+    async fn scheduled(&self, asked: MessagesAsked) -> Answer {
+        let store = self.store()?;
+        if let Some(conversation) = &asked.conversation {
+            self.readable(&store, conversation)?;
+        }
+        let mut scheduled = self
+            .source
+            .scheduled_messages()
+            .await
+            .map_err(Failure::from_source)?;
+        scheduled.sort_by_key(|message| message.send_at);
+        let titles: std::collections::HashMap<String, Value> = self
+            .all_conversations(&store)?
+            .into_iter()
+            .filter_map(|(_, item)| Some((item["id"].as_str()?.to_owned(), item["title"].clone())))
+            .collect();
+        let items = scheduled
+            .into_iter()
+            .filter(|message| {
+                asked
+                    .conversation
+                    .as_ref()
+                    .is_none_or(|asked| *asked == message.conversation_id)
+            })
+            .filter(|message| in_window(message.send_at, asked.since, asked.until))
+            .filter_map(|message| {
+                let title = titles.get(&message.conversation_id)?;
+                Some(json!({
+                    "id": message.id,
+                    "conversation_id": message.conversation_id,
+                    "conversation": title,
+                    "thread_root_id": message.thread_root_id,
+                    "time": timestamp(message.send_at),
+                    "text": message.text,
+                    "delivery_state": message.delivery_state,
+                }))
             })
             .collect();
         asked.page.cut(items)
@@ -1285,6 +1333,7 @@ impl Commands {
                         unread: false,
                         saved: false,
                         pinned: false,
+                        scheduled: false,
                         page: asked.page,
                     })
                     .await?;

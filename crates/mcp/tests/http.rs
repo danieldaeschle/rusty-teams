@@ -146,6 +146,23 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(list) })
     }
 
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<mcp::ScheduledInfo>> {
+        let scheduled = |id: &str, conversation: &str, hours: i64| mcp::ScheduledInfo {
+            id: id.to_owned(),
+            conversation_id: conversation.to_owned(),
+            thread_root_id: None,
+            text: "good morning".to_owned(),
+            send_at: Utc::now() + chrono::Duration::hours(hours),
+            delivery_state: None,
+        };
+        let list = vec![
+            scheduled("later", ALLOWED_CHAT, 48),
+            scheduled("next", ALLOWED_CHAT, 1),
+            scheduled("hidden", HIDDEN_CHAT, 1),
+        ];
+        Box::pin(async { Ok(list) })
+    }
+
     fn pinned_messages<'a>(&'a self, conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
         assert_eq!(conversation_id, ALLOWED_CHAT);
         let ids = self.store.messages(conversation_id, None, 1).unwrap();
@@ -2865,6 +2882,35 @@ async fn the_command_changes_the_chat_list_only_with_its_own_right() {
         changes,
         expected.map(|change| (ALLOWED_CHAT.to_owned(), change))
     );
+}
+
+#[tokio::test]
+async fn the_command_lists_scheduled_messages_of_allowed_conversations() {
+    let harness = Harness::start(false).await;
+    let ids = |list: &Value| -> Vec<String> {
+        let items = list["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (status, list) = command(&harness, "message/list", json!({"scheduled": true})).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(ids(&list), ["next", "later"]);
+    assert_eq!(list["items"][0]["text"], "good morning");
+
+    let tomorrow = Utc::now() + chrono::Duration::hours(24);
+    let asked = json!({"conversation": ALLOWED_CHAT, "scheduled": true, "until": tomorrow});
+    let (_, list) = command(&harness, "message/list", asked).await;
+    assert_eq!(ids(&list), ["next"]);
+
+    for (asked, expected) in [
+        (json!({"conversation": HIDDEN_CHAT, "scheduled": true}), 404),
+        (json!({"scheduled": true, "saved": true}), 400),
+    ] {
+        let (status, answer) = command(&harness, "message/list", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
 }
 
 #[tokio::test]

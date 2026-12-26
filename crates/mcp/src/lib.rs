@@ -33,8 +33,8 @@ pub use source::{
     BusySlot, CreatedMeeting, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo,
     ImageInfo, ImageKind, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
     MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, SourceError, SourceFuture,
-    TeamsSource, Transcript, TranscriptTurn,
+    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

@@ -47,6 +47,14 @@ teams message list "19:abc@thread.v2" --pinned -o json
 
 `--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `teams message set CONVERSATION MESSAGE --saved on` saves one, `off` takes it off the list again; that needs **Organize my chat list** in Settings. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
 
+## Scheduled messages
+
+```bash
+teams message list --state scheduled
+```
+
+Shows what you scheduled in Teams, of all allowed conversations or of one, the next one first. `time` is when it goes out. `message get`, `edit` and `delete` do not work on these messages yet, so change them in the app.
+
 ## Who is available
 
 ```bash
