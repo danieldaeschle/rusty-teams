@@ -260,6 +260,8 @@ pub struct AppState {
     custom_emoji_next_request: Option<Instant>,
     custom_emoji_task: Option<Task<()>>,
     custom_emoji_deferred: bool,
+    /// A picker opened while the saved pictures are read; their custom emoji are offered once it ends.
+    offering_saved_custom_emoji: bool,
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
@@ -799,6 +801,7 @@ impl AppState {
             custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
+            offering_saved_custom_emoji: false,
             presence_refresh_task: None,
             personal_session: None,
             personal_realtime_started: false,
@@ -1609,6 +1612,78 @@ impl AppState {
         self.custom_emoji_deferred || self.custom_emoji_task.is_some()
     }
 
+    /// The custom emoji the pickers offer. Before the engine is up (offline at start, or during
+    /// sign-in) only those whose picture is here: a picker of names would be no use.
+    /// [`Self::load_custom_emoji`] draws the saved ones and tells the pickers once it has.
+    pub fn offered_custom_emoji(&self) -> Vec<String> {
+        self.custom_emoji
+            .iter()
+            .filter(|key| self.offers_custom_emoji_key(key))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether [`Self::offered_custom_emoji`] has any, without building the list: pickers ask while
+    /// they draw.
+    pub fn has_offered_custom_emoji(&self) -> bool {
+        if self.can_request_images() {
+            return !self.custom_emoji.is_empty();
+        }
+        self.custom_emoji
+            .iter()
+            .any(|key| self.offers_custom_emoji_key(key))
+    }
+
+    /// The fun picker's custom emoji switch: something to offer, or a catalog on its way.
+    pub fn has_custom_emoji_switch(&self) -> bool {
+        let fetching = self.can_request_images() && self.custom_emoji_loading();
+        fetching || self.has_offered_custom_emoji()
+    }
+
+    fn offers_custom_emoji_key(&self, key: &str) -> bool {
+        self.can_request_images()
+            || chatsvc::custom_emoji(key)
+                .is_some_and(|emoji| self.directory.image(&emoji.image_url()).is_some())
+    }
+
+    /// Before the engine is up: draws the custom emoji saved by an earlier run, once their folder is
+    /// read, and tells the pickers. A picker asking again during the read waits for the same answer.
+    fn offer_saved_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some(reading) = self.saved_pictures.reading(cx) else {
+            let offered = self.offered_custom_emoji().len();
+            self.draw_saved_custom_emoji(cx);
+            if self.offered_custom_emoji().len() != offered {
+                cx.emit(AppEvent::CustomEmoji);
+            }
+            return;
+        };
+        if std::mem::replace(&mut self.offering_saved_custom_emoji, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            reading.await;
+            this.update(cx, |state, cx| {
+                state.offering_saved_custom_emoji = false;
+                state.draw_saved_custom_emoji(cx);
+                // Always: a chat waiting for the same read may have drawn these pictures first,
+                // so the offer can have grown since the picker built its rows.
+                cx.emit(AppEvent::CustomEmoji);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn draw_saved_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        let urls: Vec<String> = self
+            .custom_emoji
+            .iter()
+            .filter_map(|key| chatsvc::custom_emoji(key))
+            .map(|emoji| emoji.image_url())
+            .collect();
+        self.saved_images(urls, cx);
+    }
+
     fn custom_emoji_engine(&mut self, now: Instant) -> Option<Arc<Engine>> {
         // A cached chat can accept input before we know the account type.
         // Teams Free never supplies a Graph engine or an organization catalog.
@@ -1646,6 +1721,9 @@ impl AppState {
 
     /// All composers and reaction pickers in this account share one catalog and request.
     pub fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        if !self.can_request_images() {
+            self.offer_saved_custom_emoji(cx);
+        }
         let Some(engine) = self.custom_emoji_engine(Instant::now()) else {
             return;
         };
@@ -3271,6 +3349,10 @@ impl AppState {
                     self.cancel_org_foreground_operations();
                 }
                 self.engine = Some(engine);
+                if !self.custom_emoji.is_empty() {
+                    // Every custom emoji is offered now, not only the saved ones.
+                    cx.emit(AppEvent::CustomEmoji);
+                }
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
                 }
@@ -4606,6 +4688,126 @@ mod tests {
                 crate::saved_pictures::SavedPictures::in_folder(folder.to_owned());
             state
         })
+    }
+
+    const SAVED_EMOJI: &str = "party;0-demo-saved";
+    const UNSAVED_EMOJI: &str = "coffee;0-demo-unsaved";
+
+    fn emoji_url(key: &str) -> String {
+        chatsvc::custom_emoji(key).unwrap().image_url()
+    }
+
+    /// Offline, with the custom emoji list of an earlier run and the picture of [`SAVED_EMOJI`] saved.
+    fn offline_with_custom_emoji(
+        folder: &std::path::Path,
+        cx: &mut TestAppContext,
+    ) -> gpui_kit::Entity<AppState> {
+        let app = before_the_engine_with_saved(folder, &emoji_url(SAVED_EMOJI), cx);
+        app.update(cx, |state, _| {
+            state.custom_emoji = vec![SAVED_EMOJI.to_owned(), UNSAVED_EMOJI.to_owned()];
+        });
+        app
+    }
+
+    #[gpui_kit::test]
+    fn offline_the_pickers_offer_only_custom_emoji_whose_picture_is_saved(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        let heard = custom_emoji_heard(&app, cx);
+        app.update(cx, AppState::load_custom_emoji);
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| {
+            assert_eq!(state.offered_custom_emoji(), [SAVED_EMOJI]);
+            assert!(state.has_offered_custom_emoji());
+        });
+        assert_eq!(heard.get(), 1, "the pickers hear the offer changed");
+    }
+
+    /// Counts the [`AppEvent::CustomEmoji`] the pickers hear.
+    fn custom_emoji_heard(
+        app: &gpui_kit::Entity<AppState>,
+        cx: &mut TestAppContext,
+    ) -> std::rc::Rc<std::cell::Cell<usize>> {
+        let heard = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(app, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::CustomEmoji) {
+                    count.set(count.get() + 1);
+                }
+            })
+            .detach()
+        });
+        heard
+    }
+
+    #[gpui_kit::test]
+    fn a_picker_opened_while_a_chat_waits_for_the_same_pictures_hears_the_offer(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        let heard = custom_emoji_heard(&app, cx);
+        // A chat on screen asks for the emoji first, so its wait ends first and draws it.
+        app.update(cx, |state, cx| {
+            state.saved_images([emoji_url(SAVED_EMOJI)], cx)
+        });
+        app.update(cx, AppState::load_custom_emoji);
+        cx.run_until_parked();
+        assert_eq!(heard.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn opening_pickers_during_the_read_offers_once(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        let heard = custom_emoji_heard(&app, cx);
+        app.update(cx, AppState::load_custom_emoji);
+        app.update(cx, AppState::load_custom_emoji);
+        cx.run_until_parked();
+        assert_eq!(heard.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_pickers_hear_when_the_engine_offers_every_custom_emoji(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        let heard = custom_emoji_heard(&app, cx);
+        app.update(cx, |state, cx| {
+            let engine = super::test_engine(state.store.clone());
+            state.apply(BackendEvent::Engine(engine), cx);
+        });
+        assert!(heard.get() >= 1);
+    }
+
+    #[gpui_kit::test]
+    fn offline_without_saved_pictures_no_custom_emoji_is_offered(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        app.update(cx, |state, _| {
+            state.saved_pictures = crate::saved_pictures::SavedPictures::default();
+        });
+        app.update(cx, AppState::load_custom_emoji);
+        cx.run_until_parked();
+        app.read_with(cx, |state, _| {
+            assert!(state.offered_custom_emoji().is_empty());
+            assert!(!state.has_offered_custom_emoji());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn online_every_custom_emoji_is_offered(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        app.update(cx, |state, _| {
+            state.engine = Some(super::test_engine(state.store.clone()));
+        });
+        app.read_with(cx, |state, _| {
+            assert_eq!(state.offered_custom_emoji(), [SAVED_EMOJI, UNSAVED_EMOJI]);
+            assert!(state.has_offered_custom_emoji());
+        });
     }
 
     fn picture(url: &str) -> teams_core::ImageRef {
