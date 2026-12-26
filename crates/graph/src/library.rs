@@ -1,3 +1,9 @@
+mod folder_manifest;
+pub use folder_manifest::{
+    FolderDownloadError, FolderDownloadOperation, FolderPublicationGuard, LibraryFolderManifest,
+    LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};

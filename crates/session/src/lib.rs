@@ -13,6 +13,7 @@ mod request;
 mod request_count;
 mod scope;
 mod session;
+mod strict_content;
 #[cfg(test)]
 mod test_tab;
 pub mod token_plane;
@@ -43,8 +44,9 @@ pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{
     ASKS_FOR_SIGN_IN_SCRIPT, DEFAULT_ENDPOINT, PERSONAL_SESSION_WITHDRAWN, Session, SessionConfig,
-    SessionLifetime, TabHold, UNSEAL_SCRIPT,
+    SessionEpochGuard, SessionLifetime, TabHold, UNSEAL_SCRIPT,
 };
+pub use strict_content::{GraphContentError, GraphContentRead};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
 pub use transport::{BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, Transport};
