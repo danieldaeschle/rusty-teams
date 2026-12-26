@@ -848,6 +848,7 @@ calls:
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
     speaker: Hoparlör
+    mute_speaker: "Hoparlörü sessize al"
     return_main: Ana toplantıya dön
     breakout_room: Çalışma odası
     on_hold: Beklemede
@@ -1424,6 +1425,7 @@ calendar:
     tentative_and_propose: "Belirsiz olarak yanıtla ve yeni zaman öner"
     decline_and_propose: "Reddet ve yeni zaman öner"
     delete_title: "\"%{title}\" silinsin mi?"
+    cancel_meeting: "Toplantıyı iptal et"
     duplicate: "Çoğalt"
     err_read_only: "Salt okunur mod: toplantı değiştirilmedi"
     err_failed: "Toplantı değiştirilemedi"
@@ -2973,6 +2975,14 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  folder_archive_download: "Klasörü indir (ZIP)"
+  folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
+  folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."
+  folder_archive_unsupported: "Bu kuruluşta klasör indirme kullanılamıyor. Klasörü indirmek için SharePoint'te açın."
+  folder_archive_limit: "Bu klasör güvenli şekilde arşivlenemiyor. Sınır: 500 öğe, 3 GiB; desteklenmeyen adlar reddedilir."
+  folder_archive_cancelled: "Klasör indirme iptal edildi veya bağlam değişti."
+  folder_archive_failed: "ZIP tamamlanamadı. Arşiv yayımlanmadı."
+  folder_archive_timeout: "ZIP için süre sınırı aşıldı."
   bulk_delete_body: "Seçili dosyalar geri dönüşüm kutusuna taşınacak. İşlem ilk hatada durur."
   bulk_delete_result: "Seçilen %{total} dosyanın %{count} kadarı silindi."
   bulk_delete_cancelled: "Sonraki silme isteği gönderilmeden durduruldu."

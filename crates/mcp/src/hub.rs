@@ -440,6 +440,20 @@ fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -
 }
 
 impl EventKind {
+    /// The names of the kinds, as `type` in JSON.
+    pub const TYPES: [&'static str; 10] = [
+        "new_message",
+        "user_typing",
+        "user_sent",
+        "proposal_resolved",
+        "reaction_resolved",
+        "message_change_resolved",
+        "reaction_changed",
+        "proposal_held",
+        "free_writing_changed",
+        "meeting_resolved",
+    ];
+
     /// Visibility for the `wait_for_event` tool. The notice that a user-granted write window
     /// closed still arrives when the access went with it.
     fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {
@@ -609,7 +623,21 @@ struct HubState {
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
+    /// The latest accepted messages, oldest first.
+    deliveries: VecDeque<Delivery>,
 }
+
+/// What became of an accepted message after it went to the outbox.
+struct Delivery {
+    proposal_id: String,
+    outbox_id: String,
+    result: Option<DeliveryResult>,
+}
+
+/// The id Teams gave the message, when it told one, or why it was not sent.
+pub type DeliveryResult = Result<Option<String>, String>;
+
+const DELIVERIES_KEPT: usize = 100;
 
 pub struct AgentHub {
     state: Mutex<HubState>,
@@ -1215,6 +1243,59 @@ impl AgentHub {
         drop(state);
         self.wake.notify_waiters();
         Ok(true)
+    }
+
+    /// Ties an accepted draft to its outbox row. Comes before the draft is resolved.
+    pub fn expect_delivery(&self, proposal_id: &str, outbox_id: &str) {
+        let mut state = self.lock();
+        if state.deliveries.len() == DELIVERIES_KEPT {
+            state.deliveries.pop_front();
+        }
+        state.deliveries.push_back(Delivery {
+            proposal_id: proposal_id.to_owned(),
+            outbox_id: outbox_id.to_owned(),
+            result: None,
+        });
+    }
+
+    /// Does nothing for a message that no draft was tied to.
+    pub fn settle_delivery(&self, outbox_id: &str, result: DeliveryResult) {
+        let mut state = self.lock();
+        let Some(delivery) = state
+            .deliveries
+            .iter_mut()
+            .rev()
+            .find(|delivery| delivery.outbox_id == outbox_id)
+        else {
+            return;
+        };
+        delivery.result = Some(result);
+        drop(state);
+        self.wake.notify_waiters();
+    }
+
+    /// Waits until Teams took or refused the message of an accepted draft. None when that is
+    /// still open after `timeout`, or nothing is known of the message.
+    pub async fn delivery(&self, proposal_id: &str, timeout: Duration) -> Option<DeliveryResult> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let known = self
+                .lock()
+                .deliveries
+                .iter()
+                .rev()
+                .find(|delivery| delivery.proposal_id == proposal_id)
+                .map(|delivery| delivery.result.clone())?;
+            if known.is_some() {
+                return known;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return None;
+            }
+        }
     }
 
     pub fn resolve(&self, proposal_id: &str, outcome: Outcome) -> bool {

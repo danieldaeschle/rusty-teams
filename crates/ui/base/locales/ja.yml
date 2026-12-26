@@ -752,6 +752,7 @@ calls:
     reconnecting: 再接続しています...
     microphone: マイク
     speaker: スピーカー
+    mute_speaker: "スピーカーをミュート"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -2641,6 +2642,14 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  folder_archive_download: "フォルダーをダウンロード (ZIP)"
+  folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
+  folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"
+  folder_archive_unsupported: "この組織ではフォルダーのダウンロードを利用できません。SharePoint でフォルダーを開いてダウンロードしてください。"
+  folder_archive_limit: "このフォルダーを安全にアーカイブできません。上限は 500 項目、3 GiB です。未対応の名前は拒否されます。"
+  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされたか、コンテキストが変更されました。"
+  folder_archive_failed: "ZIP を完成できませんでした。アーカイブは保存されていません。"
+  folder_archive_timeout: "ZIP のダウンロードがタイムアウトしました。"
   bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
   bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
   bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"

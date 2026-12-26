@@ -848,6 +848,7 @@ calls:
     reconnecting: Reconnecting...
     microphone: Microphone
     speaker: Speaker
+    mute_speaker: "Mute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold
@@ -1424,6 +1425,7 @@ calendar:
     tentative_and_propose: "Tentative and propose new time"
     decline_and_propose: "Decline and propose new time"
     delete_title: "Delete \"%{title}\"?"
+    cancel_meeting: "Cancel meeting"
     duplicate: "Duplicate"
     err_read_only: "Read-only mode: meeting not changed"
     err_failed: "Could not change the meeting"
@@ -2973,6 +2975,14 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  folder_archive_download: "Download folder (ZIP)"
+  folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
+  folder_archive_busy: "Another folder is being downloaded."
+  folder_archive_unsupported: "This folder cannot be downloaded here. Open it in SharePoint to download it."
+  folder_archive_limit: "This folder is too large for a ZIP file (at most 500 items and 3 GB) or has names that are not supported."
+  folder_archive_cancelled: "The folder download was cancelled."
+  folder_archive_failed: "The folder could not be downloaded. No ZIP file was saved."
+  folder_archive_timeout: "The folder download took too long. No ZIP file was saved."
   bulk_delete_body: "The selected files will be moved to the recycle bin. The batch stops at the first error."
   bulk_delete_result: "Deleted %{count} of %{total} selected files."
   bulk_delete_cancelled: "Stopped before submitting another file."

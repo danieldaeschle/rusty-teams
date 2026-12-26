@@ -17,14 +17,18 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::hub::AgentHub;
+use crate::hub::{AgentHub, EventKind};
+use crate::meetings::{
+    CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
+};
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
-    ImageParams, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams,
-    RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind,
-    conversation_kind, message_view, people_of, timestamp,
+    GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, NOT_ALLOWED,
+    NOT_LOADED, ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools,
+    WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind, message_view,
+    people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -37,6 +41,8 @@ const PICTURE_PREFIX: &str = "picture:";
 /// Names the command on the review card, where agents have their own names.
 const AGENT: &str = "command-line";
 const MAX_WAIT_SECONDS: u64 = 50;
+/// Teams takes a message within a second or two. After this the command ends without its id.
+const DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `code` tells a script what went wrong. The command turns it into an exit code.
 #[derive(Debug)]
@@ -100,6 +106,21 @@ impl Failure {
             return Self::not_found(message);
         }
         Self::argument(message)
+    }
+
+    /// The arguments are checked before, so what is left is a missing right or Teams itself.
+    fn from_calendar(message: String) -> Self {
+        if message == NOT_ALLOWED {
+            return Self::conversation();
+        }
+        let code = if message.contains("turned off") {
+            "access_off"
+        } else if message.contains("recording") {
+            "not_found"
+        } else {
+            "unavailable"
+        };
+        Self::new(code, message)
     }
 
     fn from_source(error: SourceError) -> Self {
@@ -188,6 +209,26 @@ async fn answer(
         },
         ("reaction", "remove") => match parse(&body) {
             Ok(asked) => commands.react(asked, false).await,
+            Err(error) => Err(error),
+        },
+        ("meeting", "list") => match parse(&body) {
+            Ok(asked) => commands.meetings(asked).await,
+            Err(error) => Err(error),
+        },
+        ("meeting", "create") => match parse(&body) {
+            Ok(asked) => commands.create_meeting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("availability", "list") => match parse(&body) {
+            Ok(asked) => commands.availability(asked).await,
+            Err(error) => Err(error),
+        },
+        ("transcript", "get") => match parse(&body) {
+            Ok(asked) => commands.transcript(asked).await,
+            Err(error) => Err(error),
+        },
+        ("event", "wait") => match parse(&body) {
+            Ok(asked) => commands.events(asked).await,
             Err(error) => Err(error),
         },
         ("proposal", "wait") => match parse(&body) {
@@ -332,6 +373,50 @@ struct ReactionAsked {
     conversation: String,
     message: String,
     emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MeetingsAsked {
+    since: DateTime<Utc>,
+    until: Option<DateTime<Utc>>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct MeetingAsked {
+    title: String,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    #[serde(default)]
+    invite: Vec<String>,
+    description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AvailabilityAsked {
+    people: Vec<String>,
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct TranscriptAsked {
+    conversation: String,
+    recording: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EventsAsked {
+    /// Where the last answer ended. Without it, everything from now on.
+    since: Option<u64>,
+    #[serde(default)]
+    conversations: Vec<String>,
+    #[serde(default)]
+    types: Vec<String>,
+    timeout_seconds: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -903,16 +988,29 @@ impl Commands {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let (events, next) = self.hub.wait_events(Some(since), left).await;
             since = next;
-            let decided = events
-                .iter()
-                .find(|event| event.kind.proposal_id() == Some(asked.proposal.as_str()));
+            let decided = events.iter().find(|event| match &event.kind {
+                EventKind::MeetingResolved { proposal_id, .. } => *proposal_id == asked.proposal,
+                kind => kind.proposal_id() == Some(asked.proposal.as_str()),
+            });
             if let Some(event) = decided {
                 let event = serde_json::to_value(event).map_err(Failure::internal)?;
-                return Ok(json!({
+                let mut decided = json!({
                     "proposal_id": asked.proposal,
                     "state": event["outcome"],
                     "feedback": event["feedback"],
-                }));
+                });
+                if !event["join_url"].is_null() {
+                    decided["join_url"] = event["join_url"].clone();
+                }
+                match self.hub.delivery(&asked.proposal, DELIVERY_WAIT).await {
+                    Some(Ok(message_id)) => decided["message_id"] = json!(message_id),
+                    Some(Err(error)) => {
+                        decided["state"] = json!("not_sent");
+                        decided["feedback"] = json!(error);
+                    }
+                    None => {}
+                }
+                return Ok(decided);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Ok(json!({
@@ -923,6 +1021,142 @@ impl Commands {
             }
         }
     }
+}
+
+impl Commands {
+    async fn meetings(&self, asked: MeetingsAsked) -> Answer {
+        if let Some(until) = asked.until {
+            if until <= asked.since {
+                return Err(Failure::argument("--until must be after --since"));
+            }
+            if until - asked.since > chrono::Duration::days(MAX_MEETING_DAYS) {
+                return Err(Failure::argument(format!(
+                    "at most {MAX_MEETING_DAYS} days at a time"
+                )));
+            }
+        }
+        let params = ListMeetingsParams {
+            start: Some(asked.since),
+            end: asked.until,
+        };
+        let answer = self.tools.list_meetings(Parameters(params)).await;
+        let items = items_of(answer, "meetings")?.into_iter().map(own_names);
+        asked.page.cut(items.collect())
+    }
+
+    async fn create_meeting(&self, asked: MeetingAsked) -> Answer {
+        let since = self.hub.last_seq();
+        let params = CreateMeetingParams {
+            subject: asked.title,
+            start: asked.start,
+            end: asked.end,
+            attendees: asked.invite,
+            description: asked.description,
+            session_id: None,
+        };
+        meeting_draft(&params, Utc::now()).map_err(Failure::argument)?;
+        let result = self
+            .tools
+            .create_meeting_as(params, Some(AGENT.to_owned()))
+            .await
+            .map_err(Failure::from_calendar)?;
+        self.started(since, Ok(result))
+    }
+
+    async fn availability(&self, asked: AvailabilityAsked) -> Answer {
+        let params = FindAvailabilityParams {
+            attendees: asked.people,
+            start: asked.since,
+            end: asked.until,
+        };
+        availability_request(&params).map_err(Failure::argument)?;
+        let answer = self.tools.find_availability(Parameters(params)).await;
+        asked.page.cut(items_of(answer, "people")?)
+    }
+
+    async fn transcript(&self, asked: TranscriptAsked) -> Answer {
+        let params = GetTranscriptParams {
+            meeting_chat_id: asked.conversation,
+            recording_id: asked.recording,
+        };
+        let answer = self.tools.get_transcript(Parameters(params)).await;
+        let answer = answer.map_err(Failure::from_calendar)?;
+        serde_json::from_str(&answer)
+            .map(own_names)
+            .map_err(Failure::internal)
+    }
+
+    /// What happens in the allowed conversations. No `items` when nothing did until the timeout.
+    async fn events(&self, asked: EventsAsked) -> Answer {
+        if !asked.conversations.is_empty() {
+            let store = self.store()?;
+            for conversation in &asked.conversations {
+                self.readable(&store, conversation)?;
+            }
+        }
+        let known = EventKind::TYPES;
+        if let Some(unknown) = asked
+            .types
+            .iter()
+            .find(|name| !known.contains(&name.as_str()))
+        {
+            return Err(Failure::argument(format!(
+                "unknown type {unknown}, there are {}",
+                known.join(", ")
+            )));
+        }
+        let seconds = asked.timeout_seconds.unwrap_or(MAX_WAIT_SECONDS);
+        let deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_secs(seconds.min(MAX_WAIT_SECONDS));
+        let mut since = asked.since.unwrap_or_else(|| self.hub.last_seq());
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let (events, next) = self.hub.wait_events(Some(since), left).await;
+            since = next;
+            let items: Vec<Value> = events
+                .iter()
+                .filter(|event| {
+                    asked.conversations.is_empty()
+                        || asked
+                            .conversations
+                            .iter()
+                            .any(|conversation| conversation == event.kind.conversation_id())
+                })
+                .filter_map(|event| {
+                    let mut item = serde_json::to_value(event).ok()?;
+                    let name = item["type"].as_str()?;
+                    if !asked.types.is_empty() && !asked.types.iter().any(|asked| asked == name) {
+                        return None;
+                    }
+                    item["time"] = json!(timestamp(event.at));
+                    item.as_object_mut()?.remove("seq");
+                    Some(item)
+                })
+                .collect();
+            if !items.is_empty() || tokio::time::Instant::now() >= deadline {
+                return Ok(json!({"items": items, "since": since}));
+            }
+        }
+    }
+}
+
+fn items_of(answer: Result<String, String>, field: &str) -> Result<Vec<Value>, Failure> {
+    let answer = answer.map_err(Failure::from_calendar)?;
+    let mut answer: Value = serde_json::from_str(&answer).map_err(Failure::internal)?;
+    match answer[field].take() {
+        Value::Array(items) => Ok(items),
+        _ => Err(Failure::internal("no list")),
+    }
+}
+
+/// A meeting chat is a conversation like any other here.
+fn own_names(mut item: Value) -> Value {
+    if let Some(fields) = item.as_object_mut()
+        && let Some(id) = fields.remove("meeting_chat_id")
+    {
+        fields.insert("conversation_id".to_owned(), id);
+    }
+    item
 }
 
 fn files_of(message: &Value) -> Vec<Value> {

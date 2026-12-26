@@ -5,7 +5,9 @@ use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 
 use crate::client::{Client, Extent};
+use crate::event::EventVerb;
 use crate::failure::Failure;
+use crate::meeting::{AvailabilityVerb, MeetingVerb, TranscriptVerb};
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
 use crate::{save, time};
@@ -62,6 +64,26 @@ pub enum Noun {
     File {
         #[command(subcommand)]
         verb: FileVerb,
+    },
+    /// Your calendar.
+    Meeting {
+        #[command(subcommand)]
+        verb: MeetingVerb,
+    },
+    /// When people are busy.
+    Availability {
+        #[command(subcommand)]
+        verb: AvailabilityVerb,
+    },
+    /// What was said in a meeting.
+    Transcript {
+        #[command(subcommand)]
+        verb: TranscriptVerb,
+    },
+    /// What happens in Teams, as it happens.
+    Event {
+        #[command(subcommand)]
+        verb: EventVerb,
     },
 }
 
@@ -264,7 +286,7 @@ pub enum FileVerb {
 }
 
 /// The arguments that have a value, as the app takes them.
-fn asked<const N: usize>(values: [(&str, Value); N]) -> Map<String, Value> {
+pub fn asked<const N: usize>(values: [(&str, Value); N]) -> Map<String, Value> {
     values
         .into_iter()
         .filter(|(_, value)| !value.is_null() && value != &json!(false))
@@ -598,7 +620,7 @@ pub async fn file(verb: FileVerb, printer: &mut Printer) -> Result<(), Failure> 
     }
 }
 
-async fn list(
+pub async fn list(
     client: &Client,
     [noun, verb]: [&str; 2],
     asked: Map<String, Value>,

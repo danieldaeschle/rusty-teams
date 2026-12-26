@@ -848,6 +848,7 @@ calls:
     reconnecting: 正在重新连接…
     microphone: 麦克风
     speaker: 扬声器
+    mute_speaker: "将扬声器静音"
     return_main: 返回主会议
     breakout_room: 分组讨论室
     on_hold: 通话保持中
@@ -1424,6 +1425,7 @@ calendar:
     tentative_and_propose: "暂定并建议新时间"
     decline_and_propose: "拒绝并建议新时间"
     delete_title: "删除\"%{title}\"?"
+    cancel_meeting: "取消会议"
     duplicate: "复制会议"
     err_read_only: "只读模式：未更改会议"
     err_failed: "无法更改会议"
@@ -2973,6 +2975,14 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  folder_archive_download: "下载文件夹 (ZIP)"
+  folder_archive_destination: "选择 ZIP 保存文件夹（%{count} 个文件，%{size}）"
+  folder_archive_busy: "正在准备或下载另一个文件夹归档。"
+  folder_archive_unsupported: "此组织不支持文件夹下载。请在 SharePoint 中打开文件夹并下载。"
+  folder_archive_limit: "无法安全归档此文件夹。限制：500 个项目、3 GiB；不支持的名称将被拒绝。"
+  folder_archive_cancelled: "文件夹下载已取消或上下文已更改。"
+  folder_archive_failed: "无法完成文件夹 ZIP，未保存归档。"
+  folder_archive_timeout: "ZIP 下载超时。"
   bulk_delete_body: "所选文件将移至回收站。遇到第一个错误时停止批量操作。"
   bulk_delete_result: "已删除 %{total} 个所选文件中的 %{count} 个。"
   bulk_delete_cancelled: "已在提交下一项删除请求之前停止。"

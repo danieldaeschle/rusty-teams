@@ -848,6 +848,7 @@ calls:
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
     speaker: Lautsprecher
+    mute_speaker: "Lautsprecher stummschalten"
     return_main: Zur Hauptbesprechung zurück
     breakout_room: Breakout-Raum
     on_hold: Gehalten
@@ -1424,6 +1425,7 @@ calendar:
     tentative_and_propose: "Mit Vorbehalt und andere Zeit vorschlagen"
     decline_and_propose: "Ablehnen und andere Zeit vorschlagen"
     delete_title: "\"%{title}\" löschen?"
+    cancel_meeting: "Besprechung absagen"
     duplicate: "Duplizieren"
     err_read_only: "Schreibgeschützter Modus: Besprechung nicht geändert"
     err_failed: "Besprechung konnte nicht geändert werden"
@@ -2973,6 +2975,14 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  folder_archive_download: "Ordner herunterladen (ZIP)"
+  folder_archive_destination: "Zielordner für ZIP auswählen (%{count} Dateien, %{size})"
+  folder_archive_busy: "Ein anderer Ordner wird gerade heruntergeladen."
+  folder_archive_unsupported: "Dieser Ordner lässt sich hier nicht herunterladen. Öffnen Sie ihn dafür in SharePoint."
+  folder_archive_limit: "Dieser Ordner ist zu gross für eine ZIP-Datei (höchstens 500 Elemente und 3 GB) oder enthält nicht unterstützte Namen."
+  folder_archive_cancelled: "Der Ordnerdownload wurde abgebrochen."
+  folder_archive_failed: "Der Ordner konnte nicht heruntergeladen werden. Es wurde keine ZIP-Datei gespeichert."
+  folder_archive_timeout: "Der Ordnerdownload hat zu lange gedauert. Es wurde keine ZIP-Datei gespeichert."
   bulk_delete_body: "Die ausgewählten Dateien werden in den Papierkorb verschoben. Der Vorgang endet beim ersten Fehler."
   bulk_delete_result: "%{count} von %{total} ausgewählten Dateien gelöscht."
   bulk_delete_cancelled: "Vor dem Senden einer weiteren Löschanfrage angehalten."

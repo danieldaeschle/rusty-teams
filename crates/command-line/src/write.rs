@@ -30,6 +30,10 @@ pub async fn run(
     printer: &mut Printer,
 ) -> Result<(), Failure> {
     let started = client.ask(noun, verb, asked).await?;
+    // Without a review a meeting is there at once.
+    if started["proposal_id"].is_null() {
+        return printer.single(&without(&started, "since"), fields);
+    }
     if review.no_wait {
         let shown = without(&started, "since");
         return printer.single(&shown, fields);
@@ -45,7 +49,7 @@ pub async fn run(
         decided["not_mentioned"] = started["not_mentioned"].clone();
     }
     let state = decided["state"].as_str().unwrap_or_default();
-    if matches!(state, "sent" | "edited" | "accepted") {
+    if matches!(state, "sent" | "edited" | "accepted" | "created") {
         return printer.single(&decided, fields);
     }
     // A script reads the state and the feedback from the output, a person the message.
@@ -99,6 +103,8 @@ fn not_done(state: &str) -> &'static str {
         "revision_requested" => "changes requested in the review",
         "superseded" => "replaced by a newer draft",
         "stale" => "outdated, the conversation went on",
+        "failed" => "Teams did not create it",
+        "not_sent" => "Teams did not take it, look in Rusty Teams",
         _ => "not done",
     }
 }

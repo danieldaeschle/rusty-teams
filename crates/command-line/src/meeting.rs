@@ -1,0 +1,219 @@
+use chrono::{DateTime, Local, NaiveTime, Utc};
+use clap::Subcommand;
+use serde_json::{Value, json};
+
+use crate::arguments::{Extents, asked, list};
+use crate::client::Client;
+use crate::failure::Failure;
+use crate::output::{Printer, fields, moment, text_of};
+use crate::time;
+use crate::write::{self, Review};
+
+#[derive(Debug, Subcommand)]
+pub enum MeetingVerb {
+    /// The earliest first. By default today and the next 7 days.
+    List {
+        /// A time, a date, or 24h and 7d for that long ago.
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        since: Option<DateTime<Utc>>,
+        /// At most 62 days after --since. +7d is in 7 days.
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        until: Option<DateTime<Utc>>,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Creates a Teams meeting in your calendar and invites people.
+    Create {
+        title: String,
+        /// 2026-12-24T09:00:00+01:00
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        start: DateTime<Utc>,
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        end: DateTime<Utc>,
+        /// Can be there several times.
+        #[arg(long, value_name = "EMAIL")]
+        invite: Vec<String>,
+        /// Plain text, or - to read it from the input.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AvailabilityVerb {
+    /// The times people are busy. Everything else is free.
+    List {
+        #[arg(required = true, value_name = "EMAIL")]
+        people: Vec<String>,
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        since: DateTime<Utc>,
+        /// At most 14 days after --since.
+        #[arg(long, value_name = "T", value_parser = time::parse)]
+        until: DateTime<Utc>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TranscriptVerb {
+    /// Of the newest recording, or live captions while you are in the meeting.
+    Get {
+        /// The meeting chat, as in `meeting list`.
+        conversation: String,
+        /// One occurrence of a recurring meeting (`recording_id` in `meeting list`).
+        #[arg(long)]
+        recording: Option<String>,
+    },
+}
+
+pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        MeetingVerb::List {
+            since,
+            until,
+            extents,
+        } => {
+            let asked = asked([
+                ("since", json!(since.unwrap_or_else(today))),
+                ("until", json!(until)),
+            ]);
+            list(
+                &client,
+                ["meeting", "list"],
+                asked,
+                &extents,
+                printer,
+                |item| {
+                    format!(
+                        "{} - {}  {}  {}",
+                        moment(item, "start"),
+                        moment(item, "end"),
+                        text_of(item, "title"),
+                        text_of(item, "conversation_id"),
+                    )
+                },
+            )
+            .await
+        }
+        MeetingVerb::Create {
+            title,
+            start,
+            end,
+            invite,
+            description,
+            review,
+        } => {
+            let description = description
+                .map(|text| write::text(Some(text)))
+                .transpose()?;
+            let asked = asked([
+                ("title", json!(title)),
+                ("start", json!(start)),
+                ("end", json!(end)),
+                ("invite", json!(invite)),
+                ("description", json!(description)),
+            ]);
+            let asked = Value::Object(asked);
+            write::run(&client, ["meeting", "create"], &asked, &review, printer).await
+        }
+    }
+}
+
+fn today() -> DateTime<Utc> {
+    let now = Local::now();
+    let midnight = now.date_naive().and_time(NaiveTime::MIN);
+    midnight
+        .and_local_timezone(Local)
+        .earliest()
+        .unwrap_or(now)
+        .to_utc()
+}
+
+pub async fn availability(verb: AvailabilityVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let AvailabilityVerb::List {
+        people,
+        since,
+        until,
+    } = verb;
+    let client = Client::new()?;
+    let asked = json!({"people": people, "since": since, "until": until});
+    let mut answer = client.ask("availability", "list", &asked).await?;
+    let Value::Array(items) = answer["items"].take() else {
+        return Err(Failure::internal("the app answered without a list"));
+    };
+    printer.items(items, |item| {
+        let mut lines = vec![text_of(item, "email")];
+        if !item["error"].is_null() {
+            lines.push(format!("  {}", text_of(item, "error")));
+        }
+        for slot in item["busy"].as_array().into_iter().flatten() {
+            lines.push(format!(
+                "  {} - {}  {}",
+                moment(slot, "start"),
+                moment(slot, "end"),
+                text_of(slot, "status"),
+            ));
+        }
+        lines.join("\n")
+    })?;
+    printer.end(None)
+}
+
+pub async fn transcript(verb: TranscriptVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let TranscriptVerb::Get {
+        conversation,
+        recording,
+    } = verb;
+    let client = Client::new()?;
+    let asked = json!({"conversation": conversation, "recording": recording});
+    let item = client.ask("transcript", "get", &asked).await?;
+    printer.single(&item, transcript_text)
+}
+
+fn transcript_text(item: &Value) -> String {
+    let head = json!({
+        "recording_name": item["recording_name"],
+        "created_at": item["created_at"],
+    });
+    let mut lines = vec![fields(&head)];
+    for turn in item["turns"].as_array().into_iter().flatten() {
+        let seconds = turn["start_seconds"].as_f64().unwrap_or_default() as u64;
+        let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+        lines.push(format!(
+            "{hours:02}:{minutes:02}:{:02}  {}: {}",
+            seconds % 60,
+            text_of(turn, "speaker"),
+            text_of(turn, "text"),
+        ));
+    }
+    for caption in item["live_captions"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{}  {}: {}",
+            moment(caption, "at"),
+            text_of(caption, "speaker"),
+            text_of(caption, "text"),
+        ));
+    }
+    lines.retain(|line| !line.is_empty());
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::transcript_text;
+
+    #[test]
+    fn a_transcript_reads_line_by_line() {
+        let shown = transcript_text(&json!({
+            "recording_name": "Sprint review",
+            "created_at": null,
+            "turns": [{"speaker": "Mara", "start_seconds": 3723.4, "text": "Done"}],
+            "live_captions": [],
+        }));
+        assert_eq!(shown, "recording_name: Sprint review\n01:02:03  Mara: Done");
+    }
+}

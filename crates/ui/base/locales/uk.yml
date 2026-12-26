@@ -848,6 +848,7 @@ calls:
     reconnecting: Повторне з’єднання...
     microphone: Мікрофон
     speaker: Динамік
+    mute_speaker: "Вимкнути звук динаміка"
     return_main: Повернутися до основної наради
     breakout_room: Окрема кімната
     on_hold: На утриманні
@@ -1424,6 +1425,7 @@ calendar:
     tentative_and_propose: "Під питанням і запропонувати новий час"
     decline_and_propose: "Відхилити й запропонувати новий час"
     delete_title: "Видалити \"%{title}\"?"
+    cancel_meeting: "Скасувати нараду"
     duplicate: "Дублювати"
     err_read_only: "Режим лише читання: нараду не змінено"
     err_failed: "Не вдалося змінити нараду"
@@ -2973,6 +2975,14 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  folder_archive_download: "Завантажити папку (ZIP)"
+  folder_archive_destination: "Виберіть папку для ZIP (%{count} файлів, %{size})"
+  folder_archive_busy: "Архів папки вже готується або завантажується."
+  folder_archive_unsupported: "Завантаження папок недоступне в цій організації. Відкрийте папку в SharePoint, щоб завантажити її."
+  folder_archive_limit: "Не можна безпечно архівувати папку. Ліміт: 500 елементів, 3 ГіБ; непідтримувані назви відхиляються."
+  folder_archive_cancelled: "Завантаження папки скасовано або контекст змінився."
+  folder_archive_failed: "Не вдалося завершити ZIP. Архів не опубліковано."
+  folder_archive_timeout: "Перевищено час очікування ZIP."
   bulk_delete_body: "Вибрані файли буде переміщено до кошика. Операція зупиняється після першої помилки."
   bulk_delete_result: "Видалено %{count} із %{total} вибраних файлів."
   bulk_delete_cancelled: "Зупинено до надсилання наступного запиту на видалення."

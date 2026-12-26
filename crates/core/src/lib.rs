@@ -187,11 +187,14 @@ pub use forwarded::{
     ForwardInfo, ForwardState, forwarded_texts, forwards, is_forwarded,
 };
 pub use graph::{
-    CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment, MentionTarget,
-    MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
+    CloudFile, DriveEntry, DriveFolder, FileReference, FolderDownloadError,
+    FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
+    LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+    MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
+pub use library::FolderDownloadApiError;
 pub use links::{
     LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
     link_preview_with_attachments, public_links,
@@ -226,6 +229,7 @@ pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;
 pub use server_search::needs_email_lookup;
+pub use session::GraphContentError;
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{
     Align, CODE_BLOCK_ITEMTYPE, CalendarBodyPart, FontSize, Span, calendar_body_parts,
