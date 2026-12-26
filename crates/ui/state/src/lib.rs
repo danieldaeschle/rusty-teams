@@ -43,6 +43,7 @@ pub mod importance;
 pub mod join_teams;
 mod live_backoff;
 pub mod local_previews;
+pub mod loop_content;
 pub mod manage_team;
 pub mod message_actions;
 pub mod notice;
