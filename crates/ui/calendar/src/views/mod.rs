@@ -1,6 +1,7 @@
 pub mod add_person_calendar;
 pub mod calendar_date_picker;
 pub mod calendar_event_dialog;
+pub mod calendar_filter;
 pub mod calendar_month;
 pub mod calendar_picker;
 pub mod calendar_view;
