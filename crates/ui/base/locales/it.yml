@@ -351,6 +351,8 @@ settings:
     flash_taskbar: Fai lampeggiare la barra delle applicazioni quando si ricevono notifiche
     flash_taskbar_detail: "Ai nuovi messaggi, finché non apri la finestra"
     play_sounds: Riproduci suoni con le notifiche
+    use_teams_sound: "Usa il suono di Teams per le notifiche"
+    use_teams_sound_detail: "Disattivato: lascia che il sistema riproduca il proprio suono per le notifiche desktop"
     urgent_sounds: Riproduci suoni con le notifiche urgenti e dei contatti con priorità
     call_sounds: "Riproduci suoni per chiamate in arrivo, richieste di partecipazione e notifiche di inizio riunione"
     busy_sounds: Riproduci suoni quando sono occupato o in riunione

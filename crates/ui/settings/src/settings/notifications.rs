@@ -124,8 +124,9 @@ pub fn render(
     let corner = current.corner;
     let sounds = current.sounds.clone();
     let offer_system = cfg!(any(windows, target_os = "macos")) && !current.in_app_only;
-    let offer_teams_sound = cfg!(target_os = "linux") && !current.in_app_only;
-    let uses_teams_sound = current.plays_teams_notification_sound();
+    let desktop_sound = center.read(cx).desktop_sound_available();
+    let offer_teams_sound = cfg!(target_os = "linux") && !current.in_app_only && desktop_sound;
+    let uses_teams_sound = current.plays_teams_notification_sound() || !desktop_sound;
     let mut toggle = |toggle: &Toggle| {
         let on = *(toggle.field)(&mut current);
         toggle_element(center, toggle, on)
@@ -134,7 +135,7 @@ pub fn render(
     let in_app_only = toggle(&IN_APP_ONLY);
     let flash = toggle(&FLASH);
     let notification_sound = toggle(&NOTIFICATION_SOUND);
-    let use_teams_sound = toggle(&USE_TEAMS_SOUND);
+    let use_teams_sound = offer_teams_sound.then(|| toggle(&USE_TEAMS_SOUND));
     let urgent_sound = toggle(&URGENT_SOUND);
     let call_sounds: Vec<Stateful<Div>> = CALL_SOUNDS.iter().map(&mut toggle).collect();
     let hide_in_calls = toggle(&HIDE_IN_CALLS);
@@ -197,7 +198,7 @@ pub fn render(
         })
         .child(caption(tr("settings.caption.sound")))
         .child(notification_sound)
-        .when(offer_teams_sound, |page| page.child(use_teams_sound))
+        .children(use_teams_sound)
         .child(sound_row(
             center,
             (

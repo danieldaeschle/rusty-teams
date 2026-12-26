@@ -345,6 +345,27 @@ fn fingerprint(note: &BusNotification) -> u64 {
     hasher.finish()
 }
 
+/// Coalesces queued `Command::Sync` snapshots without dropping an unsuppressed OS alert sound
+/// from an earlier update for the same conversation within the 40ms debounce window.
+fn merge_sync_visible(
+    previous: &[BusNotification],
+    mut latest: Vec<BusNotification>,
+) -> Vec<BusNotification> {
+    let unsuppressed: std::collections::HashSet<&str> = previous
+        .iter()
+        .filter(|note| !note.suppress_sound)
+        .map(|note| note.replace_key.as_str())
+        .collect();
+    if !unsuppressed.is_empty() {
+        for note in &mut latest {
+            if unsuppressed.contains(note.replace_key.as_str()) {
+                note.suppress_sound = false;
+            }
+        }
+    }
+    latest
+}
+
 async fn worker(
     commands: Receiver<Command>,
     events: Sender<NotificationEvent>,
@@ -426,7 +447,7 @@ async fn worker(
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => {
-                let mut latest = None;
+                let mut latest: Option<Vec<BusNotification>> = None;
                 let mut close = Vec::new();
                 let mut withdraw = Vec::new();
                 let mut clear_history = false;
@@ -438,7 +459,10 @@ async fn worker(
                             close.extend(closing);
                             withdraw.extend(withdrawing);
                             clear_history |= clear;
-                            latest = Some(visible);
+                            latest = Some(match latest {
+                                Some(previous) => merge_sync_visible(&previous, visible),
+                                None => visible,
+                            });
                         }
                     }
                 }
@@ -972,6 +996,32 @@ mod tests {
         );
         note.suppress_sound = false;
         assert!(!notification_hints(&note).contains_key("suppress-sound"));
+    }
+
+    #[test]
+    fn coalescing_sync_batches_preserves_unsuppressed_sound() {
+        let base = |replace_key: &str, body: &str, suppress_sound: bool| BusNotification {
+            logical_key: format!("message:{body}"),
+            message_count: Some(1),
+            replace_key: replace_key.into(),
+            summary: "Priya".into(),
+            body: body.into(),
+            actions: Vec::new(),
+            timeout_ms: 6000,
+            urgency: 1,
+            category: "im.received".into(),
+            image: None,
+            suppress_sound,
+        };
+        let merged = merge_sync_visible(
+            &[base("conversation:a", "first", false)],
+            vec![
+                base("conversation:a", "second", true),
+                base("conversation:b", "other", true),
+            ],
+        );
+        assert!(!merged[0].suppress_sound);
+        assert!(merged[1].suppress_sound);
     }
 
     #[test]

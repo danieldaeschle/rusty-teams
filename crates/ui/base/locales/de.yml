@@ -353,6 +353,8 @@ settings:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
+    use_teams_sound: "Teams-Ton für Benachrichtigungen verwenden"
+    use_teams_sound_detail: "Aus: Das System spielt seinen eigenen Hinweiston für Desktop-Benachrichtigungen ab"
     urgent_sounds: Töne bei dringenden und Prioritätskontakt-Benachrichtigungen
     call_sounds: "Töne bei eingehenden Anrufen, Beitrittsanfragen und Besprechungsstarts"
     busy_sounds: "Töne abspielen, wenn ich beschäftigt bin oder in einer Besprechung"

@@ -351,6 +351,8 @@ settings:
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
+    use_teams_sound: "Použiť zvuk Teams pre upozornenia"
+    use_teams_sound_detail: "Vypnuté: systém prehrá vlastný zvuk upozornenia pre pracovnú plochu"
     urgent_sounds: Prehrávať zvuky pri naliehavých upozorneniach a upozorneniach od prioritných kontaktov
     call_sounds: "Prehrávať zvuky pri prichádzajúcich hovoroch, žiadostiach o pripojenie a začiatku schôdzok"
     busy_sounds: "Prehrávať zvuky, keď mám stav Zaneprázdnený alebo som na schôdzke"

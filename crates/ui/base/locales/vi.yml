@@ -353,6 +353,8 @@ settings:
     flash_taskbar: "Nhấp nháy thanh tác vụ khi nhận được thông báo"
     flash_taskbar_detail: "Khi có tin nhắn mới, cho đến khi bạn mở cửa sổ"
     play_sounds: "Phát âm thanh khi có thông báo"
+    use_teams_sound: "Dùng âm thanh Teams cho thông báo"
+    use_teams_sound_detail: "Tắt: để hệ thống phát âm báo mặc định cho thông báo trên màn hình"
     urgent_sounds: "Phát âm thanh khi có thông báo khẩn cấp và thông báo từ liên hệ ưu tiên"
     call_sounds: "Phát âm thanh khi có cuộc gọi đến, yêu cầu tham gia và thông báo bắt đầu cuộc họp"
     busy_sounds: "Phát âm thanh khi tôi bận hoặc đang họp"

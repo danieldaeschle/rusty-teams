@@ -90,6 +90,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
+            #[cfg(target_os = "linux")]
             tr("settings.notifications.use_teams_sound"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
@@ -527,6 +528,7 @@ mod tests {
                 "settings.notifications.team_mentions",
                 "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
+                #[cfg(target_os = "linux")]
                 "settings.notifications.use_teams_sound",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",

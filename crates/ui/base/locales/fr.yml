@@ -353,6 +353,8 @@ settings:
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
+    use_teams_sound: "Utiliser le son Teams pour les notifications"
+    use_teams_sound_detail: "Désactivé : le système joue son propre son pour les notifications du bureau"
     urgent_sounds: Lire des sons pour les notifications urgentes et les contacts prioritaires
     call_sounds: Lire des sons pour les appels entrants, les demandes de participation et les notifications de début de réunion
     busy_sounds: Lire des sons lorsque je suis occupé ou en réunion

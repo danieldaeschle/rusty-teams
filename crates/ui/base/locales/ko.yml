@@ -351,6 +351,8 @@ settings:
     flash_taskbar: "알림을 받을 때 작업 표시줄이 깜박입니다."
     flash_taskbar_detail: "새 메시지가 오면 창을 열 때까지 깜박입니다"
     play_sounds: "알림으로 소리 재생"
+    use_teams_sound: "알림에 Teams 소리 사용"
+    use_teams_sound_detail: "끄면 데스크톱 알림에 시스템 알림 소리를 사용합니다"
     urgent_sounds: "긴급 및 우선 순위 연락처 알림으로 소리 재생"
     call_sounds: "수신 전화, 참가 요청, 모임 시작 알림 시 소리 재생"
     busy_sounds: "바빠지거나 모임 중일 때 소리 재생"
