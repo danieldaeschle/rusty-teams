@@ -71,15 +71,41 @@ struct Chip {
     asleep: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisableListAction {
+    Leave,
+    Remove,
+    Recompute,
+}
+
+/// Decide what to do with the inherited list before inspecting the hardware.
+/// A choice is presence-based, so an empty variable is still a choice.
+fn disable_list_action(own: Option<&OsStr>, user_choice: Option<&OsStr>) -> DisableListAction {
+    // Only our marked value is replaceable; any other value is left alone.
+    if own.is_some_and(|value| !is_own(value)) {
+        return DisableListAction::Leave;
+    }
+    if user_choice.is_some() {
+        return if own.is_some() {
+            DisableListAction::Remove
+        } else {
+            DisableListAction::Leave
+        };
+    }
+    DisableListAction::Recompute
+}
+
 /// Call before any thread starts and before GPUI opens a window.
 pub fn leave_sleeping_chips_alone() {
     let own = std::env::var_os(DISABLE_ENV);
-    if USER_CHOICES
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-        || own.as_deref().is_some_and(|value| !is_own(value))
-    {
-        return;
+    let user_choice = USER_CHOICES.iter().find_map(|name| std::env::var_os(name));
+    match disable_list_action(own.as_deref(), user_choice.as_deref()) {
+        DisableListAction::Leave => return,
+        DisableListAction::Remove => {
+            unsafe { std::env::remove_var(DISABLE_ENV) };
+            return;
+        }
+        DisableListAction::Recompute => {}
     }
     let disabled = drivers_to_disable(
         &chips(Path::new("/sys/class/drm")),
@@ -318,6 +344,27 @@ mod tests {
                 chip(Vendor::Amd, true, true, false)
             ]
         );
+    }
+
+    #[test]
+    fn an_explicit_driver_choice_replaces_only_the_apps_inherited_value() {
+        use DisableListAction::{Leave, Recompute, Remove};
+
+        let inherited = format!("*nouveau*,{OWN_MARK}");
+        let user_value = OsStr::new("*nouveau*");
+        let choice = OsStr::new("1");
+        let empty_choice = OsStr::new("");
+        for (own, user_choice, expected) in [
+            (Some(OsStr::new(&inherited)), Some(choice), Remove),
+            (Some(OsStr::new(&inherited)), Some(empty_choice), Remove),
+            (Some(OsStr::new(&inherited)), None, Recompute),
+            (Some(user_value), Some(choice), Leave),
+            (Some(user_value), None, Leave),
+            (None, Some(choice), Leave),
+            (None, None, Recompute),
+        ] {
+            assert_eq!(disable_list_action(own, user_choice), expected);
+        }
     }
 
     #[test]
