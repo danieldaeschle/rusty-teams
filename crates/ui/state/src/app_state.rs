@@ -168,6 +168,7 @@ pub enum AppEvent {
     StatusMessage,
     /// The session is there and `engine` is set.
     EngineReady,
+    PersonalSessionChanged,
     /// A caption line of the running call was said or changed.
     Caption(CaptionLine),
     CaptionsEnded {
@@ -3148,6 +3149,7 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        cx.emit(AppEvent::PersonalSessionChanged);
                         if let Some(launcher) = self.call_launcher.take() {
                             self.personal_call_stop = launcher.shutdown();
                         }
@@ -3548,6 +3550,7 @@ impl AppState {
                     .as_ref()
                     .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
+                cx.emit(AppEvent::PersonalSessionChanged);
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
                 // is asked for under up to three addresses.

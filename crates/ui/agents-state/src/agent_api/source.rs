@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use chatsvc::{
@@ -16,7 +16,7 @@ use mcp::{
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::{CoreEvent, Remote};
+use teams_core::CoreEvent;
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
@@ -30,6 +30,7 @@ const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest
 pub struct AppSource {
     store: Arc<Store>,
     engine: OnceLock<Arc<Engine>>,
+    personal: Mutex<Option<session::Session>>,
     files_folder: OnceLock<PathBuf>,
 }
 
@@ -38,6 +39,7 @@ impl AppSource {
         AppSource {
             store,
             engine: OnceLock::new(),
+            personal: Mutex::default(),
             files_folder: OnceLock::new(),
         }
     }
@@ -48,6 +50,10 @@ impl AppSource {
             let _ = self.files_folder.set(folder);
         }
         self.engine.set(engine).is_ok()
+    }
+
+    pub(super) fn set_personal_session(&self, session: Option<session::Session>) {
+        *self.personal.lock().unwrap() = session;
     }
 
     fn engine(&self) -> Result<&Arc<Engine>, SourceError> {
@@ -75,12 +81,27 @@ impl TeamsSource for AppSource {
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
         Box::pin(async move {
-            let found = self
-                .engine()?
-                .remote()
-                .presences(people)
-                .await
-                .map_err(|_| SourceError::Failed("Teams presence lookup failed".to_owned()))?;
+            let personal = self.personal.lock().unwrap().clone();
+            let found = if let Some(session) = personal {
+                if session.is_revoked() {
+                    return Err(SourceError::NotConnected);
+                }
+                let key = session.cache_key();
+                let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                let result = chatsvc::personal::presences(&transport, people).await;
+                let current = self.personal.lock().unwrap();
+                if session.is_revoked()
+                    || current.as_ref().map(session::Session::cache_key) != Some(key)
+                {
+                    return Err(SourceError::NotConnected);
+                }
+                result
+            } else {
+                chatsvc::PresenceLookup::new(self.engine()?.remote().session())
+                    .presences(people)
+                    .await
+            }
+            .map_err(|_| SourceError::Failed("Teams presence lookup failed".to_owned()))?;
             Ok(found
                 .into_iter()
                 .map(|person| PresenceInfo {
@@ -496,6 +517,25 @@ mod tests {
 
     fn source() -> AppSource {
         AppSource::new(Arc::new(Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn personal_presence_uses_the_personal_session_without_a_work_engine() {
+        let source = source();
+        let engine = crate::app_state::test_engine(source.store.clone());
+        let session = engine.remote().session().clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lookup = || runtime.block_on(source.presences(&["user-ada".to_owned()]));
+        source.set_personal_session(Some(session.clone()));
+        // The test transport has no browser tab, so the lookup reaches the transport and fails.
+        assert!(matches!(lookup(), Err(mcp::SourceError::Failed(_))));
+        session.revoke();
+        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
+        source.set_personal_session(None);
+        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
     }
 
     fn spans(markdown: &str, name: &str, ignore_case: bool) -> usize {
