@@ -158,7 +158,7 @@ pub fn resized_duration(
     step: i64,
 ) -> i64 {
     let step = step.max(1);
-    let earliest = -((duration - step) / step);
+    let earliest = -((duration - step).max(0) / step);
     let latest = ((MINUTES_PER_DAY - 1 - duration - origin) / step).max(0);
     duration + whole_steps(travel, hour_height, step).clamp(earliest, latest) * step
 }
@@ -382,6 +382,8 @@ mod tests {
             // Shorter than a step: it can grow, not shrink.
             (600, 15, at(-1.), 15),
             (1320, 60, at(3.), 90),
+            (1410, 0, 0., 0),
+            (600, 0, 5., 0),
         ];
         for (origin, duration, travel, expected) in cases {
             let length = resized_duration(origin, duration, travel, HOUR, 30);
