@@ -333,7 +333,7 @@ pub fn run_mcp_endpoint(
     }
     match api.status {
         ServerStatus::Running(port) => {
-            let token = api.hub.tokens().for_run(agent_id, session_id);
+            let token = api.hub.run_token(agent_id, session_id);
             api.hub.tokens().hold(&token);
             Some(McpEndpoint {
                 url: agent_endpoint_url(port, mcp::RUN_PATH),

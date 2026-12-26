@@ -3361,7 +3361,7 @@ async fn an_answer_over_the_frame_limit_fails_the_turn_instead_of_leaving_it_wai
     }
 }
 
-/// A one-shot CLI that cannot resume: it closes its output, waits to be released and then fails.
+/// A one-shot CLI that cannot resume: it closes its output, waits to be released and then says so.
 const FAILING_RESUME_SCRIPT: &str = r#"
 import os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -3374,6 +3374,7 @@ if "--resume" in sys.argv:
         if os.path.exists(os.path.join(here, "release")):
             break
         time.sleep(0.05)
+    sys.stderr.write("No conversation found with session ID: saved-1\n")
     sys.exit(1)
 print("fresh answer")
 "#;

@@ -47,7 +47,8 @@ if agent == "claude" and "claude-lost" in args:
 
 if agent == "llm":
     log("asked.log", " ".join(args[8:]))
-    if "SAYS_NOTHING" in args[-1]:
+    if "NO_SESSION" in args[-1]:
+        sys.stderr.write("No conversation found with session ID: saved-1\n")
         sys.exit(1)
     print("partial", flush=True)
     if "DIES_ON_STOP" in args[-1]:
@@ -550,7 +551,7 @@ async fn a_resume_that_fails_is_asked_afresh_only_once_its_process_is_gone() {
         let mut config = distro.session_config("llm", Some("saved-1"));
         config.profile.command = "llm --session-id {session_id} {prompt}".to_owned();
         let mut session = PanelSession::start(config);
-        let (answer, _) = ask(&mut session, "SAYS_NOTHING", None).await;
+        let (answer, _) = ask(&mut session, "NO_SESSION", None).await;
         assert!(
             matches!(answer, PanelTurnOutcome::Failed { .. }),
             "{answer:?}"
@@ -558,7 +559,7 @@ async fn a_resume_that_fails_is_asked_afresh_only_once_its_process_is_gone() {
         // A fresh session works in the same folder: not beside a process that may still run.
         let asked = distro.lines("asked.log");
         assert_eq!(asked.len(), if stop_works { 2 } else { 1 }, "{asked:?}");
-        assert_eq!(asked[0], "--resume saved-1 SAYS_NOTHING");
+        assert_eq!(asked[0], "--resume saved-1 NO_SESSION");
         assert_eq!(
             session.interrupt_handle().unconfirmed_sessions().is_empty(),
             stop_works

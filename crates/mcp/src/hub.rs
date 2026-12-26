@@ -993,6 +993,14 @@ impl AgentHub {
         token
     }
 
+    /// As [`AgentHub::session_token`] for a run over ACP: each run gets a token of its own
+    /// ([`AgentTokens::for_run`]).
+    pub fn run_token(&self, agent_id: &str, session_id: &str) -> String {
+        let mut state = self.lock();
+        state.renamed_sessions.remove(session_id);
+        self.tokens.for_run(agent_id, session_id)
+    }
+
     /// A CLI can name its session itself, also one it resumed. The session keeps its credential
     /// under the new id, and what it wrote: left under the old id, its own draft would refuse its
     /// next one as another agent's. [`AgentHub::store_session`] stores it.
@@ -5057,9 +5065,15 @@ mod tests {
     #[tokio::test]
     async fn a_wait_renamed_on_its_way_does_not_hear_of_the_new_run_of_the_old_id() {
         for acp in [false, true] {
-            let (hub, _ui, _store) = hub_with(open_policy());
+            let (hub, _ui, store) = hub_with(open_policy());
+            store
+                .upsert_chats(&[store::ChatRecord {
+                    id: "c1".to_owned(),
+                    ..store::ChatRecord::default()
+                }])
+                .unwrap();
             let token = |session: &str| match acp {
-                true => hub.tokens().for_run("acp", session),
+                true => hub.run_token("acp", session),
                 false => hub.session_token(session),
             };
             let (first, long) = (token("s1"), Duration::from_secs(5));
@@ -5074,7 +5088,8 @@ mod tests {
             let second = token("s1");
             let theirs = write_as(&hub, "c1", "session:s1");
             hub.request_revision(&theirs.id, "shorter").unwrap();
-            assert!(tokio::time::timeout(SHORT, &mut waits).await.is_err());
+            let early = tokio::time::timeout(SHORT, &mut waits).await;
+            assert!(early.is_err(), "{early:?}");
             assert!(hub.note_poll(Some(&first), &noted));
             assert!(hub.listening("session:s2") && !hub.listening("session:s1"));
             let ids = [theirs.id.as_str()];
