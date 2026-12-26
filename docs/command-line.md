@@ -21,10 +21,10 @@ teams message search "release notes" --from Mara
 | Linux package | `teams` |
 | Linux, installed from the app | `~/.local/bin/teams`, or the file you downloaded |
 | macOS | `"/Applications/Rusty Teams.app/Contents/MacOS/teams"` |
-| Windows, PowerShell | `& "C:\path\to\teams.exe" app status \| Out-Host` |
-| Windows, cmd | `start /b /wait "" "C:\path\to\teams.exe" app status` |
+| Windows, PowerShell | `& "C:\path\to\teams.com" app status` |
+| Windows, cmd | `"C:\path\to\teams.com" app status` |
 
-On Windows the app is a windowed program, and an interactive shell does not wait for those by itself. `| Out-Host` and `start /wait` make it wait. In PowerShell, send the output through a pipe to read it: `$chats = & teams.exe conversation list -o json | Out-String`. Without the pipe, `$chats` stays empty and `$LASTEXITCODE` is not set. In a batch file, `>` and `|` work as usual.
+On Windows the app puts a small `teams.com` beside its `teams.exe` when it starts. Shells wait for it and read its output, which they do not do for the windowed `teams.exe`. With the folder in `PATH`, `teams` finds it by itself.
 
 ## Output
 

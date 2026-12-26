@@ -25,5 +25,5 @@ Arguments that are no command start the app as before. The interface (nouns, ver
 - What the settings allow holds for agents and the command alike, so an agent with a shell gains nothing by using it.
 - The command does nothing while the app is closed or local access is off. It says so with exit code 3.
 - A file goes through the app's `agent-files` folder first, so the limit of 50 MB for agents holds here too.
-- On Windows the app is a windowed program, and a shell does not wait for those. `docs/command-line.md` has the way around.
+- On Windows the app is a windowed program, and a shell does not wait for those. The app writes a small console program, `teams.com`, beside `teams.exe`, which starts it, waits and hands on its output and exit code. Shells look for `.com` before `.exe`.
 - The JSON fields are a contract: they are added, and not renamed or removed without a release note.

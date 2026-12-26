@@ -6,6 +6,8 @@
 mod account_session;
 #[cfg(target_os = "macos")]
 mod app_menu;
+#[cfg(windows)]
+mod console_starter;
 #[cfg(test)]
 mod crate_layers;
 mod http_identity;
@@ -398,6 +400,10 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
+    #[cfg(windows)]
+    if !arguments.demo {
+        console_starter::keep_beside_app();
+    }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
     let stored_diag = store
