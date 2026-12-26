@@ -163,6 +163,9 @@ pub enum ConversationVerb {
         muted: Option<Switch>,
         #[arg(long, value_name = "on|off", group = "change")]
         hidden: Option<Switch>,
+        /// Into this section of yours, or none to take it out.
+        #[arg(long, group = "change")]
+        folder: Option<String>,
     },
 }
 
@@ -178,6 +181,19 @@ pub enum FolderVerb {
     List {
         #[command(flatten)]
         extents: Extents,
+    },
+    Create {
+        title: String,
+    },
+    /// Renames a section you made.
+    Set {
+        folder: String,
+        #[arg(long)]
+        title: String,
+    },
+    /// Deletes a section you made. Its conversations stay in the chat list.
+    Delete {
+        folder: String,
     },
 }
 
@@ -432,6 +448,7 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
             pinned,
             muted,
             hidden,
+            folder,
         } => {
             let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
             let asked = json!({
@@ -439,6 +456,7 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 "pinned": on(pinned),
                 "muted": on(muted),
                 "hidden": on(hidden),
+                "folder": folder,
             });
             let done = client.ask("conversation", "set", &asked).await?;
             printer.single(&done, fields)
@@ -447,13 +465,23 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
 }
 
 pub async fn folder(verb: FolderVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let FolderVerb::List { extents } = verb;
     let client = Client::new()?;
+    let (verb, asked_for) = match verb {
+        FolderVerb::List { extents } => return folders(&client, &extents, printer).await,
+        FolderVerb::Create { title } => ("create", json!({"title": title})),
+        FolderVerb::Set { folder, title } => ("set", json!({"folder": folder, "title": title})),
+        FolderVerb::Delete { folder } => ("delete", json!({"folder": folder})),
+    };
+    let done = client.ask("folder", verb, &asked_for).await?;
+    printer.single(&done, fields)
+}
+
+async fn folders(client: &Client, extents: &Extents, printer: &mut Printer) -> Result<(), Failure> {
     list(
-        &client,
+        client,
         ["folder", "list"],
         asked([]),
-        &extents,
+        extents,
         printer,
         |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
     )
@@ -758,6 +786,9 @@ mod tests {
         assert!(parses(
             "teams conversation set 19:x --muted on --pinned off"
         ));
+        assert!(parses("teams conversation set 19:x --folder none"));
+        assert!(parses("teams folder set work --title Projects"));
+        assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
     }

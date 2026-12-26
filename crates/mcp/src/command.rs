@@ -22,7 +22,7 @@ use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
-use crate::source::{ListChange, SourceError, TeamsSource};
+use crate::source::{FolderEdit, ListChange, SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, NOT_ALLOWED,
@@ -42,6 +42,10 @@ const PICTURE_PREFIX: &str = "picture:";
 const AGENT: &str = "command-line";
 /// How the store names the folder a pinned chat is in.
 const FAVORITES_KIND: &str = "favorite";
+/// The kinds of the sections Teams makes itself. Every other section is the user's own.
+const BUILT_IN_KINDS: [&str; 4] = [FAVORITES_KIND, "recent", "meeting", "muted"];
+/// Takes a conversation out of its section.
+const NO_FOLDER: &str = "none";
 const ORGANIZE_DISABLED: &str =
     "organizing the chat list is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const MAX_WAIT_SECONDS: u64 = 50;
@@ -184,6 +188,18 @@ async fn answer(
             Err(error) => Err(error),
         },
         ("folder", "list") => parse(&body).and_then(|asked| commands.folders(asked)),
+        ("folder", "create") => match parse(&body) {
+            Ok(asked) => commands.create_folder(asked).await,
+            Err(error) => Err(error),
+        },
+        ("folder", "set") => match parse(&body) {
+            Ok(asked) => commands.rename_folder(asked).await,
+            Err(error) => Err(error),
+        },
+        ("folder", "delete") => match parse(&body) {
+            Ok(asked) => commands.delete_folder(asked).await,
+            Err(error) => Err(error),
+        },
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
         ("member", "list") => parse(&body).and_then(|asked| commands.members(asked)),
         ("message", "list") => match parse(&body) {
@@ -312,6 +328,23 @@ struct ListChangeAsked {
     pinned: Option<bool>,
     muted: Option<bool>,
     hidden: Option<bool>,
+    folder: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewFolderAsked {
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FolderTitleAsked {
+    folder: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FolderAsked {
+    folder: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -445,6 +478,21 @@ struct WaitAsked {
     proposal: String,
     since: u64,
     timeout_seconds: Option<u64>,
+}
+
+fn is_own_folder(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    !BUILT_IN_KINDS
+        .iter()
+        .any(|built_in| kind.contains(built_in))
+}
+
+fn folder_title(title: &str) -> Result<String, Failure> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Failure::argument("the title is empty"));
+    }
+    Ok(title.to_owned())
 }
 
 fn in_window(
@@ -627,11 +675,98 @@ impl Commands {
         Ok(item)
     }
 
+    fn may_organize(&self) -> Result<(), Failure> {
+        if self.policy().organize {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", ORGANIZE_DISABLED))
+        }
+    }
+
+    /// One of the sections the user made. The others belong to Teams.
+    fn own_folder(&self, id: &str) -> Result<store::FolderRecord, Failure> {
+        let folder = self
+            .store()?
+            .folders()
+            .map_err(Failure::internal)?
+            .into_iter()
+            .find(|folder| folder.id == id)
+            .ok_or_else(|| Failure::not_found(format!("no folder {id}")))?;
+        if !is_own_folder(&folder.kind) {
+            return Err(Failure::argument(
+                "this section belongs to Teams, only your own ones can be used here",
+            ));
+        }
+        Ok(folder)
+    }
+
+    async fn create_folder(&self, asked: NewFolderAsked) -> Answer {
+        self.may_organize()?;
+        let title = folder_title(&asked.title)?;
+        let store = self.store()?;
+        let known: std::collections::HashSet<String> = store
+            .folders()
+            .map_err(Failure::internal)?
+            .into_iter()
+            .map(|folder| folder.id)
+            .collect();
+        let edit = FolderEdit::Create {
+            title: title.clone(),
+        };
+        self.source
+            .edit_folders(edit)
+            .await
+            .map_err(Failure::from_source)?;
+        let id = store
+            .folders()
+            .map_err(Failure::internal)?
+            .into_iter()
+            .find(|folder| folder.name == title && !known.contains(&folder.id))
+            .map(|folder| folder.id);
+        Ok(json!({"id": id, "title": title}))
+    }
+
+    async fn rename_folder(&self, asked: FolderTitleAsked) -> Answer {
+        self.may_organize()?;
+        let title = folder_title(&asked.title)?;
+        let folder_id = self.own_folder(&asked.folder)?.id;
+        let edit = FolderEdit::Rename {
+            folder_id,
+            title: title.clone(),
+        };
+        self.source
+            .edit_folders(edit)
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": asked.folder, "title": title}))
+    }
+
+    async fn delete_folder(&self, asked: FolderAsked) -> Answer {
+        self.may_organize()?;
+        let folder = self.own_folder(&asked.folder)?;
+        let edit = FolderEdit::Delete {
+            folder_id: folder.id.clone(),
+        };
+        self.source
+            .edit_folders(edit)
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": folder.id, "title": folder.name}))
+    }
+
     /// Changes only the user's own list, so there is no review.
     async fn change_list(&self, asked: ListChangeAsked) -> Answer {
-        if !self.policy().organize {
-            return Err(Failure::new("access_off", ORGANIZE_DISABLED));
+        self.may_organize()?;
+        if asked.folder.is_some() && asked.pinned == Some(true) {
+            return Err(Failure::argument(
+                "a conversation is pinned or in a section, not both",
+            ));
         }
+        let folder = match asked.folder.as_deref() {
+            None => None,
+            Some(NO_FOLDER) => Some(None),
+            Some(folder) => Some(Some(self.own_folder(folder)?.id)),
+        };
         let store = self.store()?;
         let id = asked.conversation.as_str();
         let stored = conversation_kind(&store, id).map_err(Failure::internal)?;
@@ -666,21 +801,23 @@ impl Commands {
         let changes = [
             (asked.hidden == Some(false)).then_some(ListChange::Hidden(false)),
             asked.pinned.map(ListChange::Pinned),
+            folder.map(ListChange::Folder),
             asked.muted.map(ListChange::Muted),
             (asked.hidden == Some(true)).then_some(ListChange::Hidden(true)),
         ];
         let mut done = json!({"id": id});
         for change in changes.into_iter().flatten() {
+            let (field, value) = match &change {
+                ListChange::Pinned(on) => ("pinned", json!(on)),
+                ListChange::Muted(on) => ("muted", json!(on)),
+                ListChange::Hidden(on) => ("hidden", json!(on)),
+                ListChange::Folder(folder) => ("folder", json!(folder)),
+            };
             self.source
                 .change_list(id, kind, change)
                 .await
                 .map_err(Failure::from_source)?;
-            let (field, on) = match change {
-                ListChange::Pinned(on) => ("pinned", on),
-                ListChange::Muted(on) => ("muted", on),
-                ListChange::Hidden(on) => ("hidden", on),
-            };
-            done[field] = json!(on);
+            done[field] = value;
         }
         if done.as_object().is_some_and(|fields| fields.len() == 1) {
             return Err(Failure::argument("nothing to change"));
@@ -706,7 +843,12 @@ impl Commands {
                     .iter()
                     .filter(|id| allowed.contains(*id))
                     .count();
-                json!({"id": folder.id, "title": folder.name, "conversation_count": count})
+                json!({
+                    "id": folder.id,
+                    "title": folder.name,
+                    "conversation_count": count,
+                    "own": is_own_folder(&folder.kind),
+                })
             })
             .collect();
         asked.cut(items)

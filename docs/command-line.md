@@ -80,12 +80,14 @@ Exit code 0 means that you accepted it. For a message the command then waits up 
 
 ```bash
 teams folder list
+teams folder create "Release"
+teams conversation set "19:abc@thread.v2" --folder "FOLDER_ID"
 teams conversation set "19:abc@thread.v2" --pinned on
 teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
 while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
 ```
 
-Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
 
 ## Calendar and events
 

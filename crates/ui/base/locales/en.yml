@@ -517,7 +517,7 @@ settings:
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
     removing: "Removing..."
     organize: "Organize my chat list"
-    organize_detail: "The \"teams\" command can pin, mute and hide conversations. Nobody else notices"
+    organize_detail: "The \"teams\" command can pin, mute and hide conversations, and change your sections. Nobody else notices"
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"

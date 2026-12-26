@@ -80,6 +80,19 @@ struct FakeSource {
     list_changes: ListChanges,
 }
 
+fn folder(id: &str, kind: &str, ids: &[&str]) -> store::FolderRecord {
+    store::FolderRecord {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        kind: kind.to_owned(),
+        expanded: true,
+        sort_type: None,
+        unread_only: false,
+        conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        emoji: None,
+    }
+}
+
 type ListChanges = Arc<Mutex<Vec<(String, mcp::ListChange)>>>;
 type DuringRequest = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
@@ -132,6 +145,23 @@ impl TeamsSource for FakeSource {
         let mut ids: Vec<String> = ids.into_iter().map(|message| message.message_id).collect();
         ids.push("not-stored".to_owned());
         Box::pin(async { Ok(ids) })
+    }
+
+    fn edit_folders(&self, edit: mcp::FolderEdit) -> SourceFuture<'_, ()> {
+        let mut folders = self.store.folders().unwrap();
+        match edit {
+            mcp::FolderEdit::Create { title } => folders.push(store::FolderRecord {
+                name: title,
+                ..folder("new", "UserCreated", &[])
+            }),
+            mcp::FolderEdit::Rename { folder_id, title } => {
+                let found = folders.iter_mut().find(|folder| folder.id == folder_id);
+                found.unwrap().name = title;
+            }
+            mcp::FolderEdit::Delete { folder_id } => folders.retain(|it| it.id != folder_id),
+        }
+        self.store.replace_folders(&folders, &[]).unwrap();
+        Box::pin(async { Ok(()) })
     }
 
     fn change_list<'a>(
@@ -2806,27 +2836,72 @@ async fn the_command_changes_the_chat_list_only_with_its_own_right() {
 }
 
 #[tokio::test]
+async fn the_command_changes_only_the_sections_the_user_made() {
+    let harness = Harness::start(true).await;
+    let create = json!({"title": " Release "});
+    let (status, _) = command(&harness, "folder/create", create.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    let pinned = folder("pinned", "Favorites", &[]);
+    harness.store.replace_folders(&[pinned], &[]).unwrap();
+
+    let (status, made) = command(&harness, "folder/create", create).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made, json!({"id": "new", "title": "Release"}));
+    let rename = json!({"folder": "new", "title": "Done"});
+    let (_, renamed) = command(&harness, "folder/set", rename).await;
+    assert_eq!(renamed["title"], "Done");
+
+    for (path, asked, expected) in [
+        ("folder/create", json!({"title": " "}), 400),
+        ("folder/set", json!({"folder": "pinned", "title": "x"}), 400),
+        ("folder/delete", json!({"folder": "pinned"}), 400),
+        ("folder/delete", json!({"folder": "unknown"}), 404),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "folder": "pinned"}),
+            400,
+        ),
+        (
+            "conversation/set",
+            json!({"conversation": ALLOWED_CHAT, "folder": "new", "pinned": true}),
+            400,
+        ),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    assert!(harness.list_changes.lock().unwrap().is_empty());
+
+    for (asked, expected) in [("new", Some("new".to_owned())), ("none", None)] {
+        let asked = json!({"conversation": ALLOWED_CHAT, "folder": asked});
+        let (status, answer) = command(&harness, "conversation/set", asked).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["folder"], json!(expected));
+        let change = harness.list_changes.lock().unwrap().pop().unwrap().1;
+        assert_eq!(change, mcp::ListChange::Folder(expected));
+    }
+    let (status, _) = command(&harness, "folder/delete", json!({"folder": "new"})).await;
+    assert_eq!(status, 200);
+    assert_eq!(harness.store.folders().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn the_command_lists_the_sections_of_the_chat_list() {
     let harness = Harness::start(false).await;
-    let section = |id: &str, kind: &str, ids: &[&str]| store::FolderRecord {
-        id: id.to_owned(),
-        name: id.to_owned(),
-        kind: kind.to_owned(),
-        expanded: true,
-        sort_type: None,
-        unread_only: false,
-        conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
-        emoji: None,
-    };
     let sections = [
-        section("pinned", "Favorites", &[ALLOWED_CHAT, HIDDEN_CHAT]),
-        section("work", "UserCreated", &[]),
+        folder("pinned", "Favorites", &[ALLOWED_CHAT, HIDDEN_CHAT]),
+        folder("work", "UserCreated", &[]),
     ];
     harness.store.replace_folders(&sections, &[]).unwrap();
     let (_, list) = command(&harness, "folder/list", json!({})).await;
     assert_eq!(
         list["items"][0],
-        json!({"id": "pinned", "title": "pinned", "conversation_count": 1})
+        json!({"id": "pinned", "title": "pinned", "conversation_count": 1, "own": false})
     );
     let asked = json!({"conversation": ALLOWED_CHAT});
     let (_, chat) = command(&harness, "conversation/get", asked).await;

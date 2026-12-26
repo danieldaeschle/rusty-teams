@@ -517,7 +517,7 @@ settings:
     port_invalid: "Insira uma porta de 1 a 65535. Nada foi salvo."
     removing: "Removendo..."
     organize: "Organizar minha lista de chats"
-    organize_detail: "O comando \"teams\" pode fixar, silenciar e ocultar conversas. Ninguém mais percebe"
+    organize_detail: "O comando \"teams\" pode fixar, silenciar e ocultar conversas e alterar suas seções. Ninguém mais percebe"
     review: "Revisar antes de enviar"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"

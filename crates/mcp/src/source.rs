@@ -260,11 +260,21 @@ pub struct SavedInfo {
 }
 
 /// A change of the user's own chat list. Nobody else notices it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListChange {
     Pinned(bool),
     Muted(bool),
     Hidden(bool),
+    /// Into a section, or out of the one the user made.
+    Folder(Option<String>),
+}
+
+/// A change of the sections the user made in the own chat list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderEdit {
+    Create { title: String },
+    Rename { folder_id: String, title: String },
+    Delete { folder_id: String },
 }
 
 pub trait TeamsSource: Send + Sync + 'static {
@@ -391,6 +401,10 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// The ids of the messages pinned in a conversation. Loads those that are not stored yet.
     fn pinned_messages<'a>(&'a self, _conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
         Box::pin(async { Err(SourceError::Unsupported("reading pinned messages")) })
+    }
+
+    fn edit_folders(&self, _edit: FolderEdit) -> SourceFuture<'_, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing sections")) })
     }
 
     fn change_list<'a>(

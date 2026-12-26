@@ -10,14 +10,14 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, ConversationKind, CreatedMeeting, EncodedImage, ListChange, Meeting, MeetingAttendee,
-    MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ReadReceiptInfo,
-    ReceiptReaderInfo, SavedFile, SavedInfo, SourceError, SourceFuture, TeamsSource, Transcript,
-    TranscriptTurn,
+    BusySlot, ConversationKind, CreatedMeeting, EncodedImage, FolderEdit, ListChange, Meeting,
+    MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo,
+    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, SourceError, SourceFuture,
+    TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::CoreEvent;
+use teams_core::{CoreEvent, FolderChange};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
@@ -506,6 +506,27 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn edit_folders(&self, edit: FolderEdit) -> SourceFuture<'_, ()> {
+        Box::pin(async move {
+            let change = match edit {
+                FolderEdit::Create { title } => FolderChange::Create {
+                    name: title,
+                    emoji: None,
+                },
+                FolderEdit::Rename { folder_id, title } => FolderChange::Rename {
+                    folder_id,
+                    name: Some(title),
+                    emoji: None,
+                },
+                FolderEdit::Delete { folder_id } => FolderChange::Delete { folder_id },
+            };
+            self.engine()?
+                .change_folders(change)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
     fn change_list<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -522,6 +543,26 @@ impl TeamsSource for AppSource {
                 }
                 ListChange::Hidden(true) => engine.hide_chat(conversation_id).await,
                 ListChange::Hidden(false) => engine.unhide_chat(conversation_id).await,
+                ListChange::Folder(Some(folder)) => {
+                    engine.move_to_folder(conversation_id, &folder, None).await
+                }
+                ListChange::Folder(None) => {
+                    let current = crate::data::folders(&self.store)
+                        .into_iter()
+                        .find(|folder| {
+                            folder.kind == crate::data::FolderKind::UserCreated
+                                && folder
+                                    .conversation_ids
+                                    .iter()
+                                    .any(|id| id == conversation_id)
+                        });
+                    match current {
+                        Some(folder) => {
+                            engine.remove_from_folder(conversation_id, &folder.id).await
+                        }
+                        None => return Ok(()),
+                    }
+                }
                 ListChange::Pinned(pinned) if channel => {
                     engine.set_channel_pinned(conversation_id, pinned).await
                 }
