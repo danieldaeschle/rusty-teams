@@ -1,5 +1,5 @@
 //! Changes that others notice and the `teams` command asked for. Those of a group chat wait on a
-//! card in that chat, those of the own status on one above the chat list.
+//! card in that chat, those of the user (status, absence, invitations) on one above the chat list.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use mcp::{
-    AbsenceChange, ChangeOutcome, ChangeProposal, ReviewedChange, StatusChange, StatusChoice,
-    TeamsSource,
+    AbsenceChange, ChangeOutcome, ChangeProposal, MeetingAnswer, MeetingResponse, ReviewedChange,
+    StatusChange, StatusChoice, TeamsSource,
 };
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
@@ -35,6 +35,11 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::ResetStatus => "status_menu.reset_status",
         ReviewedChange::SetAbsence(_) => "out_of_office.turn_on",
         ReviewedChange::ClearAbsence => "out_of_office.turn_off",
+        ReviewedChange::Respond(response) => match response.answer {
+            MeetingAnswer::Yes => "calendar.peek.accept",
+            MeetingAnswer::No => "calendar.peek.decline",
+            MeetingAnswer::Maybe => "calendar.peek.tentative_action",
+        },
     })
 }
 
@@ -81,6 +86,20 @@ fn status_detail(change: &StatusChange) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+fn response_detail(response: &MeetingResponse) -> String {
+    let start = response.start.with_timezone(&chrono::Local);
+    let when = format!(
+        "{} {}",
+        app_base::format::weekday_date_label(start.date_naive()),
+        app_base::format::clock_label(&start)
+    );
+    let mut lines = vec![response.title.clone(), when];
+    if !response.comment.is_empty() {
+        lines.push(response.comment.clone());
+    }
+    lines.join("\n")
 }
 
 fn absence_detail(change: &AbsenceChange) -> String {
@@ -186,6 +205,7 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         }
         ReviewedChange::SetStatus(change) => Some(status_detail(change)),
         ReviewedChange::SetAbsence(change) => Some(absence_detail(change)),
+        ReviewedChange::Respond(response) => Some(response_detail(response)),
         ReviewedChange::Leave | ReviewedChange::ResetStatus | ReviewedChange::ClearAbsence => None,
     }
 }
@@ -226,7 +246,7 @@ pub(super) fn announce(
 
 fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) {
     let chat = Selection::Chat(proposal.conversation_id.clone());
-    if proposal.change.is_status() {
+    if proposal.change.is_personal() {
         let action = NoticeAction::new(&tr("agents.toast.review"), |_, cx| {
             cx.emit(AppEvent::ShowConversation)
         });
@@ -301,6 +321,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
     };
     let label = action_label(&change);
     let leaves = change == ReviewedChange::Leave;
+    let responds = matches!(change, ReviewedChange::Respond(_));
     let absence = match &change {
         ReviewedChange::SetAbsence(change) => Some(Some(change.clone())),
         ReviewedChange::ClearAbsence => Some(None),
@@ -317,6 +338,9 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
             if leaves {
                 app.update(cx, |state, cx| state.chat_left(&conversation_id, cx))
                     .ok();
+            }
+            if responds {
+                app.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
             }
         }
         Err(reason) => {

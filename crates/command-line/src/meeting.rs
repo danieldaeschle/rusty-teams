@@ -1,8 +1,8 @@
 use chrono::{DateTime, Local, NaiveTime, Utc};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::arguments::{Extents, asked, list};
+use crate::arguments::{Extents, asked, list, word};
 use crate::client::Client;
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
@@ -39,6 +39,24 @@ pub enum MeetingVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Answers an invitation. The organizer gets a mail. You confirm it in the app.
+    Respond {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        answer: MeetingAnswer,
+        /// A message for the organizer.
+        #[arg(long, value_name = "TEXT")]
+        comment: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MeetingAnswer {
+    Yes,
+    No,
+    Maybe,
 }
 
 #[derive(Debug, Subcommand)]
@@ -137,6 +155,19 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             ]);
             let asked = Value::Object(asked);
             write::run(&client, ["meeting", "create"], &asked, &review, printer).await
+        }
+        MeetingVerb::Respond {
+            meeting,
+            answer,
+            comment,
+            review,
+        } => {
+            let asked = json!({
+                "meeting": meeting,
+                "answer": word(answer),
+                "comment": comment.unwrap_or_default(),
+            });
+            write::run(&client, ["meeting", "respond"], &asked, &review, printer).await
         }
     }
 }

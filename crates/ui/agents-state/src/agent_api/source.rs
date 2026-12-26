@@ -11,10 +11,10 @@ use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, ConversationKind, CreatedMeeting,
-    DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, ListChange, Meeting, MeetingAttendee,
-    MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo, ProposalMention,
-    ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo,
-    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange, Meeting,
+    MeetingAnswer, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo,
+    ProposalMention, ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo,
+    ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -721,6 +721,26 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<Invitation>> {
+        Box::pin(async move {
+            let now = Utc::now();
+            let (from, until) = (
+                now - chrono::Duration::days(1),
+                now + chrono::Duration::days(60),
+            );
+            let events = (self.calendar_api()?.calendar_view(from, until).await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(events
+                .into_iter()
+                .find(|event| event.object_id == meeting_id && !event.cancelled)
+                .map(|event| Invitation {
+                    title: event.subject,
+                    start: event.start,
+                    own: event.response == ResponseType::Organizer,
+                }))
+        })
+    }
+
     fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {
         Box::pin(async move {
             let failed = |error: String| SourceError::Failed(error);
@@ -777,6 +797,18 @@ impl TeamsSource for AppSource {
                     Ok(())
                 }
                 ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::Respond(response) => {
+                    let reply = match response.answer {
+                        MeetingAnswer::Yes => chatsvc::Reply::Accept,
+                        MeetingAnswer::No => chatsvc::Reply::Decline,
+                        MeetingAnswer::Maybe => chatsvc::Reply::Tentative,
+                    };
+                    return self
+                        .calendar_api()?
+                        .respond(&response.meeting_id, None, reply, true, &response.comment)
+                        .await
+                        .map_err(|error| SourceError::Failed(error.to_string()));
+                }
                 ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)

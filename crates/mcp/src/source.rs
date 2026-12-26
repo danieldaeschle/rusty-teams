@@ -280,6 +280,15 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// A meeting in the calendar that can be answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub title: String,
+    pub start: DateTime<Utc>,
+    /// The user organizes it, so there is nobody to answer.
+    pub own: bool,
+}
+
 /// Somebody who was in a meeting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AttendanceInfo {
@@ -541,6 +550,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _meeting_chat_id: &'a str,
     ) -> SourceFuture<'a, Option<Vec<AttendanceInfo>>> {
         Box::pin(async { Err(SourceError::Unsupported("attendance reports")) })
+    }
+
+    /// The meeting with this id from `calendar`, of yesterday or the next two months.
+    fn invitation<'a>(&'a self, _meeting_id: &'a str) -> SourceFuture<'a, Option<Invitation>> {
+        Box::pin(async { Err(SourceError::Unsupported("answering invitations")) })
     }
 
     fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {

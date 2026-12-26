@@ -315,6 +315,24 @@ pub struct StatusChange {
     pub for_seconds: Option<u64>,
 }
 
+/// The answer to a meeting invitation. The organizer gets it as a mail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingResponse {
+    pub meeting_id: String,
+    pub title: String,
+    pub start: DateTime<Utc>,
+    pub answer: MeetingAnswer,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MeetingAnswer {
+    Yes,
+    No,
+    Maybe,
+}
+
 /// Automatic replies in Teams and Outlook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbsenceChange {
@@ -348,14 +366,15 @@ pub enum ReviewedChange {
     ResetStatus,
     SetAbsence(AbsenceChange),
     ClearAbsence,
+    Respond(MeetingResponse),
 }
 
 impl ReviewedChange {
-    /// Of the user, not of a chat.
-    pub fn is_status(&self) -> bool {
-        matches!(
+    /// It waits above the chat list, not in a chat.
+    pub fn is_personal(&self) -> bool {
+        !matches!(
             self,
-            Self::SetStatus(_) | Self::ResetStatus | Self::SetAbsence(_) | Self::ClearAbsence
+            Self::Rename(_) | Self::AddPeople(_) | Self::RemovePeople(_) | Self::Leave
         )
     }
 }
@@ -364,7 +383,7 @@ impl ReviewedChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeProposal {
     pub id: String,
-    /// Empty for the own status.
+    /// Empty when it is about no chat.
     pub conversation_id: String,
     pub change: ReviewedChange,
     pub agent: Option<String>,
@@ -597,7 +616,7 @@ impl EventKind {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
             // The chat of the change is gone once the user left it.
-            EventKind::ChangeResolved { .. } => policy.enabled && (policy.manage || policy.status),
+            EventKind::ChangeResolved { .. } => policy.can_propose_changes(),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
@@ -611,9 +630,7 @@ impl EventKind {
     fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
         match self {
             EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
-            EventKind::ChangeResolved { .. } => {
-                Ok(policy.enabled && (policy.manage || policy.status))
-            }
+            EventKind::ChangeResolved { .. } => Ok(policy.can_propose_changes()),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..

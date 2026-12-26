@@ -18,11 +18,12 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, EventKind, ForwardedFrom, ProposalMention, ReviewedChange,
-    StatusChange, StatusChoice,
+    AbsenceChange, AgentHub, EventKind, ForwardedFrom, MeetingAnswer, MeetingResponse,
+    ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
-    CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
+    CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
+    meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{ActivityInfo, DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource};
@@ -292,6 +293,10 @@ async fn answer(
             Ok(asked) => commands.create_meeting(asked).await,
             Err(error) => Err(error),
         },
+        ("meeting", "respond") => match parse(&body) {
+            Ok(asked) => commands.respond(asked).await,
+            Err(error) => Err(error),
+        },
         ("availability", "list") => match parse(&body) {
             Ok(asked) => commands.availability(asked).await,
             Err(error) => Err(error),
@@ -470,6 +475,14 @@ struct SetPresenceAsked {
     message: Option<String>,
     location: Option<Place>,
     for_seconds: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RespondAsked {
+    meeting: String,
+    answer: MeetingAnswer,
+    #[serde(default)]
+    comment: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2204,6 +2217,37 @@ impl Commands {
         let answer = self.tools.list_meetings(Parameters(params)).await;
         let items = items_of(answer, "meetings")?.into_iter().map(own_names);
         asked.page.cut(items.collect())
+    }
+
+    async fn respond(&self, asked: RespondAsked) -> Answer {
+        if !self.policy().can_organize_meetings() {
+            return Err(Failure::new("access_off", MEETINGS_DISABLED));
+        }
+        let comment = asked.comment.trim();
+        if comment.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(Failure::argument(format!(
+                "the comment may have at most {MAX_PROPOSAL_CHARACTERS} characters"
+            )));
+        }
+        let invitation = self
+            .source
+            .invitation(&asked.meeting)
+            .await
+            .map_err(Failure::from_source)?
+            .ok_or_else(|| {
+                Failure::not_found("no such meeting from yesterday on or in the next 60 days")
+            })?;
+        if invitation.own {
+            return Err(Failure::argument("you organize this meeting yourself"));
+        }
+        let response = MeetingResponse {
+            meeting_id: asked.meeting,
+            title: invitation.title,
+            start: invitation.start,
+            answer: asked.answer,
+            comment: comment.to_owned(),
+        };
+        self.propose(String::new(), ReviewedChange::Respond(response))
     }
 
     async fn create_meeting(&self, asked: MeetingAsked) -> Answer {

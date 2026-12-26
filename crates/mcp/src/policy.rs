@@ -1,3 +1,4 @@
+use crate::hub::ReviewedChange;
 use std::collections::BTreeSet;
 
 pub const DEFAULT_PORT: u16 = 40615;
@@ -89,12 +90,16 @@ impl AgentPolicy {
     }
 
     /// Whether the user may still accept this change.
-    pub fn can_change(&self, change: &crate::hub::ReviewedChange, conversation_id: &str) -> bool {
-        if change.is_status() {
-            self.enabled && self.status
-        } else {
-            self.can_manage(ConversationKind::Chat, conversation_id)
+    pub fn can_change(&self, change: &ReviewedChange, conversation_id: &str) -> bool {
+        match change {
+            ReviewedChange::Respond(_) => self.can_organize_meetings(),
+            change if change.is_personal() => self.enabled && self.status,
+            _ => self.can_manage(ConversationKind::Chat, conversation_id),
         }
+    }
+
+    pub fn can_propose_changes(&self) -> bool {
+        self.enabled && (self.manage || self.status || self.meetings)
     }
 
     pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {

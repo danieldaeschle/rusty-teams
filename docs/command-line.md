@@ -166,7 +166,11 @@ teams attendance get "19:meeting_abc@thread.v2"
 teams event watch -o jsonl --type new_message | jq -r '.preview'
 ```
 
-Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
+
+`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
+
+`event watch` runs until you stop it and shows only what happens from then on.
 
 ## Export a chat with its pictures and files
 

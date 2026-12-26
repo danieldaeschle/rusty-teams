@@ -877,7 +877,7 @@ pub async fn absence(verb: AbsenceVerb, printer: &mut Printer) -> Result<(), Fai
 }
 
 /// The value as it is written on the command line.
-fn word(value: impl ValueEnum) -> Option<String> {
+pub fn word(value: impl ValueEnum) -> Option<String> {
     Some(value.to_possible_value()?.get_name().to_owned())
 }
 
@@ -1266,6 +1266,8 @@ mod tests {
         assert!(!parses("teams message forward 19:x 1"));
         assert!(parses("teams recording list 19:meeting_x --limit 3"));
         assert!(parses("teams attendance get 19:meeting_x"));
+        assert!(parses("teams meeting respond ID no --comment later"));
+        assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));

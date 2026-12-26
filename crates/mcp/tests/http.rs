@@ -201,6 +201,16 @@ impl TeamsSource for FakeSource {
         Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
     }
 
+    fn invitation<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<mcp::Invitation>> {
+        let found = ["invited", "own"].contains(&meeting_id);
+        let invitation = found.then(|| mcp::Invitation {
+            title: "Sprint review".to_owned(),
+            start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
+            own: meeting_id == "own",
+        });
+        Box::pin(async { Ok(invitation) })
+    }
+
     fn attendance<'a>(
         &'a self,
         meeting_chat_id: &'a str,
@@ -3330,7 +3340,7 @@ async fn the_own_status_waits_for_the_user_and_needs_its_own_right() {
         window: None,
     };
     assert_eq!(absence, mcp::ReviewedChange::SetAbsence(away));
-    assert!(absence.is_status());
+    assert!(absence.is_personal());
     let policy = harness.hub.policy();
     assert!(policy.can_change(&expected, ""));
     assert!(!policy.can_change(&mcp::ReviewedChange::Leave, ALLOWED_CHAT));
@@ -3363,6 +3373,39 @@ async fn the_command_lists_recordings_and_who_was_there() {
     assert_eq!(report["items"][0]["name"], "Ada Example");
     let (status, _) = command(&harness, "attendance/get", hidden).await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn an_answer_to_an_invitation_waits_for_the_user() {
+    let harness = Harness::start(true).await;
+    let answer = |meeting: &str, answer: &str| json!({"meeting": meeting, "answer": answer, "comment": " Later "});
+    let (status, _) = command(&harness, "meeting/respond", answer("invited", "no")).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..policy
+    });
+    for (asked, expected) in [
+        (answer("invited", "perhaps"), 400),
+        (answer("own", "yes"), 400),
+        (answer("unknown", "yes"), 404),
+        (answer("invited", "no"), 200),
+    ] {
+        let (status, body) = command(&harness, "meeting/respond", asked.clone()).await;
+        assert_eq!(status, expected, "{asked}: {body}");
+    }
+    let pending = harness.hub.pending_changes();
+    assert_eq!(pending.len(), 1);
+    let mcp::ReviewedChange::Respond(response) = &pending[0].change else {
+        panic!("{pending:?}");
+    };
+    assert_eq!(response.answer, mcp::MeetingAnswer::No);
+    assert_eq!(
+        (response.title.as_str(), response.comment.as_str()),
+        ("Sprint review", "Later")
+    );
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
 }
 
 #[tokio::test]
