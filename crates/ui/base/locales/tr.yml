@@ -599,6 +599,8 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  upcoming_events: "Yaklaşan etkinlikler"
+  all_events: "Tüm etkinlikler"
   up_next: "Sıradaki"
   now: "Şimdi"
   back_to_meeting: Toplantıya geri dön

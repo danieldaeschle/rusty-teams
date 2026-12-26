@@ -809,6 +809,9 @@ impl NotificationCenter {
         match event {
             AppEvent::CallHistory | AppEvent::Calendar(_) if *source == self.home => {
                 self.meeting_check = Instant::now();
+                if cfg!(target_os = "macos") {
+                    self.sync_tray(cx);
+                }
             }
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
@@ -2083,13 +2086,14 @@ impl NotificationCenter {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if cfg!(any(windows, target_os = "linux"))
-            && now >= self.meeting_check
-            && !self.demo_mode
-            && self.home.read(cx).database.is_none()
-        {
-            self.meeting_check = now + Duration::from_secs(10);
-            self.sync_meetings(cx);
+        if now >= self.meeting_check && !self.demo_mode && self.home.read(cx).database.is_none() {
+            if cfg!(any(windows, target_os = "linux")) {
+                self.meeting_check = now + Duration::from_secs(10);
+                self.sync_meetings(cx);
+            } else if cfg!(target_os = "macos") {
+                self.meeting_check = now + Duration::from_secs(10);
+                self.sync_tray(cx);
+            }
         }
         let (fade_in, slow) = (self.animated(FADE_IN), self.animated(SLOW_FADE));
         for id in self.stack.expired(now) {
@@ -2727,6 +2731,33 @@ impl NotificationCenter {
                         state.open_settings(SettingsSection::Notifications, cx)
                     });
                 }
+                TrayCommand::AllEvents => {
+                    self.raise_main_window(cx);
+                    self.app.update(cx, |state, cx| state.open_calendar(cx));
+                }
+                TrayCommand::Meeting(key) => {
+                    let choices = super::up_next::tray_choices(self.home.read(cx));
+                    let Some(choice) = choices.into_iter().find(|c| c.shortcut.key == key) else {
+                        continue;
+                    };
+                    self.raise_main_window(cx);
+                    match choice.action {
+                        super::up_next::TrayAction::Join(url, subject) => {
+                            self.home.update(cx, |state, cx| {
+                                state.join_calendar_meeting(Some(&url), &subject, cx);
+                            });
+                        }
+                        super::up_next::TrayAction::Open(event) => {
+                            self.app.update(cx, |state, cx| {
+                                state.open_calendar(cx);
+                            });
+                            let cal = app_calendar_state::calendar(&self.app, cx);
+                            cal.update(cx, |cal, cx| {
+                                cal.request_calendar_event_peek(event, cx);
+                            });
+                        }
+                    }
+                }
                 TrayCommand::Quit => {
                     // The app is not in front for a tray click, so the question always
                     // shows in the main window. Raise it here: on Windows it may be
@@ -2828,6 +2859,12 @@ impl NotificationCenter {
         let Some(tray) = &self.tray else {
             return;
         };
+        let shortcuts: Vec<platform::MeetingShortcut> =
+            super::up_next::tray_choices(self.home.read(cx))
+                .into_iter()
+                .map(|choice| choice.shortcut)
+                .collect();
+        tray.sync_meetings(&shortcuts);
         let presence = tray_presence_from(self.app.read(cx));
         if self.last_tray_presence.as_ref() == Some(&presence) {
             return;

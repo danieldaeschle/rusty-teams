@@ -599,6 +599,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  upcoming_events: "Nadchodzące wydarzenia"
+  all_events: "Wszystkie wydarzenia"
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania

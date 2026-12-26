@@ -599,6 +599,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  upcoming_events: "即将进行的活动"
+  all_events: "所有活动"
   up_next: "接下来"
   now: "现在"
   back_to_meeting: 返回会议

@@ -599,6 +599,8 @@ quit:
   always_ask: Завжди питати перед виходом
   hang_up_and_quit: Завершити виклик і вийти
 tray:
+  upcoming_events: "Майбутні події"
+  all_events: "Усі події"
   up_next: "Далі"
   now: "Зараз"
   back_to_meeting: Повернутися до наради
