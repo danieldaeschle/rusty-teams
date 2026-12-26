@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
 use chatsvc::{
@@ -168,6 +168,7 @@ pub enum AppEvent {
     StatusMessage,
     /// The session is there and `engine` is set.
     EngineReady,
+    PersonalSessionChanged,
     /// A caption line of the running call was said or changed.
     Caption(CaptionLine),
     CaptionsEnded {
@@ -317,6 +318,8 @@ pub struct AppState {
     pub shown: bool,
     /// How often the user switched from this org to another one.
     pub(crate) times_left: usize,
+    /// Cancel foreground library batches when the organization is left, even without a render.
+    pub(crate) org_leave_cancellations: Vec<Weak<AtomicBool>>,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
@@ -376,6 +379,8 @@ pub struct AppState {
     pub(crate) downloads_history_loaded: bool,
     pub(crate) download_requests:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
+    pub(crate) folder_archive_cancellations:
+        HashMap<crate::downloads::DownloadKey, crate::download_actions::FolderArchiveCancellation>,
     pub call_history: Vec<teams_core::CallLogEntry>,
     /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
@@ -474,6 +479,7 @@ pub struct AppState {
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
     pub call_output: calling::DeviceChoice,
+    pub call_speaker: crate::call::SpeakerLevel,
     /// The device that also rings on incoming calls.
     pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
     pub call_mic: calling::MicSettings,
@@ -827,6 +833,7 @@ impl AppState {
             gone_orgs: HashSet::new(),
             shown: true,
             times_left: 0,
+            org_leave_cancellations: Vec::new(),
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
@@ -875,6 +882,7 @@ impl AppState {
             downloads_peek: false,
             downloads_peek_generation: 0,
             download_requests: HashMap::new(),
+            folder_archive_cancellations: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
             calendar_loads: 0,
@@ -964,6 +972,7 @@ impl AppState {
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
             call_output: calling::DeviceChoice::SystemDefault,
+            call_speaker: crate::call::SpeakerLevel::default(),
             second_ringer: None,
             call_mic: calling::MicSettings::default(),
             call_video_quality: calling::VideoQuality::default(),
@@ -1727,7 +1736,9 @@ impl AppState {
                                 .nth(1)
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
-                            log::warn!("image from {host} not loaded: {failure}");
+                            // The failure can carry the whole address of a shared file.
+                            let reason = failure.split(" (http").next().unwrap_or_default();
+                            log::warn!("image from {host} not loaded: {reason}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // Redraw the failed-image placeholder.
@@ -3143,6 +3154,7 @@ impl AppState {
                     // realtime receiver share this revoke.
                     if let Some(session) = self.personal_session.take() {
                         session.revoke();
+                        cx.emit(AppEvent::PersonalSessionChanged);
                         if let Some(launcher) = self.call_launcher.take() {
                             self.personal_call_stop = launcher.shutdown();
                         }
@@ -3239,6 +3251,13 @@ impl AppState {
             }
             BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
+                if self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|previous| !Arc::ptr_eq(previous, &engine))
+                {
+                    self.cancel_org_foreground_operations();
+                }
                 self.engine = Some(engine);
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
@@ -3543,6 +3562,7 @@ impl AppState {
                     .as_ref()
                     .is_some_and(session::Session::is_revoked);
                 self.personal_session = Some(session.clone());
+                cx.emit(AppEvent::PersonalSessionChanged);
                 let waiting = self.directory.waiting_presence_ids();
                 // One request per batch: a failed one must not discard what the others found. An id
                 // is asked for under up to three addresses.

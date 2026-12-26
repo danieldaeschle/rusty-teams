@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -9,6 +11,8 @@ use crate::error::{Error, Result};
 const FNV_OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
 const FNV_PRIME: u128 = 0x0000000001000000000000000000013b;
 const TEMP_EXTENSION: &str = "part";
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 
 struct Entry {
     path: PathBuf,
@@ -69,11 +73,17 @@ impl ImageFileCache {
         })
     }
 
-    /// Marks the file as used.
+    /// Marks the file as used. A file saved compressed cannot be drawn: it is removed, so it is
+    /// downloaded again.
     pub fn path(&self, key: &str) -> Option<PathBuf> {
         let mut entries = self.entries.lock().ok()?;
         let entry = entries.get_mut(&file_stem(key))?;
         if !entry.path.exists() {
+            entries.remove(&file_stem(key));
+            return None;
+        }
+        if is_gzip_file(&entry.path) {
+            let _ = fs::remove_file(&entry.path);
             entries.remove(&file_stem(key));
             return None;
         }
@@ -90,6 +100,7 @@ impl ImageFileCache {
 
     /// `extension` without the dot, e.g. `png`.
     pub fn put(&self, key: &str, bytes: &[u8], extension: &str) -> Result<PathBuf> {
+        let bytes = &*unpacked(bytes);
         let stem = file_stem(key);
         let path = self.directory.join(format!("{stem}.{extension}"));
         let temporary = self.directory.join(format!("{stem}.{TEMP_EXTENSION}"));
@@ -140,6 +151,28 @@ impl ImageFileCache {
     }
 }
 
+/// The Teams CDN sometimes answers with a gzipped picture although nobody asked for one.
+fn unpacked(bytes: &[u8]) -> Cow<'_, [u8]> {
+    if !bytes.starts_with(&GZIP_MAGIC) {
+        return Cow::Borrowed(bytes);
+    }
+    let mut plain = Vec::new();
+    match flate2::read::GzDecoder::new(bytes)
+        .take(MAX_UNPACKED_BYTES)
+        .read_to_end(&mut plain)
+    {
+        Ok(_) => Cow::Owned(plain),
+        Err(_) => Cow::Borrowed(bytes),
+    }
+}
+
+fn is_gzip_file(path: &Path) -> bool {
+    let mut start = [0; GZIP_MAGIC.len()];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| start == GZIP_MAGIC)
+}
+
 fn touch(path: &Path, time: SystemTime) {
     if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(time);
@@ -168,6 +201,32 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"abc");
         assert_eq!(cache.path("k"), Some(path));
         assert!(cache.contains("k"));
+    }
+
+    fn gzipped(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::read::GzEncoder::new(bytes, flate2::Compression::default());
+        let mut packed = Vec::new();
+        encoder.read_to_end(&mut packed).unwrap();
+        packed
+    }
+
+    #[test]
+    fn a_picture_that_arrives_gzipped_is_saved_unpacked() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = ImageFileCache::open(directory.path(), 1000).unwrap();
+        let path = cache.put("heart", &gzipped(b"picture"), "png").unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"picture");
+    }
+
+    #[test]
+    fn a_picture_saved_gzipped_by_an_older_version_is_fetched_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join(format!("{}.png", file_stem("heart")));
+        fs::write(&file, gzipped(b"picture")).unwrap();
+        let cache = ImageFileCache::open(directory.path(), 1000).unwrap();
+        assert_eq!(cache.path("heart"), None);
+        assert!(!cache.contains("heart"));
+        assert!(!file.exists());
     }
 
     #[test]

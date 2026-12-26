@@ -37,6 +37,7 @@ common:
   open_in_app: "Otvoriť v počítačovej aplikácii"
   open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
+  stop_preview: "Zastaviť ukážku"
   search: "Hľadať"
   unknown: "Neznáme"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: Kalendárové účty
     devices: Zariadenia
     agents: Agenti
-    mcp: MCP
+    mcp: "MCP a CLI"
     help: Pomocník
     about: O aplikácii
     agent_runs: "Spustenia agentov"
@@ -506,9 +507,9 @@ settings:
     no_chat: "Nie je viditeľný žiadny chat"
     none: "Žiadne"
     not_installed: "Nenainštalované"
-    note_direct: "Agenti vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
-    note_review: "Agenti vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
-    off: "Vypnuté – agenti nemajú prístup k aplikácii Rusty Teams"
+    note_direct: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
+    note_review: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
+    off: "Vypnuté – agenti a príkaz „teams“ nemajú prístup k aplikácii Rusty Teams"
     out_of_date: "Neaktuálne – aktualizovať"
     port: "Port"
     port_detail: "Pripojiť sa môže iba tento počítač"
@@ -518,9 +519,9 @@ settings:
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"
-    running: "Agenti v tomto počítači môžu čítať aj zapisovať"
+    running: "Agenti a príkaz „teams“ v tomto počítači majú prístup k aplikácii Rusty Teams"
     selected: "Vybraté"
-    server: "Server MCP"
+    server: "Lokálny prístup"
     token: "Token"
     transcripts: "Prepisy schôdzok"
     transcripts_detail: "Prevedený hovorený text sa odosiela poskytovateľovi agenta"
@@ -844,7 +845,8 @@ calls:
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
+    mute_speaker: "Stlmiť reproduktor"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -880,7 +882,7 @@ calls:
     background: Pozadie
     camera: Kamera
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
     join_now: Pripojiť sa teraz
     choose_av: "Vyberte nastavenia videa a zvuku a potom sa pripojte"
     joined_one: "Pripojila sa 1 ďalšia osoba"
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "Predbežne prijať a navrhnúť nový čas"
     decline_and_propose: "Odmietnuť a navrhnúť nový čas"
     delete_title: "Odstrániť \"%{title}\"?"
+    cancel_meeting: "Zrušiť schôdzu"
     duplicate: "Duplikovať"
     err_read_only: "Režim iba na čítanie: schôdza nebola zmenená"
     err_failed: "Schôdzu sa nepodarilo zmeniť"
@@ -1475,6 +1478,7 @@ agents:
     new_action: Nová akcia
     custom_agent: Vlastný agent
     unknown_agent: Neznámy agent
+    actions_moved: "Akcie odstráneného agenta teraz používajú %{name}."
     add_action: "+ Pridať akciu"
     add_agent: "+ Pridať agenta"
     agent: "Agent"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: Zobraziť všetkých v tomto chate
     back: Späť
     pinned_post: Pripnutý príspevok
+  thread_pane:
+    threads: "Vlákna"
+    new: "Nové vlákno"
+    send_to: "Odoslať do: iba vlákno"
+    close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál
     conversation: Konverzácia
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  folder_archive_download: "Stiahnuť priečinok (ZIP)"
+  folder_archive_destination: "Vyberte priečinok pre ZIP (%{count} súborov, %{size})"
+  folder_archive_busy: "Archív priečinka sa už pripravuje alebo sťahuje."
+  folder_archive_unsupported: "Sťahovanie priečinkov nie je v tejto organizácii dostupné. Otvorte priečinok v SharePointe a stiahnite ho tam."
+  folder_archive_limit: "Tento priečinok nemožno bezpečne archivovať. Limit: 500 položiek, 3 GiB; nepodporované názvy sa odmietajú."
+  folder_archive_cancelled: "Sťahovanie priečinka bolo zrušené alebo sa zmenil kontext."
+  folder_archive_failed: "ZIP sa nepodarilo dokončiť. Archív nebol publikovaný."
+  folder_archive_timeout: "Časový limit pre ZIP uplynul."
+  bulk_delete_body: "Vybrané súbory sa presunú do koša. Operácia sa zastaví pri prvej chybe."
+  bulk_delete_result: "Odstránených %{count} z %{total} vybraných súborov."
+  bulk_delete_cancelled: "Zastavené pred odoslaním ďalšej požiadavky na odstránenie."
   bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
   bulk_download: "Stiahnuť (%{count})"
   bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."

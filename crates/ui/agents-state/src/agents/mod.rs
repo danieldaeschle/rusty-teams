@@ -198,18 +198,21 @@ pub fn open_session(session_id: &str, cx: &mut App) {
             .map(|run| (run.clone(), runs.settings().clone()))
     });
     match found {
-        Some((run, settings)) => open_run_session(&run, &settings, cx),
+        Some((run, settings)) => {
+            open_run_session(&run, &settings, cx);
+        }
         None => raise_notice(tr("agent_run.not_from_app"), cx),
     }
 }
 
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
-fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
+/// Whether the session opened. A failure is shown to the user here.
+fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) -> bool {
     // The open command would look for a session of a session folder in the default Claude folder.
     if run.session_folder_inbox().is_some() {
         raise_notice(tr("agent_run.not_from_app"), cx);
-        return;
+        return false;
     }
     let Some(profile) = settings
         .agents
@@ -217,7 +220,7 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
         .find(|profile| profile.id == run.agent_id)
     else {
         raise_notice(tr("agent_run.agent_gone"), cx);
-        return;
+        return false;
     };
     let action = AgentAction {
         working_dir: run.working_dir.clone(),
@@ -226,22 +229,20 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
     let spawned = agents::open_session_invocation(profile, &action, &run.session_id)
         .map_err(|error| errors::describe_invocation(&error))
         .and_then(|invocation| {
-            let mut command = std::process::Command::new(&invocation.program);
-            command
-                .args(&invocation.args)
-                .envs(invocation.env.iter().map(|(key, value)| (key, value)));
+            let mut command = agents::user_command(&invocation);
             #[cfg(target_os = "linux")]
             app_base::linux_gpu::keep_from(&mut command);
             #[cfg(target_os = "linux")]
             app_base::linux_fonts::keep_from(&mut command);
             command.spawn().map(drop).map_err(|error| error.to_string())
         });
-    if let Err(error) = spawned {
+    if let Err(error) = &spawned {
         raise_notice(
             tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
             cx,
         );
     }
+    spawned.is_ok()
 }
 
 /// The two actions every new install starts with are stored under their English labels; while the

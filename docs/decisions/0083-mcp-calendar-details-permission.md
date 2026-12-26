@@ -16,7 +16,7 @@ Options were:
 
 ## Decision
 
-- Add a **Calendar details** toggle under Settings > MCP, off by default (`AgentPolicy::calendar_details`).
+- Add a **Calendar details** toggle under Settings > MCP and CLI, off by default (`AgentPolicy::calendar_details`).
 - With the toggle off, `list_meetings` keeps its existing output and omits cancelled events.
 - With the toggle on, `list_meetings` also returns `id`, `ical_uid`, `event_type`, `series`, `series_master_id`, `is_series_master`, `cancelled`, `last_modified`, `time_zone`, `show_as`, `sensitivity`, `location`, plain-text `description`, and `attendees` (name, address, response, required). Cancelled events are included with `cancelled: true`.
 - Missing body or attendee details are filled from the event's existing detail endpoint when the toggle is on; one failed detail request keeps the list fields for that event.

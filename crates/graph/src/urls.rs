@@ -244,6 +244,11 @@ pub fn shared_drive_item(share_id: &str) -> String {
     format!("{GRAPH}/v1.0/shares/{}/driveItem", segment(share_id))
 }
 
+/// Graph converts Loop components of up to 2 MB, and redirects to the result.
+pub fn shared_drive_item_as_html(share_id: &str) -> String {
+    format!("{}/content?format=html", shared_drive_item(share_id))
+}
+
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/invite",

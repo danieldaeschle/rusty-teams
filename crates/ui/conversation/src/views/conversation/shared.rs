@@ -1,6 +1,10 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 
 use gpui_kit::component::WindowExt as _;
@@ -8,12 +12,15 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
+use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use store::ChannelTabRecord;
 use teams_core::{DriveEntry, DriveFolder};
 
 use super::ConversationView;
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
+use crate::backend::Engine;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
@@ -38,6 +45,60 @@ const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const ITEM_SCAN_LIMIT: usize = 5000;
 
+struct BulkDeleteCancellation {
+    flag: Arc<AtomicBool>,
+    engine: Weak<Engine>,
+}
+
+impl Drop for BulkDeleteCancellation {
+    fn drop(&mut self) {
+        self.flag.store(true, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+struct FolderArchiveContext {
+    conversation: String,
+    folder: DriveFolder,
+    entry: DriveEntry,
+    index: usize,
+    generation: u64,
+    org_epoch: usize,
+    demo: bool,
+    engine: Option<Weak<Engine>>,
+}
+
+struct PendingFolderArchive {
+    flag: Arc<AtomicBool>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    preparation: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for PendingFolderArchive {
+    fn drop(&mut self) {
+        // A confirmed handoff takes the permit and is owned by AppState
+        // instead. Before that point, abandoning this view stops read-only
+        // preparation and releases the global permit immediately.
+        if self.permit.is_some() {
+            self.flag.store(true, Ordering::Release);
+            if let Some(preparation) = &self.preparation {
+                preparation.abort();
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct BulkDeletePlan {
+    conversation: String,
+    folder: DriveFolder,
+    generation: u64,
+    org_epoch: usize,
+    files: Vec<DriveEntry>,
+    demo: bool,
+    engine: Option<Weak<Engine>>,
+}
+
 pub(super) struct SharedState {
     scope: SharedScope,
     filter: MessageFilter,
@@ -51,6 +112,9 @@ pub(super) struct SharedState {
     new_folder_open: bool,
     rename_entry: Option<DriveEntry>,
     mutation_running: Option<u64>,
+    bulk_delete_cancel: Option<BulkDeleteCancellation>,
+    pending_folder_archive: Option<PendingFolderArchive>,
+    bulk_delete_progress: Option<(usize, usize)>,
     uploads_running: usize,
     creations_running: usize,
     pub(super) items: Vec<SharedItem>,
@@ -73,6 +137,9 @@ impl Default for SharedState {
             new_folder_open: false,
             rename_entry: None,
             mutation_running: None,
+            bulk_delete_cancel: None,
+            pending_folder_archive: None,
+            bulk_delete_progress: None,
             uploads_running: 0,
             creations_running: 0,
             items: Vec::new(),
@@ -83,6 +150,48 @@ impl Default for SharedState {
 }
 
 impl SharedState {
+    fn invalidate_library_generation(&mut self) {
+        self.pending_folder_archive = None;
+        self.generation += 1;
+    }
+
+    fn owns_folder_archive(&self, flag: &Arc<AtomicBool>) -> bool {
+        self.pending_folder_archive
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(&pending.flag, flag))
+    }
+
+    fn cancel_folder_archive_preparation(&mut self, flag: &Arc<AtomicBool>) {
+        if self.owns_folder_archive(flag) {
+            self.pending_folder_archive = None;
+        }
+    }
+
+    fn take_folder_archive_permit(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        if !self.owns_folder_archive(flag) || flag.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut pending = self.pending_folder_archive.take()?;
+        pending.permit.take()
+    }
+
+    pub(super) fn cancel_bulk_delete(&mut self) {
+        self.bulk_delete_cancel = None;
+        self.bulk_delete_progress = None;
+    }
+
+    pub(super) fn cover_bulk_delete_context(&mut self) {
+        self.cancel_bulk_delete();
+        // An open confirmation may predate the cover even if no batch is
+        // running yet. Invalidate its generation without stranding a load.
+        if matches!(&self.listing, Listing::Ready(_)) {
+            self.invalidate_library_generation();
+        }
+    }
+
     fn clear_edit(&mut self) {
         self.new_folder_open = false;
         self.rename_entry = None;
@@ -132,6 +241,20 @@ impl SharedState {
                 .is_none_or(|path| path.current() == parent)
     }
 
+    /// Complete the batch even if the Shared pane is not currently visible.
+    /// A matching cached folder (including a different channel alias) needs a
+    /// reload; an unresolved root load may contain pre-deletion data.
+    fn finish_bulk_delete(&mut self, operation: u64, parent: &DriveFolder) -> bool {
+        if self.mutation_running != Some(operation) {
+            return false;
+        }
+        self.cancel_bulk_delete();
+        self.mutation_running = None;
+        self.path
+            .as_ref()
+            .is_none_or(|path| path.current() == parent)
+    }
+
     fn visible_indices(&self) -> Vec<usize> {
         match &self.listing {
             Listing::Ready(entries) => visible_library_indices(entries, &self.query, self.sort),
@@ -143,13 +266,14 @@ impl SharedState {
         if query == self.query {
             return;
         }
+        self.cancel_bulk_delete();
         self.query = query;
         self.message_generation += 1;
         self.selected.clear();
         self.clear_edit();
         // Never invalidate a pending listing just for a local presentation change.
         if matches!(&self.listing, Listing::Ready(_)) {
-            self.generation += 1;
+            self.invalidate_library_generation();
         }
     }
 
@@ -158,11 +282,12 @@ impl SharedState {
         // Closing the search only broadens the current listing. Keep a draft
         // in the separate name input; navigation and scope changes clear it.
         if !self.query.is_empty() {
+            self.cancel_bulk_delete();
             self.query.clear();
             self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
-                self.generation += 1;
+                self.invalidate_library_generation();
             }
         }
     }
@@ -171,10 +296,11 @@ impl SharedState {
         if self.sort == sort {
             return;
         }
+        self.cancel_bulk_delete();
         self.sort = sort;
         self.clear_edit();
         if matches!(&self.listing, Listing::Ready(_)) {
-            self.generation += 1;
+            self.invalidate_library_generation();
         }
     }
 
@@ -231,6 +357,7 @@ impl SharedState {
     }
 
     fn select_file(&mut self, index: usize, checked: bool) {
+        self.cancel_bulk_delete();
         let Listing::Ready(entries) = &self.listing else {
             return;
         };
@@ -246,6 +373,7 @@ impl SharedState {
     }
 
     fn select_all_files(&mut self, checked: bool) {
+        self.cancel_bulk_delete();
         self.selected.clear();
         if checked && let Listing::Ready(entries) = &self.listing {
             self.selected = self
@@ -301,6 +429,22 @@ impl SharedState {
             files.push(entry.clone());
         }
         (files.len() == self.selected.len()).then_some(files)
+    }
+
+    fn selected_mutable_files(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let mut identities = HashSet::new();
+        let mut files = Vec::with_capacity(self.selected.len());
+        for index in &self.selected {
+            let entry = self.mutable_entry(*index, generation)?;
+            if entry.is_folder() || !identities.insert((entry.drive_id.clone(), entry.id.clone())) {
+                return None;
+            }
+            files.push(entry);
+        }
+        Some(files)
     }
 
     fn selected_links(&self) -> Option<String> {
@@ -484,13 +628,14 @@ impl ConversationView {
         if self.pane == pane {
             return;
         }
+        self.shared.cancel_bulk_delete();
         self.pane = pane;
         self.shared.message_generation += 1;
         self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
         if matches!(&self.shared.listing, Listing::Ready(_)) {
-            self.shared.generation += 1;
+            self.shared.invalidate_library_generation();
         }
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
@@ -586,17 +731,43 @@ impl ConversationView {
         let downloads = &state.downloads;
         match self.shared.scope {
             SharedScope::Library => {
-                let status = (self.shared.uploads_running > 0).then(|| {
-                    crate::i18n::tr_with(
-                        "conversation.notice.uploading",
-                        &[("count", &self.shared.uploads_running.to_string())],
-                    )
-                });
+                let status = self
+                    .shared
+                    .bulk_delete_progress
+                    .map(|(count, total)| {
+                        tr_with(
+                            "shared_tab.bulk_delete_result",
+                            &[("count", &count.to_string()), ("total", &total.to_string())],
+                        )
+                    })
+                    .or_else(|| {
+                        (self.shared.uploads_running > 0).then(|| {
+                            crate::i18n::tr_with(
+                                "conversation.notice.uploading",
+                                &[("count", &self.shared.uploads_running.to_string())],
+                            )
+                        })
+                    });
                 render_library(
                     LibraryView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
+                        bulk_delete_operation: self
+                            .shared
+                            .bulk_delete_cancel
+                            .as_ref()
+                            .and(self.shared.mutation_running),
+                        can_delete_selected: self.library_mutation_allowed(cx)
+                            && self
+                                .shared
+                                .selected_mutable_files(self.shared.generation)
+                                .is_some(),
+                        folder_archive_available: state.mode.demo
+                            || state
+                                .engine
+                                .as_ref()
+                                .is_some_and(|engine| engine.can_attempt_folder_download()),
                         can_download_selected: self
                             .shared
                             .selected_files(self.shared.generation)
@@ -643,12 +814,13 @@ impl ConversationView {
         match command {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
+                    self.shared.cancel_bulk_delete();
                     self.shared.message_generation += 1;
                     self.shared.close_search();
                     self.shared.selected.clear();
                     self.shared.clear_edit();
                     if matches!(&self.shared.listing, Listing::Ready(_)) {
-                        self.shared.generation += 1;
+                        self.shared.invalidate_library_generation();
                     }
                 }
                 self.shared.scope = scope;
@@ -709,6 +881,18 @@ impl ConversationView {
             SharedCommand::DownloadSelected(generation) => {
                 self.download_selected(generation, cx);
             }
+            SharedCommand::DeleteSelected(generation) => {
+                if let Some(plan) = self.bulk_delete_plan(generation, cx) {
+                    self.close_new_folder(cx);
+                    confirm_bulk_delete(cx.entity(), plan, window, cx);
+                }
+            }
+            SharedCommand::CancelBulkDelete(operation) => {
+                if self.shared.mutation_running == Some(operation) {
+                    self.shared.cancel_bulk_delete();
+                    cx.notify();
+                }
+            }
             SharedCommand::Open(index, generation) => {
                 let Some(entry) = self.library_entry(index, generation) else {
                     return;
@@ -741,6 +925,9 @@ impl ConversationView {
                 if let Some(entry) = self.library_entry(index, generation) {
                     self.download_library_entry(&conversation_id, &entry, cx);
                 }
+            }
+            SharedCommand::DownloadFolder(index, generation) => {
+                self.download_folder_archive(index, generation, cx);
             }
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
@@ -843,6 +1030,281 @@ impl ConversationView {
                 self.select_pane(ChannelPane::Posts, cx);
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
+        }
+    }
+
+    fn folder_archive_context_matches(&self, context: &FolderArchiveContext, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        !self.covered
+            && state.shown
+            && state.org_visibility_epoch() == context.org_epoch
+            && state.mode.demo == context.demo
+            && self.conversation_id().as_deref() == Some(context.conversation.as_str())
+            && self
+                .shared
+                .path
+                .as_ref()
+                .is_some_and(|path| path.current() == &context.folder)
+            && self
+                .library_entry(context.index, context.generation)
+                .as_ref()
+                == Some(&context.entry)
+            && (context.demo
+                || context
+                    .engine
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .zip(state.engine.as_ref())
+                    .is_some_and(|(old, current)| Arc::ptr_eq(&old, current)))
+    }
+
+    fn download_folder_archive(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        let Some(folder) = self.shared.path.as_ref().map(|p| p.current().clone()) else {
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        if !entry.is_folder() || !entry.can_modify_in(&folder) {
+            return;
+        }
+        let (demo, engine, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.mode.demo,
+                state.engine.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        if !demo
+            && !engine
+                .as_ref()
+                .is_some_and(|engine| engine.can_attempt_folder_download())
+        {
+            self.show_notice(&tr("shared_tab.folder_archive_unsupported"), cx);
+            return;
+        }
+        let Some(permit) = try_folder_archive_permit() else {
+            self.show_notice(&tr("shared_tab.folder_archive_busy"), cx);
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(epoch, &cancelled)
+        }) {
+            return;
+        }
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry,
+            index,
+            generation,
+            org_epoch: epoch,
+            demo,
+            engine: if demo {
+                None
+            } else {
+                engine.as_ref().map(Arc::downgrade)
+            },
+        };
+        self.shared.pending_folder_archive = Some(PendingFolderArchive {
+            flag: cancelled.clone(),
+            permit: Some(permit),
+            preparation: None,
+        });
+
+        // In addition to synchronous generation invalidation, observe external
+        // state changes (org/engine visibility, chat details closure) while
+        // the picker or read-only scan is outstanding. A stale watcher never
+        // cancels a successor because the ownership flag must match.
+        let (watch_context, watch_flag) = (context.clone(), cancelled.clone());
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if !this.shared.owns_folder_archive(&watch_flag) {
+                            return false;
+                        }
+                        if watch_flag.load(Ordering::Acquire)
+                            || !this.folder_archive_context_matches(&watch_context, cx)
+                        {
+                            this.shared.cancel_folder_archive_preparation(&watch_flag);
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        if demo {
+            let result = PreparedFolderArchive::prepare_demo(
+                &self.demo_library,
+                &context.folder,
+                &context.entry,
+            );
+            self.folder_archive_prepared(context, result, cancelled, cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            return;
+        };
+        let (parent, listed, flag) = (
+            context.folder.clone(),
+            context.entry.clone(),
+            cancelled.clone(),
+        );
+        let (receiver, preparation) = runtime::spawn_abortable(async move {
+            PreparedFolderArchive::prepare_work(&engine, &parent, &listed, &flag).await
+        });
+        if let Some(pending) = &mut self.shared.pending_folder_archive {
+            pending.preparation = Some(preparation);
+        } else {
+            preparation.abort();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err(FolderArchiveError::Stopped));
+            this.update(cx, |this, cx| {
+                this.folder_archive_prepared(context, result, cancelled, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn folder_archive_prepared(
+        &mut self,
+        context: FolderArchiveContext,
+        result: Result<PreparedFolderArchive, FolderArchiveError>,
+        cancelled: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shared.owns_folder_archive(&cancelled) {
+            return;
+        }
+        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            return;
+        }
+        if let Some(pending) = &mut self.shared.pending_folder_archive {
+            pending.preparation = None;
+        }
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.shared.cancel_folder_archive_preparation(&cancelled);
+                self.show_notice(&folder_archive_error_message(&error), cx);
+                return;
+            }
+        };
+        let ask = downloads::load_ask_where(&self.app.read(cx).store);
+        if !ask {
+            let directory = if context.demo {
+                downloads::demo_directory()
+            } else {
+                downloads::downloads_directory()
+            };
+            if std::fs::create_dir_all(&directory).is_err() {
+                self.shared.cancel_folder_archive_preparation(&cancelled);
+                self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
+                return;
+            }
+            self.queue_folder_archive(context, prepared, directory, cancelled, cx);
+            return;
+        }
+        let prompt = tr_with(
+            "shared_tab.folder_archive_destination",
+            &[
+                ("count", &prepared.file_count().to_string()),
+                (
+                    "size",
+                    &app_base::format::file_size_label(prepared.total_bytes()),
+                ),
+            ],
+        );
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let directory = match receiver.await {
+                Ok(Ok(Some(mut paths))) if paths.len() == 1 => paths.pop(),
+                _ => None,
+            };
+            this.update(cx, |this, cx| {
+                if let Some(directory) = directory {
+                    this.queue_folder_archive(context, prepared, directory, cancelled, cx);
+                } else {
+                    this.shared.cancel_folder_archive_preparation(&cancelled);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn queue_folder_archive(
+        &mut self,
+        context: FolderArchiveContext,
+        prepared: PreparedFolderArchive,
+        directory: PathBuf,
+        cancelled: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        // An abandoned picker or scan cannot take a later preparation's
+        // permit or start an archive after the original context disappeared.
+        if !self.shared.owns_folder_archive(&cancelled) {
+            return;
+        }
+        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            return;
+        }
+        let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
+            return;
+        };
+        let Some(permit) = self.shared.take_folder_archive_permit(&cancelled) else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            return;
+        };
+        let target = directory.join(prepared.suggested_name());
+        let started = self.app.update(cx, |state, cx| {
+            state.start_folder_archive(
+                &context.conversation,
+                context.org_epoch,
+                prepared,
+                target,
+                destination,
+                cancelled,
+                permit,
+                cx,
+            )
+        });
+        if !started {
+            self.show_notice(&tr("shared_tab.folder_archive_cancelled"), cx);
         }
     }
 
@@ -1034,10 +1496,11 @@ impl ConversationView {
     }
 
     fn load_library(&mut self, cx: &mut Context<Self>) {
+        self.shared.cancel_bulk_delete();
         let Some(channel_id) = self.channel_id() else {
             return;
         };
-        self.shared.generation += 1;
+        self.shared.invalidate_library_generation();
         self.shared.clear_edit();
         self.shared.selected.clear();
         let generation = self.shared.generation;
@@ -1280,6 +1743,228 @@ impl ConversationView {
             && matches!(&self.shared.listing, Listing::Ready(_))
     }
 
+    fn bulk_delete_plan(&self, generation: u64, cx: &App) -> Option<BulkDeletePlan> {
+        if self.covered || !self.library_mutation_allowed(cx) {
+            return None;
+        }
+        let state = self.app.read(cx);
+        if !state.shown || (!state.mode.demo && state.engine.is_none()) {
+            return None;
+        }
+        Some(BulkDeletePlan {
+            conversation: self.conversation_id()?,
+            folder: self.shared.path.as_ref()?.current().clone(),
+            generation,
+            org_epoch: state.org_visibility_epoch(),
+            files: self.shared.selected_mutable_files(generation)?,
+            demo: state.mode.demo,
+            engine: state.engine.as_ref().map(Arc::downgrade),
+        })
+    }
+
+    pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let same_engine = state.engine.as_ref().is_some_and(|current| {
+            batch
+                .engine
+                .upgrade()
+                .is_some_and(|previous| Arc::ptr_eq(&previous, current))
+        });
+        if !same_engine || state.mode.read_only || state.mode.demo {
+            self.shared.cancel_bulk_delete();
+        }
+    }
+
+    fn bulk_delete_context_matches(&self, plan: &BulkDeletePlan, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        !self.covered
+            && state.shown
+            && state.org_visibility_epoch() == plan.org_epoch
+            && self.conversation_id().as_deref() == Some(plan.conversation.as_str())
+            && self.shared_active()
+            && self.shared.scope == SharedScope::Library
+            && self
+                .shared
+                .path
+                .as_ref()
+                .is_some_and(|path| path.current() == &plan.folder)
+            && !state.mode.read_only
+            && state.mode.demo == plan.demo
+            && match (&plan.engine, &state.engine) {
+                (Some(previous), Some(current)) => previous
+                    .upgrade()
+                    .is_some_and(|previous| Arc::ptr_eq(&previous, current)),
+                (None, None) => plan.demo,
+                _ => false,
+            }
+    }
+
+    fn bulk_delete_report(
+        &mut self,
+        confirmed: usize,
+        total: usize,
+        stopped: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let result = tr_with(
+            "shared_tab.bulk_delete_result",
+            &[
+                ("count", &confirmed.to_string()),
+                ("total", &total.to_string()),
+            ],
+        );
+        let result = match stopped {
+            Some(reason) => format!("{result} {reason}"),
+            None => result,
+        };
+        self.app
+            .update(cx, |state, cx| state.raise_notice(result, None, cx));
+    }
+
+    fn start_bulk_delete(&mut self, plan: BulkDeletePlan, cx: &mut Context<Self>) {
+        if !self.bulk_delete_context_matches(&plan, cx)
+            || !self.library_mutation_allowed(cx)
+            || self.shared.selected_mutable_files(plan.generation).as_ref() != Some(&plan.files)
+        {
+            self.show_notice(&tr("shared_tab.item_changed"), cx);
+            return;
+        }
+        let total = plan.files.len();
+        if plan.demo {
+            let mut confirmed = 0;
+            let mut stopped = None;
+            for entry in &plan.files {
+                if !self
+                    .demo_library
+                    .children(&plan.folder.item_id)
+                    .iter()
+                    .any(|current| current == entry && !current.is_folder())
+                {
+                    stopped = Some(tr("shared_tab.item_changed"));
+                    break;
+                }
+                if !self
+                    .demo_library
+                    .delete_item(&plan.folder.item_id, &entry.id)
+                {
+                    stopped = Some(tr("shared_tab.change_failed"));
+                    break;
+                }
+                confirmed += 1;
+            }
+            self.bulk_delete_report(confirmed, total, stopped, cx);
+            self.load_library(cx);
+            return;
+        }
+        let Some(engine) = plan.engine.as_ref().and_then(Weak::upgrade) else {
+            self.show_notice(&tr("conversation.notice.not_connected"), cx);
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(plan.org_epoch, &cancelled)
+        }) {
+            self.show_notice(&tr("shared_tab.item_changed"), cx);
+            return;
+        }
+        self.shared.invalidate_library_generation();
+        let operation = self.shared.generation;
+        self.shared.mutation_running = Some(operation);
+        self.shared.bulk_delete_cancel = Some(BulkDeleteCancellation {
+            flag: cancelled.clone(),
+            engine: Arc::downgrade(&engine),
+        });
+        self.shared.bulk_delete_progress = Some((0, total));
+        self.shared.selected.clear();
+        self.shared.clear_edit();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut confirmed = 0;
+            let mut stopped = None;
+            for entry in &plan.files {
+                let active = this
+                    .update(cx, |this, cx| {
+                        this.shared.mutation_running == Some(operation)
+                            && this.shared.generation == operation
+                            && this.bulk_delete_context_matches(&plan, cx)
+                            && !cancelled.load(Ordering::Acquire)
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    stopped = Some(tr("shared_tab.bulk_delete_cancelled"));
+                    break;
+                }
+                let (engine, folder, entry, cancelled) = (
+                    engine.clone(),
+                    plan.folder.clone(),
+                    entry.clone(),
+                    cancelled.clone(),
+                );
+                let receiver = runtime::spawn(async move {
+                    engine
+                        .delete_library_file_guarded(&folder, &entry, &cancelled)
+                        .await
+                });
+                match receiver.await {
+                    Ok(Ok(true)) => {
+                        confirmed += 1;
+                        this.update(cx, |this, cx| {
+                            if this.shared.mutation_running == Some(operation)
+                                && this.shared.bulk_delete_cancel.is_some()
+                                && this.bulk_delete_context_matches(&plan, cx)
+                            {
+                                this.shared.bulk_delete_progress = Some((confirmed, total));
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }
+                    Ok(Ok(false)) => {
+                        stopped = Some(tr("shared_tab.bulk_delete_cancelled"));
+                        break;
+                    }
+                    Ok(Err(error)) => {
+                        stopped = Some(library_mutation_error(&error));
+                        break;
+                    }
+                    Err(_) => {
+                        stopped = Some(tr("shared_tab.change_unconfirmed"));
+                        break;
+                    }
+                }
+            }
+            this.update(cx, |this, cx| {
+                if this.shared.mutation_running != Some(operation) {
+                    return;
+                }
+                let refresh = this.shared.finish_bulk_delete(operation, &plan.folder);
+                // Don't deliver an old account's result into a different session.
+                let same_session = this
+                    .app
+                    .read(cx)
+                    .engine
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &engine));
+                if same_session {
+                    this.bulk_delete_report(confirmed, total, stopped, cx);
+                }
+                if same_session && refresh && this.channel_id().is_some() {
+                    // The user may be in Messages (or another pane) while a
+                    // submitted DELETE settles. Refresh the cached library
+                    // without changing the current pane or Messages filter.
+                    this.load_library(cx);
+                } else {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn change_library_item(
         &mut self,
         entry: DriveEntry,
@@ -1315,7 +2000,7 @@ impl ConversationView {
             cx.notify();
             return;
         };
-        self.shared.generation += 1;
+        self.shared.invalidate_library_generation();
         let operation = self.shared.generation;
         self.shared.mutation_running = Some(operation);
         self.shared.clear_edit();
@@ -1530,6 +2215,34 @@ fn confirm_delete(
     });
 }
 
+fn confirm_bulk_delete(
+    view: Entity<ConversationView>,
+    plan: BulkDeletePlan,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = format!("{} ({})?", tr("common.delete"), plan.files.len());
+    let body = tr("shared_tab.bulk_delete_body");
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, plan) = (view.clone(), plan.clone());
+        let cancel = Button::new("library-cancel-bulk-delete")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = Button::new("library-confirm-bulk-delete")
+            .label(tr("common.delete"))
+            .danger()
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                view.update(cx, |view, cx| view.start_bulk_delete(plan.clone(), cx));
+            });
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+            .on_ok(|_, _, _| false)
+    });
+}
+
 fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
 }
@@ -1557,6 +2270,9 @@ fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
             }
         }
         teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        teams_core::Error::Graph(graph::Error::LibraryMutationUnconfirmed) => {
+            "shared_tab.change_unconfirmed"
+        }
         _ => "shared_tab.change_failed",
     }
 }
@@ -1624,6 +2340,406 @@ mod tests {
             listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn bulk_delete_selection_requires_exact_current_writable_files() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let mut entries = demo.children(&root.id);
+        let file = entries.iter().find(|e| !e.is_folder()).unwrap().clone();
+        let folder = entries.iter().find(|e| e.is_folder()).unwrap().clone();
+        entries = vec![file.clone(), folder];
+        let mut state = SharedState {
+            listing: Listing::Ready(entries),
+            path: Some(super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: root.folder(),
+                web_url: root.web_url.clone(),
+            })),
+            ..Default::default()
+        };
+        state.selected.insert(0);
+        assert_eq!(state.selected_mutable_files(0), Some(vec![file.clone()]));
+        state.selected.insert(1);
+        assert!(state.selected_mutable_files(0).is_none());
+        state.selected.remove(&1);
+        state.set_query("not-a-match".into());
+        state.selected.insert(0);
+        assert!(state.selected_mutable_files(state.generation).is_none());
+        state.close_search();
+        state.selected.insert(0);
+        let Listing::Ready(entries) = &mut state.listing else {
+            unreachable!()
+        };
+        entries[0].e_tag = None;
+        assert!(state.selected_mutable_files(state.generation).is_none());
+    }
+
+    #[test]
+    fn bulk_delete_context_changes_cancel_the_pending_batch() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let mut state = library();
+        let token = Arc::new(AtomicBool::new(false));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: token.clone(),
+            engine: super::Weak::new(),
+        });
+        state.set_query("changed".into());
+        assert!(token.load(Ordering::Acquire));
+        let next = Arc::new(AtomicBool::new(false));
+        state.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+            flag: next.clone(),
+            engine: super::Weak::new(),
+        });
+        drop(state);
+        assert!(next.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn bulk_delete_completion_refreshes_cached_folder_without_clearing_messages_filter() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let parent = root.folder();
+        let mut state = SharedState {
+            scope: super::SharedScope::Messages,
+            query: "message filter".into(),
+            path: Some(super::LibraryPath::new(super::Crumb {
+                name: root.name.clone(),
+                folder: parent.clone(),
+                web_url: root.web_url.clone(),
+            })),
+            mutation_running: Some(42),
+            ..Default::default()
+        };
+        assert!(!state.finish_bulk_delete(41, &parent));
+        assert_eq!(state.mutation_running, Some(42));
+        assert!(
+            state.finish_bulk_delete(42, &parent),
+            "matching cached folder must refresh off-pane"
+        );
+        assert_eq!(state.scope, super::SharedScope::Messages);
+        assert_eq!(state.query, "message filter");
+        assert!(state.mutation_running.is_none());
+        state.mutation_running = Some(43);
+        state.path = None;
+        assert!(
+            state.finish_bulk_delete(43, &parent),
+            "pending root load must be invalidated"
+        );
+        state.mutation_running = Some(44);
+        let other = demo.root("other", "Other");
+        state.path = Some(super::LibraryPath::new(super::Crumb {
+            name: other.name.clone(),
+            folder: other.folder(),
+            web_url: other.web_url.clone(),
+        }));
+        assert!(!state.finish_bulk_delete(44, &parent));
+        assert_eq!(state.query, "message filter");
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_leaving_selection_or_engine_event_cancels_pending_token(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppEvent, AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let token = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: token.clone(),
+                    engine: super::Weak::new(),
+                });
+                let app = view.app.clone();
+                app.update(cx, |state, _| state.selection = None);
+                view.on_app_event(&app, &AppEvent::Selection, window, cx);
+                assert!(token.load(Ordering::Acquire));
+
+                let next = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: next.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.enter_draft(window, cx);
+                assert!(next.load(Ordering::Acquire));
+
+                let changed = Arc::new(AtomicBool::new(false));
+                view.shared.bulk_delete_cancel = Some(super::BulkDeleteCancellation {
+                    flag: changed.clone(),
+                    engine: super::Weak::new(),
+                });
+                view.on_app_event(&app, &AppEvent::EngineReady, window, cx);
+                assert!(changed.load(Ordering::Acquire));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn bulk_delete_demo_rejects_stale_selection_then_deletes_only_confirmed_files(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                let selected: Vec<_> = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| !entry.is_folder())
+                    .take(3)
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(selected.len(), 3);
+                let original = entries.clone();
+                view.shared.select_file(selected[0], true);
+                view.shared.select_file(selected[1], true);
+                let stale = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                // Another selection of the same size is not the confirmed selection.
+                view.shared.select_file(selected[1], false);
+                view.shared.select_file(selected[2], true);
+                view.start_bulk_delete(stale, cx);
+                let Listing::Ready(after_stale) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                assert_eq!(after_stale, &original);
+                let pre_cover = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                view.set_covered(true, cx);
+                view.set_covered(false, cx);
+                view.start_bulk_delete(pre_cover, cx);
+                let Listing::Ready(after_cover) = &view.shared.listing else {
+                    panic!("demo listing is not ready");
+                };
+                assert_eq!(after_cover, &original);
+                // Leaving and immediately returning to an org cannot revive a
+                // confirmation from its earlier foreground epoch, even without rendering.
+                let before_org_switch = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(view.bulk_delete_plan(view.shared.generation, cx).is_none());
+                assert!(!view.bulk_delete_context_matches(&before_org_switch, cx));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(!view.bulk_delete_context_matches(&before_org_switch, cx));
+                view.start_bulk_delete(before_org_switch, cx);
+                let Listing::Ready(after_org_switch) = &view.shared.listing else {
+                    panic!("demo listing is not ready");
+                };
+                assert_eq!(after_org_switch, &original);
+                let valid = view.bulk_delete_plan(view.shared.generation, cx).unwrap();
+                let deleted_ids: Vec<_> =
+                    valid.files.iter().map(|entry| entry.id.clone()).collect();
+                view.start_bulk_delete(valid, cx);
+                let Listing::Ready(after_delete) = &view.shared.listing else {
+                    panic!("demo listing is not ready")
+                };
+                assert_eq!(after_delete.len(), original.len() - 2);
+                for entry in &original {
+                    assert_eq!(
+                        after_delete.iter().any(|current| current.id == entry.id),
+                        !deleted_ids.contains(&entry.id)
+                    );
+                }
+            });
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_archive_pending_owner_releases_permit_and_rejects_stale_handoffs() {
+        use super::{PendingFolderArchive, SharedState};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut state = SharedState::default();
+        let aborted = tokio::spawn(std::future::pending::<()>());
+        state.pending_folder_archive = Some(PendingFolderArchive {
+            flag: flag.clone(),
+            permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+            preparation: Some(aborted.abort_handle()),
+        });
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        state.invalidate_library_generation();
+        assert!(flag.load(Ordering::Acquire));
+        assert!(aborted.await.unwrap_err().is_cancelled());
+        let successor = Arc::new(AtomicBool::new(false));
+        state.pending_folder_archive = Some(PendingFolderArchive {
+            flag: successor.clone(),
+            permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+            preparation: None,
+        });
+        state.cancel_folder_archive_preparation(&flag);
+        assert!(state.take_folder_archive_permit(&flag).is_none());
+        assert!(!successor.load(Ordering::Acquire));
+        let confirmed = state.take_folder_archive_permit(&successor).unwrap();
+        assert!(!successor.load(Ordering::Acquire));
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        // Cover or navigation after confirmation must not cancel the
+        // AppState-owned download or release its still-held permit.
+        state.invalidate_library_generation();
+        assert!(!successor.load(Ordering::Acquire));
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        drop(confirmed);
+        assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
+    #[gpui_kit::test]
+    fn folder_archive_context_rejects_refresh_cover_and_org_reentry(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView, FolderArchiveContext, PendingFolderArchive};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let capture = |view: &ConversationView, cx: &gpui_kit::App| {
+                    let Listing::Ready(entries) = &view.shared.listing else {
+                        panic!("demo listing not ready")
+                    };
+                    let (index, entry) = entries
+                        .iter()
+                        .enumerate()
+                        .find(|(_, e)| e.is_folder())
+                        .unwrap();
+                    FolderArchiveContext {
+                        conversation: view.conversation_id().unwrap(),
+                        folder: view.shared.path.as_ref().unwrap().current().clone(),
+                        entry: entry.clone(),
+                        index,
+                        generation: view.shared.generation,
+                        org_epoch: view.app.read(cx).org_visibility_epoch(),
+                        demo: true,
+                        engine: None,
+                    }
+                };
+                let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+                let original = capture(view, cx);
+                assert!(view.folder_archive_context_matches(&original, cx));
+                let flag = Arc::new(AtomicBool::new(false));
+                view.shared.pending_folder_archive = Some(PendingFolderArchive {
+                    flag: flag.clone(),
+                    permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+                    preparation: None,
+                });
+                view.load_library(cx);
+                assert!(!view.folder_archive_context_matches(&original, cx));
+                assert!(flag.load(Ordering::Acquire));
+                let pre_cover = capture(view, cx);
+                let flag = Arc::new(AtomicBool::new(false));
+                view.shared.pending_folder_archive = Some(PendingFolderArchive {
+                    flag: flag.clone(),
+                    permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
+                    preparation: None,
+                });
+                view.set_covered(true, cx);
+                assert!(!view.folder_archive_context_matches(&pre_cover, cx));
+                assert!(flag.load(Ordering::Acquire));
+                assert!(semaphore.clone().try_acquire_owned().is_ok());
+                view.set_covered(false, cx);
+                let pre_switch = capture(view, cx);
+                let cancel = Arc::new(AtomicBool::new(false));
+                let app = view.app.clone();
+                assert!(app.update(cx, |state, _| {
+                    state.register_org_leave_cancellation(pre_switch.org_epoch, &cancel)
+                }));
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(cancel.load(Ordering::Acquire));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(!view.folder_archive_context_matches(&pre_switch, cx));
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

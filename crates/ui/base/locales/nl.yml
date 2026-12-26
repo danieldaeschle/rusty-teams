@@ -52,7 +52,7 @@ settings:
     calendar_accounts: Agenda-accounts
     devices: Apparaten
     agents: Agents
-    mcp: MCP
+    mcp: "MCP en CLI"
     help: Help
     about: Info
   help:
@@ -550,6 +550,7 @@ calls:
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
     speaker: Luidspreker
+    mute_speaker: "Luidspreker dempen"
     return_main: Terug naar de hoofdvergadering
     breakout_room: Deelsessie
     on_hold: In de wacht
@@ -806,6 +807,7 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+    actions_moved: "De acties van de verwijderde agent gebruiken nu %{name}."
   toast:
     open_chat: Chat openen
     review: Bekijken
@@ -974,6 +976,17 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  folder_archive_download: "Map downloaden (ZIP)"
+  folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
+  folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
+  folder_archive_unsupported: "Mapdownloads zijn niet beschikbaar in deze organisatie. Open de map in SharePoint om deze te downloaden."
+  folder_archive_limit: "Deze map kan niet veilig worden gearchiveerd. Limiet: 500 items, 3 GiB; niet-ondersteunde namen worden geweigerd."
+  folder_archive_cancelled: "Mapdownload geannuleerd of context gewijzigd."
+  folder_archive_failed: "Het map-ZIP-bestand kon niet worden voltooid. Geen archief gepubliceerd."
+  folder_archive_timeout: "De tijdslimiet voor het map-ZIP-bestand is overschreden."
+  bulk_delete_body: "De geselecteerde bestanden worden naar de prullenbak verplaatst. De bewerking stopt bij de eerste fout."
+  bulk_delete_result: "%{count} van %{total} geselecteerde bestanden verwijderd."
+  bulk_delete_cancelled: "Gestopt voordat een volgende verwijderaanvraag is verzonden."
   bulk_retry_session: "De downloadsessie of de doelmap is gewijzigd. Selecteer het bestand opnieuw in de bibliotheek."
   bulk_download: "Downloaden (%{count})"
   bulk_limit: "Selecteer maximaal %{count} bestanden per batch."

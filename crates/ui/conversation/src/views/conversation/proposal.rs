@@ -1,3 +1,4 @@
+use crate::sidebar_model::ChannelKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -12,6 +13,7 @@ use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
 use crate::agent_direct::files_refusal;
 use crate::i18n::tr;
+use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
@@ -346,10 +348,12 @@ impl ConversationView {
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
         let outgoing = outgoing_for(&entry, quote, destination);
-        match thread_root {
-            Some(root_id) => self.send_in_thread(root_id, outgoing, window, cx),
-            None => self.send(outgoing, window, cx),
+        let outbox_id = new_outbox_id();
+        agent_api::expect_delivery(&entry.proposal.id, &outbox_id, cx);
+        if thread_root.is_none() {
+            self.leave_detached(cx);
         }
+        self.send_as(outbox_id, outgoing, thread_root, window, cx);
         agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
     }
 
@@ -382,7 +386,7 @@ impl ConversationView {
             return Err(tr("agent_run.message_gone"));
         }
         let root = answered.map(|(record, _)| record.reply_to_id.unwrap_or(record.message_id));
-        if let Some(open) = self.open_thread_root()
+        if let Some(open) = self.mode_thread_root()
             && root.as_ref() != Some(&open)
         {
             return Err(tr("proposal.return_to_posts"));
@@ -390,13 +394,34 @@ impl ConversationView {
         let composer = if self.in_feed()
             && let Some(root) = &root
         {
-            if self.has_kept_reply(root) {
-                return Err(tr("proposal.composer_busy"));
+            if self.channel_kind(cx) == ChannelKind::Threads {
+                // The answer to a thread is written in the pane, which may hold a draft already,
+                // also while it is closed.
+                if self.pane_root() != Some(root.as_str()) {
+                    if self.keeps_pane(root) {
+                        return Err(tr("proposal.composer_busy"));
+                    }
+                    let key = format!(
+                        "{};messageid={root}",
+                        self.conversation_id().unwrap_or_default()
+                    );
+                    if self.app.read(cx).store.draft(&key).ok().flatten().is_some() {
+                        return Err(tr("proposal.composer_busy"));
+                    }
+                }
+                self.pane_root()
+                    .filter(|open| open == root)
+                    .and_then(|_| self.pane_composer(cx))
+            } else {
+                if self.has_kept_reply(root) {
+                    return Err(tr("proposal.composer_busy"));
+                }
+                self.reply_composer()
+                    .filter(|_| self.reply_root() == Some(root))
+                    .cloned()
             }
-            self.reply_composer()
-                .filter(|_| self.reply_root() == Some(root))
         } else {
-            Some(&self.composer)
+            Some(self.composer.clone())
         };
         let begun_post = self.in_feed()
             && root.is_none()
@@ -451,7 +476,7 @@ impl ConversationView {
         }
     }
 
-    fn load_draft(
+    pub(super) fn load_draft(
         &mut self,
         text: &str,
         mentions: &[MentionInput],
@@ -460,9 +485,23 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let in_pane =
+            reply_to.is_some() && self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads;
         if let Some(message_id) = reply_to {
-            if self.reply_target(message_id, cx).is_none() {
+            let Some((record, _)) = self.reply_target(message_id, cx) else {
                 return false;
+            };
+            if in_pane {
+                // The pane may hold a draft of that thread: leave it alone, quotes included.
+                let root_id = record.reply_to_id.unwrap_or(record.message_id);
+                self.open_thread(root_id, window, cx);
+                if self
+                    .pane_composer(cx)
+                    .is_none_or(|pane| !pane.read(cx).is_empty(cx))
+                {
+                    self.show_notice(&tr("proposal.composer_busy"), cx);
+                    return false;
+                }
             }
             // `begin_reply` still cancels an edit and restores the previous draft. Leave
             // edit mode first so a reply takeover does not mix that draft back in.
@@ -480,7 +519,10 @@ impl ConversationView {
         }
         let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
-            _ => self.composer.clone(),
+            _ => match self.pane_composer(cx) {
+                Some(pane) if in_pane => pane,
+                _ => self.composer.clone(),
+            },
         };
         let quoted = reply_to
             .and_then(|message_id| self.reply_target(message_id, cx))

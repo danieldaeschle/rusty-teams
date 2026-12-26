@@ -443,7 +443,11 @@ pub(super) fn settle_microphone(
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
 /// still wait and a hold the other side has not answered yet count too.
 pub(super) fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
-    let silent = s.muted || s.local_hold || s.hold_asked() || control.silence_waits(s.muted);
+    let silent = s.muted
+        || s.local_hold
+        || s.switch_held
+        || s.hold_asked()
+        || control.silence_waits(s.muted);
     silence_for_hold(
         silent,
         s.muted,
@@ -538,6 +542,9 @@ fn record_without_webrtc(
         "microphone fallback",
         "WebRTC cannot record, our own capture tries",
     );
+    // Before it can send a frame, so a hang-up meanwhile ends it too.
+    let running = Arc::new(AtomicBool::new(true));
+    control.urgent().sound_started(running.clone());
     let started = SoftwareAudio::start(
         &s.factory,
         options.audio,
@@ -546,6 +553,7 @@ fn record_without_webrtc(
         SoftwareAudioPlan::microphone(s.mic_settings),
         true,
         s.remote_audio.clone(),
+        running,
     )
     .and_then(|software| {
         hold_computer_sound(s.direct_hold(control), Some(&software));

@@ -33,9 +33,10 @@ fn report_slow_lock(message: String) {
     }
 }
 
+/// Where the app keeps the home org's data. On Windows the local folder, not the roaming one.
 pub fn default_database_path(account: &crate::account::Account) -> Result<PathBuf> {
-    let directories = account.dirs().ok_or(Error::NoDataDirectory)?;
-    Ok(directories.data_dir().join(DATABASE_FILE))
+    let folder = account.data_local_dir().ok_or(Error::NoDataDirectory)?;
+    Ok(folder.join(DATABASE_FILE))
 }
 
 pub struct Store {
@@ -227,7 +228,7 @@ fn tighten_sidecars(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn open_reader(path: &Path) -> Result<Connection> {
+pub(crate) fn open_reader(path: &Path) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

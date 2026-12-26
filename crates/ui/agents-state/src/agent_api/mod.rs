@@ -165,6 +165,8 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
         Some("claude") => "Claude",
         Some("copilot") => "Copilot",
         Some("codex") => "Codex",
+        // `mcp::command` writes under this name.
+        Some("command-line") => "CLI",
         _ => "Agent",
     }
 }
@@ -218,9 +220,9 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    engine_ready(app, cx);
+    session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => engine_ready(&app, cx),
+        AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
@@ -243,16 +245,23 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
     });
 }
 
-fn engine_ready(app: &Entity<AppState>, cx: &mut App) {
-    let state = app.read(cx);
-    let Some(engine) = state.engine.clone() else {
-        return;
-    };
-    let files_folder = files::folder(&state.account, state.database.as_deref());
+fn session_ready(app: &Entity<AppState>, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
     let api = api.read(cx);
+    let state = app.read(cx);
+    if state.mode.context == TeamsContext::Personal {
+        if Arc::ptr_eq(&state.store, &api.store) {
+            api.source
+                .set_personal_session(state.personal_session.clone());
+        }
+        return;
+    }
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    let files_folder = files::folder(&state.account, state.database.as_deref());
     if api.source.set_engine(engine.clone(), files_folder) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }
@@ -389,7 +398,7 @@ pub fn allow_free_writing(conversation_id: &str, minutes: u32, proposal: &Propos
     );
 }
 
-/// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP.
+/// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP and CLI.
 pub fn let_agents_write(conversation_id: &str, until: DateTime<chrono::Utc>, cx: &mut App) {
     grant_free_writing_until(conversation_id, until, None, None, true, cx);
 }
@@ -632,6 +641,19 @@ fn mark_proposals_seen(cx: &mut App, matches: impl Fn(&PendingProposal) -> bool)
         return;
     }
     api.update(cx, |api, cx| api.mark_seen(fresh, cx));
+}
+
+/// The pending draft of a conversation goes out as this outbox row.
+pub fn expect_delivery(proposal_id: &str, outbox_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.expect_delivery(proposal_id, outbox_id);
+    }
+}
+
+pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.settle_delivery(outbox_id, result);
+    }
 }
 
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {

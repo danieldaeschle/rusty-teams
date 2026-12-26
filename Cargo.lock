@@ -301,6 +301,7 @@ dependencies = [
  "calling",
  "chatsvc",
  "chrono",
+ "command-line",
  "directories",
  "embed-resource",
  "gpui-kit",
@@ -354,6 +355,7 @@ dependencies = [
  "mcp",
  "serde",
  "serde_json",
+ "session",
  "store",
  "teams-core",
  "tempfile",
@@ -393,12 +395,15 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "tokio",
+ "unicode-general-category",
+ "unicode-normalization",
  "url",
  "wayland-client",
  "wayland-protocols",
  "windows 0.62.2",
  "wl-clipboard-rs",
  "zbus 5.19.0",
+ "zip",
 ]
 
 [[package]]
@@ -1904,6 +1909,16 @@ dependencies = [
  "anstyle",
  "clap_lex",
  "strsim",
+ "terminal_size",
+]
+
+[[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
 ]
 
 [[package]]
@@ -2061,6 +2076,21 @@ checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "command-line"
+version = "0.12.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "clap_complete",
+ "mcp",
+ "reqwest 0.13.5",
+ "serde_json",
+ "store",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -9614,6 +9644,7 @@ version = "0.12.0"
 dependencies = [
  "chrono",
  "directories",
+ "flate2",
  "keyring",
  "log",
  "rusqlite",
@@ -10116,6 +10147,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "terminal_size"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
+dependencies = [
+ "rustix 1.1.5",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

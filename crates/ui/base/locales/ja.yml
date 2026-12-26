@@ -34,6 +34,7 @@ common:
   open_link: リンクを開く
   copy_link: リンクをコピー
   preview: "プレビュー"
+  stop_preview: "プレビューを停止"
   search: "検索"
   unknown: "不明"
 notice:
@@ -81,7 +82,7 @@ settings:
     calendar_accounts: 予定表アカウント
     devices: デバイス
     agents: エージェント
-    mcp: MCP
+    mcp: "MCP と CLI"
     help: ヘルプ
     about: バージョン情報
     agent_runs: "エージェントの実行"
@@ -432,9 +433,9 @@ settings:
     no_chat: "表示できるチャットはありません"
     none: "なし"
     not_installed: "未インストール"
-    note_direct: "エージェントはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
-    note_review: "エージェントはここで許可したものだけを参照できます。エージェントが送信することはなく、送信するのはあなたです。"
-    off: "オフ - エージェントは Rusty Teams にアクセスできません"
+    note_direct: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
+    note_review: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。勝手に送信することはなく、送信するのはあなたです。"
+    off: "オフ - エージェントと「teams」コマンドは Rusty Teams にアクセスできません"
     out_of_date: "古いバージョン - 更新"
     port: "ポート"
     port_detail: "このコンピューターからのみ接続できます"
@@ -444,9 +445,9 @@ settings:
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
-    running: "このコンピューター上のエージェントが読み書きできます"
+    running: "このコンピューター上のエージェントと「teams」コマンドが Rusty Teams にアクセスできます"
     selected: "選択済み"
-    server: "MCP サーバー"
+    server: "ローカルアクセス"
     token: "トークン"
     transcripts: "会議の文字起こし"
     transcripts_detail: "話した内容がエージェントのプロバイダーに送られます"
@@ -751,6 +752,7 @@ calls:
     reconnecting: 再接続しています...
     microphone: マイク
     speaker: スピーカー
+    mute_speaker: "スピーカーをミュート"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -1290,6 +1292,7 @@ agents:
     new_action: 新しいアクション
     custom_agent: カスタム エージェント
     unknown_agent: 不明なエージェント
+    actions_moved: "削除したエージェントのアクションは、今後 %{name} を使用します。"
     add_action: "+ アクションを追加"
     add_agent: "+ エージェントを追加"
     agent: "エージェント"
@@ -2639,6 +2642,17 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  folder_archive_download: "フォルダーをダウンロード (ZIP)"
+  folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
+  folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"
+  folder_archive_unsupported: "この組織ではフォルダーのダウンロードを利用できません。SharePoint でフォルダーを開いてダウンロードしてください。"
+  folder_archive_limit: "このフォルダーを安全にアーカイブできません。上限は 500 項目、3 GiB です。未対応の名前は拒否されます。"
+  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされたか、コンテキストが変更されました。"
+  folder_archive_failed: "ZIP を完成できませんでした。アーカイブは保存されていません。"
+  folder_archive_timeout: "ZIP のダウンロードがタイムアウトしました。"
+  bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
+  bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
+  bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"
   bulk_retry_session: "ダウンロードセッションまたは保存先フォルダーが変更されました。ライブラリでファイルを再選択してください。"
   bulk_download: "ダウンロード (%{count})"
   bulk_limit: "一度に最大 %{count} ファイルを選択してください。"

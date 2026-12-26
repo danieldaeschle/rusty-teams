@@ -37,6 +37,7 @@ common:
   open_in_app: "فتح في تطبيق سطح المكتب"
   open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
+  stop_preview: "إيقاف المعاينة"
   search: "بحث"
   unknown: "غير معروف"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: حسابات التقويم
     devices: الأجهزة
     agents: الوكلاء
-    mcp: MCP
+    mcp: "MCP وCLI"
     help: مساعدة
     about: حول
     agent_runs: "تنفيذات الوكلاء"
@@ -506,9 +507,9 @@ settings:
     no_chat: "لا توجد دردشة مرئية"
     none: "لا شيء"
     not_installed: "غير مثبّت"
-    note_direct: "يرى الوكلاء فقط ما هو مسموح هنا. بدون مراجعة يرسلون نيابة عنك."
-    note_review: "لا يرى الوكلاء إلا ما هو مسموح هنا. لا يرسلون أبداً؛ أنت من يرسل."
-    off: "معطّل - لا يمكن للوكلاء الوصول إلى Rusty Teams"
+    note_direct: "يرى الوكلاء والأمر \"teams\" فقط ما هو مسموح هنا. بدون مراجعة يرسلون نيابة عنك."
+    note_review: "لا يرى الوكلاء والأمر \"teams\" إلا ما هو مسموح هنا. لا يرسلون أبداً؛ أنت من يرسل."
+    off: "معطّل - لا يمكن للوكلاء والأمر \"teams\" الوصول إلى Rusty Teams"
     out_of_date: "قديم - تحديث"
     port: "منفذ"
     port_detail: "يمكن لهذا الحاسوب فقط الاتصال"
@@ -518,9 +519,9 @@ settings:
     review: "مراجعة قبل الإرسال"
     review_off: "معطّل: يرسل الوكلاء ويتفاعلون فوراً باسمك"
     review_on: "بطاقة فوق المحرر، ملاحظة تحت رسالة. أنت تقرر"
-    running: "يمكن للوكلاء على هذا الحاسوب القراءة والكتابة"
+    running: "يمكن للوكلاء والأمر \"teams\" على هذا الحاسوب الوصول إلى Rusty Teams"
     selected: "محدد"
-    server: "خادم MCP"
+    server: "الوصول المحلي"
     token: "رمز"
     transcripts: "نصوص الاجتماعات"
     transcripts_detail: "النص المنطوق يذهب إلى مزود الوكيل"
@@ -845,6 +846,7 @@ calls:
     reconnecting: إعادة الاتصال...
     microphone: ميكروفون
     speaker: مكبر صوت
+    mute_speaker: "كتم مكبر الصوت"
     return_main: العودة إلى الاجتماع الرئيسي
     breakout_room: غرفة فرعية
     on_hold: في وضع الانتظار
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "مبدئي مع اقتراح وقت جديد"
     decline_and_propose: "رفض مع اقتراح وقت جديد"
     delete_title: "هل تريد حذف \"%{title}\"؟"
+    cancel_meeting: "إلغاء الاجتماع"
     duplicate: "تكرار"
     err_read_only: "وضع القراءة فقط: لم يتغير الاجتماع"
     err_failed: "تعذر تغيير الاجتماع"
@@ -1475,6 +1478,7 @@ agents:
     new_action: إجراء جديد
     custom_agent: وكيل مخصص
     unknown_agent: وكيل غير معروف
+    actions_moved: "إجراءات الوكيل المحذوف تستخدم الآن %{name}."
     add_action: "+ إضافة إجراء"
     add_agent: "+ إضافة وكيل"
     agent: "وكيل"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: عرض جميع الأشخاص في هذه المحادثة
     back: رجوع
     pinned_post: منشور مثبّت
+  thread_pane:
+    threads: "الخيوط"
+    new: "خيط جديد"
+    send_to: "إرسال إلى: الخيط فقط"
+    close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة
     conversation: محادثة
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  folder_archive_download: "تنزيل المجلد (ZIP)"
+  folder_archive_destination: "اختر مجلدًا لملف ZIP (%{count} ملفات، %{size})"
+  folder_archive_busy: "يتم بالفعل إعداد أرشيف مجلد أو تنزيله."
+  folder_archive_unsupported: "تنزيل المجلدات غير متاح في هذه المؤسسة. افتح المجلد في SharePoint لتنزيله."
+  folder_archive_limit: "لا يمكن أرشفة هذا المجلد بأمان. الحد: 500 عنصر، 3 GiB؛ تُرفض الأسماء غير المدعومة."
+  folder_archive_cancelled: "تم إلغاء تنزيل المجلد أو تغيّر السياق."
+  folder_archive_failed: "تعذر إكمال ملف ZIP. لم يُحفظ الأرشيف."
+  folder_archive_timeout: "انتهت المهلة الزمنية لتنزيل ZIP."
+  bulk_delete_body: "سيتم نقل الملفات المحددة إلى سلة المحذوفات. تتوقف العملية عند أول خطأ."
+  bulk_delete_result: "تم حذف %{count} من أصل %{total} ملفًا محددًا."
+  bulk_delete_cancelled: "تم الإيقاف قبل إرسال طلب حذف آخر."
   bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
   bulk_download: "تنزيل (%{count})"
   bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."

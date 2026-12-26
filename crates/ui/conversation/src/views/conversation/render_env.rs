@@ -61,7 +61,7 @@ impl RenderEnv {
 
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let show_own = self.show_own_sender(cx);
-        let (senders, missing_images, public_missing) = {
+        let (senders, missing_images, public_missing, loops) = {
             let app = self.app.read(cx);
             let directory = &app.directory;
             let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
@@ -115,9 +115,14 @@ impl RenderEnv {
             let public_missing = app.loads_public_images()
                 && public_card_images(&message.adaptive_cards)
                     .any(|image| directory.needs_image(&image.url));
-            (senders, missing_images, public_missing)
+            let loops: Vec<String> = directory
+                .loops_to_read(&message.files)
+                .map(|file| file.open_url.clone())
+                .collect();
+            (senders, missing_images, public_missing, loops)
         };
-        if !senders.is_empty() || !missing_images.is_empty() || public_missing {
+        if !senders.is_empty() || !missing_images.is_empty() || public_missing || !loops.is_empty()
+        {
             let app = self.app.clone();
             let cards = public_missing.then(|| message.adaptive_cards.clone());
             cx.defer(move |cx| {
@@ -127,6 +132,9 @@ impl RenderEnv {
                     }
                     if !missing_images.is_empty() {
                         state.request_images(missing_images, cx);
+                    }
+                    if !loops.is_empty() {
+                        state.read_loops(loops, cx);
                     }
                     if let Some(cards) = cards {
                         state.request_public_card_images(&cards, cx);

@@ -20,6 +20,13 @@ pub enum SourceError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PresenceInfo {
+    pub user_id: String,
+    pub availability: String,
+    pub activity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Meeting {
     pub title: String,
     pub start: DateTime<Utc>,
@@ -243,6 +250,13 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn me_id(&self) -> Option<String>;
 
+    /// Whether the app has a session with Teams, so more than the stored messages can be read.
+    fn connected(&self) -> bool {
+        true
+    }
+
+    fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>>;
+
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras;
 
     /// Best-effort refresh of read receipts for a chat before `read_messages` inspects them.
@@ -278,6 +292,15 @@ pub trait TeamsSource: Send + Sync + 'static {
         _max_edge: u32,
     ) -> SourceFuture<'a, SavedFile> {
         Box::pin(async { Err(SourceError::Unsupported("get_file")) })
+    }
+
+    /// Saves a picture of `message` as it was sent, not scaled down, and as `file` does.
+    fn picture_file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        _image_id: &'a str,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async { Err(SourceError::Unsupported("saving a picture")) })
     }
 
     fn reaction_supported(&self, emoji: &str) -> bool;

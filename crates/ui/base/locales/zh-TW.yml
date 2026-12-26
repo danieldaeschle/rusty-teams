@@ -37,6 +37,7 @@ common:
   open_in_app: "在傳統型應用程式中開啟"
   open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
+  stop_preview: "停止預覽"
   search: "搜尋"
   unknown: "未知"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: 行事曆帳戶
     devices: 裝置
     agents: 代理程式
-    mcp: MCP
+    mcp: "MCP 與 CLI"
     help: 說明
     about: 關於
     agent_runs: "代理程式執行紀錄"
@@ -506,9 +507,9 @@ settings:
     no_chat: "沒有可見的聊天"
     none: "無"
     not_installed: "尚未安裝"
-    note_direct: "代理程式只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
-    note_review: "代理程式只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
-    off: "已關閉 - 代理程式無法連線至 Rusty Teams"
+    note_direct: "代理程式與「teams」命令只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
+    note_review: "代理程式與「teams」命令只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
+    off: "已關閉 - 代理程式與「teams」命令無法連線至 Rusty Teams"
     out_of_date: "已有新版本 - 更新"
     port: "連接埠"
     port_detail: "僅限這台電腦連線"
@@ -518,9 +519,9 @@ settings:
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
-    running: "這台電腦上的代理程式可進行讀寫"
+    running: "這台電腦上的代理程式與「teams」命令可以連線至 Rusty Teams"
     selected: "已選取"
-    server: "MCP 伺服器"
+    server: "本機存取"
     token: "權杖"
     transcripts: "會議逐字稿"
     transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商"
@@ -845,6 +846,7 @@ calls:
     reconnecting: 重新連線中...
     microphone: 麥克風
     speaker: 喇叭
+    mute_speaker: "將喇叭靜音"
     return_main: 返回主會議
     breakout_room: 分組討論室
     on_hold: 保留中
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "暫訂並提議新時間"
     decline_and_propose: "拒絕並提議新時間"
     delete_title: "刪除\"%{title}\"?"
+    cancel_meeting: "取消會議"
     duplicate: "複製會議"
     err_read_only: "唯讀模式：未變更會議"
     err_failed: "無法變更會議"
@@ -1475,6 +1478,7 @@ agents:
     new_action: 新增動作
     custom_agent: 自訂代理程式
     unknown_agent: 未知的代理程式
+    actions_moved: "已刪除代理程式的動作現在使用 %{name}。"
     add_action: "+ 新增動作"
     add_agent: "+ 新增代理程式"
     agent: "代理程式"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: 查看此聊天中的所有成員
     back: 返回
     pinned_post: 已釘選貼文
+  thread_pane:
+    threads: "討論串"
+    new: "新討論串"
+    send_to: "傳送至：僅討論串"
+    close: "關閉討論串"
   header:
     back_to_channel: 返回頻道
     conversation: 對話
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  folder_archive_download: "下載資料夾 (ZIP)"
+  folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
+  folder_archive_busy: "正在準備或下載另一個資料夾封存檔。"
+  folder_archive_unsupported: "此組織不支援資料夾下載。請在 SharePoint 中開啟資料夾並下載。"
+  folder_archive_limit: "無法安全封存此資料夾。限制：500 個項目、3 GiB；不支援的名稱將被拒絕。"
+  folder_archive_cancelled: "資料夾下載已取消或內容已變更。"
+  folder_archive_failed: "無法完成資料夾 ZIP，未儲存封存檔。"
+  folder_archive_timeout: "ZIP 下載逾時。"
+  bulk_delete_body: "選取的檔案將移至資源回收筒。遇到第一個錯誤時停止批次作業。"
+  bulk_delete_result: "已刪除 %{total} 個選取檔案中的 %{count} 個。"
+  bulk_delete_cancelled: "已在送出下一項刪除要求之前停止。"
   bulk_retry_session: "下載工作階段或目的地資料夾已變更。請在文件庫中重新選取檔案。"
   bulk_download: "下載 (%{count})"
   bulk_limit: "每批最多選取 %{count} 個檔案。"

@@ -71,6 +71,32 @@ fn main() {
         embed_resource::compile("assets/icon/app.rc", &macros)
             .manifest_optional()
             .unwrap();
+        build_console_starter();
     }
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// Compiles `starter/teams.rs` to the small console program that `src/console_starter.rs` embeds.
+fn build_console_starter() {
+    let variable = |name: &str| std::env::var(name).unwrap_or_default();
+    println!("cargo:rerun-if-changed=starter/teams.rs");
+    println!("cargo:rerun-if-changed=../command-line/src/words.rs");
+    let mut rustc = Command::new(variable("RUSTC"));
+    rustc
+        .args(["--edition", "2024", "--crate-name", "teams_starter"])
+        .args(["--target", &variable("TARGET")])
+        .args(["-Copt-level=s", "-Cpanic=abort", "-Cstrip=symbols"])
+        .args(["-Ctarget-feature=+crt-static"]);
+    if let Ok(linker) = std::env::var("RUSTC_LINKER") {
+        rustc.arg(format!("-Clinker={linker}"));
+    }
+    let flags = variable("CARGO_ENCODED_RUSTFLAGS");
+    rustc.args(flags.split('\u{1f}').filter(|flag| !flag.is_empty()));
+    let status = rustc
+        .arg("-o")
+        .arg(std::path::Path::new(&variable("OUT_DIR")).join("teams.com"))
+        .arg("starter/teams.rs")
+        .status()
+        .expect("rustc runs");
+    assert!(status.success(), "the console starter does not compile");
 }

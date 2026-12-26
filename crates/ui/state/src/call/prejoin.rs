@@ -721,7 +721,7 @@ mod tests {
             );
             assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             state.save_call_camera(DeviceChoice::Device("replacement".into()));
-            let Some(MeetingSwitch::Join(pending, _)) = &state.meeting_switch else {
+            let Some(MeetingSwitch::Join { pending, .. }) = &state.meeting_switch else {
                 panic!("waiting for Hold")
             };
             assert_eq!(pending.camera, CameraStart::Preview(binding));

@@ -37,6 +37,7 @@ common:
   open_in_app: "Ouvrir dans l'application de bureau"
   open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
+  stop_preview: "Arrêter l'aperçu"
   search: "Rechercher"
   unknown: "Inconnu"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: Comptes de calendrier
     devices: Appareils
     agents: Agents
-    mcp: MCP
+    mcp: "MCP et CLI"
     help: Aide
     about: À propos
     agent_runs: "Exécutions des agents"
@@ -506,9 +507,9 @@ settings:
     no_chat: "Aucune conversation visible"
     none: "Aucun"
     not_installed: "Non installé"
-    note_direct: "Les agents ne voient que ce qui est autorisé ici. Sans vérification, ils envoient en votre nom."
-    note_review: "Les agents ne voient que ce qui est autorisé ici. Ils n'envoient jamais : c'est vous qui envoyez."
-    off: "Désactivé : les agents ne peuvent pas joindre Rusty Teams"
+    note_direct: "Les agents et la commande « teams » ne voient que ce qui est autorisé ici. Sans vérification, ils envoient en votre nom."
+    note_review: "Les agents et la commande « teams » ne voient que ce qui est autorisé ici. Ils n'envoient jamais : c'est vous qui envoyez."
+    off: "Désactivé : les agents et la commande « teams » ne peuvent pas joindre Rusty Teams"
     out_of_date: "Obsolète - Mettre à jour"
     port: "Port"
     port_detail: "Seul cet ordinateur peut se connecter"
@@ -518,9 +519,9 @@ settings:
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"
-    running: "Les agents de cet ordinateur peuvent lire et écrire"
+    running: "Les agents et la commande « teams » de cet ordinateur peuvent joindre Rusty Teams"
     selected: "Sélectionné"
-    server: "Serveur MCP"
+    server: "Accès local"
     token: "Jeton"
     transcripts: "Transcriptions de réunion"
     transcripts_detail: "Le texte prononcé est transmis au fournisseur de l'agent"
@@ -845,6 +846,7 @@ calls:
     reconnecting: Reconnexion…
     microphone: Microphone
     speaker: Haut-parleur
+    mute_speaker: "Désactiver le haut-parleur"
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "Provisoire et proposer un nouvel horaire"
     decline_and_propose: "Refuser et proposer un nouvel horaire"
     delete_title: "Supprimer \"%{title}\" ?"
+    cancel_meeting: "Annuler la réunion"
     duplicate: "Dupliquer"
     err_read_only: "Mode lecture seule : réunion non modifiée"
     err_failed: "Impossible de modifier la réunion"
@@ -1475,6 +1478,7 @@ agents:
     new_action: Nouvelle action
     custom_agent: Agent personnalisé
     unknown_agent: Agent inconnu
+    actions_moved: "Les actions de l'agent supprimé utilisent maintenant %{name}."
     add_action: "+ Ajouter une action"
     add_agent: "+ Ajouter un agent"
     agent: "Agent"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: Voir tout le monde dans cette conversation
     back: Retour
     pinned_post: Message épinglé
+  thread_pane:
+    threads: "Fils"
+    new: "Nouveau fil"
+    send_to: "Envoyer à : fil uniquement"
+    close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal
     conversation: Conversation
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  folder_archive_download: "Télécharger le dossier (ZIP)"
+  folder_archive_destination: "Choisir un dossier pour le ZIP (%{count} fichiers, %{size})"
+  folder_archive_busy: "Une archive de dossier est déjà en préparation ou en téléchargement."
+  folder_archive_unsupported: "Le téléchargement des dossiers est indisponible dans cette organisation. Ouvrez le dossier dans SharePoint pour le télécharger."
+  folder_archive_limit: "Ce dossier ne peut pas être archivé en toute sécurité. Limite : 500 éléments, 3 Gio ; les noms non pris en charge sont refusés."
+  folder_archive_cancelled: "Téléchargement du dossier annulé ou contexte modifié."
+  folder_archive_failed: "Impossible de terminer le ZIP du dossier. Aucune archive n'a été publiée."
+  folder_archive_timeout: "Le délai de téléchargement du ZIP a été dépassé."
+  bulk_delete_body: "Les fichiers sélectionnés seront placés dans la corbeille. La suppression s’arrête à la première erreur."
+  bulk_delete_result: "%{count} fichiers supprimés sur %{total} sélectionnés."
+  bulk_delete_cancelled: "Arrêt avant l’envoi d’une nouvelle demande de suppression."
   bulk_retry_session: "La session de téléchargement ou le dossier de destination a changé. Sélectionnez de nouveau le fichier dans la bibliothèque."
   bulk_download: "Télécharger (%{count})"
   bulk_limit: "Sélectionnez au maximum %{count} fichiers par lot."

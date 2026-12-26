@@ -37,6 +37,7 @@ common:
   open_in_app: "Apri nell'app desktop"
   open_in_browser: "Apri nel browser"
   preview: Anteprima
+  stop_preview: "Interrompi anteprima"
   search: Cerca
   unknown: Sconosciuto
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: Account del calendario
     devices: Dispositivi
     agents: Agenti
-    mcp: MCP
+    mcp: "MCP e CLI"
     help: Guida
     about: Informazioni
     agent_runs: Esecuzioni agenti
@@ -506,8 +507,8 @@ settings:
     no_chat: Nessuna chat visibile
     none: Nessuno
     not_installed: Non installato
-    note_direct: Gli agenti vedono solo ciò che è consentito qui. Senza revisione inviano a nome tuo.
-    note_review: "Gli agenti vedono solo ciò che è consentito qui. Non inviano mai: lo fai tu."
+    note_direct: "Gli agenti e il comando \"teams\" vedono solo ciò che è consentito qui. Senza revisione inviano a nome tuo."
+    note_review: "Gli agenti e il comando \"teams\" vedono solo ciò che è consentito qui. Non inviano mai: lo fai tu."
     "off": "Disattivato - gli agenti non possono raggiungere Rusty Teams"
     out_of_date: "Non aggiornato - Aggiorna"
     port: Porta
@@ -518,9 +519,9 @@ settings:
     review: Controlla prima di inviare
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"
-    running: Gli agenti su questo computer possono leggere e scrivere
+    running: "Gli agenti e il comando \"teams\" su questo computer possono raggiungere Rusty Teams"
     selected: Selezionati
-    server: Server MCP
+    server: "Accesso locale"
     token: Token
     transcripts: Trascrizioni delle riunioni
     transcripts_detail: "Il testo pronunciato viene inviato al provider dell'agente"
@@ -845,6 +846,7 @@ calls:
     reconnecting: Riconnessione in corso...
     microphone: Microfono
     speaker: Altoparlante
+    mute_speaker: "Disattiva l'altoparlante"
     return_main: Torna alla riunione principale
     breakout_room: Sala per sottogruppi
     on_hold: In attesa
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "Provvisorio e proponi nuovo orario"
     decline_and_propose: "Rifiuta e proponi nuovo orario"
     delete_title: "Eliminare \"%{title}\"?"
+    cancel_meeting: "Annulla riunione"
     duplicate: "Duplica"
     err_read_only: "Modalità di sola lettura: riunione non modificata"
     err_failed: "Impossibile modificare la riunione"
@@ -1475,6 +1478,7 @@ agents:
     new_action: Nuova azione
     custom_agent: Agente personalizzato
     unknown_agent: Agente sconosciuto
+    actions_moved: "Le azioni dell'agente eliminato ora usano %{name}."
     add_action: + Aggiungi azione
     add_agent: + Aggiungi agente
     agent: Agente
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: Visualizza tutti in questa chat
     back: Indietro
     pinned_post: Post fissato
+  thread_pane:
+    threads: "Thread"
+    new: "Nuovo thread"
+    send_to: "Invia a: solo thread"
+    close: "Chiudi thread"
   header:
     back_to_channel: Torna al canale
     conversation: Conversazione
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  folder_archive_download: "Scarica cartella (ZIP)"
+  folder_archive_destination: "Scegli una cartella per lo ZIP (%{count} file, %{size})"
+  folder_archive_busy: "È già in preparazione o in download un archivio di cartella."
+  folder_archive_unsupported: "Il download delle cartelle non è disponibile in questa organizzazione. Apri la cartella in SharePoint per scaricarla."
+  folder_archive_limit: "Impossibile archiviare questa cartella in sicurezza. Limite: 500 elementi, 3 GiB; i nomi non supportati vengono rifiutati."
+  folder_archive_cancelled: "Download della cartella annullato o contesto modificato."
+  folder_archive_failed: "Impossibile completare lo ZIP. Nessun archivio pubblicato."
+  folder_archive_timeout: "Tempo di download dello ZIP scaduto."
+  bulk_delete_body: "I file selezionati verranno spostati nel cestino. L'operazione si interrompe al primo errore."
+  bulk_delete_result: "Eliminati %{count} di %{total} file selezionati."
+  bulk_delete_cancelled: "Interrotto prima di inviare un’altra richiesta di eliminazione."
   bulk_retry_session: "La sessione di download o la cartella di destinazione è cambiata. Seleziona nuovamente il file nella raccolta."
   bulk_download: "Scarica (%{count})"
   bulk_limit: "Seleziona al massimo %{count} file per gruppo."

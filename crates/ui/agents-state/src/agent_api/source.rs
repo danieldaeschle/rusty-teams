@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use chatsvc::{
@@ -11,8 +11,8 @@ use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
-    PersonAvailability, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError, SourceFuture,
-    TeamsSource, Transcript, TranscriptTurn,
+    PersonAvailability, PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -30,6 +30,7 @@ const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest
 pub struct AppSource {
     store: Arc<Store>,
     engine: OnceLock<Arc<Engine>>,
+    personal: Mutex<Option<session::Session>>,
     files_folder: OnceLock<PathBuf>,
 }
 
@@ -38,6 +39,7 @@ impl AppSource {
         AppSource {
             store,
             engine: OnceLock::new(),
+            personal: Mutex::default(),
             files_folder: OnceLock::new(),
         }
     }
@@ -48,6 +50,10 @@ impl AppSource {
             let _ = self.files_folder.set(folder);
         }
         self.engine.set(engine).is_ok()
+    }
+
+    pub(super) fn set_personal_session(&self, session: Option<session::Session>) {
+        *self.personal.lock().unwrap() = session;
     }
 
     fn engine(&self) -> Result<&Arc<Engine>, SourceError> {
@@ -62,6 +68,40 @@ impl AppSource {
         }
         Ok(Calendar::new(session))
     }
+
+    /// A picture of `message` as it was sent, fetched when it is not cached.
+    async fn stored_picture(
+        &self,
+        message: &MessageRecord,
+        image_id: &str,
+    ) -> Result<(teams_core::ImageRef, Vec<u8>), SourceError> {
+        let engine = self.engine()?;
+        let image = teams_core::images(message)
+            .into_iter()
+            .find(|image| image.id == image_id)
+            .ok_or_else(|| SourceError::Failed(format!("unknown image_id {image_id}")))?;
+        let mut events = engine.subscribe();
+        if engine.image(image.key()).is_none() {
+            engine.fetch_image(&image).await.map_err(|error| {
+                SourceError::Failed(format!("image could not be fetched: {error}"))
+            })?;
+        }
+        let stored = match engine.image(image.key()) {
+            Some(stored) => stored,
+            None => {
+                wait_for_image(&mut events, image.key()).await;
+                if engine.image(image.key()).is_none() {
+                    engine.fetch_image(&image).await.map_err(|error| {
+                        SourceError::Failed(format!("image could not be fetched: {error}"))
+                    })?;
+                }
+                engine.image(image.key()).ok_or_else(|| {
+                    SourceError::Failed("the image is still loading, try again".to_owned())
+                })?
+            }
+        };
+        Ok((image, stored.bytes))
+    }
 }
 
 impl TeamsSource for AppSource {
@@ -71,6 +111,44 @@ impl TeamsSource for AppSource {
 
     fn me_id(&self) -> Option<String> {
         crate::data::me(&self.store).map(|person| person.user_id)
+    }
+
+    fn connected(&self) -> bool {
+        self.engine().is_ok()
+    }
+
+    fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
+        Box::pin(async move {
+            let personal = self.personal.lock().unwrap().clone();
+            let found = if let Some(session) = personal {
+                if session.is_revoked() {
+                    return Err(SourceError::NotConnected);
+                }
+                let key = session.cache_key();
+                let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                let result = chatsvc::personal::presences(&transport, people).await;
+                let current = self.personal.lock().unwrap();
+                if session.is_revoked()
+                    || current.as_ref().map(session::Session::cache_key) != Some(key)
+                {
+                    return Err(SourceError::NotConnected);
+                }
+                result
+            } else {
+                chatsvc::PresenceLookup::new(self.engine()?.remote().session())
+                    .presences(people)
+                    .await
+            }
+            .map_err(|_| SourceError::Failed("Teams presence lookup failed".to_owned()))?;
+            Ok(found
+                .into_iter()
+                .map(|person| PresenceInfo {
+                    user_id: person.user_id,
+                    availability: person.availability,
+                    activity: person.activity,
+                })
+                .collect())
+        })
     }
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
@@ -160,33 +238,9 @@ impl TeamsSource for AppSource {
         max_edge: u32,
     ) -> SourceFuture<'a, EncodedImage> {
         Box::pin(async move {
-            let engine = self.engine()?;
-            let image = teams_core::images(message)
-                .into_iter()
-                .find(|image| image.id == image_id)
-                .ok_or_else(|| SourceError::Failed(format!("unknown image_id {image_id}")))?;
-            let mut events = engine.subscribe();
-            if engine.image(image.key()).is_none() {
-                engine.fetch_image(&image).await.map_err(|error| {
-                    SourceError::Failed(format!("image could not be fetched: {error}"))
-                })?;
-            }
-            let stored = match engine.image(image.key()) {
-                Some(stored) => stored,
-                None => {
-                    wait_for_image(&mut events, image.key()).await;
-                    if engine.image(image.key()).is_none() {
-                        engine.fetch_image(&image).await.map_err(|error| {
-                            SourceError::Failed(format!("image could not be fetched: {error}"))
-                        })?;
-                    }
-                    engine.image(image.key()).ok_or_else(|| {
-                        SourceError::Failed("the image is still loading, try again".to_owned())
-                    })?
-                }
-            };
+            let (image, bytes) = self.stored_picture(message, image_id).await?;
             let kind = image.kind();
-            let scaled = tokio::task::spawn_blocking(move || downscale(&stored.bytes, max_edge))
+            let scaled = tokio::task::spawn_blocking(move || downscale(&bytes, max_edge))
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?
                 .map_err(SourceError::Failed)?;
@@ -198,6 +252,27 @@ impl TeamsSource for AppSource {
                 width: scaled.width,
                 height: scaled.height,
             })
+        })
+    }
+
+    fn picture_file<'a>(
+        &'a self,
+        message: &'a MessageRecord,
+        image_id: &'a str,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            let folder = self
+                .files_folder
+                .get()
+                .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?
+                .clone();
+            let (picture, bytes) = self.stored_picture(message, image_id).await?;
+            let name = message.message_id.clone();
+            tokio::task::spawn_blocking(move || {
+                super::files::save_picture(&folder, &name, &picture.url, &bytes)
+            })
+            .await
+            .map_err(|error| SourceError::Failed(error.to_string()))?
         })
     }
 
@@ -477,6 +552,25 @@ mod tests {
 
     fn source() -> AppSource {
         AppSource::new(Arc::new(Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn personal_presence_uses_the_personal_session_without_a_work_engine() {
+        let source = source();
+        let engine = crate::app_state::test_engine(source.store.clone());
+        let session = engine.remote().session().clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lookup = || runtime.block_on(source.presences(&["user-ada".to_owned()]));
+        source.set_personal_session(Some(session.clone()));
+        // The test transport has no browser tab, so the lookup reaches the transport and fails.
+        assert!(matches!(lookup(), Err(mcp::SourceError::Failed(_))));
+        session.revoke();
+        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
+        source.set_personal_session(None);
+        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
     }
 
     fn spans(markdown: &str, name: &str, ignore_case: bool) -> usize {

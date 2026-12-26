@@ -1,7 +1,7 @@
 //! Changes to single events: reply, delete, details and the card.
 
 use chatsvc::{CalendarEvent, Reply, ResponseType};
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 
 use crate::call::calendar::same_source_event;
 use crate::call::schedule::response_for;
@@ -334,16 +334,16 @@ impl CalendarState {
         self.calendar_event_peek_request.take()
     }
 
-    pub fn enrich_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
+    pub fn enrich_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) -> Task<()> {
         let Some(event) = self.event(event_key, cx) else {
-            return;
+            return Task::ready(());
         };
         if event.source != chatsvc::CalendarSource::Outlook {
-            return;
+            return Task::ready(());
         }
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
-            return;
+            return Task::ready(());
         };
         let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
         let asked_after = self.calendar_changes_ended(&event_id);
@@ -439,7 +439,6 @@ impl CalendarState {
             })
             .ok();
         })
-        .detach();
     }
 
     pub fn respond_to_event(

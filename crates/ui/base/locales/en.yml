@@ -37,6 +37,7 @@ common:
   open_in_app: "Open in Desktop App"
   open_in_browser: "Open in Browser"
   preview: "Preview"
+  stop_preview: "Stop preview"
   search: "Search"
   unknown: "Unknown"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: Calendar accounts
     devices: Devices
     agents: Agents
-    mcp: MCP
+    mcp: "MCP and CLI"
     help: Help
     about: About
     agent_runs: "Agent runs"
@@ -506,9 +507,9 @@ settings:
     no_chat: "No chat visible"
     none: "None"
     not_installed: "Not installed"
-    note_direct: "Agents only see what is allowed here. Without review they send as you."
-    note_review: "Agents only see what is allowed here. They never send - you do."
-    off: "Off - agents cannot reach Rusty Teams"
+    note_direct: "Agents and the \"teams\" command only see what is allowed here. Without review they send as you."
+    note_review: "Agents and the \"teams\" command only see what is allowed here. They never send - you do."
+    off: "Off - agents and the \"teams\" command cannot reach Rusty Teams"
     out_of_date: "Out of date - Update"
     port: "Port"
     port_detail: "Only this computer can connect"
@@ -518,9 +519,9 @@ settings:
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"
-    running: "Agents on this computer can read and write"
+    running: "Agents and the \"teams\" command on this computer can reach Rusty Teams"
     selected: "Selected"
-    server: "MCP server"
+    server: "Local access"
     token: "Token"
     transcripts: "Meeting transcripts"
     transcripts_detail: "Spoken text goes to the agent's provider"
@@ -845,6 +846,7 @@ calls:
     reconnecting: Reconnecting...
     microphone: Microphone
     speaker: Speaker
+    mute_speaker: "Mute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "Tentative and propose new time"
     decline_and_propose: "Decline and propose new time"
     delete_title: "Delete \"%{title}\"?"
+    cancel_meeting: "Cancel meeting"
     duplicate: "Duplicate"
     err_read_only: "Read-only mode: meeting not changed"
     err_failed: "Could not change the meeting"
@@ -1475,6 +1478,7 @@ agents:
     new_action: New action
     custom_agent: Custom agent
     unknown_agent: Unknown agent
+    actions_moved: "The deleted agent's actions now use %{name}."
     add_action: "+ Add action"
     add_agent: "+ Add agent"
     agent: "Agent"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: See everyone in this chat
     back: Back
     pinned_post: Pinned post
+  thread_pane:
+    threads: "Threads"
+    new: "New Thread"
+    send_to: "Send to: thread only"
+    close: "Close thread"
   header:
     back_to_channel: Back to channel
     conversation: Conversation
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  folder_archive_download: "Download folder (ZIP)"
+  folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
+  folder_archive_busy: "Another folder is being downloaded."
+  folder_archive_unsupported: "This folder cannot be downloaded here. Open it in SharePoint to download it."
+  folder_archive_limit: "This folder is too large for a ZIP file (at most 500 items and 3 GB) or has names that are not supported."
+  folder_archive_cancelled: "The folder download was cancelled."
+  folder_archive_failed: "The folder could not be downloaded. No ZIP file was saved."
+  folder_archive_timeout: "The folder download took too long. No ZIP file was saved."
+  bulk_delete_body: "The selected files will be moved to the recycle bin. The batch stops at the first error."
+  bulk_delete_result: "Deleted %{count} of %{total} selected files."
+  bulk_delete_cancelled: "Stopped before submitting another file."
   bulk_retry_session: "The download session or destination folder changed. Select the file again in the library."
   bulk_download: "Download (%{count})"
   bulk_limit: "Select at most %{count} files in one batch."

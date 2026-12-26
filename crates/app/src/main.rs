@@ -6,6 +6,8 @@
 mod account_session;
 #[cfg(target_os = "macos")]
 mod app_menu;
+#[cfg(windows)]
+mod console_starter;
 #[cfg(test)]
 mod crate_layers;
 mod http_identity;
@@ -295,7 +297,12 @@ fn main() {
         }
         _ => {}
     }
-    let arguments = match parse_arguments(std::env::args().skip(1)) {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if command_line::is_command(&words) {
+        app_base::shell_console::attach();
+        std::process::exit(command_line::run(std::env::args_os()));
+    }
+    let arguments = match parse_arguments(words) {
         Ok(arguments) => arguments,
         Err(error) => {
             eprintln!("{error}");
@@ -354,6 +361,7 @@ fn main() {
         diagnostics::record(format!("data folder: {error}"));
     }
     store::report_slow_locks_to(|message| diagnostics::record(message));
+    gpui_kit::report_frames_to(diagnostics::note_frame);
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
     #[cfg(target_os = "linux")]
@@ -392,6 +400,10 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
+    #[cfg(windows)]
+    if !arguments.demo {
+        console_starter::keep_beside_app();
+    }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
     let stored_diag = store

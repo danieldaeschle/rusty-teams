@@ -37,6 +37,7 @@ common:
   open_in_app: Abrir en la aplicación de escritorio
   open_in_browser: Abrir en el navegador
   preview: Vista previa
+  stop_preview: "Detener vista previa"
   search: Buscar
   unknown: Desconocido
 notice:
@@ -62,7 +63,7 @@ settings:
     calendar_accounts: Cuentas de calendario
     devices: Dispositivos
     agents: Agentes
-    mcp: MCP
+    mcp: "MCP y CLI"
     help: Ayuda
     about: Acerca de
   help:
@@ -560,6 +561,7 @@ calls:
     reconnecting: Reconectando...
     microphone: Micrófono
     speaker: Altavoz
+    mute_speaker: "Silenciar altavoz"
     return_main: Volver a la reunión principal
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
@@ -817,6 +819,7 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+    actions_moved: "Las acciones del agente eliminado ahora usan %{name}."
   toast:
     open_chat: Abrir chat
     review: Revisar
@@ -984,6 +987,17 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  folder_archive_download: "Descargar carpeta (ZIP)"
+  folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
+  folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
+  folder_archive_unsupported: "La descarga de carpetas no está disponible en esta organización. Abra la carpeta en SharePoint para descargarla."
+  folder_archive_limit: "No se puede archivar esta carpeta de forma segura. Límite: 500 elementos, 3 GiB; se rechazan nombres no compatibles."
+  folder_archive_cancelled: "Descarga de carpeta cancelada o contexto modificado."
+  folder_archive_failed: "No se pudo completar el ZIP. No se publicó ningún archivo."
+  folder_archive_timeout: "Se agotó el tiempo de descarga del ZIP."
+  bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
+  bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
+  bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
   bulk_retry_session: "La sesión de descarga o la carpeta de destino ha cambiado. Selecciona de nuevo el archivo en la biblioteca."
   bulk_download: "Descargar (%{count})"
   bulk_limit: "Selecciona como máximo %{count} archivos por lote."

@@ -37,6 +37,7 @@ common:
   open_in_app: "Otwórz w aplikacji klasycznej"
   open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
+  stop_preview: "Zatrzymaj podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
 notice:
@@ -89,7 +90,7 @@ settings:
     calendar_accounts: Konta kalendarza
     devices: Urządzenia
     agents: Agenci
-    mcp: MCP
+    mcp: "MCP i CLI"
     help: Pomoc
     about: Informacje
     agent_runs: "Uruchomienia agentów"
@@ -506,9 +507,9 @@ settings:
     no_chat: "Żaden czat nie jest widoczny"
     none: "Brak"
     not_installed: "Nie zainstalowano"
-    note_direct: "Agenci widzą tylko to, na co tu pozwolisz. Bez przeglądu wysyłają jako Ty."
-    note_review: "Agenci widzą tylko to, na co tu pozwolisz. Nigdy nie wysyłają - robisz to Ty."
-    off: "Wyłączone - agenci nie mają dostępu do Rusty Teams"
+    note_direct: "Agenci i polecenie „teams” widzą tylko to, na co tu pozwolisz. Bez przeglądu wysyłają jako Ty."
+    note_review: "Agenci i polecenie „teams” widzą tylko to, na co tu pozwolisz. Nigdy nie wysyłają - robisz to Ty."
+    off: "Wyłączone - agenci i polecenie „teams” nie mają dostępu do Rusty Teams"
     out_of_date: "Nieaktualne - zaktualizuj"
     port: "Port"
     port_detail: "Połączyć się może tylko ten komputer"
@@ -518,9 +519,9 @@ settings:
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"
-    running: "Agenci na tym komputerze mogą czytać i pisać"
+    running: "Agenci i polecenie „teams” na tym komputerze mają dostęp do Rusty Teams"
     selected: "Wybrane"
-    server: "Serwer MCP"
+    server: "Dostęp lokalny"
     token: "Token"
     transcripts: "Transkrypcje spotkań"
     transcripts_detail: "Wypowiedziany tekst trafia do dostawcy agenta"
@@ -845,6 +846,7 @@ calls:
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon
     speaker: Głośnik
+    mute_speaker: "Wycisz głośnik"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone
@@ -1421,6 +1423,7 @@ calendar:
     tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
     decline_and_propose: "Odrzuć i zaproponuj nowy czas"
     delete_title: "Usunąć \"%{title}\"?"
+    cancel_meeting: "Anuluj spotkanie"
     duplicate: "Duplikuj"
     err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
     err_failed: "Nie można zmienić spotkania"
@@ -1475,6 +1478,7 @@ agents:
     new_action: Nowa akcja
     custom_agent: Własny agent
     unknown_agent: Nieznany agent
+    actions_moved: "Akcje usuniętego agenta używają teraz: %{name}."
     add_action: "+ Dodaj akcję"
     add_agent: "+ Dodaj agenta"
     agent: "Agent"
@@ -1942,6 +1946,11 @@ conversation:
     see_all_people: Zobacz wszystkich na tym czacie
     back: Wstecz
     pinned_post: Przypięty wpis
+  thread_pane:
+    threads: "Wątki"
+    new: "Nowy wątek"
+    send_to: "Wyślij do: tylko wątek"
+    close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału
     conversation: Konwersacja
@@ -2964,6 +2973,17 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  folder_archive_download: "Pobierz folder (ZIP)"
+  folder_archive_destination: "Wybierz folder dla ZIP (%{count} plików, %{size})"
+  folder_archive_busy: "Archiwum folderu jest już przygotowywane lub pobierane."
+  folder_archive_unsupported: "Pobieranie folderów jest niedostępne w tej organizacji. Otwórz folder w SharePoint, aby go pobrać."
+  folder_archive_limit: "Nie można bezpiecznie zarchiwizować folderu. Limit: 500 elementów, 3 GiB; nieobsługiwane nazwy są odrzucane."
+  folder_archive_cancelled: "Pobieranie folderu anulowane lub zmieniono kontekst."
+  folder_archive_failed: "Nie udało się utworzyć ZIP. Nie opublikowano archiwum."
+  folder_archive_timeout: "Przekroczono limit czasu pobierania ZIP."
+  bulk_delete_body: "Wybrane pliki zostaną przeniesione do kosza. Operacja zostanie przerwana przy pierwszym błędzie."
+  bulk_delete_result: "Usunięto %{count} z %{total} wybranych plików."
+  bulk_delete_cancelled: "Zatrzymano przed wysłaniem kolejnego żądania usunięcia."
   bulk_retry_session: "Sesja pobierania lub folder docelowy uległy zmianie. Wybierz plik ponownie w bibliotece."
   bulk_download: "Pobierz (%{count})"
   bulk_limit: "Wybierz maksymalnie %{count} plików w jednej partii."

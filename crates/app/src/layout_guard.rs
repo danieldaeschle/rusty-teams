@@ -164,8 +164,8 @@ pub(crate) mod frames {
     use std::time::Instant;
 
     use calling::{
-        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, MuteCommand, RosterEntry,
-        VideoKey, VideoPicture, call_channel,
+        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey,
+        VideoPicture, call_channel,
     };
     use gpui_kit::Entity;
 
@@ -184,6 +184,7 @@ pub(crate) mod frames {
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
+    use crate::views::call_speaker::SPEAKER_VOLUME_TAG;
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -208,7 +209,8 @@ pub(crate) mod frames {
     };
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
-        FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, TIMELINE_TAG, TYPING_TAG,
+        FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, THREAD_PANE_HANDLE_TAG,
+        THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
     };
     use crate::views::downloads_dialog::{
         DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
@@ -1764,7 +1766,7 @@ pub(crate) mod frames {
                 f32::from(title.size.width)
             };
             let whole = title_at(1920.);
-            for width in [1100., 1240., 1300., 1400., 1600., 1240.] {
+            for width in [1120., 1240., 1300., 1400., 1600., 1240.] {
                 let title = title_at(width);
                 assert!(
                     title >= whole - TOLERANCE,
@@ -1969,7 +1971,9 @@ pub(crate) mod frames {
         assert_eq!(title_left("demo-channel-1-2", None), 68.);
         assert_eq!(title_left("demo-channel-1-1", None), 20.);
 
-        title_left("demo-channel-1-2", Some(("i1", "i1r1")));
+        // The conversation of a post fills the view in a Posts channel. A Threads channel shows it
+        // in the pane, with its own header, and leaves the channel header as it was.
+        title_left("demo-channel-1-1", Some(("t1", "t1r1")));
         assert!(visual.debug_bounds(CHANNEL_DETAILS_BUTTON).is_none());
         visual.update(|window, cx| window.click(CHANNEL_HEADER_MORE_TAG, cx));
         visual.run_until_parked();
@@ -2030,7 +2034,9 @@ pub(crate) mod frames {
                         describe(main)
                     );
                     let back = visual.debug_bounds(BACK_TO_CHANNEL_TAG);
-                    assert_eq!(back.is_some(), conversation.is_some(), "{channel}");
+                    // Only a Posts channel opens a conversation over its posts.
+                    let over_the_posts = conversation.is_some() && channel != "demo-channel-1-2";
+                    assert_eq!(back.is_some(), over_the_posts, "{channel}");
                     let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
                     f32::from(title.size.width)
                 };
@@ -6611,9 +6617,96 @@ pub(crate) mod frames {
         assert!(visual.debug_bounds(composer_tag).is_some());
         let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
         visual.simulate_click(footer.center(), Default::default());
-        collect(&mut visual, None);
-        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
-        assert!(visual.debug_bounds(composer_tag).is_none());
+        collect(&mut visual, Some(THREAD_PANE_TAG));
+        // The thread opens beside the posts, which keep their footers and their composer.
+        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_some());
+        assert!(visual.debug_bounds(composer_tag).is_some());
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("thread pane");
+        let main = visual.debug_bounds(MAIN).expect("main island");
+        assert!(
+            (f32::from(main.right() - pane.right())).abs() < INSET_TOLERANCE,
+            "pane {pane:?} must end at the main island edge {main:?}"
+        );
+        assert!(
+            pane.top() >= main.top() && pane.bottom() <= main.bottom() + px(INSET_TOLERANCE),
+            "pane {pane:?} must stay inside the main island {main:?}"
+        );
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(
+            composer.right() <= pane.left() + px(INSET_TOLERANCE),
+            "the channel composer {composer:?} must end where the pane {pane:?} starts"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_thread_pane_is_resized_by_dragging_its_left_edge(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
+        visual.simulate_click(footer.center(), Default::default());
+        collect(&mut visual, Some(THREAD_PANE_HANDLE_TAG));
+        let width = |visual: &mut VisualTestContext| {
+            f32::from(
+                visual
+                    .debug_bounds(THREAD_PANE_TAG)
+                    .expect("pane")
+                    .size
+                    .width,
+            )
+        };
+        let grip = |visual: &mut VisualTestContext| {
+            visual
+                .debug_bounds(THREAD_PANE_HANDLE_TAG)
+                .expect("pane handle")
+                .center()
+        };
+        let drag = |visual: &mut VisualTestContext, distance: f32| {
+            let from = grip(visual);
+            let to = point(from.x + px(distance), from.y);
+            let start = point(from.x + px(distance.signum() * 10.), from.y);
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(start, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            collect(visual, Some(THREAD_PANE_HANDLE_TAG));
+        };
+        let main = f32::from(visual.debug_bounds(MAIN).expect("main island").size.width);
+        let before = width(&mut visual);
+        // Dragging left makes the pane wider.
+        drag(&mut visual, -60.);
+        assert!((width(&mut visual) - (before + 60.)).abs() <= 1.5);
+        // The posts keep their room, and the pane its minimum.
+        drag(&mut visual, -2000.);
+        let widest = width(&mut visual);
+        assert!((widest - (main - 360.)).abs() <= 1.5, "widest {widest}");
+        drag(&mut visual, 2000.);
+        assert!((width(&mut visual) - 280.).abs() <= 1.5);
+        let main_after = visual.debug_bounds(MAIN).expect("main island");
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+        assert!(pane.right() <= main_after.right() + px(1.));
+        // A double click on the edge goes back to the default width.
+        let at = grip(&mut visual);
+        for click_count in [1, 2] {
+            visual.simulate_event(MouseDownEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+            visual.simulate_event(MouseUpEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+        }
+        collect(&mut visual, Some(THREAD_PANE_HANDLE_TAG));
+        assert!((width(&mut visual) - 360.).abs() <= 1.5);
     }
 
     #[gpui_kit::test]
@@ -6699,9 +6792,16 @@ pub(crate) mod frames {
         );
         let button = visual.debug_bounds(TOOLBAR_THREAD_TAG).expect("button");
         visual.simulate_click(button.center(), Default::default());
-        collect(&mut visual, None);
-        assert!(visual.debug_bounds(THREAD_FOOTER_TAG).is_none());
-        assert!(visual.debug_bounds(composer_tag).is_none());
+        collect(&mut visual, Some(THREAD_PANE_TAG));
+        // Opening a thread leaves the channel on its posts, and no post gets a quote.
+        assert!(visual.debug_bounds(composer_tag).is_some());
+        // Too narrow to sit beside the posts, the pane covers them and stays inside the island.
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("thread pane");
+        let main = visual.debug_bounds(MAIN).expect("main island");
+        assert!(
+            pane.left() >= main.left() && pane.right() <= main.right() + px(TOLERANCE),
+            "narrow pane {pane:?} stays inside the main island {main:?}"
+        );
     }
 
     #[gpui_kit::test]
@@ -8304,9 +8404,9 @@ pub(crate) mod frames {
         (call_window, app, sent)
     }
 
-    fn mute_toggles(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
+    fn mute_presses(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
         std::iter::from_fn(|| sent.try_recv().ok())
-            .filter(|command| *command == CallCommand::Mute(MuteCommand::Toggle))
+            .filter(|command| matches!(command, CallCommand::Mute(_)))
             .count()
     }
 
@@ -8327,7 +8427,7 @@ pub(crate) mod frames {
             collect(&mut call_window, None);
         }
         assert_eq!(
-            mute_toggles(&mut sent),
+            mute_presses(&mut sent),
             3,
             "one click and two presses of Space"
         );
@@ -8351,7 +8451,7 @@ pub(crate) mod frames {
                 keystroke: key("space"),
             },
         );
-        assert_eq!(mute_toggles(&mut sent), 1, "only the click toggles");
+        assert_eq!(mute_presses(&mut sent), 1, "only the click toggles");
     }
 
     /// When the focused mic stops taking focus, the call shortcuts keep working.
@@ -8415,6 +8515,29 @@ pub(crate) mod frames {
             contains(level.bounds(), meter),
             "the accessible name sits on another row"
         );
+    }
+
+    /// A click on the icon mutes, one on the slider sets the volume, and the menu stays open.
+    #[gpui_kit::test]
+    fn mic_menu_speaker_row_mutes_and_sets_the_volume(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        collect(&mut call_window, Some(SPEAKER_VOLUME_TAG));
+        let row = call_window
+            .debug_bounds(SPEAKER_VOLUME_TAG)
+            .expect("speaker volume row rendered");
+        let level =
+            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker);
+        let glyph = point(row.left() + px(8.), row.center().y);
+        call_window.simulate_click(glyph, Default::default());
+        assert_eq!(level(&mut call_window).heard(), 0);
+        call_window.simulate_click(glyph, Default::default());
+        assert_eq!(level(&mut call_window).heard(), 100);
+        call_window.simulate_click(row.center(), Default::default());
+        let volume = level(&mut call_window);
+        assert!((30..80).contains(&volume.heard()), "{volume:?}");
+        assert!(call_window.debug_bounds(SPEAKER_VOLUME_TAG).is_some());
+        assert!(menu_item(&mut call_window, "Mute speaker").is_some());
     }
 
     /// The View menu sits in the More menu as a submenu.

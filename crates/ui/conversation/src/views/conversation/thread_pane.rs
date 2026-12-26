@@ -1,0 +1,1396 @@
+//! The thread pane of a Threads channel: a second conversation view, pinned to one thread, beside the channel.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::ConversationView;
+use super::feed::PostKey;
+use crate::app_state::Selection;
+use crate::i18n::tr;
+use crate::rows::{Row, reply_excerpt};
+use crate::sidebar_model::ChannelKind;
+use crate::theme;
+use crate::views::composer::Composer;
+use crate::views::widgets::icon;
+
+pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
+pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/header-divider";
+pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle";
+pub const THREAD_PANE_WIDTH: f32 = 360.;
+pub const THREAD_PANE_MIN_WIDTH: f32 = 280.;
+/// Narrower than the pane plus this, the pane covers the posts instead of squeezing them.
+const MIN_TIMELINE_WIDTH: f32 = 360.;
+/// The grip on the pane's left edge, wider than the line it draws.
+const HANDLE_WIDTH: f32 = 8.;
+const META_THREAD_PANE_WIDTH: &str = "ui.thread_pane_width";
+/// The thread that was open in a channel, per channel, so the channel opens on it again.
+fn open_thread_key(channel_id: &str) -> String {
+    format!("ui.thread_pane.{channel_id}")
+}
+
+/// A drag of the pane's left edge in progress.
+pub(super) struct PaneResize;
+
+/// The width the pane may have when the posts and the pane share `row_width`: all of it but
+/// the room the posts keep. There is no other limit, so a big window gives a wide pane.
+pub(super) fn fit_pane_width(wanted: f32, row_width: f32) -> f32 {
+    let widest = (row_width - MIN_TIMELINE_WIDTH).max(THREAD_PANE_MIN_WIDTH);
+    wanted.round().clamp(THREAD_PANE_MIN_WIDTH, widest)
+}
+
+/// The width the user chose last time, or the default.
+pub(super) fn stored_pane_width(store: &store::Store) -> f32 {
+    store
+        .meta(META_THREAD_PANE_WIDTH)
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|width| width.is_finite())
+        .map_or(THREAD_PANE_WIDTH, |width| width.max(THREAD_PANE_MIN_WIDTH))
+}
+const HEADER_HEIGHT: f32 = 48.;
+const HEADER_PADDING: f32 = 16.;
+const BUTTON_SIZE: f32 = 32.;
+const SEND_TO_HEIGHT: f32 = 28.;
+
+/// What the pane view tells the channel view that hosts it.
+pub enum PaneEvent {
+    Close,
+}
+
+impl EventEmitter<PaneEvent> for ConversationView {}
+
+pub(super) struct ThreadPane {
+    pub(super) root_id: String,
+    pub(super) view: Entity<ConversationView>,
+    _subscription: Subscription,
+}
+
+impl ConversationView {
+    /// A view of one thread of a channel, for the pane beside the channel's posts.
+    fn for_thread_pane(
+        app: Entity<crate::app_state::AppState>,
+        channel_id: String,
+        root_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build(
+            app,
+            Some(Selection::Channel(channel_id)),
+            Some(root_id),
+            window,
+            cx,
+        );
+        view.in_pane = true;
+        view.composer.update(cx, |composer, cx| {
+            composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
+        });
+        view
+    }
+
+    /// Root post of the thread the pane shows.
+    pub(super) fn pane_root(&self) -> Option<&str> {
+        self.thread_pane.as_ref().map(|pane| pane.root_id.as_str())
+    }
+
+    /// `restoring`: the channel is only reopening on its last thread, which must not take the
+    /// focus or close a panel the user has open.
+    pub(super) fn open_thread_pane(
+        &mut self,
+        root_id: String,
+        restoring: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(channel_id) = self.conversation_id() else {
+            return;
+        };
+        if self.pane_root() == Some(root_id.as_str()) {
+            if let Some(pane) = &self.thread_pane
+                && !restoring
+            {
+                pane.view
+                    .update(cx, |view, cx| view.focus_composer(window, cx));
+            }
+            return;
+        }
+        self.close_thread_pane(None, cx);
+        // One pane at a time on the right.
+        self.channel_details_open = false;
+        self.find_panel = None;
+        self.find_subscription = None;
+        self.close_copilot();
+        let focused = window.focused(cx);
+        let key = (channel_id, root_id);
+        let pane = match self.kept_panes.remove(&key) {
+            Some(kept) => {
+                kept.view
+                    .update(cx, |view, cx| view.set_covered(self.covered, cx));
+                kept
+            }
+            None => self.new_thread_pane(key, window, cx),
+        };
+        if !restoring {
+            pane.view
+                .update(cx, |view, cx| view.focus_composer(window, cx));
+        } else if let Some(focused) = focused {
+            // A new view focuses its composer.
+            window.focus(&focused, cx);
+        } else {
+            window.blur(cx);
+        }
+        self.remember_open_thread(Some(&pane.root_id), cx);
+        self.thread_pane = Some(pane);
+        cx.notify();
+    }
+
+    fn new_thread_pane(
+        &self,
+        (channel_id, root_id): PostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ThreadPane {
+        let app = self.app.clone();
+        let view = cx.new(|cx| Self::for_thread_pane(app, channel_id, root_id.clone(), window, cx));
+        let subscription = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &PaneEvent, window, cx| match event {
+                PaneEvent::Close => this.close_thread_pane(Some(window), cx),
+            },
+        );
+        ThreadPane {
+            root_id,
+            view,
+            _subscription: subscription,
+        }
+    }
+
+    /// The user is done with the thread: the channel will not open on it again.
+    pub(super) fn close_thread_pane(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.leave_thread_pane(cx) {
+            self.remember_open_thread(None, cx);
+        }
+        if let Some(window) = window {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// Takes the pane away, as when another channel opens, and keeps what was typed in it,
+    /// which comes back when the thread is opened again. The channel still opens on it.
+    pub(super) fn leave_thread_pane(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.thread_pane.take() else {
+            return false;
+        };
+        pane.view.update(cx, |view, cx| {
+            view.save_draft_now(cx);
+            view.stop_typing(cx);
+        });
+        let composer = pane.view.read(cx).composer.clone();
+        if composer.read(cx).has_unstored_content(cx)
+            && let Some(channel_id) = self.conversation_id()
+        {
+            // Out of sight it must not count what arrives as read.
+            pane.view.update(cx, |view, cx| view.set_covered(true, cx));
+            self.kept_panes
+                .insert((channel_id, pane.root_id.clone()), pane);
+        }
+        cx.notify();
+        true
+    }
+
+    fn remember_open_thread(&self, root_id: Option<&str>, cx: &App) {
+        let Some(channel_id) = self.conversation_id() else {
+            return;
+        };
+        let store = &self.app.read(cx).store;
+        if let Err(error) = store.set_meta(&open_thread_key(&channel_id), root_id.unwrap_or("")) {
+            log::warn!("open thread not saved: {error}");
+        }
+    }
+
+    /// A channel opens on the thread that was open in it last time, if it is still there.
+    pub(super) fn reopen_thread_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned
+            || self.pinned_thread.is_some()
+            || self.in_pane
+            || self.thread_pane.is_some()
+            || !self.in_feed()
+            || self.channel_details_open
+            || self.find_panel.is_some()
+            || self.copilot_open()
+            || self.channel_kind(cx) != ChannelKind::Threads
+        {
+            return;
+        }
+        let Some(channel_id) = self.conversation_id() else {
+            return;
+        };
+        let store = self.app.read(cx).store.clone();
+        let Some(root_id) = store
+            .meta(&open_thread_key(&channel_id))
+            .ok()
+            .flatten()
+            .filter(|root_id| !root_id.is_empty())
+        else {
+            return;
+        };
+        let ids = [root_id.clone()];
+        let cached = store.messages_by_id(&channel_id, &ids);
+        if cached.is_ok_and(|found| found.contains_key(&root_id)) {
+            self.open_thread_pane(root_id, true, window, cx);
+        }
+    }
+
+    /// The pane to the right of the channel's posts, with the grip on its left edge.
+    pub(super) fn render_thread_pane(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pane = self.thread_pane.as_ref()?;
+        // A width chosen in a bigger window gives way when this one has less room.
+        let room = self.header_width(window, cx);
+        let width = fit_pane_width(self.thread_pane_width, room);
+        let overlays = room < THREAD_PANE_MIN_WIDTH + MIN_TIMELINE_WIDTH;
+        let view = cx.weak_entity();
+        let grip = div()
+            .id("thread-pane-handle")
+            .debug_selector(|| THREAD_PANE_HANDLE_TAG.into())
+            .group("thread-pane-handle")
+            .w(px(HANDLE_WIDTH))
+            .h_full()
+            .flex_none()
+            .flex()
+            .justify_center()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(
+                div()
+                    .w(px(1.))
+                    .h_full()
+                    .bg(theme::border())
+                    .group_hover("thread-pane-handle", |line| {
+                        line.w(px(2.)).bg(theme::accent())
+                    }),
+            )
+            .on_click(move |event, _, cx| {
+                if event.click_count() == 2 {
+                    view.update(cx, |this, cx| {
+                        this.set_pane_width(THREAD_PANE_WIDTH, true, cx)
+                    })
+                    .ok();
+                }
+            })
+            .on_drag(PaneResize, |_, _, _, cx| cx.new(|_| EmptyView));
+        Some(
+            h_flex()
+                .h_full()
+                .flex_none()
+                .when(overlays, |pane| {
+                    pane.absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .max_w_full()
+                        .bg(theme::surface())
+                })
+                .child(grip)
+                .child(
+                    div()
+                        .debug_selector(|| THREAD_PANE_TAG.into())
+                        .flex()
+                        .w(px(width))
+                        .min_w_0()
+                        .h_full()
+                        .child(super::hosted_conversation(pane.view.clone(), cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The pane follows the pointer; the width is kept when the button comes up.
+    pub(super) fn drag_thread_pane(
+        &mut self,
+        event: &DragMoveEvent<PaneResize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The button came up where the view could not see it, so the drag is over.
+        if event.event.pressed_button != Some(MouseButton::Left) {
+            cx.stop_active_drag(window);
+            self.end_pane_drag(cx);
+            return;
+        }
+        // The pane ends at the right edge of the row it shares with the posts.
+        let wanted = f32::from(event.bounds.right() - event.event.position.x) - HANDLE_WIDTH / 2.;
+        let width = fit_pane_width(wanted, f32::from(event.bounds.size.width));
+        self.set_pane_width(width, false, cx);
+        self.pane_dragging = true;
+    }
+
+    pub(super) fn end_pane_drag(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pane_dragging) {
+            self.save_pane_width(cx);
+        }
+    }
+
+    fn set_pane_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
+        if self.thread_pane_width != width {
+            self.thread_pane_width = width;
+            cx.notify();
+        }
+        if save {
+            self.save_pane_width(cx);
+        }
+    }
+
+    fn save_pane_width(&self, cx: &App) {
+        let value = self.thread_pane_width.to_string();
+        if let Err(error) = self
+            .app
+            .read(cx)
+            .store
+            .set_meta(META_THREAD_PANE_WIDTH, &value)
+        {
+            log::warn!("thread pane width not saved: {error}");
+        }
+    }
+
+    /// The composer of the thread in the pane: where a reply to that thread is written.
+    pub(super) fn pane_composer(&self, cx: &App) -> Option<Entity<Composer>> {
+        let pane = self.thread_pane.as_ref()?;
+        Some(pane.view.read(cx).composer.clone())
+    }
+
+    /// A jump to a post or reply of a Threads channel shows the thread in the pane. The pane
+    /// needs the window, which a jump does not have, so it opens a moment later.
+    pub(super) fn jump_into_pane(
+        &mut self,
+        root_id: String,
+        target_id: String,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            cx.with_window(this.entity_id(), |window, cx| {
+                this.update(cx, |this, cx| {
+                    this.open_thread_pane(root_id.clone(), true, window, cx);
+                    if let Some(pane) = this.thread_pane.as_ref().map(|pane| pane.view.clone()) {
+                        pane.update(cx, |pane, cx| {
+                            pane.reveal_in_pane(root_id, target_id, refresh, cx)
+                        });
+                    }
+                })
+                .ok();
+            });
+        });
+    }
+
+    /// Scrolls the thread to the post a jump is after, or waits for the replies that bring it.
+    fn reveal_in_pane(
+        &mut self,
+        root_id: String,
+        target_id: String,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let there = self.rows.borrow().iter().any(|row| row.key() == target_id);
+        if there {
+            self.reveal_row(target_id.clone(), target_id, cx);
+        } else if let Some(current) = self.current.as_mut() {
+            current.pending_reply_jump = Some(target_id);
+        }
+        if refresh {
+            self.refresh_thread(root_id, cx);
+        }
+    }
+
+    /// Scrolls to the reply a jump waits for, once the thread's stored rows are there. Offline
+    /// nothing else would.
+    pub(super) fn reveal_pending_reply(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows.clone();
+        let target = self.current.as_mut().and_then(|current| {
+            current
+                .pending_reply_jump
+                .take_if(|id| rows.borrow().iter().any(|row| row.key() == id.as_str()))
+        });
+        if let Some(target) = target {
+            self.reveal_row(target.clone(), target, cx);
+        }
+    }
+
+    /// Whether the closed pane of this thread is kept, with a file in its composer.
+    pub(super) fn keeps_pane(&self, root_id: &str) -> bool {
+        self.conversation_id()
+            .is_some_and(|channel| self.kept_panes.contains_key(&(channel, root_id.to_owned())))
+    }
+
+    /// Whether the thread has anything besides its first post, counting a reply that is sending.
+    fn pane_has_replies(&self) -> bool {
+        self.rows
+            .borrow()
+            .iter()
+            .filter(|row| matches!(row, Row::Message(_)))
+            .count()
+            > 1
+    }
+
+    /// Teams titles the pane with the start of the first post; a post nobody answered yet is a new thread.
+    fn pane_title(&self, cx: &App) -> String {
+        if !self.pane_has_replies() {
+            // Until the thread has loaded, an answered post must not read as a new thread.
+            let loading = self
+                .current
+                .as_ref()
+                .is_none_or(|current| current.opening || current.sync.messages);
+            let posts = self
+                .rows
+                .borrow()
+                .iter()
+                .filter(|row| matches!(row, Row::Message(_)))
+                .count();
+            if loading || posts == 0 {
+                return String::new();
+            }
+            return tr("conversation.thread_pane.new");
+        }
+        let (Some(channel_id), Some(root_id)) = (self.conversation_id(), &self.pinned_thread)
+        else {
+            return String::new();
+        };
+        let ids = [root_id.clone()];
+        let found = self
+            .app
+            .read(cx)
+            .store
+            .messages_by_id(&channel_id, &ids)
+            .unwrap_or_default();
+        found
+            .get(root_id)
+            .map(|root| match root.subject.as_deref().map(str::trim) {
+                Some(subject) if !subject.is_empty() => subject.to_owned(),
+                _ => reply_excerpt(root),
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn render_pane_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .px(px(HEADER_PADDING))
+            .gap(px(8.))
+            .items_center()
+            .justify_between()
+            // "Threads > Title", as in Teams: only the title gives way when the pane is narrow.
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .items_center()
+                    .text_size(theme::text_label())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(theme::text_muted())
+                            .child(tr("conversation.thread_pane.threads")),
+                    )
+                    .child(icon(IconName::ChevronRight, 12., theme::text_faint()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(self.pane_title(cx)),
+                    ),
+            )
+            .child(
+                Button::new("thread-pane-close")
+                    .icon(IconName::X)
+                    .ghost()
+                    .size(px(BUTTON_SIZE))
+                    .rounded(px(8.))
+                    .tooltip(tr("conversation.thread_pane.close"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Close))),
+            )
+            .into_any_element()
+    }
+
+    /// Where a reply from the pane goes. Only the thread for now, so it is text and not a choice.
+    pub(super) fn render_pane_send_to(&self) -> Option<AnyElement> {
+        self.in_pane.then(|| {
+            v_flex()
+                .w_full()
+                .h(px(SEND_TO_HEIGHT))
+                .flex_none()
+                .justify_end()
+                .px(px(HEADER_PADDING))
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .child(tr("conversation.thread_pane.send_to"))
+                .into_any_element()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::Utc;
+    use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, WindowOptions};
+    use store::{MessageRecord, Store};
+
+    use super::super::unsent::any_unsent_message;
+    use super::{ConversationView, PaneEvent};
+    use crate::app_state::{AppEvent, AppState, Mode, Selection};
+    use crate::i18n::tr;
+    use crate::rows::Row;
+    use crate::views::composer::ReplyPreview;
+    use crate::views::conversation::ChannelKind;
+
+    const CHANNEL: &str = "demo-channel-1-2";
+    const OTHER_CHANNEL: &str = "demo-channel-1-1";
+    const FRESH: &str = "fresh-post";
+
+    struct Setup {
+        store: Arc<Store>,
+        app: Entity<AppState>,
+        window: AnyWindowHandle,
+        view: Entity<ConversationView>,
+        /// A post with replies, and one nobody has answered.
+        answered: String,
+        fresh: String,
+    }
+
+    fn setup(cx: &mut TestAppContext) -> Setup {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: CHANNEL.into(),
+                message_id: FRESH.into(),
+                body_html: "<p>Nobody answered this</p>".into(),
+                created_at: Utc::now(),
+                ..Default::default()
+            }])
+            .unwrap();
+        let posts = store.messages(CHANNEL, None, 100).unwrap();
+        let answered = posts
+            .iter()
+            .find_map(|post| post.reply_to_id.clone())
+            .expect("the demo Threads channel has replies");
+        let (app, window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store.clone(), mode);
+                state.shown = true;
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel(CHANNEL.into()));
+                state
+            });
+            let shown = app.clone();
+            let (window, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shown, window, cx))
+                })
+                .unwrap();
+            (app, window, view)
+        });
+        cx.run_until_parked();
+        Setup {
+            store,
+            app,
+            window,
+            view,
+            answered,
+            fresh: FRESH.into(),
+        }
+    }
+
+    fn pane_of(
+        view: &Entity<ConversationView>,
+        cx: &mut TestAppContext,
+    ) -> Entity<ConversationView> {
+        view.read_with(cx, |view, _| {
+            view.thread_pane.as_ref().unwrap().view.clone()
+        })
+    }
+
+    fn text(composer: &Entity<crate::views::composer::Composer>, cx: &App) -> Option<String> {
+        composer
+            .read(cx)
+            .unsent(cx)
+            .map(|outgoing| outgoing.text().to_owned())
+    }
+
+    #[test]
+    fn the_pane_width_keeps_to_its_limits_and_leaves_the_posts_room() {
+        use super::{THREAD_PANE_MIN_WIDTH, fit_pane_width};
+        assert_eq!(fit_pane_width(450.4, 1000.), 450.);
+        assert_eq!(
+            fit_pane_width(900., 1400.),
+            900.,
+            "a big window allows a wide pane"
+        );
+        assert_eq!(
+            fit_pane_width(2000., 1400.),
+            1040.,
+            "up to what the posts leave"
+        );
+        assert_eq!(fit_pane_width(900., 800.), 440., "the posts keep 360");
+        assert_eq!(fit_pane_width(10., 1000.), THREAD_PANE_MIN_WIDTH);
+        assert_eq!(
+            fit_pane_width(500., 400.),
+            THREAD_PANE_MIN_WIDTH,
+            "no room: the pane covers"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_width_of_the_pane_is_kept_for_the_next_one(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                assert_eq!(view.thread_pane_width, super::THREAD_PANE_WIDTH);
+                view.set_pane_width(480., true, cx);
+                view.open_thread(root, window, cx);
+            });
+        })
+        .unwrap();
+        let stored = s
+            .app
+            .read_with(cx, |state, _| super::stored_pane_width(&state.store));
+        assert_eq!(stored, 480.);
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_threads_channel_opens_beside_the_posts(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                assert_eq!(view.channel_kind(cx), ChannelKind::Threads);
+                view.open_thread(root.clone(), window, cx);
+                assert!(view.in_feed(), "the channel stays on its posts");
+                assert_eq!(view.mode_thread_root(), None);
+                assert_eq!(view.open_thread_root().as_deref(), Some(root.as_str()));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.read_with(cx, |pane, _| {
+            assert!(pane.in_pane);
+            assert_eq!(pane.mode_thread_root().as_deref(), Some(root.as_str()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_opens_on_the_thread_that_was_open_in_it(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        let (threads, posts) = (
+            Selection::Channel(CHANNEL.into()),
+            Selection::Channel(OTHER_CHANNEL.into()),
+        );
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root.clone(), window, cx);
+                view.open(posts.clone(), window, cx);
+                assert!(view.thread_pane.is_none(), "another channel has no pane");
+                view.open(threads.clone(), window, cx);
+                assert_eq!(view.pane_root(), Some(root.as_str()));
+
+                // What the user closed stays closed.
+                assert!(view.on_escape(window, cx));
+                view.open(posts.clone(), window, cx);
+                view.open(threads.clone(), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_open_thread_of_a_channel_is_kept_for_the_next_run(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        // A view of a later run, with the same store, opens the channel on the thread.
+        let app = s.app.clone();
+        let (_, later) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        later.read_with(cx, |view, _| {
+            assert_eq!(view.pane_root(), Some(root.as_str()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_is_gone_does_not_reopen(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.store
+            .set_meta("ui.thread_pane.demo-channel-1-2", "no-such-post")
+            .unwrap();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                view.open(Selection::Channel(CHANNEL.into()), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    fn a_reply_of(s: &Setup) -> String {
+        let replies = s.store.thread_messages(CHANNEL, &s.answered).unwrap();
+        replies
+            .into_iter()
+            .find(|message| message.reply_to_id.is_some())
+            .expect("the thread has a reply")
+            .message_id
+    }
+
+    #[gpui_kit::test]
+    fn a_quote_started_in_the_channel_lands_in_the_pane_composer(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.begin_reply(&reply, window, cx);
+                let pane = view.thread_pane.as_ref().expect("the reply opens the pane");
+                let pane_composer = pane.view.read(cx).composer.clone();
+                let channel_composer = view.composer.clone();
+                for composer in [&pane_composer, &channel_composer] {
+                    composer.update(cx, |composer, cx| composer.set_text("text", window, cx));
+                }
+                let quoted = |composer: &Entity<crate::views::composer::Composer>, cx: &App| {
+                    composer.read(cx).unsent(cx).unwrap().replies.len()
+                };
+                assert_eq!(quoted(&pane_composer, cx), 1);
+                assert_eq!(
+                    quoted(&channel_composer, cx),
+                    0,
+                    "not a quote in a new post"
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_attached_in_a_thread_is_there_when_the_thread_opens_again(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let file = mcp::ProposalFile {
+                    name: "plan.txt".into(),
+                    path: None,
+                    bytes: b"plan".to_vec().into(),
+                };
+                let attached = |view: &ConversationView, cx: &App| {
+                    let composer = view.pane_composer(cx).unwrap();
+                    composer.read(cx).has_unstored_content(cx)
+                };
+                view.pane_composer(cx)
+                    .unwrap()
+                    .update(cx, |composer, cx| composer.add_proposal_files(&[file], cx));
+                assert!(attached(view, cx));
+                view.open_thread(s.fresh.clone(), window, cx);
+                assert!(!attached(view, cx), "not in the other thread");
+                assert!(view.keeps_pane(&s.answered));
+                view.open_thread(s.answered.clone(), window, cx);
+                assert!(attached(view, cx));
+                assert!(view.kept_panes.is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_takes_the_pane_away(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                view.enter_draft(window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_quote_from_the_channel_ends_an_edit_in_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let pane = view.pane_composer(cx).unwrap();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("the sent words", window, cx);
+                    let mut sent = composer.unsent(cx).unwrap();
+                    sent.edit = Some(crate::views::composer::EditPreview {
+                        message_id: reply.clone(),
+                        excerpt: String::new(),
+                        scheduled: None,
+                        post: false,
+                    });
+                    composer.set_text("", window, cx);
+                    composer.begin_edit(sent, window, cx);
+                    assert!(composer.is_editing());
+                });
+                view.begin_reply(&reply, window, cx);
+                assert!(!pane.read(cx).is_editing());
+                assert_ne!(text(&pane, cx).as_deref(), Some("the sent words"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_comes_back_leaves_the_focus_where_it_was(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                window.focus(&view.focus_handle, cx);
+                view.open_thread_pane(s.answered.clone(), true, window, cx);
+                assert!(view.focus_handle.is_focused(window));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_that_answers_a_reply_loads_into_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(loaded);
+                let pane = view.thread_pane.as_ref().expect("the pane opens");
+                let pane_composer = pane.view.read(cx).composer.clone();
+                assert_eq!(text(&pane_composer, cx).as_deref(), Some("an answer"));
+                assert_eq!(text(&view.composer.clone(), cx), None, "not a new post");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_leaves_a_draft_of_the_thread_alone(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let pane = view
+                    .thread_pane
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .read(cx)
+                    .composer
+                    .clone();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("my own words", window, cx)
+                });
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(!loaded);
+                assert_eq!(text(&pane, cx).as_deref(), Some("my own words"));
+                let quotes = pane.read(cx).unsent(cx).unwrap().replies.len();
+                assert_eq!(quotes, 0, "no quote either");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_proposal_tells_when_the_closed_thread_has_a_draft(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root.clone(), window, cx);
+                let pane = view
+                    .thread_pane
+                    .as_ref()
+                    .unwrap()
+                    .view
+                    .read(cx)
+                    .composer
+                    .clone();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("my own words", window, cx)
+                });
+                view.close_thread_pane(Some(window), cx);
+                let loaded = view.load_draft(
+                    "an answer",
+                    &[],
+                    (Vec::new(), &[]),
+                    (Some(reply.as_str()), None),
+                    window,
+                    cx,
+                );
+                assert!(!loaded);
+                let raised = view
+                    .app
+                    .read(cx)
+                    .notice
+                    .as_ref()
+                    .map(|notice| notice.text.clone());
+                assert_eq!(raised, Some(tr("proposal.composer_busy")));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_to_a_reply_shows_its_thread_in_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (root, reply) = (s.answered.clone(), a_reply_of(&s));
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(s.fresh.clone(), window, cx));
+        })
+        .unwrap();
+        s.view.update(cx, |view, cx| {
+            view.jump_to_post(CHANNEL, &root, Some(reply), false, cx);
+        });
+        cx.run_until_parked();
+        s.view.read_with(cx, |view, _| {
+            assert_eq!(view.mode_thread_root(), None, "no thread fills the view");
+            assert_eq!(view.pane_root(), Some(root.as_str()));
+            assert_eq!(view.open_thread_root().as_deref(), Some(root.as_str()));
+        });
+        let pane = pane_of(&s.view, cx);
+        pane.read_with(cx, |pane, _| {
+            let current = pane.current.as_ref().unwrap();
+            assert_eq!(current.pending_reply_jump, None, "found offline too");
+            assert!(pane.highlight.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_answered_post_is_not_a_new_thread_while_it_loads(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(root, window, cx);
+                let pane = view.thread_pane.as_ref().unwrap().view.clone();
+                let title = pane.read(cx).pane_title(cx);
+                assert_ne!(title, tr("conversation.thread_pane.new"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn escape_cancels_a_new_post_before_it_closes_the_pane(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_new_post(window, cx);
+                view.open_thread(root, window, cx);
+                assert!(view.new_post_open);
+                assert!(view.on_escape(window, cx));
+                assert!(!view.new_post_open);
+                assert!(
+                    view.thread_pane.is_some(),
+                    "the pane waits for the next Esc"
+                );
+                assert!(view.on_escape(window, cx));
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn back_and_forward_keep_the_open_thread_in_step(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (a, b) = (s.answered.clone(), s.fresh.clone());
+        let saved = |s: &Setup| {
+            s.store
+                .meta("ui.thread_pane.demo-channel-1-2")
+                .unwrap()
+                .unwrap_or_default()
+        };
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(a.clone(), window, cx);
+                view.show_thread(CHANNEL, Some(&b), window, cx);
+                assert_eq!(view.pane_root(), Some(b.as_str()));
+                view.show_thread(CHANNEL, None, window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+        assert_eq!(saved(&s), "", "back at the posts, nothing to reopen on");
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(a.clone(), window, cx);
+                view.show_thread(CHANNEL, Some(&b), window, cx);
+            });
+        })
+        .unwrap();
+        assert_eq!(
+            saved(&s),
+            b,
+            "the thread on screen is the one that comes back"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reopening_a_channel_leaves_an_open_find_panel_and_the_focus_alone(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.store
+            .set_meta("ui.thread_pane.demo-channel-1-2", &s.answered)
+            .unwrap();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_find(window, cx);
+                assert!(view.find_panel.is_some());
+                view.open(Selection::Channel(CHANNEL.into()), window, cx);
+                assert!(view.find_panel.is_some(), "the find panel stays");
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_posts_channel_still_fills_the_view(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                assert_eq!(view.channel_kind(cx), ChannelKind::Posts);
+                view.open_thread(root.clone(), window, cx);
+                assert!(view.thread_pane.is_none());
+                assert_eq!(view.mode_thread_root().as_deref(), Some(root.as_str()));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_post_nobody_answered_is_a_new_thread(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (fresh, answered) = (s.fresh.clone(), s.answered.clone());
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(fresh, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        let title = pane.read_with(cx, |pane, cx| pane.pane_title(cx));
+        assert_eq!(title, tr("conversation.thread_pane.new"));
+
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(answered.clone(), window, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        let title = pane.read_with(cx, |pane, cx| pane.pane_title(cx));
+        assert!(!title.is_empty());
+        assert_ne!(title, tr("conversation.thread_pane.new"));
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_closes_with_escape_the_button_and_another_channel(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        let open = |cx: &mut TestAppContext| {
+            let root = root.clone();
+            cx.update_window(s.window, |_, window, cx| {
+                s.view
+                    .update(cx, |view, cx| view.open_thread(root, window, cx));
+            })
+            .unwrap();
+        };
+        open(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                assert!(view.on_escape(window, cx));
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+
+        open(cx);
+        let pane = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, _, cx| {
+            pane.update(cx, |_, cx| cx.emit(PaneEvent::Close));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        s.view
+            .read_with(cx, |view, _| assert!(view.thread_pane.is_none()));
+
+        open(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_and_the_channel_details_do_not_share_the_right_side(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.toggle_details(cx);
+                assert!(view.channel_details_open);
+                view.open_thread(root, window, cx);
+                assert!(!view.channel_details_open);
+                assert!(view.thread_pane.is_some());
+                view.toggle_details(cx);
+                assert!(view.channel_details_open);
+                assert!(view.thread_pane.is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_channel_and_each_thread_keep_their_own_unsent_text(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (a, b) = (s.answered.clone(), s.fresh.clone());
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.set_composer_text("a post for the channel", window, cx);
+                view.open_thread(a.clone(), window, cx);
+            });
+        })
+        .unwrap();
+        let first = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, window, cx| {
+            let composer = first.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_text("a reply to a", window, cx)
+            });
+            s.view
+                .update(cx, |view, cx| view.open_thread(b.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let second = pane_of(&s.view, cx);
+        cx.update(|cx| {
+            let composer = second.read(cx).composer.clone();
+            assert_eq!(text(&composer, cx), None, "thread b starts empty");
+            let channel = s.view.read(cx).composer.clone();
+            assert_eq!(
+                text(&channel, cx).as_deref(),
+                Some("a post for the channel")
+            );
+        });
+
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(a.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let again = pane_of(&s.view, cx);
+        cx.update(|cx| {
+            let composer = again.read(cx).composer.clone();
+            assert_eq!(text(&composer, cx).as_deref(), Some("a reply to a"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_quote_stays_in_its_own_thread(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let (a, b) = (s.answered.clone(), s.fresh.clone());
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(a.clone(), window, cx));
+        })
+        .unwrap();
+        let first = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, window, cx| {
+            let composer = first.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_text("a reply with a quote", window, cx);
+                composer.add_reply(
+                    ReplyPreview {
+                        message_id: "quoted".into(),
+                        author: "Someone".into(),
+                        excerpt: "Something".into(),
+                    },
+                    cx,
+                );
+            });
+            s.view
+                .update(cx, |view, cx| view.open_thread(b.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let second = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, window, cx| {
+            let composer = second.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.set_text("a reply", window, cx));
+            let outgoing = composer.read(cx).unsent(cx).unwrap();
+            assert!(
+                outgoing.replies.is_empty(),
+                "no quote from the other thread"
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_goes_back_into_the_pane_not_the_channel(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        let pane = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, window, cx| {
+            let composer = pane.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_text("it did not go", window, cx)
+            });
+            let outgoing = composer.read(cx).unsent(cx).unwrap();
+            composer.update(cx, |composer, cx| composer.set_text("", window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.restore_unsent("no network", &outgoing, Some(&root), window, cx)
+            });
+            assert_eq!(text(&composer, cx).as_deref(), Some("it did not go"));
+            let channel = s.view.read(cx).composer.clone();
+            assert_eq!(text(&channel, cx), None);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_reply_in_the_pane_holds_back_a_restart(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        let pane = pane_of(&s.view, cx);
+        cx.update_window(s.window, |_, window, cx| {
+            assert!(!any_unsent_message(cx));
+            let composer = pane.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.set_text("half a reply", window, cx)
+            });
+            assert!(any_unsent_message(cx));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_new_reply_shows_in_the_pane_and_under_the_post(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        let counts = |cx: &mut TestAppContext| {
+            let in_pane = pane.read_with(cx, |pane, _| {
+                pane.rows
+                    .borrow()
+                    .iter()
+                    .filter(|row| matches!(row, Row::Message(_)))
+                    .count()
+            });
+            let under_post = s.view.read_with(cx, |view, _| {
+                view.rows.borrow().iter().find_map(|row| match row {
+                    Row::Post(post) if post.root.key == root => {
+                        post.summary.as_ref().map(|summary| summary.reply_count)
+                    }
+                    _ => None,
+                })
+            });
+            (in_pane, under_post.expect("the post shows its summary"))
+        };
+        let (in_pane, under_post) = counts(cx);
+        assert_eq!(in_pane, under_post + 1, "the post and its replies");
+
+        let first = s.store.thread_messages(CHANNEL, &root).unwrap();
+        let first = first.last().unwrap();
+        s.store
+            .upsert_messages(&[MessageRecord {
+                message_id: "one-more-reply".into(),
+                created_at: first.created_at + chrono::Duration::seconds(30),
+                body_html: "<p>One more</p>".into(),
+                ..first.clone()
+            }])
+            .unwrap();
+        s.app
+            .update(cx, |_, cx| cx.emit(AppEvent::Messages(CHANNEL.into())));
+        cx.run_until_parked();
+        let (in_pane_now, under_post_now) = counts(cx);
+        assert_eq!(in_pane_now, in_pane + 1);
+        assert_eq!(under_post_now, under_post + 1);
+    }
+}

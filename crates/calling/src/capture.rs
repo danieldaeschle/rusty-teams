@@ -132,6 +132,14 @@ impl Capture {
         })
     }
 
+    /// Ends the capture thread when set, without the owner of the capture.
+    pub(crate) fn stop_flag(&self) -> Option<Arc<AtomicBool>> {
+        match self {
+            Capture::Thread { stop, .. } => Some(stop.clone()),
+            Capture::Task(_) => None,
+        }
+    }
+
     /// Like [`Capture::spawn_thread`], but no other capture waits for this one to end: for a
     /// source that shares no device with them and can hang, such as on a permission prompt.
     #[cfg(any(target_os = "macos", test))]
