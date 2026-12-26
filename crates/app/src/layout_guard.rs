@@ -9358,6 +9358,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "message content drawn as Teams renders it",
     ),
     (
+        "views/hand_badge.rs",
+        "theme::amber()",
+        "state signal (raised hand), the yellow outline Teams draws around the tile",
+    ),
+    (
         "views/share_bar.rs",
         "theme::red()",
         "state signal (speaking, sharing, drag, drop, failed), not a resting outline",
