@@ -304,11 +304,16 @@ pub fn self_update_allowed() -> bool {
     }
 }
 
-/// Reading the new exe once lets the virus scanner finish before the restart, which otherwise blocks process start for seconds.
+/// Reading the new exe once lets the Windows virus scanner finish before the restart,
+/// which otherwise blocks process start for seconds. Off Windows the updater requires no
+/// scanner, so the read would only copy the whole binary through memory on every update.
 pub fn prescan(update_exe: &Path) {
+    #[cfg(windows)]
     if let Ok(mut file) = std::fs::File::open(update_exe) {
         let _ = io::copy(&mut file, &mut io::sink());
     }
+    #[cfg(not(windows))]
+    let _ = update_exe;
 }
 
 pub fn clean_up_old_binary() {
