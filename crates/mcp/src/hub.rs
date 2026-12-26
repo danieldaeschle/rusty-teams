@@ -64,7 +64,7 @@ pub struct ProposalFile {
 
 // The proposal's attachment rows already hold named blobs and are swept on resolution.
 const FILE_FORMAT: &str = "application/octet-stream";
-const UPLOAD_RUNNING: &str = "the files of your previous message in this conversation are still uploading; follow it with wait_for_event and write this one again after proposal_resolved. After proposal_held it waits for the user, and a new message would replace it";
+const UPLOAD_RUNNING: &str = "your previous message in this conversation is still uploading its files or being scheduled; follow it with wait_for_event and write this one again after proposal_resolved. After proposal_held it waits for the user, and a new message would replace it";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposalImage {
@@ -1157,7 +1157,7 @@ impl AgentHub {
                 same_writer,
             );
         }
-        if proposal.direct && !proposal.files.is_empty() {
+        if proposal.direct && (!proposal.files.is_empty() || proposal.send_at.is_some()) {
             // From now on, not only once the app starts the upload.
             state
                 .uploading

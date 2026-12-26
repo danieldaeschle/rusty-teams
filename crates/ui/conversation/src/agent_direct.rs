@@ -7,7 +7,7 @@ mod files;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
+use mcp::{MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome, ReactionProposal};
 use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
@@ -151,14 +151,12 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         thread_root_id,
         outgoing: outgoing_for(&entry, quote, destination),
     };
+    if let Some(send_at) = entry.proposal.send_at {
+        return schedule(state, engine, entry.proposal, delivery, send_at, cx);
+    }
     agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
-        return true;
-    }
-    if let Some(send_at) = entry.proposal.send_at {
-        agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
-        schedule_queued(state, engine, delivery, send_at, cx);
         return true;
     }
     if let Some(record) = delivery.record() {
@@ -211,13 +209,27 @@ pub(crate) fn delivery_result(
     }
 }
 
-fn schedule_queued(
+/// The draft stays on its card until Teams has taken it, so a failure can be tried again.
+fn schedule(
     state: &Entity<AppState>,
     engine: Arc<Engine>,
+    proposal: Proposal,
     delivery: Delivery,
     send_at: DateTime<Utc>,
     cx: &mut App,
-) {
+) -> bool {
+    if !agent_api::owns_store(engine.store(), cx) {
+        agent_api::hold_for_review(&proposal.conversation_id, cx);
+        return false;
+    }
+    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+        return false;
+    };
+    if !hub.may_upload(&proposal, delivery.target) {
+        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        return false;
+    }
+    agent_api::expect_delivery(&proposal.id, &delivery.id, cx);
     let Delivery {
         id: delivery_id,
         conversation_id,
@@ -227,41 +239,63 @@ fn schedule_queued(
     } = delivery;
     let html = outgoing.html();
     let mentions = outgoing.mentions;
-    let quoted_ids: Vec<String> = outgoing
-        .replies
-        .into_iter()
+    let quoted_ids: Vec<String> = (outgoing.replies.into_iter())
         .map(|reply| reply.message_id)
         .collect();
-    let receiver = runtime::spawn(async move {
-        engine
-            .schedule_message_with_quotes(
-                &conversation_id,
-                thread_root_id.as_deref(),
-                &html,
-                &mentions,
-                &quoted_ids,
-                send_at,
-            )
-            .await
+    let receiver = runtime::spawn({
+        let engine = engine.clone();
+        async move {
+            engine
+                .schedule_message_with_quotes(
+                    &conversation_id,
+                    thread_root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    &quoted_ids,
+                    send_at,
+                )
+                .await
+        }
     });
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let result = receiver.await;
-        cx.update(|cx| {
-            let delivery_result = match &result {
-                Ok(Ok((draft, _))) => {
-                    state
-                        .update(cx, |state, cx| {
-                            state.scheduled_upserted(draft.clone(), cx);
-                        })
-                        .ok();
-                    Ok(None)
-                }
-                Ok(Err(error)) => Err(short_error(error)),
-                Err(error) => Err(short_error(error)),
-            };
-            agent_api::settle_delivery(&delivery_id, delivery_result, cx);
+        let result = match receiver.await {
+            Ok(Ok((draft, _))) => Ok(draft),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        };
+        cx.update(|cx| match result {
+            Ok(draft) if agent_api::take_scheduled(&proposal, cx) => {
+                state
+                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                    .ok();
+                agent_api::settle_delivery(&delivery_id, Ok(None), cx);
+            }
+            // Discarded while the request was on its way.
+            Ok(draft) => cancel(&state, engine, draft, cx),
+            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
         });
+    })
+    .detach();
+    true
+}
+
+/// When this fails too, the message shows in the conversation, where the user can delete it.
+fn cancel(
+    state: &WeakEntity<AppState>,
+    engine: Arc<Engine>,
+    draft: teams_core::ScheduledDraft,
+    cx: &mut App,
+) {
+    let draft_id = draft.id.clone();
+    let receiver = runtime::spawn(async move { engine.cancel_scheduled(&draft_id).await });
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        if !matches!(receiver.await, Ok(Ok(()))) {
+            state
+                .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                .ok();
+        }
     })
     .detach();
 }

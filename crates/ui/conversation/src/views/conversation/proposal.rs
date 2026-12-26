@@ -454,7 +454,8 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        if entry.status == agent_api::ProposalStatus::Uploading {
+        if entry.status == agent_api::ProposalStatus::Uploading || entry.proposal.send_at.is_some()
+        {
             return;
         }
         let reply_to = entry.proposal.reply_to_message_id.as_deref();

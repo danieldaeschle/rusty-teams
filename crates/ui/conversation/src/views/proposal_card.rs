@@ -748,13 +748,16 @@ pub fn render(
                 actions.send.clone(),
             ))
         })
-        .child(card_button(
-            "proposal-edit",
-            tr("proposal.edit"),
-            theme::surface_raised(),
-            theme::text(),
-            actions.edit.clone(),
-        ))
+        // The compose box sends at once and would lose the time.
+        .when(entry.proposal.send_at.is_none(), |row| {
+            row.child(card_button(
+                "proposal-edit",
+                tr("proposal.edit"),
+                theme::surface_raised(),
+                theme::text(),
+                actions.edit.clone(),
+            ))
+        })
         .child(card_button(
             "proposal-discard",
             tr("proposal.discard"),
