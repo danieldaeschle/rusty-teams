@@ -888,4 +888,36 @@ mod tests {
                 .contains("authorization:")
         );
     }
+    #[tokio::test]
+    async fn strict_content_cancel_after_metadata_stops_before_anonymous_request() {
+        let session = session().await;
+        let stopped = AtomicBool::new(false);
+        let raw = exact_metadata().to_string();
+        let (direct, direct_sent) = fixture("HTTP/1.1 302 Found\r\nLocation: /wrong\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()).await;
+        let (metadata, meta_sent) = fixture(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{raw}",
+            raw.len()
+        ))
+        .await;
+        assert!(matches!(
+            open_verified_from(
+                client().unwrap(),
+                &session,
+                session.cache_key(),
+                &expected_file(),
+                "synthetic-token",
+                &stopped,
+                &direct,
+                &metadata,
+                |_| {
+                    stopped.store(true, Ordering::Release);
+                    url::Url::parse("http://127.0.0.1:9/no-request").unwrap()
+                }
+            )
+            .await,
+            Err(GraphContentError::Stopped)
+        ));
+        direct_sent.await.unwrap();
+        meta_sent.await.unwrap();
+    }
 }

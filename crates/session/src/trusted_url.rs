@@ -151,6 +151,40 @@ fn library_sharepoint_url(raw: &str) -> Option<Url> {
     Some(url)
 }
 
+fn safe_library_site_segment(raw: &str) -> bool {
+    let source = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(source.len());
+    let mut i = 0;
+    while i < source.len() {
+        if source[i] == b'%' {
+            let Some(pair) = source.get(i + 1..i + 3) else {
+                return false;
+            };
+            if !pair.iter().all(u8::is_ascii_hexdigit) {
+                return false;
+            }
+            let Some(value) = std::str::from_utf8(pair)
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            else {
+                return false;
+            };
+            decoded.push(value);
+            i += 3;
+        } else {
+            decoded.push(source[i]);
+            i += 1;
+        }
+    }
+    std::str::from_utf8(&decoded).ok().is_some_and(|site| {
+        !site.is_empty()
+            && !matches!(site, "." | "..")
+            && !site.chars().any(|c| {
+                c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '%' | '?' | '#')
+            })
+    })
+}
+
 /// Accept a short-lived URL returned by Graph for the freshly observed file
 /// only on the exact same SharePoint origin as its own fresh webUrl. This
 /// is an anonymous GET target, never a destination for a Graph bearer.
@@ -172,18 +206,35 @@ pub(crate) fn same_library_download_url(web_url: &str, download_url: &str) -> Op
             .strip_suffix("/_layouts/15/download.aspx")
             .is_some_and(|root| {
                 ["/sites/", "/teams/"].into_iter().any(|prefix| {
-                    root.strip_prefix(prefix).is_some_and(|site| {
-                        !site.is_empty()
-                            && !site.contains('/')
-                            && !site.to_ascii_lowercase().contains("%2f")
-                            && !site.to_ascii_lowercase().contains("%5c")
-                    })
+                    root.strip_prefix(prefix)
+                        .is_some_and(safe_library_site_segment)
                 })
             });
-    (source.origin() == target.origin()
-        && download_endpoint
-        && target.query().is_some_and(|query| !query.is_empty()))
-    .then_some(target)
+    // Keep signed query bytes opaque, but reject malformed percent escapes,
+    // percent-encoded control characters and any parser normalization.
+    let raw_query = download_url.split_once('?')?.1;
+    let query = target.query()?;
+    if raw_query != query || query.is_empty() {
+        return None;
+    }
+    let bytes = query.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let pair = bytes.get(i + 1..i + 3)?;
+            if !pair.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            let decoded = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+            if decoded.is_ascii_control() {
+                return None;
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    (source.origin() == target.origin() && download_endpoint).then_some(target)
 }
 
 #[cfg(test)]
@@ -214,7 +265,14 @@ mod tests {
             "https://contoso.sharepoint.com/sites/demo/_layouts/15/download.aspx",
             "https://contoso.sharepoint.com/sites/demo/other.aspx?x=1",
             "https://contoso.sharepoint.com/sites/demo%2Fother/_layouts/15/download.aspx?x=1",
+            "https://contoso.sharepoint.com/sites/demo%252Fother/_layouts/15/download.aspx?x=1",
+            "https://contoso.sharepoint.com/sites/demo%00/_layouts/15/download.aspx?x=1",
+            "https://contoso.sharepoint.com/sites/demo%zz/_layouts/15/download.aspx?x=1",
             "https://contoso.sharepoint.com/sites/../_layouts/15/download.aspx?x=1",
+            "https://contoso.sharepoint.com/_layouts/15/download.aspx?token=%00",
+            "https://contoso.sharepoint.com/_layouts/15/download.aspx?token=%0a",
+            "https://contoso.sharepoint.com/_layouts/15/download.aspx?token=%xy",
+            "https://contoso.sharepoint.com/_layouts/15/download.aspx?token=%2",
         ] {
             assert!(same_library_download_url(web, bad).is_none());
         }
