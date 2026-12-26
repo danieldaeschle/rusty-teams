@@ -114,7 +114,7 @@ static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 impl OpenWindow {
     fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
         let rect = (x, slot.y, slot.width, slot.height);
-        let previous = self.placed.replace(Some(rect));
+        let previous = self.placed.get();
         if previous == Some(rect) {
             return;
         }
@@ -123,13 +123,15 @@ impl OpenWindow {
                 Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
                 None => platform::place(native, x, slot.y, slot.width, slot.height),
             }
+            self.placed.set(Some(rect));
             // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
             self.handle
                 .update(cx, |_, window, cx| window.bounds_changed(cx))
                 .ok();
             return;
         }
-        self.handle
+        if self
+            .handle
             .update(cx, |_, window, cx| {
                 window.set_bounds(Bounds::new(
                     point(px(x as f32 / scale), px(slot.y as f32 / scale)),
@@ -140,7 +142,10 @@ impl OpenWindow {
                 ));
                 window.bounds_changed(cx);
             })
-            .ok();
+            .is_ok()
+        {
+            self.placed.set(Some(rect));
+        }
     }
 }
 

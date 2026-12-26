@@ -600,6 +600,10 @@ impl PlatformWindow for ZoomWindow {
         self.inner.resize(scale_size(size, zoom))
     }
 
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
+        self.inner.set_bounds(bounds)
+    }
+
     fn scale_factor(&self) -> f32 {
         self.inner.scale_factor() * self.state.zoom()
     }

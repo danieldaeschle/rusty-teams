@@ -1462,8 +1462,8 @@ impl PlatformWindow for X11Window {
     fn resize(&mut self, size: Size<Pixels>) {
         let state = self.0.state.borrow();
         let size = size.to_device_pixels(state.scale_factor);
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
+        let width = size.width.0.max(1) as u32;
+        let height = size.height.0.max(1) as u32;
 
         check_reply(
             || {
@@ -1489,8 +1489,8 @@ impl PlatformWindow for X11Window {
         let size = bounds.size.to_device_pixels(state.scale_factor);
         let x = origin.x.0;
         let y = origin.y.0;
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
+        let width = size.width.0.max(1) as u32;
+        let height = size.height.0.max(1) as u32;
 
         check_reply(
             || {

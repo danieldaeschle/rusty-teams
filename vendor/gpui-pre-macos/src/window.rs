@@ -1482,7 +1482,10 @@ impl PlatformWindow for MacWindow {
         this.foreground_executor
             .spawn(async move {
                 if_window_not_closed(closed, || unsafe {
-                    let screen = NSWindow::screen(window);
+                    let mut screen = NSWindow::screen(window);
+                    if screen == nil {
+                        screen = NSScreen::mainScreen(nil);
+                    }
                     if screen == nil {
                         return;
                     }
