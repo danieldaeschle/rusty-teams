@@ -742,3 +742,76 @@ async fn check_order(events: [Event; 3]) {
     steps.extend([Settled, MicAfter(events)]);
     run_tab(Arc::new(tab), steps).await;
 }
+
+/// Whether Teams lists the consent of the user.
+fn own_consent(listed: bool) -> Step {
+    own_microphone_rights("presenter", listed.then_some("consentToRecording"))
+}
+
+#[tokio::test]
+async fn a_second_recording_leaves_the_microphone_on_until_teams_drops_the_consent() {
+    let mic = |asked, on| Mic { asked, on };
+    let log = run(
+        json!(null),
+        vec![
+            unmute(),
+            MicOn,
+            consent(true),
+            mic(true, false),
+            Command(CallCommand::ConsentToRecording),
+            Settled,
+            mic(false, true),
+            own_consent(true),
+            consent(false),
+            consent(true),
+            mic(false, true),
+            own_consent(false),
+            mic(true, false),
+        ],
+    )
+    .await;
+    assert_eq!(
+        log,
+        [
+            "required, microphone muted until accepted",
+            "accepted, microphone comes back",
+            "microphone unmuted",
+            "required, microphone muted until accepted",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_consent_on_another_device_closes_the_notice_and_leaves_the_microphone_off() {
+    let log = run(
+        json!(null),
+        vec![
+            unmute(),
+            MicOn,
+            consent(true),
+            Mic {
+                asked: true,
+                on: false,
+            },
+            own_consent(true),
+            Mic {
+                asked: false,
+                on: false,
+            },
+            // Too late: there is nothing to accept any more.
+            Command(CallCommand::ConsentToRecording),
+            Mic {
+                asked: false,
+                on: false,
+            },
+        ],
+    )
+    .await;
+    assert_eq!(
+        log,
+        [
+            "required, microphone muted until accepted",
+            "no longer required, microphone stays muted"
+        ]
+    );
+}
