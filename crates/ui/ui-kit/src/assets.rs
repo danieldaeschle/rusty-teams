@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 212] = symbols![
+const SYMBOLS: [(&str, &[u8]); 214] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -213,6 +213,8 @@ const SYMBOLS: [(&str, &[u8]); 212] = symbols![
     "view_list",
     "visibility",
     "visibility_off",
+    "volume_down",
+    "volume_mute",
     "volume_off",
     "volume_up",
     "warning",
@@ -223,7 +225,7 @@ const SYMBOLS: [(&str, &[u8]); 212] = symbols![
     "zoom_out",
 ];
 
-const LUCIDE_AS_MATERIAL: [(&str, &str); 161] = [
+const LUCIDE_AS_MATERIAL: [(&str, &str); 163] = [
     ("icons/alarm-clock.svg", "symbols/alarm.svg"),
     ("icons/app-window.svg", "symbols/web_asset.svg"),
     ("icons/arrow-down.svg", "symbols/arrow_downward.svg"),
@@ -401,6 +403,8 @@ const LUCIDE_AS_MATERIAL: [(&str, &str); 161] = [
     ("icons/users.svg", "symbols/group.svg"),
     ("icons/video.svg", "symbols/videocam.svg"),
     ("icons/video-off.svg", "symbols/videocam_off.svg"),
+    ("icons/volume.svg", "symbols/volume_mute.svg"),
+    ("icons/volume-1.svg", "symbols/volume_down.svg"),
     ("icons/volume-2.svg", "symbols/volume_up.svg"),
     ("icons/volume-off.svg", "symbols/volume_off.svg"),
     ("icons/wrench.svg", "symbols/build.svg"),

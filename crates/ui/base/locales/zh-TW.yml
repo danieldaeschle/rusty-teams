@@ -858,6 +858,7 @@ calls:
     microphone: 麥克風
     speaker: 喇叭
     mute_speaker: "將喇叭靜音"
+    unmute_speaker: "取消喇叭靜音"
     return_main: 返回主會議
     breakout_room: 分組討論室
     on_hold: 保留中

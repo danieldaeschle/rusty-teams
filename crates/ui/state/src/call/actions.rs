@@ -32,12 +32,12 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::speaker_level::SpeakerLevel;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
+use app_call_model::speaker_level::SpeakerLevel;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
@@ -686,7 +686,13 @@ impl AppState {
         if self.call_output != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
-        self.call_speaker = SpeakerLevel::default();
+        let speaker = SpeakerLevel::at(self.call_volume);
+        if let Some(call) = self.call.as_mut() {
+            call.speaker = speaker;
+        }
+        // Every call opens the output at full volume.
+        self.call_heard = SpeakerLevel::default().heard();
+        self.play_at(speaker);
         self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);
@@ -1523,14 +1529,36 @@ impl AppState {
         self.send_call_command(CallCommand::SelectOutput(choice));
     }
 
-    /// How loud the others are in this call. A new call starts at full volume.
+    pub fn call_speaker(&self) -> SpeakerLevel {
+        self.call
+            .as_ref()
+            .map_or_else(SpeakerLevel::default, |call| call.speaker)
+    }
+
+    /// How loud the others are in this call.
     pub fn set_call_speaker(&mut self, level: SpeakerLevel, cx: &mut Context<Self>) {
-        if self.call_speaker == level {
+        // The call being left could still set the output after the other one took it over.
+        if self.call_switch_in_flight() {
+            cx.notify();
             return;
         }
-        self.call_speaker = level;
-        self.send_call_command(CallCommand::SetSpeakerVolume(level.heard()));
+        let Some(call) = self.call.as_mut().filter(|call| call.speaker != level) else {
+            return;
+        };
+        call.speaker = level;
+        // A call that starts silent would look broken.
+        if level.volume > 0 {
+            self.call_volume = level.volume;
+        }
+        self.play_at(level);
         cx.notify();
+    }
+
+    pub(super) fn play_at(&mut self, level: SpeakerLevel) {
+        let heard = level.heard();
+        if std::mem::replace(&mut self.call_heard, heard) != heard {
+            self.send_call_command(CallCommand::SetSpeakerVolume(heard));
+        }
     }
 
     pub fn show_call(&mut self, viewing: bool, cx: &mut Context<Self>) {
@@ -3243,7 +3271,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.set_call_speaker(SpeakerLevel::at(40), cx);
-                state.set_call_speaker(state.call_speaker.toggled(), cx);
+                state.set_call_speaker(state.call_speaker().toggled(), cx);
             })
         });
         for heard in [40, 0] {

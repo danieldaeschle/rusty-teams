@@ -858,6 +858,7 @@ calls:
     microphone: 麦克风
     speaker: 扬声器
     mute_speaker: "将扬声器静音"
+    unmute_speaker: "取消扬声器静音"
     return_main: 返回主会议
     breakout_room: 分组讨论室
     on_hold: 通话保持中

@@ -858,6 +858,7 @@ calls:
     microphone: Microphone
     speaker: Speaker
     mute_speaker: "Mute speaker"
+    unmute_speaker: "Unmute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold

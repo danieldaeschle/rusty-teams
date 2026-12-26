@@ -858,6 +858,7 @@ calls:
     microphone: "마이크"
     speaker: "스피커"
     mute_speaker: "스피커 음소거"
+    unmute_speaker: "스피커 음소거 해제"
     return_main: "주 모임으로 돌아가기"
     breakout_room: "소규모 회의실"
     on_hold: "대기 중"

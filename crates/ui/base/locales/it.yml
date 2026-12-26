@@ -858,6 +858,7 @@ calls:
     microphone: Microfono
     speaker: Altoparlante
     mute_speaker: "Disattiva l'altoparlante"
+    unmute_speaker: "Riattiva altoparlante"
     return_main: Torna alla riunione principale
     breakout_room: Sala per sottogruppi
     on_hold: In attesa

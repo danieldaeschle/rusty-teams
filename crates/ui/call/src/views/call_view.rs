@@ -1332,6 +1332,13 @@ fn devices_menu(
         .min_w(px(MENU_WIDTH))
         .max_h(px(max_height))
         .scrollable(true)
+        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
+    for item in outputs {
+        popup = popup.item(item);
+    }
+    popup = popup
+        .item(speaker_volume_item(app, volume))
+        .separator()
         .item(PopupMenuItem::label(tr("calls.chrome.microphone")));
     if model.listen_only {
         popup = popup.item(PopupMenuItem::new(tr("calls.chrome.no_microphone")).disabled(true));
@@ -1345,14 +1352,7 @@ fn devices_menu(
     for item in mic_processing_items(app) {
         popup = popup.item(item);
     }
-    popup = popup
-        .item(music_mode_item(app))
-        .separator()
-        .item(PopupMenuItem::label(tr("calls.chrome.speaker")));
-    for item in outputs {
-        popup = popup.item(item);
-    }
-    popup.item(speaker_volume_item(app, volume))
+    popup.item(music_mode_item(app))
 }
 
 fn mic_menu_button(app: &Entity<AppState>, fullscreen: bool) -> impl IntoElement {
