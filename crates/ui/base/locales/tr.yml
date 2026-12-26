@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "Gönderilmedi: Agent'lar paneli %{name} agent'ının Codex profili \"%{profile}\" ayarını uygulayamaz (codex app-server profilleri kabul etmez), bu yüzden soru başka bir modele veya sağlayıcıya gidebilir. Komutunda profil olmayan bir Codex agent'ı kullanın ve modeli panelin model menüsünden seçin."
     codex_provider_unsupported: "Gönderilmedi: Agent'lar paneli %{name} agent'ının \"%{option}\" ayarını uygulayamaz, bu yüzden soru komutunda belirtilenden başka bir model sağlayıcısına gidebilir. Komutu sağlayıcı seçmeyen bir agent kullanın."
     recovering: "Gönderilmedi: uygulama kapanırken hâlâ çalışan bir agent durduruluyor. Birazdan yeniden deneyin."
+    chat_unread: "Bu agent ile kaydedilen sohbet okunamadı. Yeniden denemek için tekrar sorun."
     insecure_http_blocked: "Gönderilmedi: %{name} şifrelenmemiş http:// (%{url}) kullanıyor; bu, API anahtarını ve Teams sohbetini ağda görünür kılar. https:// kullanın veya http:// adresini yalnızca bu bilgisayar (localhost) için kullanın."
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.

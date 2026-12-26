@@ -3473,7 +3473,8 @@ async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
 }
 
 /// A one-shot CLI that works on its first question until it is stopped, and answers when it
-/// resumes the session of that one, or refuses to when the folder has `forgets`.
+/// resumes the session of that one, or refuses to when the folder has `forgets`. With `fails` its
+/// first question fails instead of waiting.
 const STOPPED_FIRST_ANSWER_SCRIPT: &str = r#"
 import os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
@@ -3488,20 +3489,24 @@ if flag == "--resume" or os.path.exists(os.path.join(here, "stopped")):
     sys.exit(0)
 open(os.path.join(here, "stopped"), "w").close()
 print("first words", flush=True)
+if os.path.exists(os.path.join(here, "fails")):
+    sys.exit("the network is gone")
 time.sleep(60)
 "#;
 
 #[tokio::test]
-async fn a_one_shot_cli_goes_on_with_the_session_of_a_stopped_first_answer() {
+async fn a_one_shot_cli_goes_on_with_the_session_of_a_first_answer_cut_short() {
     let Some(python) = python_binary() else {
         return;
     };
-    for forgets in [false, true] {
+    for (forgets, fails) in [(false, false), (true, false), (false, true), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("cli.py");
         std::fs::write(&script, STOPPED_FIRST_ANSWER_SCRIPT).unwrap();
-        if forgets {
-            std::fs::write(dir.path().join("forgets"), b"").unwrap();
+        for (name, wanted) in [("forgets", forgets), ("fails", fails)] {
+            if wanted {
+                std::fs::write(dir.path().join(name), b"").unwrap();
+            }
         }
         let mut session = PanelSession::start(PanelSessionConfig {
             profile: AgentProfile {
@@ -3526,25 +3531,24 @@ async fn a_one_shot_cli_goes_on_with_the_session_of_a_stopped_first_answer() {
         let (tx, mut events) = mpsc::unbounded_channel();
         let stop = async {
             while let Some(event) = events.recv().await {
-                if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                if matches!(event, PanelSessionEvent::TextDelta(_)) && !fails {
                     handle.interrupt();
                     break;
                 }
             }
         };
         let long = Duration::from_secs(40);
-        let (stopped, ()) = tokio::time::timeout(long, async {
+        let (cut_short, ()) = tokio::time::timeout(long, async {
             tokio::join!(session.ask("q".to_owned(), "q".to_owned(), tx), stop)
         })
         .await
         .expect("the turn ends");
-        let PanelTurnOutcome::Interrupted {
-            session_id: Some(stopped_id),
-            ..
-        } = stopped
-        else {
-            panic!("expected a stopped turn with its session, got {stopped:?}");
-        };
+        let first_id = match cut_short {
+            PanelTurnOutcome::Interrupted { session_id, .. } if !fails => session_id,
+            PanelTurnOutcome::Failed { session_id, .. } if fails => session_id,
+            other => panic!("expected a turn cut short, got {other:?}"),
+        }
+        .expect("the session of the turn");
         let (tx, _rx) = mpsc::unbounded_channel();
         let next = tokio::time::timeout(long, session.ask("q".to_owned(), "q".to_owned(), tx))
             .await
@@ -3556,7 +3560,7 @@ async fn a_one_shot_cli_goes_on_with_the_session_of_a_stopped_first_answer() {
         );
         let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
         let runs: Vec<&str> = runs.lines().collect();
-        let expected = ["--session-id", "--resume"].map(|flag| format!("{flag} {stopped_id}"));
+        let expected = ["--session-id", "--resume"].map(|flag| format!("{flag} {first_id}"));
         assert_eq!(runs[..2], expected);
         // Refused, the question goes to a fresh session.
         assert_eq!(runs.len(), if forgets { 3 } else { 2 });

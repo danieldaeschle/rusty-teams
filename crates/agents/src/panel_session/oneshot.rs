@@ -217,6 +217,15 @@ async fn execute_turn(
             RunStatus::Failed { .. } if stop_requested => RunStatus::Stopped,
             status => status,
         };
+        // It had got to work, so the CLI has the session, also when it was stopped or failed
+        // then: the next question goes on with it. Should the CLI refuse it, that one is asked
+        // again in a fresh session.
+        let completed = matches!(status, RunStatus::Completed { .. });
+        if resumable && had_output && !completed && !stop_unconfirmed {
+            *completed_any_turn &= should_resume;
+            *active_session_id = Some(observed_session_id.clone());
+            *session_established = true;
+        }
         match status {
             RunStatus::Completed { final_text } => {
                 *completed_any_turn = true;
@@ -237,13 +246,6 @@ async fn execute_turn(
                 );
             }
             RunStatus::Stopped => {
-                // It had got to work, so the CLI has the session: the next question goes on with it.
-                // Should the CLI refuse it, that one is asked again in a fresh session.
-                if resumable && had_output && !stop_unconfirmed {
-                    *completed_any_turn &= should_resume;
-                    *active_session_id = Some(observed_session_id);
-                    *session_established = true;
-                }
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
                 return (
                     PanelTurnOutcome::Interrupted {

@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "Nicht gesendet: Das Agenten-Panel kann das Codex-Profil \"%{profile}\" von %{name} nicht anwenden (codex app-server akzeptiert keine Profile), daher könnte die Frage an ein anderes Modell oder einen anderen Anbieter gehen. Verwenden Sie einen Codex-Agenten, dessen Befehl kein Profil nennt, und wählen Sie das Modell im Modellmenü des Panels."
     codex_provider_unsupported: "Nicht gesendet: Das Agenten-Panel kann \"%{option}\" von %{name} nicht anwenden, daher könnte die Frage an einen anderen Modellanbieter gehen als den im Befehl genannten. Verwenden Sie einen Agenten, dessen Befehl keinen Anbieter festlegt."
     recovering: "Nicht gesendet: Ein Agent, der beim Beenden der App noch lief, wird gerade gestoppt. Versuchen Sie es gleich noch einmal."
+    chat_unread: "Der gespeicherte Chat mit diesem Agenten konnte nicht gelesen werden. Fragen Sie noch einmal, um es erneut zu versuchen."
     insecure_http_blocked: "Nicht gesendet: %{name} verwendet unverschlüsseltes http:// (%{url}), wodurch API-Schlüssel und Teams-Chat im Netzwerk sichtbar wären. Verwenden Sie https:// oder http:// nur zu diesem Computer (localhost)."
   notes:
     text: "Dieser Chat ist nur für Sie ... mit Ihnen. Nutzen Sie ihn für Entwürfe, senden Sie sich Dateien oder lernen Sie die Chatfunktionen besser kennen."

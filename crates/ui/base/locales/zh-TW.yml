@@ -1962,6 +1962,7 @@ conversation:
     codex_profile_unsupported: "未傳送：代理程式面板無法套用 %{name} 的 Codex 設定檔「%{profile}」（codex app-server 不接受設定檔），問題可能會送到其他模型或提供者。請使用命令中未指定設定檔的 Codex 代理程式，並在面板的模型選單中選擇模型。"
     codex_provider_unsupported: "未傳送：代理程式面板無法套用 %{name} 的「%{option}」，問題可能會送到與命令所指定不同的模型提供者。請使用命令中未選擇提供者的代理程式。"
     recovering: "未傳送：應用程式關閉時仍在執行的代理程式正在停止。請稍後再試。"
+    chat_unread: "無法讀取與此代理程式的已儲存聊天。請再次提問以重試。"
     handoff_cancel_rollback_failed: "取消移交後，已儲存的代理程式工作階段仍處於中斷連結狀態 (%{error})。請重新開啟聊天以重試還原。"
     handoff_in_progress: "此聊天的代理程式工作階段正在終端機中開啟。完成後請再詢問一次。"
     handoff_rollback_failed: "因為復原移交失敗，已儲存的代理程式工作階段仍處於中斷連結狀態 (%{error})。請重新開啟聊天或按一下 [在終端機中開啟] 以重試還原。"

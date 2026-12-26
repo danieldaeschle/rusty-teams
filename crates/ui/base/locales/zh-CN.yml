@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "未发送：智能体面板无法应用 %{name} 的 Codex 配置文件“%{profile}”（codex app-server 不接受配置文件），因此问题可能会发送到其他模型或提供商。请使用命令中未指定配置文件的 Codex 智能体，并在面板的模型菜单中选择模型。"
     codex_provider_unsupported: "未发送：智能体面板无法应用 %{name} 的“%{option}”，因此问题可能会发送到命令所指定以外的模型提供商。请使用命令中未选择提供商的智能体。"
     recovering: "未发送：正在停止应用关闭时仍在运行的智能体。请稍后再试。"
+    chat_unread: "无法读取与此智能体的已保存聊天。请再次提问以重试。"
     insecure_http_blocked: "未发送：%{name} 使用未加密的 http:// (%{url})，会在网络上暴露 API 密钥和 Teams 聊天。请使用 https://，或仅对此计算机 (localhost) 使用 http://。"
   notes:
     text: "这是你和自己的聊天。你可以在这里打草稿、给自己发送文件，或熟悉一下聊天功能。"

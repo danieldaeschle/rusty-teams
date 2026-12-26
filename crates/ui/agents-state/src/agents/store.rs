@@ -173,14 +173,12 @@ pub struct PanelSessionWrite {
 /// document this version cannot parse is an error, so a later write never replaces records it
 /// could not see (for example ones a newer version wrote).
 pub fn try_load_panel_sessions(store: &Store) -> Result<Vec<SavedPanelSession>, String> {
-    let Some(json) = store
-        .meta(PANEL_SESSIONS_KEY)
-        .map_err(|error| error.to_string())?
-    else {
-        return Ok(Vec::new());
-    };
-    let mut sessions: Vec<SavedPanelSession> = serde_json::from_str(&json)
-        .map_err(|error| format!("saved agent chats could not be read: {error}"))?;
+    read_panel_sessions(store)
+        .map_err(|unread| unread.describe("saved agent chats could not be read"))
+}
+
+fn read_panel_sessions(store: &Store) -> Result<Vec<SavedPanelSession>, Unread> {
+    let mut sessions: Vec<SavedPanelSession> = read_recovery(store, PANEL_SESSIONS_KEY)?;
     for session in &mut sessions {
         for (index, turn) in session.turns.iter_mut().enumerate() {
             if turn.id.is_empty() {
@@ -296,14 +294,8 @@ impl PanelGeneration {
 }
 
 fn try_load_panel_generations(store: &Store) -> Result<Vec<PanelGeneration>, String> {
-    let Some(json) = store
-        .meta(PANEL_GENERATIONS_KEY)
-        .map_err(|error| error.to_string())?
-    else {
-        return Ok(Vec::new());
-    };
-    serde_json::from_str(&json)
-        .map_err(|error| format!("saved agent chat resets could not be read: {error}"))
+    read_recovery(store, PANEL_GENERATIONS_KEY)
+        .map_err(|unread| unread.describe("saved agent chat resets could not be read"))
 }
 
 fn panel_fence(
@@ -452,6 +444,28 @@ pub fn try_find_panel_session(
             })
         })
         .transpose()
+}
+
+/// As [`find_panel_session`], for a pane that opens the chat. An error when the store could not be
+/// asked: it may hold the chat, and what the pane saved without it would be lost. A damaged list
+/// stays damaged, so the chat counts as not stored then and the pane can still be used.
+pub fn load_panel_session(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+) -> Result<Option<SavedPanelSession>, String> {
+    let of_pane = |record: &SavedPanelSession| {
+        record.conversation_id == conversation_id && record.agent_id == agent_id
+    };
+    let mut damaged = false;
+    let sessions = known_or_damaged(read_panel_sessions(store), &mut damaged)?;
+    if let Some(saved) = sessions.into_iter().find(of_pane) {
+        return Ok(Some(saved));
+    }
+    let fences: Vec<PanelGeneration> =
+        known_or_damaged(read_recovery(store, PANEL_GENERATIONS_KEY), &mut damaged)?;
+    let mut fences = fences.into_iter().map(PanelGeneration::record);
+    Ok(fences.find(of_pane))
 }
 
 /// What a view learns of a key whose record was evicted: only its fence.
@@ -1272,12 +1286,21 @@ fn load_unconfirmed_panel_sessions(store: &Store) -> Result<HashSet<(String, Str
     Ok(sessions)
 }
 
-/// Why [`load_panel_recovery`] has no value.
+/// Why what the store holds of the panel has no value.
 enum Unread {
     /// The store could not be asked. It may answer later.
     Store(String),
     /// What is saved is damaged, and stays so.
     Damaged(String),
+}
+
+impl Unread {
+    fn describe(self, damaged: &str) -> String {
+        match self {
+            Self::Store(error) => error,
+            Self::Damaged(error) => format!("{damaged}: {error}"),
+        }
+    }
 }
 
 fn read_recovery<T: serde::de::DeserializeOwned + Default>(
@@ -1337,7 +1360,7 @@ fn known_or_damaged<T: Default>(read: Result<T, Unread>, damaged: &mut bool) -> 
         Ok(known) => Ok(known),
         Err(Unread::Store(error)) => Err(error),
         Err(Unread::Damaged(error)) => {
-            log::warn!("agents: what the panel left running could not be read: {error}");
+            log::warn!("agents: what the panel saved could not be read: {error}");
             *damaged = true;
             Ok(T::default())
         }

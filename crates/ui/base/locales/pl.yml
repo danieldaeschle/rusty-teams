@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "Nie wysłano: panel Agentów nie może zastosować profilu Codex \"%{profile}\" agenta %{name} (codex app-server nie obsługuje profili), więc pytanie mogłoby trafić do innego modelu lub dostawcy. Użyj agenta Codex, którego polecenie nie wskazuje profilu, i wybierz model w menu modeli panelu."
     codex_provider_unsupported: "Nie wysłano: panel Agentów nie może zastosować \"%{option}\" agenta %{name}, więc pytanie mogłoby trafić do innego dostawcy modeli niż wskazany w poleceniu. Użyj agenta, którego polecenie nie wybiera dostawcy."
     recovering: "Nie wysłano: agent, który działał jeszcze przy zamykaniu aplikacji, jest właśnie zatrzymywany. Spróbuj ponownie za chwilę."
+    chat_unread: "Nie można odczytać zapisanego czatu z tym agentem. Zadaj pytanie ponownie, aby spróbować jeszcze raz."
     insecure_http_blocked: "Nie wysłano: %{name} używa nieszyfrowanego http:// (%{url}), przez co klucz API i czat Teams byłyby widoczne w sieci. Użyj https:// albo http:// tylko do tego komputera (localhost)."
   notes:
     text: "Ten czat jest tylko dla Ciebie... z Tobą. Używaj go na wersje robocze, wysyłaj sobie pliki albo lepiej poznaj funkcje czatu."

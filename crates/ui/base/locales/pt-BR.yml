@@ -1978,6 +1978,7 @@ conversation:
     codex_profile_unsupported: "Não enviada: o painel Agentes não pode aplicar o perfil do Codex \"%{profile}\" de %{name} (o codex app-server não aceita perfis), portanto a pergunta poderia chegar a outro modelo ou provedor. Use um agente Codex cujo comando não indique um perfil e escolha o modelo no menu de modelos do painel."
     codex_provider_unsupported: "Não enviada: o painel Agentes não pode aplicar \"%{option}\" de %{name}, portanto a pergunta poderia chegar a um provedor de modelos diferente do indicado no comando. Use um agente cujo comando não escolha um provedor."
     recovering: "Não enviada: um agente que ainda estava em execução quando o app foi fechado está sendo parado. Tente novamente em instantes."
+    chat_unread: "Não foi possível ler o chat salvo com este agente. Pergunte de novo para tentar novamente."
     insecure_http_blocked: "Não enviada: %{name} usa http:// sem criptografia (%{url}), o que exporia a chave de API e o chat do Teams na rede. Use https://, ou http:// apenas para este computador (localhost)."
   tab:
     posts: "Postagens"

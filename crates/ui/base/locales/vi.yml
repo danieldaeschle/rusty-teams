@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "Chưa gửi: bảng Trợ lý AI không áp dụng được hồ sơ Codex \"%{profile}\" của %{name} (codex app-server không nhận hồ sơ), nên câu hỏi có thể đến một mô hình hoặc nhà cung cấp khác. Hãy dùng trợ lý AI Codex có lệnh không nêu hồ sơ, rồi chọn mô hình trong menu mô hình của bảng."
     codex_provider_unsupported: "Chưa gửi: bảng Trợ lý AI không áp dụng được \"%{option}\" của %{name}, nên câu hỏi có thể đến một nhà cung cấp mô hình khác với nhà cung cấp mà lệnh nêu ra. Hãy dùng trợ lý AI có lệnh không chọn nhà cung cấp."
     recovering: "Chưa gửi: một trợ lý AI vẫn chạy khi ứng dụng đóng đang được dừng. Hãy thử lại sau giây lát."
+    chat_unread: "Không thể đọc cuộc trò chuyện đã lưu với trợ lý AI này. Hãy hỏi lại để thử lại."
     insecure_http_blocked: "Chưa gửi: %{name} dùng http:// không mã hóa (%{url}), có thể làm lộ khóa API và cuộc trò chuyện Teams trên mạng. Hãy dùng https://, hoặc chỉ dùng http:// đến máy tính này (localhost)."
   notes:
     text: "Cuộc trò chuyện này chỉ dành cho bạn... với chính bạn. Dùng nó để soạn nháp, gửi tệp cho chính mình hoặc làm quen với các tính năng trò chuyện."

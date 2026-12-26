@@ -7,9 +7,9 @@ use crate::agents::errors::localize_agent_message;
 use crate::agents::store::{
     HandoffWrite, PanelCutShort, PanelProcesses, PanelSessionWrite, PanelTurnWrite,
     SavedPanelSession, SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session,
-    forget_deleted_panel_agents, load_panel_recovery, reset_panel_session, rollback_panel_handoff,
-    save_panel_processes, save_unconfirmed_panel_sessions, take_back_panel_session,
-    try_find_panel_session, upsert_panel_session,
+    forget_deleted_panel_agents, load_panel_recovery, load_panel_session, reset_panel_session,
+    rollback_panel_handoff, save_panel_processes, save_unconfirmed_panel_sessions,
+    take_back_panel_session, try_find_panel_session, upsert_panel_session,
 };
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -64,6 +64,7 @@ const INTERRUPT_FALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::fro
 /// reuses the native session sooner.
 const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 
+const CHAT_UNREAD_KEY: &str = "conversation.agents.chat_unread";
 const HANDOFF_IN_PROGRESS_KEY: &str = "conversation.agents.handoff_in_progress";
 const RESET_IN_PROGRESS_KEY: &str = "conversation.agents.reset_in_progress";
 const STOP_UNCONFIRMED_KEY: &str = "conversation.agents.stop_unconfirmed";
@@ -893,6 +894,9 @@ type ResetWrites = Vec<tokio::sync::watch::Receiver<()>>;
 pub(super) struct AgentsChatPane {
     open: bool,
     loaded_key: Option<(String, String)>,
+    /// The store could not be asked for the chat of `loaded_key`: it is read again, and no question
+    /// is taken before that.
+    unread: bool,
     loaded_destination: Option<String>,
     destination_version: u64,
     session_id: Option<String>,
@@ -1082,7 +1086,7 @@ impl AgentsAnswer {
     /// some agents say that as their answer too.
     fn failed(&self, message: String) -> Self {
         let partial = match self {
-            Self::Streaming { text, .. } if !message.contains(text.trim()) => text.clone(),
+            Self::Streaming { text, .. } if !is_error_text(&message, text) => text.clone(),
             _ => String::new(),
         };
         let blocks = (!partial.is_empty()).then(|| Arc::new(layout_markdown(&partial)));
@@ -3031,6 +3035,9 @@ impl ConversationView {
         let expected_destination = profile.destination();
         self.retry_pending_handoff_rollback(&chat_id, &profile.id, cx);
         self.sync_rolled_back_handoff(cx);
+        if std::mem::take(&mut self.agents_chat.unread) {
+            self.agents_chat.loaded_key = None;
+        }
         if self.agents_chat.loaded_key.as_ref() == Some(&key) {
             if self.agents_chat.loaded_destination == expected_destination {
                 self.sync_reset_generation(cx);
@@ -3076,7 +3083,12 @@ impl ConversationView {
                     let store = self.app.read(cx).store.clone();
                     // A handoff the app quit in the middle of stays one: the terminal may have
                     // opened. The user can take the session back (`take_back_session`).
-                    let saved = find_panel_session(&store, &chat_id, &profile.id);
+                    let saved = load_panel_session(&store, &chat_id, &profile.id);
+                    let saved = saved.unwrap_or_else(|error| {
+                        log::warn!("agents: a saved chat could not be read: {error}");
+                        self.agents_chat.unread = true;
+                        None
+                    });
                     (saved, HashMap::new(), None, None)
                 }
             };
@@ -3631,6 +3643,9 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Option<&'static str> {
         let agent_id = profile.id.as_str();
+        if self.agents_chat.unread {
+            return Some(CHAT_UNREAD_KEY);
+        }
         // A New chat for this chat and agent is not settled yet. Another pane's save could land
         // before it and be erased; and until this pane's own reset is settled, its place among
         // the resets is unknown (another one may be stored after it), so its generation might
@@ -4910,6 +4925,10 @@ impl ConversationView {
                             this.ask_agents_chat(tr(prompt), cx);
                         }))
                 }));
+        let hint = match selected {
+            None => Some("conversation.agents.no_agents"),
+            Some(_) => self.agents_chat.unread.then_some(CHAT_UNREAD_KEY),
+        };
         let content = if self.agents_chat.turns.is_empty() {
             v_flex()
                 .flex_1()
@@ -4925,13 +4944,13 @@ impl ConversationView {
                         .text_color(theme::text())
                         .child(tr(GREETING)),
                 )
-                .when(selected.is_none(), |column| {
+                .when_some(hint, |column, hint| {
                     column.child(
                         div()
                             .px(px(4.))
                             .text_size(px(13.))
                             .text_color(theme::text_muted())
-                            .child(tr("conversation.agents.no_agents")),
+                            .child(tr(hint)),
                     )
                 })
                 .when(selected.is_some(), |column| {
@@ -5365,6 +5384,15 @@ fn chat_history(turns: &[AgentsChatTurn]) -> Vec<agents::ChatTurn> {
         .collect()
 }
 
+/// Whether `text` is all that `message` has to say, after "X could not answer:" and the like. Not
+/// when it only occurs in there: "42" is an answer, also beside "HTTP 429".
+fn is_error_text(message: &str, text: &str) -> bool {
+    let text = text.trim();
+    let before = message.trim().strip_suffix(text).map(str::trim_end);
+    text.is_empty()
+        || before.is_some_and(|before| before.is_empty() || before.ends_with([':', '：']))
+}
+
 fn failed_answer(name: &str) -> String {
     tr_with("conversation.agents.failed", &[("name", name)])
 }
@@ -5607,6 +5635,7 @@ mod tests {
             turn("first", AgentsAnswer::ready("one".to_owned())),
             turn("failed", said("").failed("boom".to_owned())),
             turn("only-error", said("boom\n").failed("Fake: boom".to_owned())),
+            turn("in-error", said("42").failed("Fake: HTTP 429".to_owned())),
             turn("failed-late", said("most of it").failed("boom".to_owned())),
             turn(
                 "streaming",
@@ -5631,6 +5660,7 @@ mod tests {
             kept,
             [
                 ("first", "one"),
+                ("in-error", "42"),
                 ("failed-late", "most of it"),
                 ("stopped-with-text", "partial"),
                 ("second", "two"),
@@ -5733,8 +5763,19 @@ mod tests {
         gpui_kit::Entity<crate::agents::AgentRuns>,
         Arc<Store>,
     ) {
+        agent_mode_view_of(Arc::new(Store::open_in_memory().unwrap()), cx)
+    }
+
+    fn agent_mode_view_of(
+        store: Arc<Store>,
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::Entity<ConversationView>,
+        gpui_kit::Entity<crate::agents::AgentRuns>,
+        Arc<Store>,
+    ) {
         cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
         let (app, runs) = cx.update(|cx| {
             let app = cx.new(|_| {
@@ -8331,6 +8372,57 @@ mod tests {
                 assert!(this.agents_chat.session_snapshots.contains_key(&key));
             });
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_saved_chat_that_could_not_be_read_is_read_again_before_a_question(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache.sqlite3");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let (_handle, view, _runs, store) = agent_mode_view_of(store, cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        // New chat was used here before: a turn of an older generation is not saved any more.
+        crate::agents::store::reset_panel_session(&store, &chat_id, "mine", 42, None, 0).unwrap();
+        let database = rusqlite::Connection::open(&path).unwrap();
+        let rename = |from: &str, to: &str| {
+            let rename = format!("ALTER TABLE {from} RENAME TO {to};");
+            database.execute_batch(&rename).unwrap();
+        };
+        rename("meta", "unreadable");
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.restore_agents_chat_if_needed(cx);
+                assert!(!this.ask_agents_chat("Summarize".to_owned(), cx));
+                assert!(this.agents_chat.turns.is_empty());
+                let notice = this.app.read(cx).notice.as_ref();
+                assert_eq!(
+                    notice.map(|notice| notice.text.clone()),
+                    Some(crate::i18n::tr(super::CHAT_UNREAD_KEY))
+                );
+            })
+        });
+        rename("unreadable", "meta");
+        let reopen = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                view.update(cx, |this, cx| {
+                    this.restore_agents_chat_if_needed(cx);
+                    let pane = &this.agents_chat;
+                    (pane.unread, pane.store_generation)
+                })
+            })
+        };
+        assert_eq!(reopen(cx), (false, 42));
+
+        // A list that is damaged stays so: the panel can be used without it.
+        store
+            .set_meta("agents.panel_sessions", "{not json")
+            .unwrap();
+        cx.update(|cx| view.update(cx, |this, cx| this.reset_agents_chat(cx)));
+        assert_eq!(reopen(cx), (false, 42));
     }
 
     #[gpui_kit::test]

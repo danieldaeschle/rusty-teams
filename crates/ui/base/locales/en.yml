@@ -2031,6 +2031,7 @@ conversation:
     codex_profile_unsupported: "Not sent: the Agents panel cannot apply the Codex profile \"%{profile}\" of %{name} (codex app-server does not accept profiles), so the question could reach another model or provider. Use a Codex agent whose command names no profile, and pick the model in the panel's model menu."
     codex_provider_unsupported: "Not sent: the Agents panel cannot apply \"%{option}\" of %{name}, so the question could reach another model provider than the one its command names. Use an agent whose command picks no provider."
     recovering: "Not sent: an agent that was still running when the app closed is being stopped. Try again in a moment."
+    chat_unread: "The saved chat with this agent could not be read. Ask again to retry."
     insecure_http_blocked: "Not sent: %{name} uses unencrypted http:// (%{url}), which would expose the API key and the Teams chat on the network. Use https://, or http:// only to this computer (localhost)."
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
