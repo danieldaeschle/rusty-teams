@@ -128,18 +128,29 @@ fn verified_file(raw: &Value, drive: &str, parent: &str, item: &str, name: &str)
             .all(|field| absent(raw, field))
 }
 
-// Reject control/bidi formatting, not normal Unicode names. Rendering is
-// plain non-clickable text, no lookup, copy-link action, or persistence.
+// Reject control/bidi formatting, but preserve legitimate script and emoji
+// joiners. Rendering is plain non-clickable text, no lookup, copy-link
+// action, or persistence.
 fn display_name(raw: &Value) -> Option<String> {
     let name = raw.get("displayName")?.as_str()?;
     let sanitized: String = name
         .chars()
-        .filter(|c| !c.is_control() && get_general_category(*c) != GeneralCategory::Format)
+        .filter(|c| {
+            !c.is_control()
+                && (matches!(*c, '\u{200c}' | '\u{200d}')
+                    || get_general_category(*c) != GeneralCategory::Format)
+        })
         .take(128)
         .collect();
     let name = sanitized.trim();
-    let lower = name.to_ascii_lowercase();
-    (!name.is_empty()
+    // Joining controls must not disguise a URL or turn an empty label into
+    // an apparently populated one.
+    let visible: String = name
+        .chars()
+        .filter(|c| !matches!(*c, '\u{200c}' | '\u{200d}'))
+        .collect();
+    let lower = visible.trim().to_ascii_lowercase();
+    (!lower.is_empty()
         && !lower.contains("://")
         && !lower.starts_with("https:")
         && !lower.starts_with("http:")
@@ -895,6 +906,28 @@ mod tests {
         assert_eq!(unknown.roles, [AccessRole::Unknown]);
         assert_eq!(unknown.origin, AccessOrigin::Unknown);
         assert_eq!(unknown.link.unwrap().scope, AccessLinkScope::Unknown);
+    }
+
+    #[test]
+    fn access_overview_name_preserves_joiners_but_rejects_disguised_links() {
+        for name in ["علی\u{200c}رضا", "क्\u{200d}ष", "Alex 👩\u{200d}💻"] {
+            assert_eq!(
+                display_name(&json!({"displayName":name})).as_deref(),
+                Some(name)
+            );
+        }
+        assert_eq!(
+            display_name(&json!({"displayName":"Al\u{202e}ex\u{2066} Demo\u{2069}\n"})).as_deref(),
+            Some("Alex Demo")
+        );
+        for name in [
+            "\u{200c} \u{200d}",
+            "\u{200d} https\u{200c}://example.invalid",
+            "h\u{200d}ttp:example.invalid",
+            "w\u{200c}ww.example.invalid",
+        ] {
+            assert!(display_name(&json!({"displayName":name})).is_none());
+        }
     }
 
     #[test]
