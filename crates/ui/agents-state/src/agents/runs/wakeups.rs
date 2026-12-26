@@ -4,6 +4,8 @@ use super::*;
 
 const WAKEUPS_KEY: &str = "agents.wakeups";
 const FOLLOW_UPS_KEY: &str = "agents.follow_ups";
+const FETCH_RETRY: Duration = Duration::from_secs(60);
+const TURN_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingWakeup {
@@ -120,9 +122,7 @@ impl AgentRuns {
             conversation_id: follow_up.conversation_id,
             after_seconds: follow_up.after_seconds,
             due_at: follow_up.due_at,
-            base_at: Some(
-                follow_up.due_at - chrono::Duration::seconds(follow_up.after_seconds as i64),
-            ),
+            base_at: Some(follow_up.base_at),
             prompt: follow_up.prompt,
         };
         self.follow_ups.retain(|existing| {
@@ -261,6 +261,34 @@ impl AgentRuns {
             {
                 cx.background_executor().timer(MCP_POLL_INTERVAL).await;
                 waited += MCP_POLL_INTERVAL;
+            }
+            // Replies during a running turn, or that the app has not loaded yet, count too.
+            // Without a connection it waits.
+            loop {
+                let id = &follow_up.conversation_id;
+                let Ok(busy) = this.update(cx, |runs, _| {
+                    runs.follow_ups.contains(&follow_up)
+                        && runs.has_running_turn(&follow_up.session_id)
+                }) else {
+                    return;
+                };
+                if busy {
+                    cx.background_executor().timer(TURN_POLL_INTERVAL).await;
+                    continue;
+                }
+                let fetching = this.update(cx, |runs, cx| {
+                    (runs.follow_ups.contains(&follow_up)
+                        && mcp_bridge::conversation_readable(id, cx))
+                    .then(|| mcp_bridge::fetch_newest(id, cx))
+                    .flatten()
+                });
+                let Ok(Some(fetching)) = fetching else {
+                    break;
+                };
+                if fetching.await {
+                    break;
+                }
+                cx.background_executor().timer(FETCH_RETRY).await;
             }
             this.update(cx, |runs, cx| runs.fire_follow_up(&follow_up, cx))
                 .ok();
@@ -518,6 +546,12 @@ impl AgentRuns {
         self.persist(cx);
         self.ensure_ticking(cx);
         cx.notify();
+    }
+
+    fn has_running_turn(&self, session_id: &str) -> bool {
+        self.runs
+            .iter()
+            .any(|run| run.session_id == session_id && run.is_running())
     }
 
     fn uses_mcp(&self, session_id: &str) -> bool {

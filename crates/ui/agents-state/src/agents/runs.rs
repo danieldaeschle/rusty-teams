@@ -2401,6 +2401,7 @@ pub(super) mod tests {
                 session_id: session_id.clone(),
                 conversation_id: "19:chat".to_owned(),
                 after_seconds: 3600,
+                base_at: chrono::Utc::now(),
                 due_at: chrono::Utc::now() + chrono::Duration::seconds(due_in),
                 prompt: "nudge them".to_owned(),
             };

@@ -1208,6 +1208,7 @@ impl TeamsTools {
         let follow_up = self.hub.follow_up(
             &params.session_id,
             &params.conversation_id,
+            self.unanswered_since(&params.conversation_id)?,
             Duration::from_secs(params.after_seconds),
             &params.prompt,
         )?;
@@ -2155,6 +2156,22 @@ impl TeamsTools {
             Ok(Ok(loaded)) => loaded.map_err(|error| format!("{NOT_LOADED} ({error})")),
             _ => Err(NOT_LOADED.to_owned()),
         }
+    }
+
+    /// When the user wrote the last message there. None once somebody answered it: then the
+    /// silence only begins now.
+    fn unanswered_since(&self, conversation_id: &str) -> Result<Option<DateTime<Utc>>, String> {
+        let me = self.source.me_id();
+        let newest = self
+            .store()?
+            .messages(conversation_id, None, 20)
+            .map_err(failure)?
+            .into_iter()
+            .filter(|message| !message.deleted)
+            .max_by_key(|message| message.created_at);
+        Ok(newest
+            .filter(|message| me.is_some() && message.sender_id == me)
+            .map(|message| message.created_at))
     }
 
     /// A message the agent may read now: its conversation is allowed and it is not deleted.

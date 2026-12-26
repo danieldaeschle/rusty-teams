@@ -356,6 +356,22 @@ pub fn me_id(cx: &App) -> Option<String> {
     mcp::TeamsSource::me_id(api.read(cx).source.as_ref())
 }
 
+/// Gets what was written there meanwhile, for example while the app was closed. None in the demo.
+pub fn fetch_newest(conversation_id: &str, cx: &App) -> Option<Task<bool>> {
+    let api = handle(cx)?.read(cx);
+    if api.demo {
+        return None;
+    }
+    let source = api.source.clone();
+    let ids = vec![conversation_id.to_owned()];
+    let receiver = runtime::spawn(async move {
+        mcp::TeamsSource::refresh_recent(source.as_ref(), ids)
+            .await
+            .is_ok()
+    });
+    Some(cx.background_spawn(async move { receiver.await.unwrap_or(false) }))
+}
+
 pub fn conversation_readable(conversation_id: &str, cx: &App) -> bool {
     let Some(api) = handle(cx) else {
         return false;

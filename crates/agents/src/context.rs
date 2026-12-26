@@ -234,7 +234,7 @@ mod tests {
             "sid-9",
             &AgentProfile::claude_wsl(),
         );
-        assert!(prompt.ends_with("also after a restart."));
+        assert!(prompt.ends_with("call `follow_up` the same way."));
         assert!(
             prompt
                 .contains("`schedule_wakeup` of the `teams` MCP server with session_id \"sid-9\"")
@@ -248,7 +248,7 @@ mod tests {
             "sid-9",
             &AgentProfile::claude_wsl(),
         );
-        assert!(with_extra.ends_with("also after a restart. Use Rust"));
+        assert!(with_extra.ends_with("call `follow_up` the same way. Use Rust"));
     }
 
     #[test]

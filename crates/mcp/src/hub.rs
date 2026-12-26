@@ -55,6 +55,8 @@ pub struct FollowUp {
     pub session_id: String,
     pub conversation_id: String,
     pub after_seconds: u64,
+    /// The silence counts from here: a later message of anybody else is a reply.
+    pub base_at: DateTime<Utc>,
     pub due_at: DateTime<Utc>,
     pub prompt: String,
 }
@@ -685,8 +687,6 @@ struct HubState {
     /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
     app_sessions: HashMap<String, AppSession>,
-    /// When the user last wrote in a conversation, as seen arriving; follow-ups count from it.
-    last_own_message: HashMap<String, DateTime<Utc>>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
@@ -838,10 +838,12 @@ impl AgentHub {
         Ok(wakeup)
     }
 
+    /// `unanswered_since`: the time of the user's message when it is the last one there.
     pub fn follow_up(
         &self,
         session_id: &str,
         conversation_id: &str,
+        unanswered_since: Option<DateTime<Utc>>,
         after: Duration,
         prompt: &str,
     ) -> Result<FollowUp, String> {
@@ -857,20 +859,15 @@ impl AgentHub {
         let after = after.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
         let after_chrono = chrono::Duration::from_std(after).unwrap_or_default();
         let now = Utc::now();
-        // Counted from the user's latest message seen arriving; never sooner
-        // than the minimum delay from now, so an already-silent chat does not
-        // resume the session in the same breath.
-        let due_at = self
-            .lock()
-            .last_own_message
-            .get(conversation_id)
-            .map(|sent| *sent + after_chrono)
-            .unwrap_or(now + after_chrono)
+        let base_at = unanswered_since.unwrap_or(now);
+        // A chat that is silent for long already must not resume the session in the same breath.
+        let due_at = (base_at + after_chrono)
             .max(now + chrono::Duration::from_std(MIN_WAKEUP_DELAY).unwrap_or_default());
         let follow_up = FollowUp {
             session_id: session_id.to_owned(),
             conversation_id: conversation_id.to_owned(),
             after_seconds: after.as_secs(),
+            base_at,
             due_at,
             prompt: prompt.to_owned(),
         };
@@ -1962,11 +1959,6 @@ impl AgentHub {
             created_at,
         });
         if sender_is_me {
-            self.lock()
-                .last_own_message
-                .entry(conversation_id.to_owned())
-                .and_modify(|sent| *sent = (*sent).max(created_at))
-                .or_insert(created_at);
             let answers_pending = self
                 .pending_proposal(conversation_id)
                 .is_some_and(|proposal| created_at >= proposal.created_at);
@@ -3524,7 +3516,8 @@ mod tests {
         hub.message_arrived("c1", "m1", true, Utc::now(), None, "mine");
         assert_eq!(hub.pending_proposal("c1"), Some(report.clone()));
         assert!(hub.may_upload(&report, store::OutboxTarget::Flat));
-        assert!(ui.try_recv().is_err());
+        assert!(matches!(ui.try_recv(), Ok(UiEvent::MessageArrived { .. })));
+        assert!(ui.try_recv().is_err(), "the draft stays as it is");
         let stored = store.pending_agent_proposals().unwrap();
         assert_eq!(stored.len(), 1, "the refused message is not kept");
         assert_eq!(stored[0].id, report.id);
@@ -4176,7 +4169,13 @@ mod tests {
         let (hub, mut events, store) = hub_with(open_policy());
         seed_chats(&store, &["19:alpha@thread.v2"]);
         let follow = |session: &str, conversation: &str| {
-            hub.follow_up(session, conversation, Duration::from_secs(5), "nudge them")
+            hub.follow_up(
+                session,
+                conversation,
+                None,
+                Duration::from_secs(5),
+                "nudge them",
+            )
         };
         assert!(
             follow("desktop", "19:alpha@thread.v2")
@@ -4196,6 +4195,14 @@ mod tests {
             events.try_recv().unwrap(),
             UiEvent::FollowUpScheduled(follow_up)
         );
+
+        let sent = before - chrono::Duration::hours(2);
+        let hour = Duration::from_secs(3600);
+        let late = hub
+            .follow_up("app-run", "19:alpha@thread.v2", Some(sent), hour, "nudge")
+            .unwrap();
+        assert_eq!(late.base_at, sent, "a reply of an hour ago still counts");
+        assert!(late.due_at >= before + chrono::Duration::seconds(60));
     }
 
     fn seed_chats(store: &Store, ids: &[&str]) {
