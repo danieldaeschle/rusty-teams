@@ -133,7 +133,7 @@ fn image_tag_around(html: &str, source: &str) -> Option<(usize, usize)> {
 }
 
 /// The `files` property Teams writes for a shared OneDrive or SharePoint file.
-fn files_property(files: &[FileReference]) -> Value {
+pub(crate) fn files_property(files: &[FileReference]) -> Value {
     Value::Array(
         files
             .iter()

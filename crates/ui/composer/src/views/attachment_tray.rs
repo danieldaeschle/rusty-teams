@@ -563,6 +563,34 @@ impl AttachmentTray {
         }
     }
 
+    /// A message on its way points at these files, so removing their chips deletes nothing.
+    pub fn hand_over_files(&mut self) -> Vec<(u64, UploadedFile)> {
+        self.items
+            .iter_mut()
+            .filter_map(|item| match &mut item.kind {
+                ItemKind::File {
+                    upload: UploadState::Done(done),
+                    ..
+                } => Some((item.id, done.uploaded.take()?)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The message did not go out. A file whose chip is gone stays in the cloud, because Teams
+    /// may have taken the message although the answer got lost.
+    pub fn take_back_files(&mut self, files: Vec<(u64, UploadedFile)>) {
+        for (id, uploaded) in files {
+            if let Some(ItemKind::File {
+                upload: UploadState::Done(done),
+                ..
+            }) = self.kind_of_mut(id)
+            {
+                done.uploaded = Some(uploaded);
+            }
+        }
+    }
+
     /// Returns the uploaded files that were dropped unsent.
     pub fn clear(&mut self) -> Vec<UploadedFile> {
         self.notice = None;
@@ -1467,6 +1495,36 @@ mod tests {
         assert_eq!(tray.outgoing_files()[0].reference, reference("plan.pdf"));
         assert!(tray.retry(id).is_none());
         assert_eq!(tray.remove(id), None);
+    }
+
+    #[test]
+    fn a_file_of_a_message_on_its_way_is_not_deleted() {
+        let done = |uploaded| {
+            let reference = FileReference {
+                attachment_id: "f1".into(),
+                content_url: "https://x".into(),
+                name: "plan.pdf".into(),
+            };
+            UploadResult::Done(DoneFile {
+                reference,
+                uploaded: Some(uploaded),
+            })
+        };
+        let (mut tray, id) = tray_with_file();
+        tray.finish_upload(id, done(sample_upload()));
+        let handed_over = tray.hand_over_files();
+        assert_eq!(handed_over, [(id, sample_upload())]);
+        assert_eq!(tray.clone().clear(), []);
+        assert_eq!(tray.clone().remove(id), None);
+        assert_eq!(tray.outgoing_files().len(), 1);
+
+        let mut switched = tray.clone();
+        switched.clear();
+        switched.take_back_files(handed_over.clone());
+        assert!(switched.items().is_empty());
+
+        tray.take_back_files(handed_over);
+        assert_eq!(tray.remove(id), Some(sample_upload()));
     }
 
     #[test]
