@@ -2110,6 +2110,38 @@ fn change_item(
     })
 }
 
+/// The change replaces the whole list, and the grid can lack categories the event has, so they are
+/// loaded first.
+fn toggle_category_item(
+    item: PopupMenuItem,
+    state: &Entity<CalendarState>,
+    event: &CalendarEvent,
+    name: &str,
+    busy: bool,
+) -> PopupMenuItem {
+    let (state, event, name) = (state.clone(), event.clone(), name.to_owned());
+    item.disabled(busy).on_click(move |_, _, cx| {
+        let loaded = state.update(cx, |state, cx| {
+            state.enrich_calendar_event(&event.object_id, cx)
+        });
+        let (state, event, name) = (state.clone(), event.clone(), name.clone());
+        cx.spawn(async move |cx| {
+            loaded.await;
+            cx.update(|cx| {
+                let Some(app) = state.read(cx).app() else {
+                    return;
+                };
+                let event = known_details(&event, &state, &app, cx);
+                let change = EventChange::Categories(toggled_category(&event.categories, &name));
+                state.update(cx, |state, cx| {
+                    state.change_calendar_event(&event, change, cx)
+                });
+            });
+        })
+        .detach();
+    })
+}
+
 fn show_as_entry(
     menu: PopupMenu,
     state: &Entity<CalendarState>,
@@ -2166,8 +2198,7 @@ fn categorize_entry(
                         .child(label.clone())
                 })
                 .checked(event.categories.contains(name));
-                let change = EventChange::Categories(toggled_category(&event.categories, name));
-                submenu.item(change_item(item, &state, &event, change, busy))
+                submenu.item(toggle_category_item(item, &state, &event, name, busy))
             });
             if event.categories.is_empty() {
                 return submenu;
