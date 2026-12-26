@@ -290,6 +290,23 @@ pub trait Remote {
         Err(Error::Unsupported("deleting library files"))
     }
 
+    fn can_attempt_access_overview(&self) -> bool {
+        false
+    }
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        None
+    }
+
+    async fn library_access_overview(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        Err(session::AccessOverviewError::Unsupported)
+    }
+
     fn can_attempt_folder_download(&self) -> bool {
         false
     }
@@ -1366,6 +1383,27 @@ impl Remote for Graph {
         Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
     }
 
+    fn can_attempt_access_overview(&self) -> bool {
+        self.session().is_native() && !self.session().is_revoked()
+    }
+
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        self.session().epoch_guard(self.session().cache_key())
+    }
+
+    async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        if !self.can_attempt_access_overview() {
+            return Err(session::AccessOverviewError::Unsupported);
+        }
+        Graph::library_access_overview(self, parent, listed, expected_key, cancelled).await
+    }
+
     fn can_attempt_folder_download(&self) -> bool {
         self.session().is_native() && !self.session().is_revoked()
     }
@@ -2174,6 +2212,7 @@ mod tests {
         .unwrap();
         let graph = Graph::new(session);
         assert!(!Remote::can_attempt_folder_download(&graph));
+        assert!(!Remote::can_attempt_access_overview(&graph));
         let parent = DriveFolder {
             drive_id: "b!drive".into(),
             item_id: "parent".into(),
@@ -2186,6 +2225,17 @@ mod tests {
         assert!(matches!(
             Remote::prepare_folder_download(&graph, &parent, &entry, &AtomicBool::new(false)).await,
             Err(FolderDownloadApiError::Unsupported)
+        ));
+        assert!(matches!(
+            Remote::library_access_overview(
+                &graph,
+                &parent,
+                &entry,
+                (0, 0),
+                &AtomicBool::new(false)
+            )
+            .await,
+            Err(session::AccessOverviewError::Unsupported)
         ));
     }
 
