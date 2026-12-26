@@ -3248,6 +3248,13 @@ impl AppState {
             }
             BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
+                if self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|previous| !Arc::ptr_eq(previous, &engine))
+                {
+                    self.cancel_org_foreground_operations();
+                }
                 self.engine = Some(engine);
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);

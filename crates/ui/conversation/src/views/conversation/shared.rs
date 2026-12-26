@@ -12,6 +12,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
+use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use store::ChannelTabRecord;
 use teams_core::{DriveEntry, DriveFolder};
 
@@ -52,6 +54,17 @@ impl Drop for BulkDeleteCancellation {
     fn drop(&mut self) {
         self.flag.store(true, Ordering::Release);
     }
+}
+
+struct FolderArchiveContext {
+    conversation: String,
+    folder: DriveFolder,
+    entry: DriveEntry,
+    index: usize,
+    generation: u64,
+    org_epoch: usize,
+    demo: bool,
+    engine: Option<Weak<Engine>>,
 }
 
 #[derive(Clone)]
@@ -857,6 +870,9 @@ impl ConversationView {
                     self.download_library_entry(&conversation_id, &entry, cx);
                 }
             }
+            SharedCommand::DownloadFolder(index, generation) => {
+                self.download_folder_archive(index, generation, cx);
+            }
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
@@ -958,6 +974,221 @@ impl ConversationView {
                 self.select_pane(ChannelPane::Posts, cx);
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
+        }
+    }
+
+    fn folder_archive_context_matches(&self, context: &FolderArchiveContext, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        !self.covered
+            && state.shown
+            && state.org_visibility_epoch() == context.org_epoch
+            && state.mode.demo == context.demo
+            && self.conversation_id().as_deref() == Some(context.conversation.as_str())
+            && self
+                .shared
+                .path
+                .as_ref()
+                .is_some_and(|path| path.current() == &context.folder)
+            && self
+                .library_entry(context.index, context.generation)
+                .as_ref()
+                == Some(&context.entry)
+            && (context.demo
+                || context
+                    .engine
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .zip(state.engine.as_ref())
+                    .is_some_and(|(old, current)| Arc::ptr_eq(&old, current)))
+    }
+
+    fn download_folder_archive(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        let Some(folder) = self.shared.path.as_ref().map(|p| p.current().clone()) else {
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        if !entry.is_folder() || !entry.can_modify_in(&folder) {
+            return;
+        }
+        let (demo, engine, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.mode.demo,
+                state.engine.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        if !demo
+            && !engine
+                .as_ref()
+                .is_some_and(|engine| engine.can_attempt_folder_download())
+        {
+            self.show_notice(&tr("shared_tab.folder_archive_unsupported"), cx);
+            return;
+        }
+        let Some(permit) = try_folder_archive_permit() else {
+            self.show_notice(&tr("shared_tab.folder_archive_busy"), cx);
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(epoch, &cancelled)
+        }) {
+            return;
+        }
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry,
+            index,
+            generation,
+            org_epoch: epoch,
+            demo,
+            engine: if demo {
+                None
+            } else {
+                engine.as_ref().map(Arc::downgrade)
+            },
+        };
+        if demo {
+            let result = PreparedFolderArchive::prepare_demo(
+                &self.demo_library,
+                &context.folder,
+                &context.entry,
+            );
+            self.folder_archive_prepared(context, result, cancelled, permit, cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
+        let (parent, listed, flag) = (
+            context.folder.clone(),
+            context.entry.clone(),
+            cancelled.clone(),
+        );
+        let receiver = runtime::spawn(async move {
+            PreparedFolderArchive::prepare_work(&engine, &parent, &listed, &flag).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err(FolderArchiveError::Stopped));
+            this.update(cx, |this, cx| {
+                this.folder_archive_prepared(context, result, cancelled, permit, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn folder_archive_prepared(
+        &mut self,
+        context: FolderArchiveContext,
+        result: Result<PreparedFolderArchive, FolderArchiveError>,
+        cancelled: Arc<AtomicBool>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        cx: &mut Context<Self>,
+    ) {
+        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+            cancelled.store(true, Ordering::Release);
+            return;
+        }
+        let prepared = match result {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.show_notice(&folder_archive_error_message(&error), cx);
+                return;
+            }
+        };
+        let ask = downloads::load_ask_where(&self.app.read(cx).store);
+        if !ask {
+            let directory = if context.demo {
+                downloads::demo_directory()
+            } else {
+                downloads::downloads_directory()
+            };
+            if std::fs::create_dir_all(&directory).is_err() {
+                self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
+                return;
+            }
+            self.queue_folder_archive(context, prepared, directory, cancelled, permit, cx);
+            return;
+        }
+        let prompt = tr_with(
+            "shared_tab.folder_archive_destination",
+            &[
+                ("count", &prepared.file_count().to_string()),
+                (
+                    "size",
+                    &app_base::format::file_size_label(prepared.total_bytes()),
+                ),
+            ],
+        );
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            if paths.len() != 1 {
+                return;
+            }
+            let directory = paths.remove(0);
+            this.update(cx, |this, cx| {
+                this.queue_folder_archive(context, prepared, directory, cancelled, permit, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn queue_folder_archive(
+        &mut self,
+        context: FolderArchiveContext,
+        prepared: PreparedFolderArchive,
+        directory: PathBuf,
+        cancelled: Arc<AtomicBool>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        cx: &mut Context<Self>,
+    ) {
+        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+            cancelled.store(true, Ordering::Release);
+            self.show_notice(&tr("shared_tab.folder_archive_cancelled"), cx);
+            return;
+        }
+        let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
+            self.show_notice(&tr("shared_tab.folder_archive_failed"), cx);
+            return;
+        };
+        let target = directory.join(prepared.suggested_name());
+        let started = self.app.update(cx, |state, cx| {
+            state.start_folder_archive(
+                &context.conversation,
+                context.org_epoch,
+                prepared,
+                target,
+                destination,
+                cancelled,
+                permit,
+                cx,
+            )
+        });
+        if !started {
+            self.show_notice(&tr("shared_tab.folder_archive_cancelled"), cx);
         }
     }
 

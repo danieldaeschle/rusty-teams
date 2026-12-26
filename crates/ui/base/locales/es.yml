@@ -987,6 +987,14 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  folder_archive_download: "Descargar carpeta (ZIP)"
+  folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
+  folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
+  folder_archive_unsupported: "La descarga de carpetas no está disponible en esta organización. Abra la carpeta en SharePoint para descargarla."
+  folder_archive_limit: "No se puede archivar esta carpeta de forma segura. Límite: 500 elementos, 3 GiB; se rechazan nombres no compatibles."
+  folder_archive_cancelled: "Descarga de carpeta cancelada o contexto modificado."
+  folder_archive_failed: "No se pudo completar el ZIP. No se publicó ningún archivo."
+  folder_archive_timeout: "Se agotó el tiempo de descarga del ZIP."
   bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
   bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
   bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
