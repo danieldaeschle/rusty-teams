@@ -4950,10 +4950,31 @@ async fn read_messages_keeps_cached_receipt_when_refresh_fails() {
     );
 }
 
+/// Plays the app for one draft_new_chat: takes the draft and gives the answer.
+fn answer_next_draft(
+    harness: &Harness,
+    answer: Result<(), String>,
+) -> tokio::task::JoinHandle<mcp::NewChatDraft> {
+    let hub = harness.hub.clone();
+    let mut ui = std::mem::replace(
+        &mut *harness.ui.lock().unwrap(),
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    tokio::spawn(async move {
+        loop {
+            if let Some(UiEvent::NewChatDrafted(draft)) = ui.recv().await {
+                hub.new_chat_answered(&draft.id, answer);
+                return draft;
+            }
+        }
+    })
+}
+
 #[tokio::test]
 async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
+    let app = answer_next_draft(&harness, Ok(()));
     let (error, text) = call(
         &client,
         "draft_new_chat",
@@ -4968,10 +4989,7 @@ async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
     let result = json_of(&text);
     assert_eq!(result["state"], "drafted");
     assert_eq!(result["people"][1]["name"], "Bo External");
-    let event = harness.ui.lock().unwrap().try_recv().unwrap();
-    let UiEvent::NewChatDrafted(draft) = event else {
-        panic!("expected NewChatDrafted");
-    };
+    let draft = app.await.unwrap();
     assert_eq!(draft.topic.as_deref(), Some("Planning"));
     assert_eq!(draft.text, "Hello both");
     let ids: Vec<_> = draft
@@ -4981,9 +4999,28 @@ async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
         .collect();
     assert_eq!(ids, ["user-ann", "user-bo"]);
     assert!(
-        harness.ui.lock().unwrap().try_recv().is_err(),
-        "nothing else is proposed or sent"
+        harness.hub.pending_reactions(ALLOWED_CHAT).is_empty(),
+        "nothing is proposed or sent"
     );
+}
+
+#[tokio::test]
+async fn draft_new_chat_passes_on_why_the_app_did_not_open_it() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let app = answer_next_draft(
+        &harness,
+        Err("the user has the New chat screen open: ask them to send or close it first".to_owned()),
+    );
+    let (error, text) = call(
+        &client,
+        "draft_new_chat",
+        json!({"emails": ["ann@contoso.com"], "text": "Hi"}),
+    )
+    .await;
+    app.await.unwrap();
+    assert!(error);
+    assert!(text.contains("New chat screen open"), "{text}");
 }
 
 #[tokio::test]

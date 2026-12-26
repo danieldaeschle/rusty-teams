@@ -446,11 +446,12 @@ impl TeamsSource for AppSource {
             Ok(users
                 .into_iter()
                 .find(|user| {
-                    teams_core::native::user_has_address(
-                        user.mail.as_deref(),
-                        user.user_principal_name.as_deref(),
-                        email,
-                    )
+                    !user.id.is_empty()
+                        && teams_core::native::user_has_address(
+                            user.mail.as_deref(),
+                            user.user_principal_name.as_deref(),
+                            email,
+                        )
                 })
                 .map(|user| DirectoryPerson {
                     name: user.display_name.unwrap_or_else(|| email.to_owned()),

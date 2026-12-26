@@ -53,6 +53,8 @@ pub(crate) const NOT_LOADED: &str =
 pub(crate) const WRITE_DISABLED: &str =
     "writing is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
+/// How long draft_new_chat waits for the app to open New chat.
+const NEW_CHAT_ANSWER: Duration = Duration::from_secs(10);
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
 const MAX_FREE_WRITING_REASON: usize = 200;
 const DEFAULT_LIST_LIMIT: usize = 50;
@@ -1199,7 +1201,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Start a new chat with people who have no chat with the user yet: opens rusty-teams' New chat screen with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"drafted\" and the people found; fails listing any address that matches nobody. For an existing chat use write_message."
+        description = "Start a new chat with people who have no chat with the user yet: opens rusty-teams' New chat screen with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"drafted\" and the people found once the screen is open. Fails with the reason when an address matches nobody, when the user already has New chat open (their draft is never replaced), or when a 1:1 with that one person exists: for an existing chat use write_message."
     )]
     async fn draft_new_chat(
         &self,
@@ -1240,15 +1242,29 @@ impl TeamsTools {
         {
             return Err("leave out the user's own address".to_owned());
         }
-        let drafted = self.hub.draft_new_chat(NewChatDraft {
+        // Two addresses of one person (mail and sign-in name) are one person.
+        let mut seen = std::collections::HashSet::new();
+        people.retain(|person| seen.insert(person.user_id.clone()));
+        if checked.topic.is_some() && people.len() < 2 {
+            return Err("a group name needs at least two people".to_owned());
+        }
+        let Some((id, answer)) = self.hub.draft_new_chat(NewChatDraft {
+            id: String::new(),
             people: people.clone(),
             topic: checked.topic,
             text: checked.text,
-        });
-        if !drafted {
+        }) else {
             return Err("rusty-teams could not open the New chat screen".to_owned());
+        };
+        match tokio::time::timeout(NEW_CHAT_ANSWER, answer).await {
+            Ok(Ok(Ok(()))) => Ok(render(json!({ "state": "drafted", "people": people }))),
+            Ok(Ok(Err(reason))) => Err(reason),
+            Ok(Err(_)) => Err("rusty-teams could not open the New chat screen".to_owned()),
+            Err(_) => {
+                self.hub.forget_new_chat(&id);
+                Err("rusty-teams did not open the New chat screen in time".to_owned())
+            }
         }
-        Ok(render(json!({ "state": "drafted", "people": people })))
     }
 
     #[tool(

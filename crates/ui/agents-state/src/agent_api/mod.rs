@@ -26,6 +26,7 @@ use crate::runtime;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
+use state::chat_actions::DraftRefused;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProposalStatus {
@@ -957,7 +958,10 @@ impl AgentApi {
             return;
         }
         if let mcp::UiEvent::NewChatDrafted(draft) = event {
-            open_drafted_chat(draft, cx);
+            let id = draft.id.clone();
+            let answer = open_drafted_chat(draft, cx)
+                .map_err(|refused| drafted_chat_refusal(refused, &self.hub.policy()));
+            self.hub.new_chat_answered(&id, answer);
             return;
         }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {
@@ -1256,9 +1260,9 @@ mod tests {
 }
 
 /// An agent's draft_new_chat: New chat with the people, group name and message filled in.
-fn open_drafted_chat(draft: mcp::NewChatDraft, cx: &mut App) {
+fn open_drafted_chat(draft: mcp::NewChatDraft, cx: &mut App) -> Result<(), Option<DraftRefused>> {
     let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() else {
-        return;
+        return Err(None);
     };
     let people = draft
         .people
@@ -1268,7 +1272,34 @@ fn open_drafted_chat(draft: mcp::NewChatDraft, cx: &mut App) {
             display_name: person.name,
         })
         .collect();
-    handle.0.clone().update(cx, |state, cx| {
-        state.start_drafted_chat(people, draft.topic, draft.text, cx)
-    });
+    handle
+        .0
+        .clone()
+        .update(cx, |state, cx| {
+            state.start_drafted_chat(people, draft.topic, draft.text, cx)
+        })
+        .map_err(Some)
+}
+
+/// What draft_new_chat tells the agent when the app did not open New chat. A chat the user has
+/// not shared with agents is not named.
+fn drafted_chat_refusal(refused: Option<DraftRefused>, policy: &mcp::AgentPolicy) -> String {
+    match refused {
+        None => "rusty-teams is not ready to open the New chat screen".to_owned(),
+        Some(DraftRefused::ReadOnly) => "rusty-teams is read-only".to_owned(),
+        Some(DraftRefused::NewChatOpen) => {
+            "the user has the New chat screen open: ask them to send or close it first".to_owned()
+        }
+        Some(DraftRefused::ChatExists(chat_id))
+            if policy.can_write(mcp::ConversationKind::Chat, &chat_id) =>
+        {
+            format!(
+                "a chat with this person exists: use write_message with conversation_id {chat_id}"
+            )
+        }
+        Some(DraftRefused::ChatExists(_)) => {
+            "a chat with this person exists and the user has not allowed agents to write there"
+                .to_owned()
+        }
+    }
 }
