@@ -9188,6 +9188,107 @@ pub(crate) mod frames {
         assert!(!scheduled_saved.1);
         assert_eq!(scheduled_saved.2, None);
     }
+
+    /// Draws until the start screen is gone, then presses `keys`.
+    fn calendar_keys(visual: &mut VisualTestContext, keys: &str) {
+        for _ in 0..3 {
+            visual.executor().advance_clock(Duration::from_secs(2));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        visual.simulate_keystrokes(keys);
+        visual.run_until_parked();
+    }
+
+    fn calendar_span(
+        state: &Entity<AppState>,
+        visual: &mut VisualTestContext,
+    ) -> crate::call::week_grid::CalendarSpan {
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(state, cx)
+                .read(cx)
+                .calendar_week
+                .span
+        })
+    }
+
+    #[gpui_kit::test]
+    fn calendar_keys_work_in_month_view_after_a_click_in_the_week_grid(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let grid = visual
+            .debug_bounds("shell/islands/calendar/panels")
+            .expect("week grid");
+        click_at(&mut visual, grid.center());
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn calendar_keys_leave_the_view_alone_while_the_date_picker_is_open(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        click_control(&mut visual, "calendar-date-title");
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert!(
+            visual
+                .debug_bounds("shell/islands/calendar/date-picker")
+                .is_some()
+        );
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Week);
+        calendar_keys(&mut visual, "escape");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_open_downloads_focused(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "escape");
+        visual.dispatch_action(OpenChatsTab);
+        visual.run_until_parked();
+        open_downloads_popover(&mut visual, &state);
+        let in_popover = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("Popover"))
+            })
+        };
+        assert!(in_popover(&mut visual), "the open list has the keys");
+        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.run_until_parked();
+        assert!(in_popover(&mut visual));
+    }
+
+    #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_search_field_focused(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-e");
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        let in_field = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Input"))
+        });
+        assert!(in_field);
+    }
 }
 
 #[test]

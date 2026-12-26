@@ -419,11 +419,11 @@ impl CalendarView {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
     ) {
-        let menu_open = window
+        let popup_open = window
             .context_stack()
             .iter()
-            .any(|context| context.contains("PopupMenu"));
-        if self.covered || menu_open || window.has_active_dialog(cx) {
+            .any(|context| context.contains("PopupMenu") || context.contains("Popover"));
+        if self.covered || popup_open || window.has_active_dialog(cx) {
             cx.propagate();
             return;
         }
@@ -2682,16 +2682,20 @@ impl Render for CalendarView {
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
-                            calendar.child(month_grid(
-                                &self.calendar,
-                                start,
-                                &days,
-                                &events,
-                                &colors,
-                                today,
-                                layout.weekdays(),
-                                send_response,
-                            ))
+                            calendar.child(
+                                month_grid(
+                                    &self.calendar,
+                                    start,
+                                    &days,
+                                    &events,
+                                    &colors,
+                                    today,
+                                    layout.weekdays(),
+                                    send_response,
+                                )
+                                // Focus left on the week grid must stay on a drawn element.
+                                .track_focus(&self.grid_focus),
+                            )
                         } else {
                             let rows = v_flex()
                                 .size_full()
