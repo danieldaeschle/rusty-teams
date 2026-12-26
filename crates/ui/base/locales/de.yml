@@ -1398,6 +1398,20 @@ calendar:
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
     series: Serie
+  filter:
+    all: "Alle"
+    meetings: "Besprechungen"
+    private: "Privat"
+    title: "Filtern"
+    appointments: "Termine"
+    organizer: "Ich bin Organisator"
+    attendee: "Ich bin Teilnehmer"
+    canceled: "Abgesagt"
+    categories: "Kategorien"
+    recurrence: "Serientyp"
+    single: "Einzeln"
+    privacy: "Datenschutz"
+    not_private: "Nicht privat"
   weekday:
     mon: Montag
     tue: Dienstag

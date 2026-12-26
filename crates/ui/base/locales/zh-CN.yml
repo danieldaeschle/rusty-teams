@@ -1398,6 +1398,20 @@ calendar:
     show_all: 全部显示
     show_fewer: 显示更少
     series: 系列
+  filter:
+    all: "全部"
+    meetings: "会议"
+    private: "私密"
+    title: "筛选器"
+    appointments: "约会"
+    organizer: "我是组织者"
+    attendee: "我是与会者"
+    canceled: "已取消"
+    categories: "类别"
+    recurrence: "重复周期"
+    single: "单次"
+    privacy: "隐私"
+    not_private: "非私密"
   weekday:
     mon: 星期一
     tue: 星期二

@@ -752,6 +752,20 @@ calendar:
     show_all: Mostrar todo
     show_fewer: Mostrar menos
     series: Serie
+  filter:
+    all: "Todos"
+    meetings: "Reuniones"
+    private: "Privado"
+    title: "Filtrar"
+    appointments: "Citas"
+    organizer: "Soy el organizador"
+    attendee: "Soy asistente"
+    canceled: "Cancelados"
+    categories: "Categorías"
+    recurrence: "Periodicidad"
+    single: "Único"
+    privacy: "Privacidad"
+    not_private: "No privado"
   weekday:
     mon: Lunes
     tue: Martes

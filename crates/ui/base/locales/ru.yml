@@ -1398,6 +1398,20 @@ calendar:
     show_all: Показать все
     show_fewer: Показать меньше
     series: Ряд
+  filter:
+    all: "Все"
+    meetings: "Собрания"
+    private: "Частное"
+    title: "Фильтр"
+    appointments: "Встречи без участников"
+    organizer: "Я организатор"
+    attendee: "Я участник"
+    canceled: "Отмененные"
+    categories: "Категории"
+    recurrence: "Повторение"
+    single: "Однократные"
+    privacy: "Конфиденциальность"
+    not_private: "Не частные"
   weekday:
     mon: Понедельник
     tue: Вторник

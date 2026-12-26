@@ -1398,6 +1398,20 @@ calendar:
     show_all: Tout afficher
     show_fewer: Afficher moins
     series: Série
+  filter:
+    all: "Tout"
+    meetings: "Réunions"
+    private: "Privé"
+    title: "Filtrer"
+    appointments: "Rendez-vous"
+    organizer: "Je suis l’organisateur"
+    attendee: "Je suis participant"
+    canceled: "Annulé"
+    categories: "Catégories"
+    recurrence: "Périodicité"
+    single: "Unique"
+    privacy: "Confidentialité"
+    not_private: "Non privé"
   weekday:
     mon: Lundi
     tue: Mardi

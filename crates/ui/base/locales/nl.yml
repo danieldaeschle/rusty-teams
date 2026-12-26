@@ -740,6 +740,20 @@ calendar:
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks
+  filter:
+    all: "Alles"
+    meetings: "Vergaderingen"
+    private: "Privé"
+    title: "Filteren"
+    appointments: "Afspraken"
+    organizer: "Ik ben de organisator"
+    attendee: "Ik ben deelnemer"
+    canceled: "Geannuleerd"
+    categories: "Categorieën"
+    recurrence: "Terugkeerpatroon"
+    single: "Eenmalig"
+    privacy: "Privacy"
+    not_private: "Niet privé"
   weekday:
     mon: Maandag
     tue: Dinsdag

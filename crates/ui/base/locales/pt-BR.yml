@@ -1398,6 +1398,20 @@ calendar:
     show_all: Mostrar todos
     show_fewer: Mostrar menos
     series: Série
+  filter:
+    all: "Todas"
+    meetings: "Reuniões"
+    private: "Particular"
+    title: "Filtrar"
+    appointments: "Compromissos"
+    organizer: "Sou o organizador"
+    attendee: "Sou participante"
+    canceled: "Cancelados"
+    categories: "Categorias"
+    recurrence: "Recorrência"
+    single: "Único"
+    privacy: "Privacidade"
+    not_private: "Não particular"
   weekday:
     mon: Segunda-feira
     tue: Terça-feira
