@@ -517,7 +517,7 @@ settings:
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
     removing: "Usuwanie..."
     organize: "Porządkowanie mojej listy czatów"
-    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje oraz zapisywać wiadomości. Nikt inny tego nie widzi"
+    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Nikt inny tego nie widzi"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

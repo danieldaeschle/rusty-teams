@@ -74,7 +74,7 @@ const REFRESH_MEMORY: Duration = Duration::from_secs(300);
 const DEFAULT_WAIT_SECONDS: u64 = 25;
 const MAX_WAIT_SECONDS: u64 = 50;
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
-const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
+pub(crate) const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
 const MAX_POST_SUBJECT_CHARACTERS: usize = 255;
 const MAX_ARGUMENT_CHARACTERS: usize = 2_000;
 pub(crate) const MAX_PRESENCE_PEOPLE: usize = 20;
@@ -2568,6 +2568,21 @@ fn validate_mentions(
         ));
     }
     Ok(validated)
+}
+
+/// The people a text mentions with `@Full Name`, and the names that did not match.
+pub(crate) fn mentions_in(
+    source: &dyn TeamsSource,
+    store: &Store,
+    conversation_id: &str,
+    markdown: &str,
+) -> Result<(Vec<ProposalMention>, Vec<String>), String> {
+    let people = people_of(store, conversation_id)?;
+    let found = auto_mentions(source, &people, markdown, Vec::new())?;
+    if found.mentions.len() > MAX_PROPOSAL_MENTIONS {
+        return Err(format!("at most {MAX_PROPOSAL_MENTIONS} mentions"));
+    }
+    Ok((found.mentions, found.not_mentioned))
 }
 
 struct AutoMentions {

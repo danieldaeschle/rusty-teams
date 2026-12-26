@@ -31,7 +31,7 @@ pub mod demo_meetings;
 pub mod demo_profiles;
 pub mod directory_stills;
 pub mod download_actions;
-mod draft_sync;
+pub mod draft_sync;
 pub mod emoji;
 pub mod external_browser;
 pub mod folder_archive;

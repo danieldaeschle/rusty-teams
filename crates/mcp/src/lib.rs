@@ -32,11 +32,11 @@ pub use settings::{
     save as save_policy,
 };
 pub use source::{
-    BusySlot, CreatedMeeting, DirectoryPerson, EncodedImage, FileInfo, FilePicture, FolderEdit,
-    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, ListChange, Meeting, MeetingAttendee,
-    MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PresenceInfo, QuoteInfo,
-    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
-    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    BusySlot, CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FileInfo, FilePicture,
+    FolderEdit, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, ListChange, Meeting,
+    MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PresenceInfo,
+    QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo,
+    ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 pub use tools::without_hidden_characters;
 

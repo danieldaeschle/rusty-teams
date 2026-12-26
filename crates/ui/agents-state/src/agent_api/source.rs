@@ -10,18 +10,20 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, EncodedImage, FolderEdit,
-    ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
-    PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
-    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage,
+    FolderEdit, ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
+    PersonAvailability, PresenceInfo, ProposalMention, ReadReceiptInfo, ReceiptReaderInfo,
+    SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript,
+    TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::{CoreEvent, FolderChange};
+use teams_core::{CoreEvent, FolderChange, MentionInput};
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
 use crate::backend::Engine;
+use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
 
 /// Meeting details asked for at the same time: a busy two months can hold hundreds.
@@ -602,6 +604,49 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))
         })
+    }
+
+    fn draft(&self, conversation_id: &str) -> Result<Option<DraftInfo>, SourceError> {
+        let failed = |error: store::Error| SourceError::Failed(error.to_string());
+        let Some(record) = self.store.draft(conversation_id).map_err(failed)? else {
+            return Ok(None);
+        };
+        // One this version cannot read may hold anything.
+        let (text, has_more) =
+            draft_text(&record).unwrap_or_else(|| (record.preview.clone(), true));
+        Ok(Some(DraftInfo {
+            text,
+            updated_at: record.updated_at,
+            has_more,
+        }))
+    }
+
+    fn replace_draft(
+        &self,
+        conversation_id: &str,
+        text: Option<(&str, &[ProposalMention])>,
+    ) -> Result<(), SourceError> {
+        let failed = |error: store::Error| SourceError::Failed(error.to_string());
+        let record = text
+            .map(|(markdown, mentions)| {
+                let mentions = (mentions.iter())
+                    .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
+                    .collect();
+                text_draft(conversation_id, markdown, mentions)
+                    .ok_or_else(|| SourceError::Failed("the draft cannot be stored".to_owned()))
+            })
+            .transpose()?;
+        let current = self.store.draft(conversation_id).map_err(failed)?;
+        let expected = current.as_ref().map(|current| current.payload.as_str());
+        let replaced = (self.store)
+            .replace_draft(conversation_id, expected, record.as_ref())
+            .map_err(failed)?;
+        if !replaced {
+            return Err(SourceError::Failed(
+                "the draft just changed in the app".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn change_list<'a>(

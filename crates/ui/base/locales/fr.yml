@@ -517,7 +517,7 @@ settings:
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
     removing: "Suppression..."
     organize: "Organiser ma liste de conversations"
-    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections et enregistrer des messages. Personne d'autre ne le voit"
+    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Personne d'autre ne le voit"
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"

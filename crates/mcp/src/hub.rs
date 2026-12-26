@@ -646,6 +646,8 @@ pub enum UiEvent {
         conversation_id: String,
     },
     NewChatDrafted(NewChatDraft),
+    /// The command wrote or removed what the user typed in a conversation.
+    TypedDraftChanged,
 }
 
 #[derive(Default)]
@@ -790,6 +792,10 @@ impl AgentHub {
 
     pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
         self.lock().app_sessions.get(session_id)?.agent.clone()
+    }
+
+    pub(crate) fn typed_draft_changed(&self) {
+        let _ = self.ui.send(UiEvent::TypedDraftChanged);
     }
 
     pub fn schedule_wakeup(

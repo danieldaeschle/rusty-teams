@@ -22,13 +22,14 @@ use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, availability_request, meeting_draft,
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
-use crate::source::{FolderEdit, ListChange, SourceError, TeamsSource};
+use crate::source::{DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource};
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
-    MAX_PRESENCE_PEOPLE, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams,
-    RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind,
-    conversation_kind, is_one_on_one_chat_id, message_view, people_of, timestamp,
+    MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams,
+    RecentMessagesParams, RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams,
+    allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id, mentions_in, message_view,
+    people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -200,6 +201,9 @@ async fn answer(
             Ok(asked) => commands.delete_folder(asked).await,
             Err(error) => Err(error),
         },
+        ("draft", "get") => parse(&body).and_then(|asked| commands.draft(asked)),
+        ("draft", "set") => parse(&body).and_then(|asked| commands.set_draft(asked)),
+        ("draft", "delete") => parse(&body).and_then(|asked| commands.delete_draft(asked)),
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
         ("member", "list") => match parse(&body) {
             Ok(asked) => commands.members(asked).await,
@@ -351,6 +355,17 @@ struct NewFolderAsked {
 struct FolderTitleAsked {
     folder: String,
     title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DraftAsked {
+    conversation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DraftTextAsked {
+    conversation: String,
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -784,6 +799,74 @@ impl Commands {
             .await
             .map_err(Failure::from_source)?;
         Ok(json!({"id": folder.id, "title": folder.name}))
+    }
+
+    /// What the user typed and did not send. Reading it needs the same right as changing it: they
+    /// may never have meant to show it to anyone.
+    fn typed_draft(&self, conversation: &str) -> Result<DraftInfo, Failure> {
+        self.may_organize()?;
+        self.readable(self.store()?.as_ref(), conversation)?;
+        self.source
+            .draft(conversation)
+            .map_err(Failure::from_source)?
+            .ok_or_else(|| Failure::not_found("no draft in this conversation".to_owned()))
+    }
+
+    fn draft(&self, asked: DraftAsked) -> Answer {
+        let draft = self.typed_draft(&asked.conversation)?;
+        Ok(json!({
+            "conversation_id": asked.conversation,
+            "text": draft.text,
+            "updated_at": timestamp(draft.updated_at),
+            "has_more": draft.has_more,
+        }))
+    }
+
+    fn set_draft(&self, asked: DraftTextAsked) -> Answer {
+        self.may_organize()?;
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        let text = asked.text.trim();
+        if text.is_empty() {
+            return Err(Failure::argument(
+                "the draft needs a text, use draft delete to remove it",
+            ));
+        }
+        if text.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(Failure::argument(format!(
+                "the draft may have at most {MAX_PROPOSAL_CHARACTERS} characters"
+            )));
+        }
+        let known = self
+            .source
+            .draft(&asked.conversation)
+            .map_err(Failure::from_source)?;
+        if known.is_some_and(|draft| draft.has_more) {
+            return Err(Failure::argument(
+                "the draft there has pictures, files, a quote or a subject. Change it in the app, or remove it with draft delete first",
+            ));
+        }
+        let (mentions, not_mentioned) =
+            mentions_in(self.source.as_ref(), &store, &asked.conversation, text)
+                .map_err(Failure::argument)?;
+        self.source
+            .replace_draft(&asked.conversation, Some((text, &mentions)))
+            .map_err(Failure::from_source)?;
+        self.hub.typed_draft_changed();
+        let mut item = json!({"conversation_id": asked.conversation});
+        if !not_mentioned.is_empty() {
+            item["not_mentioned"] = json!(not_mentioned);
+        }
+        Ok(item)
+    }
+
+    fn delete_draft(&self, asked: DraftAsked) -> Answer {
+        self.typed_draft(&asked.conversation)?;
+        self.source
+            .replace_draft(&asked.conversation, None)
+            .map_err(Failure::from_source)?;
+        self.hub.typed_draft_changed();
+        Ok(json!({"conversation_id": asked.conversation}))
     }
 
     /// Changes only the user's own list, so there is no review.

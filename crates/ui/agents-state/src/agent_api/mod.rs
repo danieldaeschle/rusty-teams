@@ -88,6 +88,11 @@ pub struct AgentApi {
     personal_messages: bridge::PersonalMessages,
 }
 
+/// The command wrote or removed a draft in the store of the home org.
+pub struct TypedDraftChanged;
+
+impl EventEmitter<TypedDraftChanged> for AgentApi {}
+
 struct AgentApiHandle(Entity<AgentApi>);
 
 impl Global for AgentApiHandle {}
@@ -228,6 +233,20 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
+    })
+    .detach();
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    let app = app.downgrade();
+    cx.subscribe(&api, move |api, _: &TypedDraftChanged, cx| {
+        let store = api.read(cx).store.clone();
+        app.update(cx, |state, cx| {
+            if Arc::ptr_eq(&state.store, &store) {
+                state.stored_drafts_changed(cx);
+            }
+        })
+        .ok();
     })
     .detach();
 }
@@ -994,6 +1013,10 @@ impl AgentApi {
                 Err("writing is turned off".to_owned())
             };
             self.hub.new_chat_answered(&id, answer);
+            return;
+        }
+        if matches!(event, mcp::UiEvent::TypedDraftChanged) {
+            cx.emit(TypedDraftChanged);
             return;
         }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {

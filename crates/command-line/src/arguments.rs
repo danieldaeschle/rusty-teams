@@ -45,6 +45,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: FolderVerb,
     },
+    /// What you typed in a conversation and did not send.
+    Draft {
+        #[command(subcommand)]
+        verb: DraftVerb,
+    },
     /// Teams with a channel you allowed.
     Team {
         #[command(subcommand)]
@@ -194,6 +199,22 @@ pub enum FolderVerb {
     /// Deletes a section you made. Its conversations stay in the chat list.
     Delete {
         folder: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DraftVerb {
+    Get {
+        conversation: String,
+    },
+    /// Puts a text in the compose box, in place of what is there. It is not sent.
+    Set {
+        conversation: String,
+        /// Markdown, or - to read it from the input.
+        text: String,
+    },
+    Delete {
+        conversation: String,
     },
 }
 
@@ -509,6 +530,20 @@ pub async fn folder(verb: FolderVerb, printer: &mut Printer) -> Result<(), Failu
         FolderVerb::Delete { folder } => ("delete", json!({"folder": folder})),
     };
     let done = client.ask("folder", verb, &asked_for).await?;
+    printer.single(&done, fields)
+}
+
+pub async fn draft(verb: DraftVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let (verb, asked_for) = match verb {
+        DraftVerb::Get { conversation } => ("get", json!({"conversation": conversation})),
+        DraftVerb::Set { conversation, text } => {
+            let text = write::text(Some(text))?;
+            ("set", json!({"conversation": conversation, "text": text}))
+        }
+        DraftVerb::Delete { conversation } => ("delete", json!({"conversation": conversation})),
+    };
+    let done = client.ask("draft", verb, &asked_for).await?;
     printer.single(&done, fields)
 }
 
@@ -867,6 +902,8 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams draft set 19:x hello"));
+        assert!(!parses("teams draft set 19:x"));
         assert!(parses("teams message send 19:x hello --at +1d"));
         assert!(!parses(
             "teams message send 19:x hello --at +1d --file a.pdf"

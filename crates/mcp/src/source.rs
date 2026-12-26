@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use store::{MessageRecord, SavedRecording, Store};
 
+use crate::hub::ProposalMention;
 use crate::policy::ConversationKind;
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
@@ -279,6 +280,15 @@ pub struct ScheduledInfo {
     pub delivery_state: Option<String>,
 }
 
+/// What the user typed in a conversation and did not send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftInfo {
+    pub text: String,
+    pub updated_at: DateTime<Utc>,
+    /// It has pictures, files, a quote or a subject, which a new text would take away.
+    pub has_more: bool,
+}
+
 /// A change of the user's own chat list. Nobody else notices it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListChange {
@@ -463,5 +473,18 @@ pub trait TeamsSource: Send + Sync + 'static {
         _change: ListChange,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
+    }
+
+    fn draft(&self, _conversation_id: &str) -> Result<Option<DraftInfo>, SourceError> {
+        Err(SourceError::Unsupported("drafts"))
+    }
+
+    /// Puts Markdown in place of the draft, or removes the draft.
+    fn replace_draft(
+        &self,
+        _conversation_id: &str,
+        _text: Option<(&str, &[ProposalMention])>,
+    ) -> Result<(), SourceError> {
+        Err(SourceError::Unsupported("drafts"))
     }
 }

@@ -109,6 +109,8 @@ while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
 
 Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
 
+`draft get ID` shows what you typed in a conversation and did not send, `draft set ID TEXT` puts a text in the compose box and `draft delete ID` empties it. Nothing is sent. `get` returns plain text, and `has_more` when the draft also has pictures, files, a quote or a subject. `set` refuses to replace such a draft.
+
 ## Calendar and events
 
 ```bash

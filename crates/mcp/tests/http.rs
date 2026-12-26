@@ -9,9 +9,9 @@ use mcp::{
     Access, AgentHub, AgentPolicy, AppSession, BusySlot, ConversationKind, CreatedMeeting,
     DirectoryPerson, EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo, ImageKind,
     LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome, MentionInfo, MessageAction,
-    MessageExtras, Outcome, PersonAvailability, PresenceInfo, QuoteInfo, ReactionInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, ServerHandle, SourceError, SourceFuture,
-    TeamsSource, Transcript, TranscriptTurn, UiEvent,
+    MessageExtras, Outcome, PersonAvailability, PresenceInfo, ProposalMention, QuoteInfo,
+    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, ServerHandle, SourceError,
+    SourceFuture, TeamsSource, Transcript, TranscriptTurn, UiEvent,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -94,6 +94,16 @@ fn folder(id: &str, kind: &str, ids: &[&str]) -> store::FolderRecord {
         unread_only: false,
         conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         emoji: None,
+    }
+}
+
+fn typed(payload: &str, mentions: usize) -> store::DraftRecord {
+    store::DraftRecord {
+        conversation_id: ALLOWED_CHAT.to_owned(),
+        payload: payload.to_owned(),
+        preview: mentions.to_string(),
+        images: Vec::new(),
+        updated_at: Utc::now(),
     }
 }
 
@@ -189,6 +199,28 @@ impl TeamsSource for FakeSource {
         message_id: &'a str,
     ) -> SourceFuture<'a, String> {
         Box::pin(async move { Ok(format!("https://teams.example/{message_id}")) })
+    }
+
+    fn draft(&self, conversation_id: &str) -> Result<Option<mcp::DraftInfo>, SourceError> {
+        let draft = self.store.draft(conversation_id).unwrap();
+        Ok(draft.map(|draft| mcp::DraftInfo {
+            has_more: draft.payload == "picture",
+            text: draft.payload,
+            updated_at: draft.updated_at,
+        }))
+    }
+
+    fn replace_draft(
+        &self,
+        conversation_id: &str,
+        text: Option<(&str, &[ProposalMention])>,
+    ) -> Result<(), SourceError> {
+        let Some((text, mentions)) = text else {
+            self.store.delete_draft(conversation_id).unwrap();
+            return Ok(());
+        };
+        self.store.save_draft(&typed(text, mentions.len())).unwrap();
+        Ok(())
     }
 
     fn edit_folders(&self, edit: mcp::FolderEdit) -> SourceFuture<'_, ()> {
@@ -3070,6 +3102,43 @@ async fn the_command_saves_messages_it_may_read() {
     let asked = json!({"conversation": ALLOWED_CHAT, "message": message});
     let (_, item) = command(&harness, "message/get", asked).await;
     assert_eq!(item["link"], format!("https://teams.example/{message}"));
+}
+
+#[tokio::test]
+async fn the_command_keeps_drafts_and_never_replaces_one_with_a_picture() {
+    let harness = Harness::start(true).await;
+    let here = json!({"conversation": ALLOWED_CHAT});
+    let set = |conversation: &str, text: &str| json!({"conversation": conversation, "text": text});
+    let (status, _) = command(&harness, "draft/get", here.clone()).await;
+    assert_eq!(status, 403);
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    for (path, asked, expected) in [
+        ("draft/get", here.clone(), 404),
+        ("draft/delete", here.clone(), 404),
+        ("draft/set", set(ALLOWED_CHAT, " "), 400),
+        ("draft/set", set(HIDDEN_CHAT, "x"), 404),
+        ("draft/get", json!({"conversation": HIDDEN_CHAT}), 404),
+        ("draft/set", set(ALLOWED_CHAT, " later "), 200),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+    let (_, draft) = command(&harness, "draft/get", here.clone()).await;
+    assert_eq!(
+        (&draft["text"], &draft["has_more"]),
+        (&json!("later"), &json!(false))
+    );
+
+    harness.store.save_draft(&typed("picture", 0)).unwrap();
+    let (status, _) = command(&harness, "draft/set", set(ALLOWED_CHAT, "x")).await;
+    assert_eq!(status, 400);
+    let (status, _) = command(&harness, "draft/delete", here).await;
+    assert_eq!(status, 200);
+    assert!(harness.store.draft(ALLOWED_CHAT).unwrap().is_none());
 }
 
 #[tokio::test]

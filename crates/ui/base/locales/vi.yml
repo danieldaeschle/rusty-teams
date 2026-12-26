@@ -517,7 +517,7 @@ settings:
     port_invalid: "Nhập cổng từ 1 đến 65535. Chưa lưu gì cả."
     removing: "Đang gỡ bỏ..."
     organize: "Sắp xếp danh sách trò chuyện của tôi"
-    organize_detail: "Lệnh \"teams\" có thể ghim, tắt tiếng và ẩn cuộc trò chuyện, thay đổi các mục và lưu tin nhắn. Không ai khác nhận thấy"
+    organize_detail: "Lệnh \"teams\" có thể ghim, tắt tiếng và ẩn cuộc trò chuyện, thay đổi các mục, lưu tin nhắn, đọc và viết bản nháp của bạn. Không ai khác nhận thấy"
     review: "Duyệt trước khi gửi"
     review_off: "Tắt: trợ lý AI gửi và bày tỏ cảm xúc ngay lập tức dưới danh nghĩa của bạn"
     review_on: "Thẻ phía trên khung soạn thảo, ghi chú dưới tin nhắn. Bạn quyết định"

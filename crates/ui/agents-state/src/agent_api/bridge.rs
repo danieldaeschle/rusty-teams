@@ -167,7 +167,8 @@ pub fn apply(
         | UiEvent::WakeupScheduled(_)
         | UiEvent::RevisionRequested(_)
         | UiEvent::AgentListening { .. }
-        | UiEvent::NewChatDrafted(_) => {}
+        | UiEvent::NewChatDrafted(_)
+        | UiEvent::TypedDraftChanged => {}
     }
 }
 
