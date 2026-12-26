@@ -5,6 +5,7 @@ pub mod extras;
 pub mod files;
 pub mod image_scale;
 pub mod meetings;
+mod new_chat;
 pub mod pending;
 pub mod source;
 
@@ -978,6 +979,21 @@ impl AgentApi {
             if let Some(runs) = crate::agents::runs_handle(cx) {
                 cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
             }
+            return;
+        }
+        if let mcp::UiEvent::NewChatDrafted(draft) = event {
+            let id = draft.id.clone();
+            if !self.hub.new_chat_waits(&id) {
+                return;
+            }
+            let policy = self.hub.policy();
+            // The addresses were looked up since the first check.
+            let answer = if policy.enabled && policy.write {
+                new_chat::offer(draft, cx).map_err(|refused| new_chat::refusal(refused, &policy))
+            } else {
+                Err("writing is turned off".to_owned())
+            };
+            self.hub.new_chat_answered(&id, answer);
             return;
         }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {

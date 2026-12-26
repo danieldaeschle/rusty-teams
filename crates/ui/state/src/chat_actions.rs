@@ -540,6 +540,48 @@ impl AppState {
         true
     }
 
+    /// An agent's draft_new_chat (MCP): New chat with the people, group name and message filled
+    /// in. Nothing is created or sent until the user presses Send. It never takes over a New chat
+    /// the user has open, and never fills in the compose box of a chat that exists.
+    pub fn start_drafted_chat(
+        &mut self,
+        people: Vec<MemberRecord>,
+        group_name: Option<String>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DraftRefused> {
+        self.check_drafted_chat(&people)?;
+        let start = NewChatStart {
+            people,
+            group_name,
+            text: Some(text),
+        };
+        self.start_chat(start, cx);
+        Ok(())
+    }
+
+    /// Whether `start_drafted_chat` would open New chat for these people now.
+    pub fn check_drafted_chat(&self, people: &[MemberRecord]) -> Result<(), DraftRefused> {
+        if self.mode.read_only {
+            return Err(DraftRefused::ReadOnly);
+        }
+        if self.new_chat {
+            return Err(DraftRefused::NewChatOpen);
+        }
+        let me = self.directory.me.as_ref().map(|me| me.user_id.clone());
+        let mut others = people
+            .iter()
+            .filter(|person| person.user_id.is_some() && person.user_id != me);
+        if let (Some(person), None) = (others.next(), others.next())
+            && let Some(user_id) = person.user_id.as_deref()
+            && let Some(chat) =
+                existing_one_on_one(&self.sidebar.chats, self.directory.me.as_ref(), user_id)
+        {
+            return Err(DraftRefused::ChatExists(chat.id.clone()));
+        }
+        Ok(())
+    }
+
     fn start_chat(&mut self, mut start: NewChatStart, cx: &mut Context<Self>) {
         let me = self.directory.me.as_ref().map(|me| me.user_id.clone());
         let mut seen = HashSet::new();
@@ -774,7 +816,7 @@ mod tests {
     use gpui_kit::{AppContext, TestAppContext};
     use store::{ChatRecord, Store};
 
-    use super::{ignore_missing_one_on_one, restore_missing_one_on_one};
+    use super::{DraftRefused, ignore_missing_one_on_one, restore_missing_one_on_one};
     use crate::app_state::{AppState, Mode, test_engine};
     use crate::data::AvatarState;
 
@@ -845,6 +887,62 @@ mod tests {
                         .is_missing_thread()
                 );
             }
+        });
+    }
+
+    fn member(user_id: &str) -> store::MemberRecord {
+        store::MemberRecord {
+            user_id: Some(user_id.into()),
+            display_name: user_id.into(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_draft_never_takes_over_new_chat_or_an_existing_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        app.update(cx, |state, cx| {
+            state.directory.me = Some(crate::data::Person {
+                user_id: "me".into(),
+                display_name: "Me".into(),
+            });
+            state.sidebar.chats = vec![ChatRecord {
+                members: vec![member("me"), member("ann")],
+                ..chat("19:ann_me@unq.gbl.spaces", "oneOnOne")
+            }];
+            assert_eq!(
+                state.start_drafted_chat(vec![member("ann")], None, "Hi".into(), cx),
+                Err(DraftRefused::ChatExists("19:ann_me@unq.gbl.spaces".into()))
+            );
+            assert!(!state.new_chat);
+
+            let both = vec![member("ann"), member("bo")];
+            let drafted =
+                state.start_drafted_chat(both.clone(), Some("Plan".into()), "Hi".into(), cx);
+            assert_eq!(drafted, Ok(()));
+            assert!(state.new_chat);
+            assert_eq!(state.new_chat_start.people, both);
+            assert_eq!(state.new_chat_start.group_name.as_deref(), Some("Plan"));
+            assert_eq!(state.new_chat_start.text.as_deref(), Some("Hi"));
+
+            assert_eq!(
+                state.start_drafted_chat(vec![member("cy")], None, "Other".into(), cx),
+                Err(DraftRefused::NewChatOpen)
+            );
+            assert_eq!(state.new_chat_start.text.as_deref(), Some("Hi"));
+        });
+
+        let read_only = Mode {
+            read_only: true,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store.clone(), read_only));
+        app.update(cx, |state, cx| {
+            assert_eq!(
+                state.start_drafted_chat(vec![member("bo")], None, "Hi".into(), cx),
+                Err(DraftRefused::ReadOnly)
+            );
         });
     }
 
@@ -984,4 +1082,14 @@ mod tests {
             assert_eq!(state.chat_record("direct").unwrap().picture_url, None);
         });
     }
+}
+
+/// Why the app did not open an agent's draft_new_chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftRefused {
+    ReadOnly,
+    /// The user has New chat open: their own draft stays as it is.
+    NewChatOpen,
+    /// A 1:1 with that person exists already, by chat id.
+    ChatExists(String),
 }

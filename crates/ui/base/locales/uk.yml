@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "не вдалося запустити MCP-сервер на порту %{port}: %{error}"
   could_not_update: "Не вдалося оновити %{target}: %{error}"
   proposes_meeting: "%{agent} пропонує нараду: %{subject}"
+  proposes_new_chat: "%{agent}: підготовлено новий чат із %{people}"
   meetings_off: "Організацію нарад вимкнено — %{subject} не створено"
   could_not_create: "Не вдалося створити %{subject}: %{reason}"
   proposes_reply: "%{agent} пропонує відповідь"

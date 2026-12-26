@@ -3149,6 +3149,7 @@ agent_api:
   cannot_start_server: "포트 %{port}에서 MCP 서버를 시작할 수 없습니다: %{error}"
   could_not_update: "%{target}을(를) 업데이트하지 못했습니다: %{error}"
   proposes_meeting: "%{agent}의 모임 제안: %{subject}"
+  proposes_new_chat: "%{agent}이(가) %{people}님과의 새 채팅을 준비했습니다"
   meetings_off: "모임 예약이 꺼져 있습니다 - %{subject} 모임을 만들지 않았습니다"
   could_not_create: "%{subject} 모임을 만들지 못했습니다: %{reason}"
   proposes_reply: "%{agent}의 회신 제안"

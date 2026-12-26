@@ -27,13 +27,14 @@ use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 use crate::auth::Caller;
 use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
 use crate::hub::{
-    AgentHub, FreeWritingAsk, MessageAction, NewProposal, NewReactionProposal, ProposalFile,
-    ProposalImage, ProposalMention,
+    AgentHub, DraftPerson, FreeWritingAsk, MessageAction, NewChatDraft, NewProposal,
+    NewReactionProposal, ProposalFile, ProposalImage, ProposalMention,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
     meeting_draft,
 };
+use crate::new_chat::{DraftNewChatParams, check_draft};
 use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{
     FileInfo, ForwardedInfo, ImageInfo, LinkInfo, Meeting, MentionInfo, QuoteInfo, ReactionInfo,
@@ -52,6 +53,8 @@ pub(crate) const NOT_LOADED: &str =
 pub(crate) const WRITE_DISABLED: &str =
     "writing is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MIN_FREE_WRITING_MINUTES: u32 = 5;
+/// How long draft_new_chat waits for the app to show the draft.
+const NEW_CHAT_ANSWER: Duration = Duration::from_secs(10);
 const MAX_FREE_WRITING_MINUTES: u32 = 480;
 const MAX_FREE_WRITING_REASON: usize = 200;
 const DEFAULT_LIST_LIMIT: usize = 50;
@@ -1198,6 +1201,74 @@ impl TeamsTools {
             .await
             .map_err(failure)?;
         Ok(render(json!({ "people": people })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Prepare a new chat with people who have no chat with the user yet: rusty-teams shows a notice for two minutes, and its Open button opens New chat with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"pending\" and the people found; tell the user to press Open. A new draft replaces one that was not opened yet. Fails with the reason when an address matches nobody, when the user already has New chat open (their draft is never replaced), or when a 1:1 with that one person exists: for an existing chat use write_message."
+    )]
+    async fn draft_new_chat(
+        &self,
+        Parameters(params): Parameters<DraftNewChatParams>,
+        client: Peer<RoleServer>,
+    ) -> Result<String, String> {
+        ensure_short(&[(
+            "session_id",
+            params.session_id.as_deref().unwrap_or_default(),
+        )])?;
+        let agent = self.agent(params.session_id.as_deref(), &client);
+        let policy = self.hub.policy();
+        if !policy.enabled || !policy.write {
+            return Err(WRITE_DISABLED.to_owned());
+        }
+        let checked = check_draft(&params)?;
+        let mut people = Vec::with_capacity(checked.emails.len());
+        let mut not_found = Vec::new();
+        for email in &checked.emails {
+            match self.source.person_by_email(email).await.map_err(failure)? {
+                Some(person) => people.push(DraftPerson {
+                    email: email.clone(),
+                    user_id: person.user_id,
+                    name: person.name,
+                }),
+                None => not_found.push(email.clone()),
+            }
+        }
+        if !not_found.is_empty() {
+            return Err(format!(
+                "no Teams user found for {} (they may be a guest or outside federation)",
+                not_found.join(", ")
+            ));
+        }
+        if let Some(me) = self.source.me_id()
+            && people.iter().any(|person| person.user_id == me)
+        {
+            return Err("leave out the user's own address".to_owned());
+        }
+        // Two addresses of one person (mail and sign-in name) are one person.
+        let mut seen = std::collections::HashSet::new();
+        people.retain(|person| seen.insert(person.user_id.clone()));
+        if checked.topic.is_some() && people.len() < 2 {
+            return Err("a group name needs at least two people".to_owned());
+        }
+        let Some((id, answer)) = self.hub.draft_new_chat(NewChatDraft {
+            id: String::new(),
+            people: people.clone(),
+            topic: checked.topic,
+            text: checked.text,
+            agent,
+        }) else {
+            return Err("rusty-teams could not show the draft".to_owned());
+        };
+        match tokio::time::timeout(NEW_CHAT_ANSWER, answer).await {
+            Ok(Ok(Ok(()))) => Ok(render(json!({ "state": "pending", "people": people }))),
+            Ok(Ok(Err(reason))) => Err(reason),
+            Ok(Err(_)) => Err("rusty-teams could not show the draft".to_owned()),
+            Err(_) => {
+                self.hub.forget_new_chat(&id);
+                Err("rusty-teams did not show the draft in time".to_owned())
+            }
+        }
     }
 
     #[tool(

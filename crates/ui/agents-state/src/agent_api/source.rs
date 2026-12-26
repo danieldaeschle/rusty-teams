@@ -10,10 +10,10 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    BusySlot, ConversationKind, CreatedMeeting, EncodedImage, FolderEdit, ListChange, Meeting,
-    MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability, PresenceInfo,
-    ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    BusySlot, ConversationKind, CreatedMeeting, DirectoryPerson, EncodedImage, FolderEdit,
+    ListChange, Meeting, MeetingAttendee, MeetingDraft, MessageExtras, PersonAvailability,
+    PresenceInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
@@ -434,6 +434,30 @@ impl TeamsSource for AppSource {
             Ok(CreatedMeeting {
                 join_url: created.join_url,
             })
+        })
+    }
+
+    fn person_by_email<'a>(&'a self, email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let users = engine
+                .search_people(email)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(users
+                .into_iter()
+                .find(|user| {
+                    !user.id.is_empty()
+                        && teams_core::native::user_has_address(
+                            user.mail.as_deref(),
+                            user.user_principal_name.as_deref(),
+                            email,
+                        )
+                })
+                .map(|user| DirectoryPerson {
+                    name: user.display_name.unwrap_or_else(|| email.to_owned()),
+                    user_id: user.id,
+                }))
         })
     }
 
