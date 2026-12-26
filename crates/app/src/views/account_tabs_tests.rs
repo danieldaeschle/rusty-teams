@@ -47,6 +47,45 @@ fn tab_bounds(visual: &mut VisualTestContext, index: usize) -> gpui_kit::Bounds<
         .expect("the tab is rendered")
 }
 
+/// The debug selector of the unread badge of the menu row of the org of `id`.
+fn menu_badge(id: &str) -> &'static str {
+    Box::leak(format!("account-tabs/menu-unread/{id}").into_boxed_str())
+}
+
+/// The demo orgs of `state`, in the account menu's order.
+fn orgs_of(state: &Entity<AppState>, cx: &mut TestAppContext) -> Vec<app_base::orgs::Org> {
+    cx.update(|cx| state.read(cx).orgs.list.clone())
+}
+
+/// Clicks the tab at `index`.
+fn click_tab(visual: &mut VisualTestContext, index: usize) {
+    let bounds = tab_bounds(visual, index);
+    visual.simulate_click(bounds.center(), Default::default());
+}
+
+/// Opens the org dropdown of the tab at `index`, waiting for the menu to paint.
+fn open_menu(visual: &mut VisualTestContext, index: usize) {
+    click_tab(visual, index);
+    let mut frames = 0;
+    while visual.debug_bounds("popup-menu").is_none() {
+        assert!(frames < 100, "the org dropdown did not open");
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        frames += 1;
+    }
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// The notification center the main window made, for the toast counts.
+fn toast_center(cx: &mut TestAppContext) -> Entity<crate::notify::NotificationCenter> {
+    cx.update(|cx| crate::views::shell::notification_center(cx))
+        .expect("the main window made the notification center")
+}
+
 #[gpui_kit::test]
 fn the_title_bar_shows_a_tab_per_loaded_account(cx: &mut TestAppContext) {
     let (_accounts, first, _second) = tests::two_accounts(cx);
@@ -137,4 +176,258 @@ fn a_tab_click_shows_its_account(cx: &mut TestAppContext) {
         assert_eq!(accounts.read(cx).shown(cx), Some(second.clone()));
         assert!(second.read(cx).shown && !first.read(cx).shown);
     });
+}
+
+#[gpui_kit::test]
+fn the_active_tabs_dropdown_lists_the_orgs_with_the_shown_one_first(cx: &mut TestAppContext) {
+    let (_accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    // The islands rise into place after the start (`splash::CONTENT_RISE`, wall-clock
+    // timed): clicked before it ends the click lands on the splash.
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+
+    let orgs = orgs_of(&first, cx);
+    let (home, fabrikam, northwind) = (orgs[0].clone(), orgs[1].clone(), orgs[2].clone());
+    assert!(
+        !home.guest && fabrikam.guest && northwind.guest,
+        "demo order"
+    );
+
+    open_menu(&mut visual, 0);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(0usize).label(),
+            Some(home.name.as_str()),
+            "the org the account shows comes first"
+        );
+        assert_eq!(
+            menu.find(0usize).checked(),
+            Some(true),
+            "the shown org carries the checkmark"
+        );
+        assert_eq!(menu.find(2usize).label(), Some(fabrikam.name.as_str()));
+        assert_eq!(menu.find(2usize).checked(), Some(false));
+        assert_eq!(menu.find(3usize).label(), Some(northwind.name.as_str()));
+        assert!(
+            menu.try_find(4usize).is_none(),
+            "an org that is on is never greyed"
+        );
+    });
+    assert!(
+        visual.debug_bounds(menu_badge(&fabrikam.id)).is_some(),
+        "the guest org's unread chats badge its row"
+    );
+    assert!(
+        visual.debug_bounds(menu_badge(&northwind.id)).is_none(),
+        "no badge without unread chats"
+    );
+}
+
+#[gpui_kit::test]
+fn a_greyed_org_toggles_back_on_without_switching(cx: &mut TestAppContext) {
+    let (accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    let org = tests::guest(&first, cx);
+    let slot = tests::slot(tests::FIRST);
+    cx.update(|cx| loaded_accounts::set_org_active(slot.clone(), org.clone(), false, cx));
+    cx.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    let home = orgs_of(&first, cx)
+        .into_iter()
+        .find(|org| !org.guest)
+        .expect("the home org");
+
+    open_menu(&mut visual, 0);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(4usize).label(),
+            Some(org.name.as_str()),
+            "the turned-off org is listed, not hidden"
+        );
+        assert_eq!(
+            menu.find(4usize).checked(),
+            Some(false),
+            "the turned-off org carries no checkmark"
+        );
+    });
+    visual.update(|window, cx| window.within("popup-menu").click(4usize, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            loaded_accounts::is_org_active(&slot, &org, cx),
+            "the click turned the org back on"
+        );
+        assert_eq!(
+            accounts.read(cx).shown(cx),
+            Some(first.clone()),
+            "the account stays shown"
+        );
+        assert!(
+            first.read(cx).orgs.is_active(&home),
+            "the home org stays shown"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn picking_an_org_in_the_dropdown_shows_it(cx: &mut TestAppContext) {
+    let (accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    let orgs = orgs_of(&first, cx);
+    let (home, fabrikam) = (orgs[0].clone(), orgs[1].clone());
+
+    open_menu(&mut visual, 0);
+    visual.update(|window, cx| window.within("popup-menu").click(2usize, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shown = accounts
+            .read(cx)
+            .shown(cx)
+            .expect("the account stays shown");
+        assert_eq!(
+            shown.read(cx).org().cloned(),
+            Some(fabrikam.clone()),
+            "the picked org is shown"
+        );
+    });
+
+    open_menu(&mut visual, 0);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(0usize).label(),
+            Some(fabrikam.name.as_str()),
+            "the picked org is pinned first"
+        );
+        assert_eq!(
+            menu.find(0usize).checked(),
+            Some(true),
+            "the picked org carries the checkmark"
+        );
+        assert_eq!(
+            menu.find(2usize).label(),
+            Some(home.name.as_str()),
+            "the org shown before takes its place"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn closing_the_shown_account_hands_the_tabs_to_the_survivor(cx: &mut TestAppContext) {
+    let (accounts, homes) = tests::demo_accounts("account-tabs-close", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    assert_eq!(tab_count(&mut visual), 4, "every account takes a tab");
+
+    cx.update(|cx| loaded_accounts::close_account(tests::slot("account-tabs-close-default"), cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(homes[1].clone())));
+    // The survivor's shell rises into place (`splash::CONTENT_RISE`, wall-clock timed).
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    for _ in 0..5 {
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+    assert_eq!(tab_count(&mut visual), 3, "the survivor keeps its tab");
+
+    open_menu(&mut visual, 0);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(0usize).checked(),
+            Some(true),
+            "the survivor's shown org is checked"
+        );
+        assert!(
+            menu.try_find(4usize).is_none(),
+            "the menu re-rendered for the survivor"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_org_turned_off_while_shown_stays_listed_and_silent(cx: &mut TestAppContext) {
+    let (_accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    let org = tests::guest(&first, cx);
+    let slot = tests::slot(tests::FIRST);
+    cx.update(|cx| loaded_accounts::show_org(slot.clone(), org.clone(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| loaded_accounts::set_org_active(slot.clone(), org.clone(), false, cx));
+    cx.run_until_parked();
+
+    // No toast and no badge comes from the org that is off, shown before or not.
+    let center = toast_center(cx);
+    let toasts = |cx: &mut TestAppContext| center.read_with(cx, |center, _| center.open_toasts());
+    let before = toasts(cx);
+    let message = crate::org_watch::OrgMessage {
+        org: org.clone(),
+        conversation_id: format!("19:{}@thread.v2", org.id),
+        message_id: org.id.clone(),
+        chat_title: "Fabrikam".to_owned(),
+        sender_name: "Mara Lindqvist".to_owned(),
+        preview: "Hello".to_owned(),
+        direct: true,
+    };
+    cx.update(|cx| {
+        first.update(cx, |_, cx| {
+            cx.emit(crate::app_state::AppEvent::OrgMessage(message))
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(toasts(cx), before, "an org that is off sends no toast");
+
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    open_menu(&mut visual, 0);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(4usize).label(),
+            Some(org.name.as_str()),
+            "the org turned off while it was shown is listed"
+        );
+        assert_eq!(
+            menu.find(4usize).checked(),
+            Some(false),
+            "it is greyed and unchecked"
+        );
+    });
+    assert!(
+        visual.debug_bounds(menu_badge(&org.id)).is_none(),
+        "an org that is off badges nothing"
+    );
+}
+
+#[gpui_kit::test]
+fn an_account_with_a_single_org_shows_no_dropdown(cx: &mut TestAppContext) {
+    let (_accounts, homes) = tests::demo_accounts("account-tabs-single-org", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    // The Woodgrove demo account has its home org alone.
+    cx.update(|cx| {
+        assert_eq!(homes[2].read(cx).orgs.list.len(), 1, "demo order");
+        loaded_accounts::show_account(tests::slot("demo-woodgrove"), cx);
+    });
+    cx.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+
+    click_tab(&mut visual, 2);
+    for _ in 0..5 {
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+    assert!(
+        visual.debug_bounds("popup-menu").is_none(),
+        "a single-org account has no dropdown"
+    );
 }
