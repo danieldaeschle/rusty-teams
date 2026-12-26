@@ -389,10 +389,7 @@ pub fn correction(text: &str, word_range: Range<usize>) -> Option<String> {
         return None;
     }
     let suggested = checker.correctionForWordRange_inString_language_inSpellDocumentWithTag(
-        ns_range,
-        &ns_text,
-        &language,
-        0,
+        ns_range, &ns_text, &language, 0,
     )?;
     let suggested = suggested.to_string();
     (!suggested.is_empty() && suggested != original).then_some(suggested)
@@ -450,9 +447,13 @@ pub fn system_text_replacements() -> Arc<TextReplacements> {
         {
             return Arc::clone(&cached.entries);
         }
-        guard
-            .as_ref()
-            .map(|cached| (cached.db_mtime, cached.wal_mtime, Arc::clone(&cached.entries)))
+        guard.as_ref().map(|cached| {
+            (
+                cached.db_mtime,
+                cached.wal_mtime,
+                Arc::clone(&cached.entries),
+            )
+        })
     };
     let Some(db_path) = text_replacements_db_path() else {
         return previous
