@@ -3008,7 +3008,7 @@ mod tests {
                         .notice
                         .as_ref()
                         .map(|notice| notice.text.as_str()),
-                    Some(tr("shared_tab.access_upload_blocked").as_str()),
+                    Some(crate::i18n::tr("shared_tab.access_upload_blocked").as_str()),
                 );
                 view.shared.uploads_running = 0;
                 view.app.update(cx, |state, _| state.mode.read_only = true);
