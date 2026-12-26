@@ -337,6 +337,8 @@ pub struct Composer {
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
+    #[cfg(target_os = "macos")]
+    previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
@@ -500,6 +502,8 @@ impl Composer {
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
+            #[cfg(target_os = "macos")]
+            previous_subject: String::new(),
             announcement: None,
             audience: None,
             active_cell: None,
