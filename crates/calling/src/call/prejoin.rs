@@ -593,13 +593,14 @@ mod tests {
     #[test]
     fn a_lobby_admission_after_a_drop_counts_as_an_arrival() {
         let mut roster = PreviewRoster::default();
+        let called = json!({"state":"active","endpoints":{"ep":{"call":{}}}});
         let list = json!({"sequenceNumber":10,"participants":{
-            "a":{"state":"active"},"b":{"state":"active"},"c":{"state":"active"},
+            "a":called,"b":called,"c":called,
             "d":{"state":"active","version":2,"endpoints":{"ep":{"lobby":{}}}}}});
         assert_eq!(roster.update(&list, true, ME).unwrap().count, 3);
         let lower = json!({"sequenceNumber":11,
             "participantCounts":{"totalParticipants":3,"lobbyParticipants":1},
-            "participants":{"a":{"state":"active"}}});
+            "participants":{"a":called}});
         assert_eq!(roster.update(&lower, false, ME).unwrap().count, 2);
         let admitted = json!({"sequenceNumber":12,"participants":{
             "d":{"state":"active","version":3,"endpoints":{"ep":{"call":{}}}}}});
