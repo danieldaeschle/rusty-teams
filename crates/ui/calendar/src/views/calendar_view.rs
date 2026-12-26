@@ -2542,16 +2542,20 @@ impl Render for CalendarView {
                     .children(meeting_proposal_cards(cx))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
-                            calendar.child(month_grid(
-                                &self.calendar,
-                                start,
-                                &days,
-                                &events,
-                                &colors,
-                                today,
-                                layout.weekdays(),
-                                send_response,
-                            ))
+                            calendar.child(
+                                month_grid(
+                                    &self.calendar,
+                                    start,
+                                    &days,
+                                    &events,
+                                    &colors,
+                                    today,
+                                    layout.weekdays(),
+                                    send_response,
+                                )
+                                // Focus left on the week grid must stay on a drawn element.
+                                .track_focus(&self.grid_focus),
+                            )
                         } else {
                             let rows = v_flex()
                                 .size_full()

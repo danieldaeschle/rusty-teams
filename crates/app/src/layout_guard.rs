@@ -9185,6 +9185,47 @@ pub(crate) mod frames {
         assert!(!scheduled_saved.1);
         assert_eq!(scheduled_saved.2, None);
     }
+
+    /// Draws until the start screen is gone, then presses `keys`.
+    fn calendar_keys(visual: &mut VisualTestContext, keys: &str) {
+        for _ in 0..3 {
+            visual.executor().advance_clock(Duration::from_secs(2));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        visual.simulate_keystrokes(keys);
+        visual.run_until_parked();
+    }
+
+    fn calendar_span(
+        state: &Entity<AppState>,
+        visual: &mut VisualTestContext,
+    ) -> crate::call::week_grid::CalendarSpan {
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(state, cx)
+                .read(cx)
+                .calendar_week
+                .span
+        })
+    }
+
+    #[gpui_kit::test]
+    fn calendar_keys_work_in_month_view_after_a_click_in_the_week_grid(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let grid = visual
+            .debug_bounds("shell/islands/calendar/panels")
+            .expect("week grid");
+        click_at(&mut visual, grid.center());
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
 }
 
 #[test]
