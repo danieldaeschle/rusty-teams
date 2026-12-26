@@ -135,6 +135,7 @@ fn parse_event(
         categories: Vec::new(),
         reminder: None,
         allow_time_proposals: None,
+        appointment: None,
     })
 }
 
