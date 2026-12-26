@@ -19,7 +19,7 @@ use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
 };
-use super::calendar_event_dialog::open_calendar_event;
+use super::calendar_event_dialog::{known_details, open_calendar_event};
 use super::calendar_month::month_grid;
 use super::calendar_picker;
 use super::forward_meeting_dialog::open_forward_meeting;
@@ -1878,6 +1878,55 @@ fn scrolls_time(delta: Point<Pixels>) -> bool {
     delta != Point::default() && delta.y.abs() >= delta.x.abs()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuEntry {
+    Open,
+    Duplicate,
+    Chat,
+    Join,
+    CopyJoinInfo,
+    Forward,
+    Delete,
+    Answer,
+    ShowAs,
+    Categorize,
+}
+
+/// The entries of the right-click menu in the order of Teams web, one list per section.
+/// Each one is there when the event details offer it.
+fn menu_sections(event: &CalendarEvent, read_only: bool, categories: bool) -> Vec<Vec<MenuEntry>> {
+    let writable = !event.source.is_read_only();
+    let own_copy = can_change_own_copy(event) && !read_only;
+    let online = event.online && event.join_url.is_some();
+    let duplicate = writable && !read_only && duplicate_copy(event, None).is_some();
+    let answer =
+        writable && event.response != ResponseType::Organizer && event.organizer_name.is_some();
+    [
+        vec![(MenuEntry::Open, true), (MenuEntry::Duplicate, duplicate)],
+        vec![
+            (MenuEntry::Chat, event.thread_id.is_some()),
+            (MenuEntry::Join, online && !event.cancelled),
+            (MenuEntry::CopyJoinInfo, online),
+            (MenuEntry::Forward, can_forward(event)),
+        ],
+        vec![(MenuEntry::Delete, writable && !read_only)],
+        vec![(MenuEntry::Answer, answer)],
+        vec![
+            (MenuEntry::ShowAs, own_copy),
+            (MenuEntry::Categorize, own_copy && categories),
+        ],
+    ]
+    .into_iter()
+    .map(|section| {
+        section
+            .into_iter()
+            .filter_map(|(entry, offered)| offered.then_some(entry))
+            .collect::<Vec<_>>()
+    })
+    .filter(|section| !section.is_empty())
+    .collect()
+}
+
 pub(super) fn event_menu(
     menu: PopupMenu,
     state: &Entity<CalendarState>,
@@ -1886,239 +1935,250 @@ pub(super) fn event_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let mut menu = menu;
-    let (open_state, open_event) = (state.clone(), event.clone());
-    menu = menu.item(
-        PopupMenuItem::new(tr("common.open"))
-            .icon(IconName::ExternalLink)
-            .on_click(move |_, window, cx| {
-                open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
-            }),
-    );
-    if let Some(join_url) = event
-        .join_url
-        .clone()
-        .filter(|_| event.online && !event.cancelled)
-    {
-        let (join_state, subject) = (state.clone(), event.subject.clone());
-        menu = menu.item(
-            PopupMenuItem::new(tr("common.join"))
-                .icon(IconName::Video)
-                .on_click(move |_, _, cx| {
-                    join_state.update(cx, |state, cx| {
-                        state.join_calendar_meeting(Some(&join_url), &subject, cx)
-                    })
-                }),
-        );
-    }
-    if let Some(join_url) = event.join_url.as_deref().filter(|_| event.online) {
-        let info = join_info_text(join_url, event.dial_in.as_ref());
-        menu = menu.item(
-            PopupMenuItem::new(tr("calendar.view.copy_join_info"))
-                .icon(IconName::Copy)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(info.clone()))
-                }),
-        );
-    }
-    if let Some(thread_id) = event.thread_id.clone() {
-        let chat_state = state.clone();
-        menu = menu.item(
-            PopupMenuItem::new(tr("calendar.view.chat_with_participants"))
-                .icon(IconName::MessageSquare)
-                .on_click(move |_, _, cx| {
-                    chat_state.update(cx, |state, cx| {
-                        state.open_meeting_chat(Some(&thread_id), cx)
-                    })
-                }),
-        );
-    }
-    if !event.source.is_read_only()
-        && event.response != ResponseType::Organizer
-        && event.organizer_name.is_some()
-    {
-        menu = rsvp_menu(
-            menu.separator(),
-            state,
-            &event.object_id,
-            event.response,
-            send_response,
-        );
-    }
-
-    let cal = state.read(cx);
-    let read_only = cal.is_read_only();
-    let app = cal.app();
-    let busy = cal.calendar_changes_in_flight.contains(&event.object_id);
-    let own_copy = can_change_own_copy(event) && !read_only;
-    let categories = if own_copy {
-        category_choices(&cal.category_presets, &event.categories)
-    } else {
-        Vec::new()
-    };
-    let can_duplicate =
-        !read_only && !event.source.is_read_only() && duplicate_copy(event, None).is_some();
-    let can_fwd = can_forward(event) && app.is_some();
-    let can_delete = !event.source.is_read_only();
-
-    if !own_copy && !can_duplicate && !can_fwd && !can_delete {
+    let calendar = state.read(cx);
+    let Some(app) = calendar.app() else {
         return menu;
-    }
-
-    menu = menu.separator();
-    if own_copy {
-        let (show_cal, show_event, current_show_as) = (state.clone(), event.clone(), event.show_as);
-        menu = menu.submenu(tr("calls.meeting.show_as"), window, cx, move |sub, _, _| {
-            ShowAs::ALL.into_iter().fold(sub, |sub, show_as| {
-                let (cal, ev) = (show_cal.clone(), show_event.clone());
-                sub.item(
-                    PopupMenuItem::new(show_as_label(show_as))
-                        .disabled(busy)
-                        .checked(show_as == current_show_as)
-                        .on_click(move |_, _, cx| {
-                            cal.update(cx, |cal, cx| {
-                                cal.change_calendar_event(&ev, EventChange::ShowAs(show_as), cx);
-                            });
-                        }),
-                )
-            })
-        });
-        if !categories.is_empty() {
-            let (cat_cal, cat_event, current_cats) =
-                (state.clone(), event.clone(), event.categories.clone());
-            menu = menu.submenu_with_icon(
-                Some(Icon::new(IconName::Tag)),
-                tr("calendar.actions.categorize"),
-                window,
-                cx,
-                move |sub, _, _| {
-                    let sub = categories.iter().fold(sub, |sub, (name, color)| {
-                        let (label, color) = (name.clone(), *color);
-                        let (cal, ev) = (cat_cal.clone(), cat_event.clone());
-                        let next = toggled_category(&current_cats, name);
-                        let item = PopupMenuItem::element(move |_, _| {
-                            h_flex()
-                                .gap(px(8.))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .size(px(SWATCH_SIZE))
-                                        .flex_none()
-                                        .rounded_full()
-                                        .bg(color.unwrap_or_else(theme::text_muted)),
-                                )
-                                .child(label.clone())
-                        })
-                        .disabled(busy)
-                        .checked(current_cats.contains(name))
-                        .on_click(move |_, _, cx| {
-                            cal.update(cx, |cal, cx| {
-                                cal.change_calendar_event(
-                                    &ev,
-                                    EventChange::Categories(next.clone()),
-                                    cx,
-                                );
-                            });
-                        });
-                        sub.item(item)
-                    });
-                    if current_cats.is_empty() {
-                        return sub;
-                    }
-                    let (cal, ev) = (cat_cal.clone(), cat_event.clone());
-                    sub.separator().item(
-                        PopupMenuItem::new(tr("calendar.actions.clear_categories"))
-                            .disabled(busy)
-                            .on_click(move |_, _, cx| {
-                                cal.update(cx, |cal, cx| {
-                                    cal.change_calendar_event(
-                                        &ev,
-                                        EventChange::Categories(Vec::new()),
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
-                },
-            );
+    };
+    let categories = category_choices(&calendar.category_presets, &event.categories);
+    let busy = calendar
+        .calendar_changes_in_flight
+        .contains(&event.object_id);
+    let sections = menu_sections(event, calendar.is_read_only(), !categories.is_empty());
+    let mut menu = menu;
+    for (index, section) in sections.into_iter().enumerate() {
+        if index > 0 {
+            menu = menu.separator();
         }
-    }
-
-    if can_duplicate && let Some(app) = app.clone() {
-        let dup_event = event.clone();
-        menu = menu.item(
-            PopupMenuItem::new(tr("calendar.actions.duplicate"))
-                .icon(IconName::Copy)
-                .on_click(move |_, window, cx| {
-                    let me = app
-                        .read(cx)
-                        .directory
-                        .me
-                        .as_ref()
-                        .map(|me| me.display_name.as_str());
-                    if let Some(copy) = duplicate_copy(&dup_event, me) {
-                        open_meeting_copy(app.clone(), copy, window, cx);
-                    }
-                }),
-        );
-    }
-
-    if can_fwd && let Some(app) = app {
-        if event.series_master_id.is_none() {
-            let fwd_event = event.clone();
-            menu = menu.item(
-                PopupMenuItem::new(tr("calendar.peek.forward"))
-                    .icon(IconName::Forward)
-                    .on_click(move |_, window, cx| {
-                        open_forward_meeting(app.clone(), fwd_event.clone(), false, window, cx);
-                    }),
-            );
-        } else {
-            let fwd_event = event.clone();
-            menu = menu.submenu_with_icon(
-                Some(Icon::new(IconName::Forward)),
-                tr("calendar.peek.forward"),
-                window,
-                cx,
-                move |sub, _, _| {
-                    [
-                        ("calendar.peek.forward_occurrence", false),
-                        ("calendar.peek.forward_series", true),
-                    ]
-                    .into_iter()
-                    .fold(sub, |sub, (label, series)| {
-                        let (app, ev) = (app.clone(), fwd_event.clone());
-                        sub.item(
-                            PopupMenuItem::new(tr(label)).on_click(move |_, window, cx| {
-                                open_forward_meeting(app.clone(), ev.clone(), series, window, cx);
-                            }),
-                        )
-                    })
-                },
-            );
+        for entry in section {
+            menu = match entry {
+                MenuEntry::Open => menu.item(open_item(state, event)),
+                MenuEntry::Duplicate => menu.item(duplicate_item(state, &app, event)),
+                MenuEntry::Chat => menu.item(chat_item(state, event)),
+                MenuEntry::Join => menu.item(join_item(state, event)),
+                MenuEntry::CopyJoinInfo => menu.item(copy_join_info_item(event)),
+                MenuEntry::Forward => forward_entry(menu, &app, event, window, cx),
+                MenuEntry::Delete => menu.item(delete_item(state, event)),
+                MenuEntry::Answer => {
+                    rsvp_menu(menu, state, &event.object_id, event.response, send_response)
+                }
+                MenuEntry::ShowAs => show_as_entry(menu, state, event, busy, window, cx),
+                MenuEntry::Categorize => {
+                    categorize_entry(menu, state, event, categories.clone(), busy, window, cx)
+                }
+            };
         }
-    }
-
-    if can_delete {
-        let (del_state, key) = (state.clone(), event.object_id.clone());
-        let label = if event.response == ResponseType::Organizer && !event.cancelled {
-            tr("calendar.actions.cancel_meeting")
-        } else {
-            tr("common.delete")
-        };
-        let subject = if event.subject.trim().is_empty() {
-            tr("calendar.peek.no_title")
-        } else {
-            event.subject.clone()
-        };
-        let title = tr_with("calendar.actions.delete_title", &[("title", &subject)]);
-        menu = menu.item(PopupMenuItem::new(label).icon(IconName::Trash).on_click(
-            move |_, window, cx| {
-                confirm_delete(del_state.clone(), key.clone(), title.clone(), window, cx);
-            },
-        ));
     }
     menu
+}
+
+fn open_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
+    let (state, event) = (state.clone(), event.clone());
+    PopupMenuItem::new(tr("common.open"))
+        .icon(IconName::ExternalLink)
+        .on_click(move |_, window, cx| {
+            open_calendar_event(state.clone(), event.clone(), window, cx);
+        })
+}
+
+fn join_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
+    let (state, event) = (state.clone(), event.clone());
+    PopupMenuItem::new(tr("common.join"))
+        .icon(IconName::Video)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.join_calendar_meeting(event.join_url.as_deref(), &event.subject, cx)
+            })
+        })
+}
+
+fn copy_join_info_item(event: &CalendarEvent) -> PopupMenuItem {
+    let link = event.join_url.as_deref().unwrap_or_default();
+    let info = join_info_text(link, event.dial_in.as_ref());
+    PopupMenuItem::new(tr("calendar.view.copy_join_info"))
+        .icon(IconName::Copy)
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(info.clone())))
+}
+
+fn chat_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
+    let (state, thread_id) = (state.clone(), event.thread_id.clone());
+    PopupMenuItem::new(tr("calendar.view.chat_with_participants"))
+        .icon(IconName::MessageSquare)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.open_meeting_chat(thread_id.as_deref(), cx)
+            })
+        })
+}
+
+/// The grid can lack the text and the people of an event, so the copy waits for them.
+fn duplicate_item(
+    state: &Entity<CalendarState>,
+    app: &Entity<AppState>,
+    event: &CalendarEvent,
+) -> PopupMenuItem {
+    let (state, app, event) = (state.clone(), app.clone(), event.clone());
+    PopupMenuItem::new(tr("calendar.actions.duplicate"))
+        .icon(IconName::Copy)
+        .on_click(move |_, window, cx| {
+            let loaded = state.update(cx, |state, cx| {
+                state.enrich_calendar_event(&event.object_id, cx)
+            });
+            let (state, app, event) = (state.clone(), app.clone(), event.clone());
+            window
+                .spawn(cx, async move |cx| {
+                    loaded.await;
+                    cx.update(|window, cx| {
+                        let event = known_details(&event, &state, &app, cx);
+                        let me = app.read(cx).directory.me.as_ref();
+                        let me = me.map(|me| me.display_name.as_str());
+                        if let Some(copy) = duplicate_copy(&event, me) {
+                            open_meeting_copy(app, copy, window, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+        })
+}
+
+fn forward_entry(
+    menu: PopupMenu,
+    app: &Entity<AppState>,
+    event: &CalendarEvent,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let forward = {
+        let (app, event) = (app.clone(), event.clone());
+        move |label: &str, series: bool| {
+            let (app, event) = (app.clone(), event.clone());
+            PopupMenuItem::new(tr(label)).on_click(move |_, window, cx| {
+                open_forward_meeting(app.clone(), event.clone(), series, window, cx);
+            })
+        }
+    };
+    if event.series_master_id.is_none() {
+        return menu.item(forward("calendar.peek.forward", false).icon(IconName::Forward));
+    }
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Forward)),
+        tr("calendar.peek.forward"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            submenu
+                .item(forward("calendar.peek.forward_occurrence", false))
+                .item(forward("calendar.peek.forward_series", true))
+        },
+    )
+}
+
+fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
+    let (state, key) = (state.clone(), event.object_id.clone());
+    let cancels = event.response == ResponseType::Organizer && !event.cancelled;
+    let label = tr(if cancels {
+        "calendar.actions.cancel_meeting"
+    } else {
+        "common.delete"
+    });
+    let subject = if event.subject.trim().is_empty() {
+        tr("calendar.peek.no_title")
+    } else {
+        event.subject.clone()
+    };
+    let title = tr_with("calendar.actions.delete_title", &[("title", &subject)]);
+    PopupMenuItem::new(label)
+        .icon(IconName::Trash)
+        .on_click(move |_, window, cx| {
+            confirm_delete(state.clone(), key.clone(), title.clone(), window, cx);
+        })
+}
+
+/// A menu item that changes the user's own copy of the event.
+fn change_item(
+    item: PopupMenuItem,
+    state: &Entity<CalendarState>,
+    event: &CalendarEvent,
+    change: EventChange,
+    busy: bool,
+) -> PopupMenuItem {
+    let (state, event) = (state.clone(), event.clone());
+    item.disabled(busy).on_click(move |_, _, cx| {
+        state.update(cx, |state, cx| {
+            state.change_calendar_event(&event, change.clone(), cx)
+        });
+    })
+}
+
+fn show_as_entry(
+    menu: PopupMenu,
+    state: &Entity<CalendarState>,
+    event: &CalendarEvent,
+    busy: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let (state, event) = (state.clone(), event.clone());
+    menu.submenu(
+        tr("calls.meeting.show_as"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            ShowAs::ALL.into_iter().fold(submenu, |submenu, show_as| {
+                let item =
+                    PopupMenuItem::new(show_as_label(show_as)).checked(show_as == event.show_as);
+                let change = EventChange::ShowAs(show_as);
+                submenu.item(change_item(item, &state, &event, change, busy))
+            })
+        },
+    )
+}
+
+fn categorize_entry(
+    menu: PopupMenu,
+    state: &Entity<CalendarState>,
+    event: &CalendarEvent,
+    choices: Vec<(String, Option<Hsla>)>,
+    busy: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let (state, event) = (state.clone(), event.clone());
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Tag)),
+        tr("calendar.actions.categorize"),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let submenu = choices.iter().fold(submenu, |submenu, (name, color)| {
+                let (label, color) = (name.clone(), *color);
+                let item = PopupMenuItem::element(move |_, _| {
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .size(px(SWATCH_SIZE))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(color.unwrap_or_else(theme::text_muted)),
+                        )
+                        .child(label.clone())
+                })
+                .checked(event.categories.contains(name));
+                let change = EventChange::Categories(toggled_category(&event.categories, name));
+                submenu.item(change_item(item, &state, &event, change, busy))
+            });
+            if event.categories.is_empty() {
+                return submenu;
+            }
+            let item = PopupMenuItem::new(tr("calendar.actions.clear_categories"));
+            let change = EventChange::Categories(Vec::new());
+            submenu
+                .separator()
+                .item(change_item(item, &state, &event, change, busy))
+        },
+    )
 }
 
 fn event_fill(look: EventLook, color: Hsla) -> Hsla {
@@ -2503,7 +2563,7 @@ mod tests {
 
     use super::{
         CALENDAR_NEW_MEETING_TAG, CalendarView, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
-        header_labels, shortened_form, source_label,
+        header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::new_meeting_dialog::NEW_MEETING_SEND_TAG;
@@ -2869,64 +2929,63 @@ mod tests {
         assert_eq!(span_and_start(&mut visual).0, CalendarSpan::Month);
     }
 
-    #[gpui_kit::test]
-    fn event_menu_builds_actions_for_organizer_attendee_and_read_only(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        cx.update(gpui_kit::init);
-        let visual = cx.add_empty_window();
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let (app, cal) = visual.update(|_, cx| {
-            let app = cx.new(|_| AppState::new(store, Mode::default()));
-            let cal = app_calendar_state::calendar(&app, cx);
-            cal.update(cx, |cal, _| {
-                cal.category_presets.insert("Blue".into(), 0);
-            });
-            (app, cal)
-        });
-        let _keep = app;
-        let base = CalendarEvent {
-            object_id: "ev-1".into(),
+    #[test]
+    fn the_right_click_menu_offers_what_the_event_details_offer() {
+        use super::MenuEntry::{self, *};
+
+        let sections =
+            |event: &CalendarEvent| -> Vec<Vec<MenuEntry>> { menu_sections(event, false, true) };
+        let start = chrono::Local::now()
+            .date_naive()
+            .and_time(chrono::NaiveTime::MIN);
+        let start = super::utc_of(start + chrono::Duration::hours(9));
+        let organized = CalendarEvent {
+            object_id: "meeting".into(),
             subject: "Standup".into(),
-            start: chrono::Utc::now(),
-            end: chrono::Utc::now() + chrono::Duration::minutes(30),
+            start,
+            end: start + chrono::Duration::minutes(30),
             online: true,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/1".into()),
-            organizer_name: Some("Alice".into()),
+            thread_id: Some("19:meeting@thread.v2".into()),
+            organizer_name: Some("Mara Lindqvist".into()),
             response: super::ResponseType::Organizer,
             source: chatsvc::CalendarSource::Outlook,
             ..Default::default()
         };
-        visual.update(|window, cx| {
-            let org_menu =
-                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
-                    super::event_menu(menu, &cal, &base, true, w, cx)
-                });
-            assert!(!org_menu.read(cx).is_empty());
-
-            let mut attendee = base.clone();
-            attendee.response = super::ResponseType::Accepted;
-            attendee.series_master_id = Some("master-1".into());
-            let att_menu =
-                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
-                    super::event_menu(menu, &cal, &attendee, true, w, cx)
-                });
-            assert!(!att_menu.read(cx).is_empty());
-
-            let mut cancelled = base.clone();
-            cancelled.cancelled = true;
-            let can_menu =
-                gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
-                    super::event_menu(menu, &cal, &cancelled, true, w, cx)
-                });
-            assert!(!can_menu.read(cx).is_empty());
-
-            let mut read_only = base.clone();
-            read_only.source = chatsvc::CalendarSource::Ics;
-            let ro_menu = gpui_kit::component::menu::PopupMenu::build(window, cx, |menu, w, cx| {
-                super::event_menu(menu, &cal, &read_only, true, w, cx)
-            });
-            assert!(!ro_menu.read(cx).is_empty());
-        });
+        assert_eq!(
+            sections(&organized),
+            [
+                vec![Open, Duplicate],
+                vec![Chat, Join, CopyJoinInfo, Forward],
+                vec![Delete],
+                vec![ShowAs, Categorize],
+            ]
+        );
+        let invited = CalendarEvent {
+            response: super::ResponseType::Accepted,
+            ..organized.clone()
+        };
+        assert_eq!(sections(&invited)[3], [Answer]);
+        let cancelled = CalendarEvent {
+            cancelled: true,
+            ..organized.clone()
+        };
+        assert!(!sections(&cancelled).concat().contains(&Join));
+        assert_eq!(
+            menu_sections(&organized, true, true),
+            [vec![Open], vec![Chat, Join, CopyJoinInfo, Forward],],
+            "read-only app"
+        );
+        let subscribed = CalendarEvent {
+            source: chatsvc::CalendarSource::Ics,
+            ..organized
+        };
+        let shown = sections(&subscribed).concat();
+        for change in [Duplicate, Delete, Answer, ShowAs, Categorize] {
+            assert!(
+                !shown.contains(&change),
+                "{change:?} on a read-only calendar"
+            );
+        }
     }
 }

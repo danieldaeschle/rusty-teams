@@ -111,9 +111,11 @@ impl EventPeek {
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
         let calendar = calendar(&state, cx);
-        calendar.update(cx, |calendar, cx| {
-            calendar.enrich_calendar_event(&event_key, cx)
-        });
+        calendar
+            .update(cx, |calendar, cx| {
+                calendar.enrich_calendar_event(&event_key, cx)
+            })
+            .detach();
         let message = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calendar.peek.message_placeholder"))
         });
@@ -208,27 +210,7 @@ impl EventPeek {
     }
 
     fn pull_event(&mut self, cx: &mut Context<Self>) {
-        let key = self.event.object_id.clone();
-        let app = self.state.read(cx);
-        let best = self
-            .calendar
-            .read(cx)
-            .calendar_week
-            .events
-            .iter()
-            .chain(app.calendar_events.iter())
-            .filter(|event| event.object_id == key)
-            .cloned()
-            .reduce(|best, candidate| {
-                if event_detail_score(&candidate) > event_detail_score(&best) {
-                    candidate
-                } else {
-                    best
-                }
-            });
-        if let Some(event) = best {
-            self.event = event;
-        }
+        self.event = known_details(&self.event, &self.calendar, &self.state, cx);
         self.refresh_agenda(cx);
     }
 
@@ -1410,6 +1392,31 @@ fn copy_join_clipboard(url: &str, dial_in: Option<&DialIn>) -> String {
     } else {
         url.to_owned()
     }
+}
+
+/// The copy of an event that knows most about it. The grid's copy can lack its text and people.
+pub(super) fn known_details(
+    event: &CalendarEvent,
+    calendar: &Entity<CalendarState>,
+    app: &Entity<AppState>,
+    cx: &App,
+) -> CalendarEvent {
+    calendar
+        .read(cx)
+        .calendar_week
+        .events
+        .iter()
+        .chain(app.read(cx).calendar_events.iter())
+        .filter(|known| known.object_id == event.object_id)
+        .reduce(|best, candidate| {
+            if event_detail_score(candidate) > event_detail_score(best) {
+                candidate
+            } else {
+                best
+            }
+        })
+        .unwrap_or(event)
+        .clone()
 }
 
 fn event_detail_score(event: &CalendarEvent) -> u8 {
