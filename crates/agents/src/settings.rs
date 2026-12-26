@@ -281,12 +281,11 @@ impl AgentSettings {
             if !agents.contains(&agent.id) {
                 continue;
             }
-            let before = saved.get(&agent.id);
-            agent.destination_revision = match before {
+            agent.destination_revision = match saved.get(&agent.id) {
                 Some(before) if before.recipient == agent.recipient() => before.revision,
                 _ => {
                     changed = true;
-                    fresh.max(before.map_or(0, |before| before.revision.saturating_add(1)))
+                    fresh
                 }
             };
         }

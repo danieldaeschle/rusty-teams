@@ -1402,7 +1402,9 @@ pub fn load_settings(store: &Store) -> AgentSettings {
                     }
                 };
                 if let Some(known) = known {
-                    let fresh = Utc::now().timestamp_millis().unsigned_abs();
+                    // By chance: which ones there were may be what could not be read. Settings
+                    // goes on counting from it, so not near the end.
+                    let fresh = uuid::Uuid::new_v4().as_u64_pair().0 >> 1;
                     moved = settings.restore_destinations(&unknown, &known, fresh);
                 }
                 match read_meta::<BTreeMap<String, agents::AcpAgent>>(store, ACP_AGENTS_KEY) {
