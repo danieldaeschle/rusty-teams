@@ -2859,12 +2859,14 @@ impl NotificationCenter {
         let Some(tray) = &self.tray else {
             return;
         };
-        let shortcuts: Vec<platform::MeetingShortcut> =
-            super::up_next::tray_choices(self.home.read(cx))
-                .into_iter()
-                .map(|choice| choice.shortcut)
-                .collect();
-        tray.sync_meetings(&shortcuts);
+        if cfg!(target_os = "macos") {
+            let shortcuts: Vec<platform::MeetingShortcut> =
+                super::up_next::tray_choices(self.home.read(cx))
+                    .into_iter()
+                    .map(|choice| choice.shortcut)
+                    .collect();
+            tray.sync_meetings(&shortcuts);
+        }
         let presence = tray_presence_from(self.app.read(cx));
         if self.last_tray_presence.as_ref() == Some(&presence) {
             return;
