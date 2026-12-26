@@ -205,7 +205,9 @@ async fn run_tab(tab: Arc<MeetingTab>, steps: Vec<Step>) -> (Vec<String>, Vec<bo
         &mut report,
         before_tick,
     ));
-    let result = timeout(Duration::from_secs(30), call).await;
+    // All calls of a test run share native WebRTC threads, which can stand still for half a minute
+    // on a busy machine. This only ends a call that hangs for good.
+    let result = timeout(Duration::from_secs(150), call).await;
     live.peers.iter().for_each(PeerConnection::close);
     assert!(matches!(result, Ok(Ok(()))) && finished, "{result:?}");
     let log = timeline

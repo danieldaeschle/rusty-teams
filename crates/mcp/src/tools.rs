@@ -74,7 +74,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
 const MAX_POST_SUBJECT_CHARACTERS: usize = 255;
 const MAX_ARGUMENT_CHARACTERS: usize = 2_000;
-const MAX_PRESENCE_PEOPLE: usize = 20;
+pub(crate) const MAX_PRESENCE_PEOPLE: usize = 20;
 const MAX_PROPOSAL_MENTIONS: usize = 20;
 const MAX_PROPOSAL_IMAGES: usize = 4;
 const MAX_PROPOSAL_FILES: usize = 4;
@@ -550,7 +550,7 @@ impl TeamsTools {
         annotations(read_only_hint = true),
         description = "Look up current Teams presence for 1 to 20 members of one allowed chat. Returns people with user_id, availability (Available, Away, Busy, etc.) and activity (InACall, InAConferenceCall, etc. or null). Missing people have unknown presence. Requires a connection."
     )]
-    async fn get_presence(
+    pub(crate) async fn get_presence(
         &self,
         Parameters(params): Parameters<GetPresenceParams>,
     ) -> Result<String, String> {

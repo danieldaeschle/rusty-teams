@@ -38,6 +38,31 @@ Lists show 50 items, newest first. `--limit N` changes that, `--all` gets everyt
 
 Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
 
+## Saved and pinned messages
+
+```bash
+teams message list --saved
+teams message list "19:abc@thread.v2" --pinned -o json
+```
+
+`--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `teams message set CONVERSATION MESSAGE --saved on` saves one, `off` takes it off the list again; that needs **Organize my chat list** in Settings. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
+
+## Scheduled messages
+
+```bash
+teams message list --state scheduled
+```
+
+Shows what you scheduled in Teams, of all allowed conversations or of one, the next one first. `time` is when it goes out. `message get`, `edit` and `delete` do not work on these messages yet, so change them in the app.
+
+## Who is available
+
+```bash
+teams member list "19:abc@thread.v2" --presence -o json | jq -r '.items[] | select(.availability == "Available") | .name'
+```
+
+Works for the members of a chat you allowed, not for channels. `availability` is empty for people whose status Teams does not tell.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
@@ -66,6 +91,19 @@ Turn on **Write messages and reactions** in Settings first. With **Review before
 Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
+
+## Organize your chat list
+
+```bash
+teams folder list
+teams folder create "Release"
+teams conversation set "19:abc@thread.v2" --folder "FOLDER_ID"
+teams conversation set "19:abc@thread.v2" --pinned on
+teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
+while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
+```
+
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
 
 ## Calendar and events
 

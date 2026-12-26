@@ -40,6 +40,11 @@ pub enum Noun {
         #[command(subcommand)]
         verb: ConversationVerb,
     },
+    /// The sections of your chat list.
+    Folder {
+        #[command(subcommand)]
+        verb: FolderVerb,
+    },
     /// Teams with a channel you allowed.
     Team {
         #[command(subcommand)]
@@ -147,6 +152,49 @@ pub enum ConversationVerb {
     Get {
         conversation: String,
     },
+    /// Pin, mute or hide it in your own list. Nobody else notices.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        conversation: String,
+        #[arg(long, value_name = "on|off", group = "change")]
+        pinned: Option<Switch>,
+        /// Only chats and meeting chats.
+        #[arg(long, value_name = "on|off", group = "change")]
+        muted: Option<Switch>,
+        #[arg(long, value_name = "on|off", group = "change")]
+        hidden: Option<Switch>,
+        /// Into this section of yours, or none to take it out.
+        #[arg(long, group = "change")]
+        folder: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FolderVerb {
+    /// In the order of the chat list.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    Create {
+        title: String,
+    },
+    /// Renames a section you made.
+    Set {
+        folder: String,
+        #[arg(long)]
+        title: String,
+    },
+    /// Deletes a section you made. Its conversations stay in the chat list.
+    Delete {
+        folder: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -162,9 +210,18 @@ pub enum MemberVerb {
     /// Of a channel, the people who wrote in it.
     List {
         conversation: String,
+        /// Also asks Teams whether they are available, busy or away. Only for chats.
+        #[arg(long)]
+        presence: bool,
         #[command(flatten)]
         extents: Extents,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MessageState {
+    Sent,
+    Scheduled,
 }
 
 #[derive(Debug, Subcommand)]
@@ -185,12 +242,28 @@ pub enum MessageVerb {
         /// Only unread ones, without a conversation.
         #[arg(long, conflicts_with = "conversation")]
         unread: bool,
+        /// Only what you saved, the last saved first. Of all allowed conversations or of one.
+        #[arg(long, conflicts_with_all = ["thread", "unread", "pinned"])]
+        saved: bool,
+        /// Only what is pinned in this conversation.
+        #[arg(long, requires = "conversation", conflicts_with_all = ["thread", "unread"])]
+        pinned: bool,
+        /// scheduled: what you scheduled, the next one first. Its time is when it goes out.
+        #[arg(long, default_value = "sent")]
+        state: MessageState,
         #[command(flatten)]
         extents: Extents,
     },
     Get {
         conversation: String,
         message: String,
+    },
+    /// Saves a message for later, or takes it off your saved ones. Nobody else notices.
+    Set {
+        conversation: String,
+        message: String,
+        #[arg(long, value_name = "on|off")]
+        saved: Switch,
     },
     /// Sends a message, or a new post in a channel.
     Send {
@@ -389,7 +462,49 @@ pub async fn conversation(verb: ConversationVerb, printer: &mut Printer) -> Resu
                 .await?;
             printer.single(&item, fields)
         }
+        ConversationVerb::Set {
+            conversation,
+            pinned,
+            muted,
+            hidden,
+            folder,
+        } => {
+            let on = |switch: Option<Switch>| switch.map(|switch| switch == Switch::On);
+            let asked = json!({
+                "conversation": conversation,
+                "pinned": on(pinned),
+                "muted": on(muted),
+                "hidden": on(hidden),
+                "folder": folder,
+            });
+            let done = client.ask("conversation", "set", &asked).await?;
+            printer.single(&done, fields)
+        }
     }
+}
+
+pub async fn folder(verb: FolderVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let (verb, asked_for) = match verb {
+        FolderVerb::List { extents } => return folders(&client, &extents, printer).await,
+        FolderVerb::Create { title } => ("create", json!({"title": title})),
+        FolderVerb::Set { folder, title } => ("set", json!({"folder": folder, "title": title})),
+        FolderVerb::Delete { folder } => ("delete", json!({"folder": folder})),
+    };
+    let done = client.ask("folder", verb, &asked_for).await?;
+    printer.single(&done, fields)
+}
+
+async fn folders(client: &Client, extents: &Extents, printer: &mut Printer) -> Result<(), Failure> {
+    list(
+        client,
+        ["folder", "list"],
+        asked([]),
+        extents,
+        printer,
+        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+    )
+    .await
 }
 
 pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -409,10 +524,14 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
 pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failure> {
     let MemberVerb::List {
         conversation,
+        presence,
         extents,
     } = verb;
     let client = Client::new()?;
-    let asked = asked([("conversation", json!(conversation))]);
+    let asked = asked([
+        ("conversation", json!(conversation)),
+        ("presence", json!(presence)),
+    ]);
     list(
         &client,
         ["member", "list"],
@@ -421,7 +540,12 @@ pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failu
         printer,
         |item| {
             let own = if item["me"] == true { " (me)" } else { "" };
-            format!("{}{own}  {}", text_of(item, "name"), text_of(item, "id"))
+            let state = match item["availability"].as_str() {
+                Some(availability) => format!("  {availability}"),
+                None => String::new(),
+            };
+            let (name, id) = (text_of(item, "name"), text_of(item, "id"));
+            format!("{name}{own}{state}  {id}")
         },
     )
     .await
@@ -436,6 +560,9 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             since,
             until,
             unread,
+            saved,
+            pinned,
+            state,
             extents,
         } => {
             let asked = asked([
@@ -444,6 +571,9 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
                 ("since", json!(since)),
                 ("until", json!(until)),
                 ("unread", json!(unread)),
+                ("saved", json!(saved)),
+                ("pinned", json!(pinned)),
+                ("scheduled", json!(state == MessageState::Scheduled)),
             ]);
             list(
                 &client,
@@ -462,6 +592,19 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             let asked = json!({"conversation": conversation, "message": message});
             let item = client.ask("message", "get", &asked).await?;
             printer.single(&item, fields)
+        }
+        MessageVerb::Set {
+            conversation,
+            message,
+            saved,
+        } => {
+            let asked = json!({
+                "conversation": conversation,
+                "message": message,
+                "saved": saved == Switch::On,
+            });
+            let done = client.ask("message", "set", &asked).await?;
+            printer.single(&done, fields)
         }
         MessageVerb::Send {
             conversation,
@@ -558,10 +701,13 @@ fn message_line(item: &Value) -> String {
         Some(_) => text_of(item, "text"),
         None => text_of(item, "snippet"),
     };
+    let sender = match item["sender"].as_str() {
+        Some(_) => format!("{}: ", text_of(item, "sender")),
+        None => String::new(),
+    };
     format!(
-        "{}  {place}{}: {text}  {}",
+        "{}  {place}{sender}{text}  {}",
         moment(item, "time"),
-        text_of(item, "sender"),
         text_of(item, "id"),
     )
 }
@@ -668,5 +814,32 @@ mod tests {
             assert_eq!(arguments.output, crate::output::Format::Json);
         }
         assert!(Arguments::try_parse_from(["teams", "message", "list", "--limit", "0"]).is_err());
+    }
+
+    #[test]
+    fn pinned_messages_need_a_conversation_and_saved_ones_do_not() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams message list --saved"));
+        assert!(parses("teams message list 19:x --saved --since 7d"));
+        assert!(parses("teams message list 19:x --pinned"));
+        assert!(!parses("teams message list --pinned"));
+        assert!(!parses("teams message list 19:x --pinned --saved"));
+        assert!(parses("teams message list --state scheduled --until +7d"));
+        assert!(!parses("teams message list --state later"));
+        assert!(parses("teams message set 19:x 1 --saved off"));
+        assert!(!parses("teams message set 19:x 1"));
+    }
+
+    #[test]
+    fn a_change_of_the_list_names_what_changes() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses(
+            "teams conversation set 19:x --muted on --pinned off"
+        ));
+        assert!(parses("teams conversation set 19:x --folder none"));
+        assert!(parses("teams folder set work --title Projects"));
+        assert!(!parses("teams folder set work"));
+        assert!(!parses("teams conversation set 19:x"));
+        assert!(!parses("teams conversation set 19:x --muted yes"));
     }
 }

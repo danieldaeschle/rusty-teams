@@ -516,6 +516,8 @@ settings:
     port_in_use: "Port %{port} používa iný program. Vyberte iný port a potom pri každom agentovi znova kliknite na Inštalovať."
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
+    organize: "Usporiadať môj zoznam chatov"
+    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie a ukladať správy. Nikto iný si to nevšimne"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"

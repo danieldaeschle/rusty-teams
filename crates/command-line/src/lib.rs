@@ -67,6 +67,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
     match arguments.noun {
         Noun::App { verb } => arguments::app(verb, &mut printer).await,
         Noun::Conversation { verb } => arguments::conversation(verb, &mut printer).await,
+        Noun::Folder { verb } => arguments::folder(verb, &mut printer).await,
         Noun::Team { verb } => arguments::team(verb, &mut printer).await,
         Noun::Member { verb } => arguments::member(verb, &mut printer).await,
         Noun::Message { verb } => arguments::message(verb, &mut printer).await,

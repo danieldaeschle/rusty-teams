@@ -7,6 +7,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use store::{MessageRecord, SavedRecording, Store};
 
+use crate::policy::ConversationKind;
+
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
 
 #[derive(Debug, thiserror::Error)]
@@ -245,6 +247,49 @@ pub struct FilePicture {
     pub height: u32,
 }
 
+/// A message the user saved for later. `preview` is what Teams keeps of it in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedInfo {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub root_id: String,
+    pub sender: Option<String>,
+    pub sender_id: Option<String>,
+    pub preview: String,
+    pub saved_at: DateTime<Utc>,
+}
+
+/// A message Teams sends later for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledInfo {
+    pub id: String,
+    pub conversation_id: String,
+    /// Only in channels, for an answer in a thread.
+    pub thread_root_id: Option<String>,
+    pub text: String,
+    pub send_at: DateTime<Utc>,
+    /// What Teams says when it did not go out at its time.
+    pub delivery_state: Option<String>,
+}
+
+/// A change of the user's own chat list. Nobody else notices it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListChange {
+    Pinned(bool),
+    Muted(bool),
+    Hidden(bool),
+    /// Into a section, or out of the one the user made.
+    Folder(Option<String>),
+}
+
+/// A change of the sections the user made in the own chat list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderEdit {
+    Create { title: String },
+    Rename { folder_id: String, title: String },
+    Delete { folder_id: String },
+}
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
@@ -359,5 +404,52 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    /// The messages the user saved, newest first, of all conversations.
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading saved messages")) })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<ScheduledInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading scheduled messages")) })
+    }
+
+    /// The ids of the messages pinned in a conversation. Loads those that are not stored yet.
+    fn pinned_messages<'a>(&'a self, _conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading pinned messages")) })
+    }
+
+    /// `root_id` is the first message of the thread, only in channels.
+    fn set_saved<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        _root_id: Option<&'a str>,
+        _saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("saving messages")) })
+    }
+
+    /// The link that opens this message in Teams.
+    fn message_link<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async { Err(SourceError::Unsupported("message links")) })
+    }
+
+    fn edit_folders(&self, _edit: FolderEdit) -> SourceFuture<'_, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing sections")) })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _kind: ConversationKind,
+        _change: ListChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
     }
 }
