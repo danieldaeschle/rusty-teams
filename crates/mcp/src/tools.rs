@@ -3060,6 +3060,9 @@ fn read_local_file(
     if !is_on_local_drive(path) {
         return Err(NOT_LOCAL);
     }
+    // Opening a link signs in to the server it points to, so each link is read and checked first.
+    #[cfg(windows)]
+    let path = &without_links(path, is_on_local_drive, link_target)?;
     // Opening a pipe waits for its other end.
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(UNREADABLE);
@@ -3193,15 +3196,87 @@ fn is_deleted(_: &std::fs::File) -> bool {
     false
 }
 
-/// On Windows, opening a network path signs in to a server the agent picked.
+/// On Windows, opening a network path signs in to a server the agent picked. A drive letter can
+/// stand for such a path too.
 fn is_on_local_drive(path: &Path) -> bool {
     path.is_absolute()
         && path.components().all(|component| match component {
-            Component::Prefix(prefix) => {
-                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-            }
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => is_local_letter(letter),
+                _ => false,
+            },
             _ => true,
         })
+}
+
+#[cfg(windows)]
+fn is_local_letter(letter: u8) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::PCWSTR;
+
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    const CD_ROM: u32 = 5;
+    const RAM_DISK: u32 = 6;
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` ends with a zero and lives during the call, which only reads it.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(kind, REMOVABLE | FIXED | CD_ROM | RAM_DISK)
+}
+
+#[cfg(not(windows))]
+fn is_local_letter(_: u8) -> bool {
+    true
+}
+
+/// Where a symbolic link or junction points. Reads the link itself and opens nothing behind it.
+#[cfg(windows)]
+fn link_target(path: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    if !std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Ok(None);
+    }
+    let target = std::fs::read_link(path)?;
+    // A volume mounted in a folder is on this computer and has no drive letter to go on with.
+    let is_volume = (target.to_str()).is_some_and(|target| target.starts_with(r"\\?\Volume{"));
+    Ok((!is_volume).then_some(target))
+}
+
+/// `path` with every link in it replaced by its target, as long as all of them are local.
+#[cfg(any(windows, test))]
+fn without_links(
+    path: &Path,
+    is_local: impl Fn(&Path) -> bool,
+    link: impl Fn(&Path) -> std::io::Result<Option<std::path::PathBuf>>,
+) -> Result<std::path::PathBuf, &'static str> {
+    const MAX_LINKS: usize = 40;
+    let parts = |path: &Path| -> Vec<std::ffi::OsString> {
+        let parts = path.components().rev();
+        parts.map(|part| part.as_os_str().to_owned()).collect()
+    };
+    let mut left = parts(path);
+    let mut real = std::path::PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        if part == ".." {
+            real.pop();
+            continue;
+        }
+        real.push(&part);
+        let Some(folder) = real.parent() else {
+            continue;
+        };
+        let Some(target) = link(&real).map_err(|_| UNREADABLE)? else {
+            continue;
+        };
+        let target = folder.join(target);
+        links += 1;
+        if links > MAX_LINKS || !is_local(&target) {
+            return Err(NOT_LOCAL);
+        }
+        left.extend(parts(&target));
+        real.clear();
+    }
+    Ok(real)
 }
 
 fn decode_images(
@@ -3404,6 +3479,54 @@ mod tests {
         agent_from_client_name, check_send_at, name_matches, post_subject, text_occurrences,
     };
     use crate::policy::ConversationKind;
+
+    #[test]
+    fn a_link_is_followed_only_while_it_stays_on_this_computer() {
+        use std::path::{Path, PathBuf};
+        let asked = std::cell::RefCell::new(Vec::new());
+        let links = [
+            ("/home/notes", "/data/notes"),
+            ("/data/notes/today.txt", "../old/monday.txt"),
+            ("/home/share", "/server/share"),
+            ("/home/loop", "/home/loop"),
+        ];
+        let resolve = |path: &str| {
+            asked.borrow_mut().clear();
+            super::without_links(
+                Path::new(path),
+                |path| !path.starts_with("/server"),
+                |path| {
+                    asked.borrow_mut().push(path.to_owned());
+                    let link = links.iter().find(|(link, _)| Path::new(link) == path);
+                    Ok(link.map(|(_, target)| PathBuf::from(target)))
+                },
+            )
+        };
+        assert_eq!(resolve("/home/a.txt"), Ok(PathBuf::from("/home/a.txt")));
+        assert_eq!(
+            resolve("/home/notes/today.txt"),
+            Ok(PathBuf::from("/data/old/monday.txt"))
+        );
+        assert_eq!(resolve("/home/share/x/a.txt"), Err(super::NOT_LOCAL));
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|path| !path.starts_with("/server"))
+        );
+        assert_eq!(resolve("/home/loop/a.txt"), Err(super::NOT_LOCAL));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_letter_without_a_local_drive_is_refused() {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let file = format!(r"{system}\a.txt");
+        assert!(super::is_on_local_drive(std::path::Path::new(&file)));
+        assert!(!super::is_on_local_drive(std::path::Path::new(
+            r"\\server\share\a.txt"
+        )));
+    }
 
     #[test]
     fn send_at_keeps_the_composer_limits() {
