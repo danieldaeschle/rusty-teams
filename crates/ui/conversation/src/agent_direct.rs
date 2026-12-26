@@ -275,7 +275,13 @@ fn schedule(
                 agent_api::settle_delivery(&delivery_id, Ok(None), cx);
             }
             // Discarded while the request was on its way.
-            Ok(draft) => cancel(&state, engine, draft, cx),
+            Ok(draft) if !draft.id.is_empty() => cancel(&state, engine, draft, cx),
+            // Teams did not name it yet, so it cannot be taken back here.
+            Ok(draft) => {
+                state
+                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                    .ok();
+            }
             Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
         });
     })
