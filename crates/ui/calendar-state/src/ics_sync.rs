@@ -8,7 +8,8 @@ use store::{CalendarAccounts, IcsSubscription};
 use uuid::Uuid;
 
 use chatsvc::{
-    CalendarEvent, CalendarSource, ExpansionBudget, expand_events, object_id_for, parse_calendar,
+    CalendarEvent, CalendarSource, ExpansionBudget, ShowAs, expand_events, object_id_for,
+    parse_calendar,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -134,6 +135,12 @@ async fn fetch_one(
                 end: item.end,
                 all_day: item.all_day,
                 cancelled: item.cancelled,
+                sensitivity: item.private.then(|| "private".to_owned()),
+                show_as: if item.transparent {
+                    ShowAs::Free
+                } else {
+                    ShowAs::Busy
+                },
                 online: item.join_url.is_some(),
                 join_url: item.join_url,
                 ical_uid: Some(item.uid),

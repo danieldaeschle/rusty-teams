@@ -961,18 +961,22 @@ impl CalendarView {
     fn filter_button(&self, labels: HeaderLabels, cx: &Context<Self>) -> impl IntoElement {
         let (view, chosen) = (cx.entity().downgrade(), self.filter.clone());
         let calendar = self.calendar.clone();
+        let title = tr("calendar.filter.title");
+        let (label, name) = match &chosen {
+            Some(filter) => (filter.label(), format!("{title}: {}", filter.label())),
+            None => (title.clone(), title),
+        };
         Button::new("calendar-filter")
             .debug_selector(|| CALENDAR_FILTER_TAG.into())
             .small()
             .ghost()
             .icon(IconName::Funnel)
             .selected(chosen.is_some())
+            .accessibility_label(name.clone())
+            // The label can be cut off or left out.
+            .tooltip(name)
             .map(|button| {
                 if labels.primary {
-                    let label = match &chosen {
-                        Some(filter) => filter.label(),
-                        None => tr("calendar.filter.title"),
-                    };
                     // A long category name must not push the other buttons out of the header.
                     button.child(div().max_w(px(FILTER_LABEL_WIDTH)).truncate().child(label))
                 } else {
@@ -981,8 +985,13 @@ impl CalendarView {
             })
             .dropdown_caret(true)
             .dropdown_menu(move |menu, window, cx| {
-                let categories =
-                    category_choices(&calendar.read(cx).category_presets, Default::default());
+                let state = calendar.read(cx);
+                // The presets leave out the categories without a color.
+                let listed: Vec<String> = (state.app().iter())
+                    .flat_map(|app| &app.read(cx).outlook_categories)
+                    .map(|category| category.name.clone())
+                    .collect();
+                let categories = category_choices(&state.category_presets, &listed);
                 filter_menu(menu, &view, chosen.as_ref(), categories, window, cx)
             })
     }
