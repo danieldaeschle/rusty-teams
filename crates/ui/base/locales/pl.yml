@@ -37,6 +37,7 @@ common:
   open_in_app: "Otwórz w aplikacji klasycznej"
   open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
+  stop_preview: "Zatrzymaj podgląd"
   search: "Szukaj"
   unknown: "Nieznane"
 notice:
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  bulk_delete_body: "Wybrane pliki zostaną przeniesione do kosza. Operacja zostanie przerwana przy pierwszym błędzie."
+  bulk_delete_result: "Usunięto %{count} z %{total} wybranych plików."
+  bulk_delete_cancelled: "Zatrzymano przed wysłaniem kolejnego żądania usunięcia."
   bulk_retry_session: "Sesja pobierania lub folder docelowy uległy zmianie. Wybierz plik ponownie w bibliotece."
   bulk_download: "Pobierz (%{count})"
   bulk_limit: "Wybierz maksymalnie %{count} plików w jednej partii."

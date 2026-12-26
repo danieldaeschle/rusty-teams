@@ -37,6 +37,7 @@ common:
   open_in_app: "Otvoriť v počítačovej aplikácii"
   open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
+  stop_preview: "Zastaviť ukážku"
   search: "Hľadať"
   unknown: "Neznáme"
 notice:
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  bulk_delete_body: "Vybrané súbory sa presunú do koša. Operácia sa zastaví pri prvej chybe."
+  bulk_delete_result: "Odstránených %{count} z %{total} vybraných súborov."
+  bulk_delete_cancelled: "Zastavené pred odoslaním ďalšej požiadavky na odstránenie."
   bulk_retry_session: "Relácia sťahovania alebo cieľový priečinok sa zmenili. Vyberte súbor v knižnici znova."
   bulk_download: "Stiahnuť (%{count})"
   bulk_limit: "Vyberte najviac %{count} súborov v jednej dávke."

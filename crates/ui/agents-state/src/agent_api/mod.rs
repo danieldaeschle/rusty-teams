@@ -220,9 +220,9 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
 
 /// Follows one org: its session and the captions of its calls.
 pub fn watch(app: &Entity<AppState>, cx: &mut App) {
-    engine_ready(app, cx);
+    session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
-        AppEvent::EngineReady => engine_ready(&app, cx),
+        AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
@@ -245,16 +245,23 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
     });
 }
 
-fn engine_ready(app: &Entity<AppState>, cx: &mut App) {
-    let state = app.read(cx);
-    let Some(engine) = state.engine.clone() else {
-        return;
-    };
-    let files_folder = files::folder(&state.account, state.database.as_deref());
+fn session_ready(app: &Entity<AppState>, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
     let api = api.read(cx);
+    let state = app.read(cx);
+    if state.mode.context == TeamsContext::Personal {
+        if Arc::ptr_eq(&state.store, &api.store) {
+            api.source
+                .set_personal_session(state.personal_session.clone());
+        }
+        return;
+    }
+    let Some(engine) = state.engine.clone() else {
+        return;
+    };
+    let files_folder = files::folder(&state.account, state.database.as_deref());
     if api.source.set_engine(engine.clone(), files_folder) {
         bridge::spawn_message_bridge(engine, api.hub.clone(), api.source.clone());
     }

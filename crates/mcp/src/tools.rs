@@ -74,6 +74,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
 const MAX_POST_SUBJECT_CHARACTERS: usize = 255;
 const MAX_ARGUMENT_CHARACTERS: usize = 2_000;
+const MAX_PRESENCE_PEOPLE: usize = 20;
 const MAX_PROPOSAL_MENTIONS: usize = 20;
 const MAX_PROPOSAL_IMAGES: usize = 4;
 const MAX_PROPOSAL_FILES: usize = 4;
@@ -122,6 +123,14 @@ pub struct ListChatsParams {
 pub struct ListChannelsParams {
     /// The session_id from your task prompt, so free_until also counts a window granted to your session.
     pub session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetPresenceParams {
+    /// An allowed chat id from list_chats.
+    pub conversation_id: String,
+    /// Member ids (sender_id from read_messages), 1 to 20.
+    pub people: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -533,6 +542,57 @@ impl TeamsTools {
             }
         }
         Ok(render(json!({ "channels": channels })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Look up current Teams presence for 1 to 20 members of one allowed chat. Returns people with user_id, availability (Available, Away, Busy, etc.) and activity (InACall, InAConferenceCall, etc. or null). Missing people have unknown presence. Requires a connection."
+    )]
+    async fn get_presence(
+        &self,
+        Parameters(params): Parameters<GetPresenceParams>,
+    ) -> Result<String, String> {
+        let GetPresenceParams {
+            conversation_id,
+            people,
+        } = params;
+        ensure_short(&[("conversation_id", &conversation_id)])?;
+        if !(1..=MAX_PRESENCE_PEOPLE).contains(&people.len()) {
+            return Err(format!("provide 1 to {MAX_PRESENCE_PEOPLE} people"));
+        }
+        for id in &people {
+            ensure_short(&[("user_id", id)])?;
+        }
+        let store = self.store()?;
+        let check_members = || {
+            let chat = store
+                .chat(&conversation_id)
+                .map_err(failure)?
+                .filter(|chat| {
+                    self.hub
+                        .policy()
+                        .can_read(chat_kind(chat), &conversation_id)
+                })
+                .ok_or_else(|| NOT_ALLOWED.to_owned())?;
+            if !people.iter().all(|id| {
+                !id.trim().is_empty()
+                    && chat
+                        .members
+                        .iter()
+                        .any(|member| member.user_id.as_ref() == Some(id))
+            }) {
+                return Err("people must be members of this chat".to_owned());
+            }
+            Ok(())
+        };
+        check_members()?;
+        let mut found = tokio::time::timeout(REFRESH_TIMEOUT, self.source.presences(&people))
+            .await
+            .map_err(|_| "presence lookup timed out".to_owned())?
+            .map_err(failure)?;
+        check_members()?;
+        found.retain(|person| people.contains(&person.user_id));
+        Ok(render(json!({ "people": found })))
     }
 
     #[tool(

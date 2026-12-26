@@ -37,6 +37,7 @@ common:
   open_in_app: "فتح في تطبيق سطح المكتب"
   open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
+  stop_preview: "إيقاف المعاينة"
   search: "بحث"
   unknown: "غير معروف"
 notice:
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  bulk_delete_body: "سيتم نقل الملفات المحددة إلى سلة المحذوفات. تتوقف العملية عند أول خطأ."
+  bulk_delete_result: "تم حذف %{count} من أصل %{total} ملفًا محددًا."
+  bulk_delete_cancelled: "تم الإيقاف قبل إرسال طلب حذف آخر."
   bulk_retry_session: "تغيرت جلسة التنزيل أو مجلد الوجهة. حدد الملف في المكتبة مرة أخرى."
   bulk_download: "تنزيل (%{count})"
   bulk_limit: "حدد %{count} ملفات كحد أقصى في دفعة واحدة."

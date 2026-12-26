@@ -37,6 +37,7 @@ common:
   open_in_app: "Mở trong ứng dụng trên máy tính"
   open_in_browser: "Mở trong trình duyệt"
   preview: "Xem trước"
+  stop_preview: "Dừng xem trước"
   search: "Tìm kiếm"
   unknown: "Không xác định"
 notice:
@@ -2965,6 +2966,9 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  bulk_delete_body: "Các tệp đã chọn sẽ được chuyển vào thùng rác. Thao tác sẽ dừng ở lỗi đầu tiên."
+  bulk_delete_result: "Đã xóa %{count} trong số %{total} tệp đã chọn."
+  bulk_delete_cancelled: "Đã dừng trước khi gửi yêu cầu xóa tiếp theo."
   bulk_retry_session: "Phiên tải xuống hoặc thư mục đích đã thay đổi. Hãy chọn lại tệp trong thư viện."
   bulk_download: "Tải xuống (%{count})"
   bulk_limit: "Chọn tối đa %{count} tệp mỗi đợt."

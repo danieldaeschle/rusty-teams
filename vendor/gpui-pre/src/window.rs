@@ -1522,6 +1522,20 @@ fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
     window_bounds_ctor(Bounds::new(final_origin, base_size))
 }
 
+static FRAME_REPORTER: std::sync::OnceLock<fn(std::time::Duration, std::time::Duration)> =
+    std::sync::OnceLock::new();
+
+thread_local! {
+    static FRAME_BUILD_TIME: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Tells `report` for every presented frame how long building it (layout and paint) and handing
+/// it to the graphics took. Building is zero for a frame that is presented again. The first call
+/// counts.
+pub fn report_frames_to(report: fn(std::time::Duration, std::time::Duration)) {
+    let _ = FRAME_REPORTER.set(report);
+}
+
 impl Window {
     pub(crate) fn new(
         handle: AnyWindowHandle,
@@ -3345,7 +3359,9 @@ impl Window {
             }
         }
         if !cx.mode.skip_drawing() {
+            let build_start = std::time::Instant::now();
             self.draw_roots(cx);
+            FRAME_BUILD_TIME.set(build_start.elapsed());
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -3490,7 +3506,11 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        let show_start = std::time::Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        if let Some(report) = FRAME_REPORTER.get() {
+            report(FRAME_BUILD_TIME.take(), show_start.elapsed());
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,

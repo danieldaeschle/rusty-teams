@@ -67,6 +67,8 @@ pub enum SharedCommand {
     SelectAllFiles(bool, u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
+    DeleteSelected(u64),
+    CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
     Upload,
@@ -89,6 +91,8 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
+    pub can_delete_selected: bool,
+    pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
     pub sort: LibrarySort,
     pub search: Option<&'a Entity<InputState>>,
@@ -775,6 +779,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         if !view.selected.is_empty() {
             let copy = run.clone();
             let download = run.clone();
+            let delete = run.clone();
             let generation = view.generation;
             let can_copy = view.selected.iter().all(|&index| {
                 entries
@@ -822,6 +827,28 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                             download(SharedCommand::DownloadSelected(generation), window, cx)
                         }),
                 )
+                .child(
+                    Button::new("library-delete-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Trash)
+                        .label(format!("{} ({})", tr("common.delete"), view.selected.len()))
+                        .tooltip(if view.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+                            tr_with(
+                                "shared_tab.bulk_limit",
+                                &[("count", &MAX_BULK_DOWNLOAD_FILES.to_string())],
+                            )
+                        } else if !view.can_delete_selected {
+                            tr("shared_tab.item_changed")
+                        } else {
+                            tr("shared_tab.bulk_delete_body")
+                        })
+                        .disabled(!view.can_delete_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            delete(SharedCommand::DeleteSelected(generation), window, cx)
+                        }),
+                )
                 .child(tool_button(
                     "library-clear",
                     tr("common.cancel"),
@@ -852,6 +879,15 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     tr("common.upload"),
                     IconName::Upload,
                     SharedCommand::Upload,
+                    run,
+                ))
+            })
+            .when_some(view.bulk_delete_operation, |bar, operation| {
+                bar.child(tool_button(
+                    "library-cancel-bulk-delete-running",
+                    tr("common.cancel"),
+                    IconName::X,
+                    SharedCommand::CancelBulkDelete(operation),
                     run,
                 ))
             })

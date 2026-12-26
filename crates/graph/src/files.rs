@@ -396,6 +396,28 @@ impl Graph {
         self.drive_item_request(&url).await
     }
 
+    /// What the file at `open_url` says, as HTML. Only for the formats Graph converts, such as
+    /// Loop components.
+    pub async fn shared_file_as_html(&self, open_url: &str) -> Result<String> {
+        let url = urls::shared_drive_item_as_html(&share_id(open_url));
+        match self.html_request(self.session(), &url).await {
+            Err(error) if unauthorized(&error) && self.has_home_drive() => {
+                self.html_request(self.drive_session(true)?, &url).await
+            }
+            other => other,
+        }
+    }
+
+    async fn html_request(&self, session: &Session, url: &str) -> Result<String> {
+        let answer = session
+            .request(Method::Get, url, &Scope::graph(FILES_SCOPE), None)
+            .await?;
+        match answer.body {
+            serde_json::Value::String(html) => Ok(html),
+            _ => Err(Error::Download("the file did not come as HTML".into())),
+        }
+    }
+
     pub async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {
         let url = urls::drive_item(drive_id, item_id);
         self.drive_item_request(&url).await

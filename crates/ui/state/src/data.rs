@@ -160,6 +160,7 @@ pub struct Directory {
     pub presence_retry: HashSet<String>,
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
+    pub loops: crate::loop_content::LoopContents,
     pub images_requested: HashSet<String>,
     pub(crate) image_prefetch: Option<String>,
     /// Pictures fetched for a toast that nobody looks at yet, see [`Directory::start_quiet_image`].

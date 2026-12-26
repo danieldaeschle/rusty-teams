@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
@@ -279,6 +280,15 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn delete_library_file_guarded(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Err(Error::Unsupported("deleting library files"))
+    }
+
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
     }
@@ -334,6 +344,10 @@ pub trait Remote {
 
     async fn resolve_share(&self, _open_url: &str) -> Result<SharedFile> {
         Err(Error::Unsupported("resolving a shared file"))
+    }
+
+    async fn shared_file_as_html(&self, _open_url: &str) -> Result<String> {
+        Err(Error::Unsupported("reading a file as HTML"))
     }
 
     async fn resolve_drive_item(&self, _drive_id: &str, _item_id: &str) -> Result<SharedFile> {
@@ -1321,6 +1335,15 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn delete_library_file_guarded(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> Result<bool> {
+        Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
+    }
+
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
@@ -1378,6 +1401,10 @@ impl Remote for Graph {
 
     async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {
         Ok(Graph::resolve_share(self, open_url).await?)
+    }
+
+    async fn shared_file_as_html(&self, open_url: &str) -> Result<String> {
+        Ok(Graph::shared_file_as_html(self, open_url).await?)
     }
 
     async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {

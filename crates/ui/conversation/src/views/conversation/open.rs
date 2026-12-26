@@ -273,6 +273,7 @@ impl ConversationView {
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
+            self.shared.cancel_bulk_delete();
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
             self.draft_active = true;
@@ -400,6 +401,7 @@ impl ConversationView {
                         composer.carry_images_into(String::new());
                         composer.set_conversation("", window, cx);
                     });
+                    self.shared.cancel_bulk_delete();
                     self.current = None;
                     self.sync_generation += 1;
                     self.rebuild(true, cx);
@@ -423,6 +425,9 @@ impl ConversationView {
             .filter(|(_, row)| {
                 row.messages().any(|message| {
                     message.images.iter().any(|image| keys.contains(&image.url))
+                        || message.files.iter().any(|file| {
+                            file.kind == teams_core::FileKind::Loop && keys.contains(&file.open_url)
+                        })
                         || message
                             .link_preview
                             .as_ref()

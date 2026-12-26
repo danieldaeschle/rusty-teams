@@ -2,6 +2,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::notifications::preview_button;
 use crate::app_state::AppState;
 use crate::call::CaptionAttribution;
 use crate::i18n::tr;
@@ -20,7 +21,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .filter(|call_type| {
             *call_type == RingtoneCallType::Regular || ringtones.get(*call_type) != Ringtone::Ring
         })
-        .map(|call_type| ringtone_row(center, call_type, ringtones.get(call_type)));
+        .map(|call_type| ringtone_row(center, call_type, ringtones.get(call_type), cx));
     let state = app.read(cx);
     let show_captions = state.can_configure_caption_attribution();
     let attribution = state.caption_attribution;
@@ -118,7 +119,9 @@ fn ringtone_row(
     center: &Entity<NotificationCenter>,
     call_type: RingtoneCallType,
     current: Ringtone,
+    cx: &App,
 ) -> Div {
+    let (id, preview_id) = ringtone_ids(call_type);
     let choices = Ringtone::ALL
         .iter()
         .map(|ringtone| {
@@ -128,25 +131,17 @@ fn ringtone_row(
                     center.update_settings(cx, |settings| {
                         settings.sounds.ringtones.set(call_type, ringtone)
                     });
-                    center.preview_sound(ringtone.file_name(), cx);
+                    center.preview_sound(preview_id, ringtone.file_name(), cx);
                 })
             })
         })
         .collect();
-    let (id, preview_id) = ringtone_ids(call_type);
-    let preview_center = center.clone();
     control_row(
         call_type_label(call_type),
         "",
         control_group()
             .child(select(id, ringtone_label(current), false, choices))
-            .child(
-                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
-                    preview_center.update(cx, |center, cx| {
-                        center.preview_sound(current.file_name(), cx)
-                    })
-                }),
-            ),
+            .child(preview_button(center, preview_id, current.file_name(), cx)),
     )
 }
 

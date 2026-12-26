@@ -355,6 +355,7 @@ dependencies = [
  "mcp",
  "serde",
  "serde_json",
+ "session",
  "store",
  "teams-core",
  "tempfile",
