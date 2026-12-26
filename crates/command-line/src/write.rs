@@ -99,6 +99,7 @@ fn not_done(state: &str) -> &'static str {
         "revision_requested" => "changes requested in the review",
         "superseded" => "replaced by a newer draft",
         "stale" => "outdated, the conversation went on",
+        "not_sent" => "Teams did not take it, look in Rusty Teams",
         _ => "not done",
     }
 }

@@ -13,6 +13,7 @@ use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
 use crate::agent_direct::files_refusal;
 use crate::i18n::tr;
+use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
@@ -347,10 +348,12 @@ impl ConversationView {
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
         let outgoing = outgoing_for(&entry, quote, destination);
-        match thread_root {
-            Some(root_id) => self.send_in_thread(root_id, outgoing, window, cx),
-            None => self.send(outgoing, window, cx),
+        let outbox_id = new_outbox_id();
+        agent_api::expect_delivery(&entry.proposal.id, &outbox_id, cx);
+        if thread_root.is_none() {
+            self.leave_detached(cx);
         }
+        self.send_as(outbox_id, outgoing, thread_root, window, cx);
         agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
     }
 

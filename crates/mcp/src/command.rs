@@ -37,6 +37,8 @@ const PICTURE_PREFIX: &str = "picture:";
 /// Names the command on the review card, where agents have their own names.
 const AGENT: &str = "command-line";
 const MAX_WAIT_SECONDS: u64 = 50;
+/// Teams takes a message within a second or two. After this the command ends without its id.
+const DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `code` tells a script what went wrong. The command turns it into an exit code.
 #[derive(Debug)]
@@ -908,11 +910,20 @@ impl Commands {
                 .find(|event| event.kind.proposal_id() == Some(asked.proposal.as_str()));
             if let Some(event) = decided {
                 let event = serde_json::to_value(event).map_err(Failure::internal)?;
-                return Ok(json!({
+                let mut decided = json!({
                     "proposal_id": asked.proposal,
                     "state": event["outcome"],
                     "feedback": event["feedback"],
-                }));
+                });
+                match self.hub.delivery(&asked.proposal, DELIVERY_WAIT).await {
+                    Some(Ok(message_id)) => decided["message_id"] = json!(message_id),
+                    Some(Err(error)) => {
+                        decided["state"] = json!("not_sent");
+                        decided["feedback"] = json!(error);
+                    }
+                    None => {}
+                }
+                return Ok(decided);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Ok(json!({
