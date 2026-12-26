@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -525,6 +526,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         _include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
+    }
+
+    /// [`TeamsSource::calendar`] with details, but complete ones only for the meetings at these
+    /// positions: they cost a request each.
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        _detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        self.calendar(start, end, true)
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {

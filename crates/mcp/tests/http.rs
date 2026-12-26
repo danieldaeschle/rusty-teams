@@ -79,7 +79,11 @@ struct FakeSource {
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
+
+/// The positions of the meetings that were last asked for with details.
+type Detailed = Arc<Mutex<Option<std::ops::Range<usize>>>>;
 
 /// Message, first message of its thread, saved or not.
 type SavedChanges = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
@@ -622,6 +626,16 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: std::ops::Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        *self.detailed.lock().unwrap() = Some(detailed);
+        self.calendar(start, end, true)
+    }
+
     fn calendar(
         &self,
         start: DateTime<Utc>,
@@ -829,6 +843,7 @@ struct Harness {
     ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
 
 impl Harness {
@@ -880,6 +895,7 @@ impl Harness {
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let list_changes = ListChanges::default();
         let saved_changes = SavedChanges::default();
+        let detailed = Detailed::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -891,6 +907,7 @@ impl Harness {
                 receipts: receipts.clone(),
                 list_changes: list_changes.clone(),
                 saved_changes: saved_changes.clone(),
+                detailed: detailed.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -907,6 +924,7 @@ impl Harness {
             ui: std::sync::Mutex::new(receiver),
             saved_changes,
             list_changes,
+            detailed,
         }
     }
 
@@ -2426,6 +2444,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
             list_changes: ListChanges::default(),
             saved_changes: SavedChanges::default(),
+            detailed: Detailed::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2769,6 +2788,24 @@ async fn get_transcript_reads_the_recording_of_one_occurrence() {
         assert!(is_error);
         assert!(text.contains("not a finished recording"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_page_of_meetings_asks_for_the_details_of_that_page() {
+    let harness = Harness::start_with_details(true, true, true, false).await;
+    let window = json!({"since": "2026-10-07T00:00:00Z", "until": "2026-10-20T00:00:00Z"});
+    for (limit, cursor, expected) in [(2, None, 0..2), (3, Some("2"), 2..5)] {
+        let mut asked = window.clone();
+        asked["limit"] = json!(limit);
+        asked["cursor"] = json!(cursor);
+        let (status, page) = command(&harness, "meeting/list", asked).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["items"].as_array().unwrap().len(), limit);
+        assert_eq!(*harness.detailed.lock().unwrap(), Some(expected));
+    }
+    let asked = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-20T00:00:00Z"});
+    call(&harness.client().await, "list_meetings", asked).await;
+    assert_eq!(*harness.detailed.lock().unwrap(), Some(0..usize::MAX));
 }
 
 #[tokio::test]

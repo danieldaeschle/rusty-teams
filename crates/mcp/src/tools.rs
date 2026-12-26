@@ -1333,6 +1333,15 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListMeetingsParams>,
     ) -> Result<String, String> {
+        self.list_meetings_page(params, 0..usize::MAX).await
+    }
+
+    /// All meetings of the window. Those at the positions of `shown` have their details.
+    pub(crate) async fn list_meetings_page(
+        &self,
+        params: ListMeetingsParams,
+        shown: Range<usize>,
+    ) -> Result<String, String> {
         let policy = self.hub.policy();
         if !policy.enabled || !policy.calendar {
             return Err(CALENDAR_DISABLED.to_owned());
@@ -1346,11 +1355,12 @@ impl TeamsTools {
             return Err("end must be after start".to_owned());
         }
         let with_details = policy.calendar_details;
-        let mut meetings = self
-            .source
-            .calendar(start, end, with_details)
-            .await
-            .map_err(failure)?;
+        let meetings = if with_details {
+            self.source.calendar_page(start, end, shown).await
+        } else {
+            self.source.calendar(start, end, false).await
+        };
+        let mut meetings = meetings.map_err(failure)?;
         // The permission may have been revoked while the provider reads were running.
         let current = self.hub.policy();
         if !current.enabled || !current.calendar {

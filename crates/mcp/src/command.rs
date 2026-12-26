@@ -2887,7 +2887,9 @@ impl Commands {
             start: Some(asked.since),
             end: asked.until,
         };
-        let answer = self.tools.list_meetings(Parameters(params)).await;
+        let start = asked.page.start()?;
+        let shown = start..start.saturating_add(asked.page.limit());
+        let answer = self.tools.list_meetings_page(params, shown).await;
         let items = items_of(answer, "meetings")?.into_iter().map(own_names);
         asked.page.cut(items.collect())
     }

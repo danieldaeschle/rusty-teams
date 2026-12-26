@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -447,52 +448,74 @@ impl TeamsSource for AppSource {
         end: DateTime<Utc>,
         include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
+        if include_details {
+            return self.calendar_page(start, end, 0..usize::MAX);
+        }
+        Box::pin(async move {
+            let events = (self.calendar_api()?.calendar_view(start, end).await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(events
+                .into_iter()
+                .filter(|event| !event.cancelled)
+                .map(|event| meeting_from_event(event, false))
+                .collect())
+        })
+    }
+
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async move {
             let calendar = self.calendar_api()?;
             let mut events = calendar
                 .calendar_view(start, end)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            if include_details {
-                // Cancelled events also get details: a list payload can omit the iCal UID that
-                // a sync needs to match the deletion.
-                events = stream::iter(events)
-                    .map(|mut event| async {
-                        if let Ok(details) = calendar
-                            .event_details(&event.object_id, event.ical_uid.as_deref())
-                            .await
-                        {
-                            apply_event_details(&mut event, &details);
-                        }
-                        event
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .collect()
-                    .await;
-                let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(&events))
-                    .map(|master| async {
-                        let details = calendar.event_details(&master, None).await.ok()?;
-                        Some((master, agenda_only(&details)))
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .filter_map(|agenda| async { agenda })
-                    .collect()
-                    .await;
-                for event in events.iter_mut().filter(|event| event.body_html.is_none()) {
-                    if let Some(agenda) = event
-                        .series_master_id
-                        .as_ref()
-                        .and_then(|master| agendas.get(master))
-                    {
-                        apply_event_details(event, agenda);
-                    }
+            let count = events.len();
+            let shown = &mut events[detailed.start.min(count)..detailed.end.min(count)];
+            // Cancelled events also get details: a list payload can omit the iCal UID that
+            // a sync needs to match the deletion.
+            let ids: Vec<(String, Option<String>)> = shown
+                .iter()
+                .map(|event| (event.object_id.clone(), event.ical_uid.clone()))
+                .collect();
+            let details: Vec<Option<Value>> = stream::iter(ids)
+                .map(|(id, ical_uid)| {
+                    let calendar = &calendar;
+                    async move { calendar.event_details(&id, ical_uid.as_deref()).await.ok() }
+                })
+                .buffered(DETAIL_REQUESTS)
+                .collect()
+                .await;
+            for (event, details) in shown.iter_mut().zip(&details) {
+                if let Some(details) = details {
+                    apply_event_details(event, details);
                 }
-            } else {
-                events.retain(|event| !event.cancelled);
+            }
+            let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(shown))
+                .map(|master| async {
+                    let details = calendar.event_details(&master, None).await.ok()?;
+                    Some((master, agenda_only(&details)))
+                })
+                .buffered(DETAIL_REQUESTS)
+                .filter_map(|agenda| async { agenda })
+                .collect()
+                .await;
+            for event in shown.iter_mut().filter(|event| event.body_html.is_none()) {
+                if let Some(agenda) = event
+                    .series_master_id
+                    .as_ref()
+                    .and_then(|master| agendas.get(master))
+                {
+                    apply_event_details(event, agenda);
+                }
             }
             Ok(events
                 .into_iter()
-                .map(|event| meeting_from_event(event, include_details))
+                .map(|event| meeting_from_event(event, true))
                 .collect())
         })
     }
