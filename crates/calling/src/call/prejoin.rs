@@ -595,14 +595,14 @@ mod tests {
         let mut roster = PreviewRoster::default();
         let list = json!({"sequenceNumber":10,"participants":{
             "a":{"state":"active"},"b":{"state":"active"},"c":{"state":"active"},
-            "d":{"state":"lobby","version":2}}});
+            "d":{"state":"active","version":2,"endpoints":{"ep":{"lobby":{}}}}}});
         assert_eq!(roster.update(&list, true, ME).unwrap().count, 3);
         let lower = json!({"sequenceNumber":11,
             "participantCounts":{"totalParticipants":3,"lobbyParticipants":1},
             "participants":{"a":{"state":"active"}}});
         assert_eq!(roster.update(&lower, false, ME).unwrap().count, 2);
         let admitted = json!({"sequenceNumber":12,"participants":{
-            "d":{"state":"active","version":3}}});
+            "d":{"state":"active","version":3,"endpoints":{"ep":{"call":{}}}}}});
         assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
     }
 
