@@ -39,17 +39,13 @@ pub fn shows(filter: Option<&CalendarFilter>, event: &CalendarEvent) -> bool {
     let Some(filter) = filter else {
         return true;
     };
-    // A source without `isAppointment` counts an event with nothing to meet in as one.
-    let appointment = event
-        .appointment
-        .unwrap_or(!event.online && event.attendees.is_empty());
     let private = event
         .sensitivity
         .as_deref()
         .is_some_and(|value| value.eq_ignore_ascii_case("private"));
     match filter {
-        CalendarFilter::Appointments => appointment,
-        CalendarFilter::Meetings => !appointment,
+        CalendarFilter::Appointments => !event.is_meeting(),
+        CalendarFilter::Meetings => event.is_meeting(),
         CalendarFilter::Organizer => event.response == ResponseType::Organizer,
         CalendarFilter::Attendee => event.response != ResponseType::Organizer,
         CalendarFilter::Canceled => event.cancelled,
@@ -64,7 +60,7 @@ pub fn shows(filter: Option<&CalendarFilter>, event: &CalendarEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::{CalendarEvent, ResponseType, ShowAs};
+    use chatsvc::{CalendarEvent, EventAttendee, ResponseType, ShowAs};
 
     use super::{CalendarFilter as F, shows};
 
@@ -94,36 +90,57 @@ mod tests {
             show_as: ShowAs::Free,
             ..event()
         };
-        let events = [appointment, meeting, cancelled, all_day];
+        let offline_with_guests = CalendarEvent {
+            attendees: vec![EventAttendee {
+                name: "Guest".into(),
+                address: None,
+                response: ResponseType::Accepted,
+                required: true,
+            }],
+            ..event()
+        };
+        let events = [
+            appointment,
+            meeting,
+            cancelled,
+            all_day,
+            offline_with_guests,
+        ];
         let cases = [
-            (None, [true, true, true, true]),
-            (Some(F::Appointments), [true, false, false, true]),
-            (Some(F::Meetings), [false, true, true, false]),
-            (Some(F::Organizer), [true, false, false, false]),
-            (Some(F::Attendee), [false, true, true, true]),
-            (Some(F::Canceled), [false, false, true, false]),
+            (None, [true, true, true, true, true]),
+            (Some(F::Appointments), [true, false, false, true, false]),
+            (Some(F::Meetings), [false, true, true, false, true]),
+            (Some(F::Organizer), [true, false, false, false, false]),
+            (Some(F::Attendee), [false, true, true, true, true]),
+            (Some(F::Canceled), [false, false, true, false, false]),
             (
                 Some(F::Category("Blue".into())),
-                [false, true, false, false],
+                [false, true, false, false, false],
             ),
-            (Some(F::ShowAs(ShowAs::Free)), [false, false, false, true]),
+            (
+                Some(F::ShowAs(ShowAs::Free)),
+                [false, false, false, true, false],
+            ),
             (
                 Some(F::ShowAs(ShowAs::WorkingElsewhere)),
-                [false, false, false, false],
+                [false, false, false, false, false],
             ),
             (
                 Some(F::ShowAs(ShowAs::Tentative)),
-                [false, false, false, false],
+                [false, false, false, false, false],
             ),
-            (Some(F::ShowAs(ShowAs::Busy)), [true, true, true, false]),
+            (
+                Some(F::ShowAs(ShowAs::Busy)),
+                [true, true, true, false, true],
+            ),
             (
                 Some(F::ShowAs(ShowAs::OutOfOffice)),
-                [false, false, false, false],
+                [false, false, false, false, false],
             ),
-            (Some(F::Single), [true, false, true, true]),
-            (Some(F::Series), [false, true, false, false]),
-            (Some(F::Private), [false, true, false, false]),
-            (Some(F::NotPrivate), [true, false, true, true]),
+            (Some(F::Single), [true, false, true, true, true]),
+            (Some(F::Series), [false, true, false, false, false]),
+            (Some(F::Private), [false, true, false, false, false]),
+            (Some(F::NotPrivate), [true, false, true, true, true]),
         ];
         for (filter, expected) in cases {
             let shown = events.each_ref().map(|event| shows(filter.as_ref(), event));
