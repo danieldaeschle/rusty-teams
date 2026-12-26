@@ -394,29 +394,103 @@ fn typing_pause(text: &str) -> std::time::Duration {
     std::time::Duration::from_millis((800 + chars * 35).clamp(800, 4500))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HoldReason {
+    Typing(String),
+    Reply,
+    AccessEnded,
+}
+
+impl HoldReason {
+    fn notice(&self, held_count: usize) -> String {
+        let count = held_count.to_string();
+        match self {
+            Self::Typing(name) => crate::i18n::tr_with(
+                "proposal.batch_held_typing",
+                &[("count", &count), ("name", name)],
+            ),
+            Self::Reply => crate::i18n::tr_with("proposal.batch_held_reply", &[("count", &count)]),
+            Self::AccessEnded => {
+                crate::i18n::tr_with("proposal.batch_held_access", &[("count", &count)])
+            }
+        }
+    }
+
+    fn event_reason(&self) -> String {
+        match self {
+            Self::Typing(_) | Self::Reply => "interrupted".to_owned(),
+            Self::AccessEnded => "access_ended".to_owned(),
+        }
+    }
+}
+
 fn interrupted_by_other(
     state: &WeakEntity<AppState>,
     conversation_id: &str,
+    thread_root_id: Option<&str>,
     started_at: chrono::DateTime<Utc>,
     me: Option<&str>,
     cx: &App,
-) -> bool {
-    let Some(state) = state.upgrade() else {
-        return true;
-    };
+) -> Option<HoldReason> {
+    let state = state.upgrade()?;
     let state = state.read(cx);
-    if !state.typing.names(conversation_id).is_empty() {
-        return true;
+    if thread_root_id.is_none() {
+        let typers = state.typing.names(conversation_id);
+        if let Some(first) = typers.first() {
+            return Some(HoldReason::Typing(first.clone()));
+        }
     }
-    let Some(me) = me else {
-        return false;
-    };
+    let me = me?;
+    if let Some(root_id) = thread_root_id {
+        let interrupted = state
+            .store
+            .thread_messages(conversation_id, root_id)
+            .ok()
+            .is_some_and(|messages| {
+                messages.into_iter().any(|msg| {
+                    !msg.deleted
+                        && msg.created_at > started_at
+                        && msg.sender_id.as_deref() != Some(me)
+                })
+            });
+        return interrupted.then_some(HoldReason::Reply);
+    }
     state
         .store
         .first_message_after_from_others(conversation_id, Some(started_at), me)
         .ok()
         .flatten()
-        .is_some()
+        .map(|_| HoldReason::Reply)
+}
+
+fn latest_timestamp(
+    store: &store::Store,
+    conversation_id: &str,
+    thread_root_id: Option<&str>,
+) -> chrono::DateTime<Utc> {
+    if let Some(root_id) = thread_root_id {
+        return store
+            .thread_messages(conversation_id, root_id)
+            .ok()
+            .and_then(|messages| messages.into_iter().map(|msg| msg.created_at).max())
+            .unwrap_or_else(Utc::now);
+    }
+    store
+        .newest_message_at(conversation_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(Utc::now)
+}
+
+fn filter_mentions(
+    mentions: &[teams_core::MentionInput],
+    text: &str,
+) -> Vec<teams_core::MentionInput> {
+    mentions
+        .iter()
+        .filter(|mention| mcp::has_mention(text, &mention.text))
+        .cloned()
+        .collect()
 }
 
 fn send_batch(
@@ -433,16 +507,14 @@ fn send_batch(
         thread_root_id,
         outgoing,
     } = delivery;
-    let started_at = state
-        .read(cx)
-        .store
-        .newest_message_at(&conversation_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(Utc::now);
+    let started_at = latest_timestamp(
+        &state.read(cx).store,
+        &conversation_id,
+        thread_root_id.as_deref(),
+    );
     let me = engine.me().map(|person| person.user_id);
     let weak_state = state.downgrade();
-    let messages = proposal.messages;
+    let messages = proposal.messages.clone();
     let base_mentions = outgoing.mentions;
     let first_replies = outgoing.replies;
 
@@ -450,13 +522,32 @@ fn send_batch(
         let mut sent = Vec::new();
         let mut last_message_id = None;
         let mut reason = None;
+        let mut hold_notice: Option<HoldReason> = None;
 
         for (index, text) in messages.iter().enumerate() {
-            if cx.update(|cx| {
-                interrupted_by_other(&weak_state, &conversation_id, started_at, me.as_deref(), cx)
-            }) {
-                reason = Some("interrupted".to_owned());
-                break;
+            if index > 0 {
+                let can_continue =
+                    cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                if !can_continue {
+                    let hold = HoldReason::AccessEnded;
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
+                if let Some(hold) = cx.update(|cx| {
+                    interrupted_by_other(
+                        &weak_state,
+                        &conversation_id,
+                        thread_root_id.as_deref(),
+                        started_at,
+                        me.as_deref(),
+                        cx,
+                    )
+                }) {
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
             }
 
             let typing_engine = engine.clone();
@@ -472,40 +563,44 @@ fn send_batch(
             let pause = typing_pause(text);
             let tick = std::time::Duration::from_millis(200);
             let mut elapsed = std::time::Duration::ZERO;
-            let mut paused_by_other = false;
+            let mut paused_by_other: Option<HoldReason> = None;
             while elapsed < pause {
                 let step = tick.min(pause - elapsed);
                 cx.background_executor().timer(step).await;
                 elapsed += step;
-                if cx.update(|cx| {
-                    interrupted_by_other(
-                        &weak_state,
-                        &conversation_id,
-                        started_at,
-                        me.as_deref(),
-                        cx,
-                    )
-                }) {
-                    paused_by_other = true;
-                    break;
+                if index > 0 {
+                    let can_continue =
+                        cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                    if !can_continue {
+                        paused_by_other = Some(HoldReason::AccessEnded);
+                        break;
+                    }
+                    if let Some(hold) = cx.update(|cx| {
+                        interrupted_by_other(
+                            &weak_state,
+                            &conversation_id,
+                            thread_root_id.as_deref(),
+                            started_at,
+                            me.as_deref(),
+                            cx,
+                        )
+                    }) {
+                        paused_by_other = Some(hold);
+                        break;
+                    }
                 }
             }
-            if paused_by_other {
-                reason = Some("interrupted".to_owned());
+            if let Some(hold) = paused_by_other {
+                reason = Some(hold.event_reason());
+                hold_notice = Some(hold);
                 break;
             }
 
-            let lower_text = text.to_lowercase();
-            let msg_mentions: Vec<_> = base_mentions
-                .iter()
-                .filter(|mention| lower_text.contains(&format!("@{}", mention.text.to_lowercase())))
-                .cloned()
-                .collect();
             let msg_outgoing = Outgoing {
                 banner: None,
                 draft: teams_core::Draft::from_markdown(text),
                 subject: None,
-                mentions: msg_mentions,
+                mentions: filter_mentions(&base_mentions, text),
                 replies: if index == 0 {
                     first_replies.clone()
                 } else {
@@ -517,6 +612,25 @@ fn send_batch(
                 link_preview: None,
                 importance: Default::default(),
             };
+            let msg_delivery = Delivery {
+                id: new_outbox_id(),
+                conversation_id: conversation_id.clone(),
+                target,
+                thread_root_id: thread_root_id.clone(),
+                outgoing: msg_outgoing.clone(),
+            };
+            let store = engine.store().clone();
+            if let Some(record) = msg_delivery.record() {
+                store.put_outbox(&record).ok();
+                cx.update(|cx| {
+                    if let Some(state) = weak_state.upgrade() {
+                        state.update(cx, |state, cx| {
+                            state.outbox_changed(conversation_id.clone(), cx);
+                        });
+                    }
+                });
+            }
+
             let send_engine = engine.clone();
             let send_conv = conversation_id.clone();
             let send_root = thread_root_id.clone();
@@ -533,25 +647,50 @@ fn send_batch(
             .await;
             match delivery_result(&result) {
                 Ok(message_id) => {
+                    store.delete_outbox(&msg_delivery.id).ok();
+                    cx.update(|cx| {
+                        if let Some(state) = weak_state.upgrade() {
+                            state.update(cx, |state, cx| {
+                                state.outbox_changed(conversation_id.clone(), cx);
+                            });
+                        }
+                    });
                     sent.push(text.clone());
                     if message_id.is_some() {
                         last_message_id = message_id;
                     }
                 }
                 Err(error) => {
+                    store.mark_outbox_failed(&msg_delivery.id, &error).ok();
+                    cx.update(|cx| {
+                        if let Some(state) = weak_state.upgrade() {
+                            state.update(cx, |state, cx| {
+                                state.outbox_changed(conversation_id.clone(), cx);
+                            });
+                        }
+                    });
                     reason = Some(error);
                     break;
                 }
             }
         }
 
-        let held = messages.into_iter().skip(sent.len()).collect();
+        let held: Vec<String> = messages.into_iter().skip(sent.len()).collect();
+        let held_count = held.len();
         let delivery = if sent.is_empty() {
             Err(reason.clone().unwrap_or_else(|| "interrupted".to_owned()))
         } else {
             Ok(last_message_id)
         };
         let _ = cx.update(|cx| {
+            if held_count > 0
+                && let Some(hold) = hold_notice
+                && let Some(state) = weak_state.upgrade()
+            {
+                state.update(cx, |state, cx| {
+                    state.raise_notice(hold.notice(held_count), None, cx);
+                });
+            }
             agent_api::report_message_batch(&proposal.id, &conversation_id, sent, held, reason, cx);
             agent_api::settle_delivery(&delivery_id, delivery, cx);
         });
@@ -868,5 +1007,85 @@ mod tests {
         assert!(short < medium);
         assert!(medium < long);
         assert_eq!(long, std::time::Duration::from_millis(4500));
+    }
+
+    #[test]
+    fn filter_mentions_uses_whole_word_case_insensitive_boundaries() {
+        let ann = teams_core::MentionInput::user("u1", "Ann");
+        let anna = teams_core::MentionInput::user("u2", "Anna");
+        let mentions = [ann.clone(), anna.clone()];
+        let only_anna = super::filter_mentions(&mentions, "Hello @Anna!");
+        assert_eq!(only_anna.len(), 1);
+        assert_eq!(only_anna[0].text, "Anna");
+
+        let lower_ann = super::filter_mentions(&mentions, "Hi @ann, see this");
+        assert_eq!(lower_ann.len(), 1);
+        assert_eq!(lower_ann[0].text, "Ann");
+    }
+
+    #[gpui_kit::test]
+    fn interrupted_by_other_respects_channel_threads_and_typing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let t0 = chrono::Utc::now() - chrono::Duration::seconds(10);
+        store
+            .upsert_messages(&[
+                MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "root1".to_owned(),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0,
+                    body_html: "<p>root</p>".to_owned(),
+                    ..MessageRecord::default()
+                },
+                MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "other_thread".to_owned(),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0 + chrono::Duration::seconds(5),
+                    body_html: "<p>unrelated</p>".to_owned(),
+                    ..MessageRecord::default()
+                },
+            ])
+            .unwrap();
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let weak = app.downgrade();
+        cx.update(|cx| {
+            // Unrelated channel thread post does NOT interrupt thread root1.
+            assert!(
+                super::interrupted_by_other(&weak, "ch1", Some("root1"), t0, Some("me"), cx)
+                    .is_none()
+            );
+            // A reply in thread root1 DOES interrupt.
+            store
+                .upsert_messages(&[MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "reply1".to_owned(),
+                    reply_to_id: Some("root1".to_owned()),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0 + chrono::Duration::seconds(6),
+                    body_html: "<p>reply</p>".to_owned(),
+                    ..MessageRecord::default()
+                }])
+                .unwrap();
+            assert_eq!(
+                super::interrupted_by_other(&weak, "ch1", Some("root1"), t0, Some("me"), cx),
+                Some(super::HoldReason::Reply)
+            );
+            // Chat typing interrupts when thread_root_id is None.
+            app.update(cx, |state, _| {
+                state.typing.start(
+                    "chat1",
+                    "u1",
+                    "Ada",
+                    std::time::Instant::now(),
+                    chrono::Utc::now(),
+                );
+            });
+            assert_eq!(
+                super::interrupted_by_other(&weak, "chat1", None, t0, Some("me"), cx),
+                Some(super::HoldReason::Typing("Ada".to_owned()))
+            );
+        });
     }
 }

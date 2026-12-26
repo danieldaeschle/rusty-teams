@@ -2078,6 +2078,9 @@ proposal:
   proposes_forward: "%{agent} bir iletiyi iletmeyi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
   proposes_messages: "%{agent} %{count} ileti öneriyor"
+  batch_held_typing: "%{name} yazdığı için %{count} ileti bekletildi"
+  batch_held_reply: "Yeni ileti geldiği için %{count} ileti bekletildi"
+  batch_held_access: "Yazma izni sona erdiği için %{count} ileti bekletildi"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"

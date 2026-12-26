@@ -1455,6 +1455,22 @@ impl AgentHub {
         may_upload(&self.lock(), proposal, target)
     }
 
+    pub fn may_continue_direct(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+        if !proposal.direct {
+            return true;
+        }
+        let state = self.lock();
+        let kind = match target {
+            store::OutboxTarget::Flat => crate::ConversationKind::Chat,
+            store::OutboxTarget::Thread | store::OutboxTarget::Post => {
+                crate::ConversationKind::Channel
+            }
+        };
+        let conversation_id = &proposal.conversation_id;
+        effective_policy(&state).can_write(kind, conversation_id)
+            && !needs_review(&state, conversation_id, proposal.writer.as_deref())
+    }
+
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
     /// meanwhile does not make it stale, and the agent has to wait with the next one.
     pub fn begin_upload(&self, proposal: &Proposal) -> bool {

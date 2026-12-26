@@ -2566,6 +2566,11 @@ fn spelled_len(text: &str, name: &str, ignore_case: bool) -> Option<usize> {
 }
 
 /// Every whole-word `@name` in the text, wherever it sits.
+pub fn has_mention(text: &str, name: &str) -> bool {
+    !text_occurrences(text, name, true).is_empty()
+}
+
+/// Every whole-word `@name` in the text, wherever it sits.
 fn text_occurrences(text: &str, name: &str, ignore_case: bool) -> Vec<Range<usize>> {
     text.match_indices('@')
         .filter_map(|(start, _)| {

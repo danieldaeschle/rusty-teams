@@ -738,6 +738,10 @@ pub fn report_message_batch(
     }
 }
 
+pub fn may_continue_direct(proposal: &Proposal, target: store::OutboxTarget, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.may_continue_direct(proposal, target))
+}
+
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| api.resolve(conversation_id, outcome, cx));

@@ -2078,6 +2078,9 @@ proposal:
   proposes_forward: "%{agent} propone di inoltrare un messaggio"
   proposes_reply: "%{agent} propone una risposta"
   proposes_messages: "%{agent} propone %{count} messaggi"
+  batch_held_typing: "%{count} trattenuti perché %{name} sta scrivendo"
+  batch_held_reply: "%{count} trattenuti perché è arrivato un nuovo messaggio"
+  batch_held_access: "%{count} trattenuti perché l'accesso in scrittura è terminato"
   outdated: "La risposta di %{agent} non è aggiornata - hai risposto alle %{time}"
   could_not_send: "Impossibile inviare - %{reason}"
   read_only: modalità di sola lettura
