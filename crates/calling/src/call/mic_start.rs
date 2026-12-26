@@ -542,6 +542,9 @@ fn record_without_webrtc(
         "microphone fallback",
         "WebRTC cannot record, our own capture tries",
     );
+    // Before it can send a frame, so a hang-up meanwhile ends it too.
+    let running = Arc::new(AtomicBool::new(true));
+    control.urgent().sound_started(running.clone());
     let started = SoftwareAudio::start(
         &s.factory,
         options.audio,
@@ -550,6 +553,7 @@ fn record_without_webrtc(
         SoftwareAudioPlan::microphone(s.mic_settings),
         true,
         s.remote_audio.clone(),
+        running,
     )
     .and_then(|software| {
         hold_computer_sound(s.direct_hold(control), Some(&software));
