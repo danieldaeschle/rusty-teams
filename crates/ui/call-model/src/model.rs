@@ -41,6 +41,8 @@ pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
         .map(str::to_owned)
 }
 const BOT_PREFIX: &str = "28:";
+/// Teams numbers the raised hands on the tiles up to here.
+const LAST_NUMBERED_HAND: usize = 20;
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
 const MAX_AVATAR: f32 = 96.;
@@ -828,6 +830,13 @@ impl CallModel {
             .filter_map(|tile| tile.hand)
             .chain(self.own_hand);
         1 + raised.filter(|other| *other < rank).count()
+    }
+
+    /// The number on the tile of a raised hand. `u64::MAX` stands for a rank Teams has not sent.
+    pub fn hand_number(&self, rank: u64) -> Option<usize> {
+        (rank != u64::MAX)
+            .then(|| self.hand_position(rank))
+            .filter(|position| *position <= LAST_NUMBERED_HAND)
     }
 
     pub fn can_manage(&self) -> bool {
@@ -2344,6 +2353,36 @@ mod tests {
             .map(|tile| tile.name.as_str())
             .collect();
         assert_eq!(strip, vec!["Cy", "Bo", "Ana"]);
+    }
+
+    #[test]
+    fn raised_hands_are_numbered_up_to_twenty() {
+        let mut model = meeting_with_me();
+        model.tiles = (1..=22)
+            .map(|rank| Tile {
+                hand: Some(rank * 10),
+                ..Tile::invited(&format!("8:orgid:p{rank}"), "Guest")
+            })
+            .collect();
+        let numbers = [10, 200, 210, 220].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(20), None, None]);
+        model.own_hand = Some(15);
+        let numbers = [10, 15, 190, 200].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(2), Some(20), None]);
+    }
+
+    #[test]
+    fn the_own_hand_gets_its_number_when_teams_sends_the_rank() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![raised("8:orgid:b", "Bo", 9)]));
+        model.own_hand = Some(u64::MAX);
+        assert_eq!(model.hand_number(u64::MAX), None);
+        assert_eq!(model.hand_number(9), Some(1));
+        model.apply(CallUpdate::OwnHand(Some(12)));
+        assert_eq!(
+            model.own_hand.and_then(|rank| model.hand_number(rank)),
+            Some(2)
+        );
     }
 
     #[test]
