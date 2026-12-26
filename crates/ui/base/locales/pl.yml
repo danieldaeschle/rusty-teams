@@ -2243,8 +2243,6 @@ composer:
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
-    blocked_replies: "Nie można jeszcze planować odpowiedzi"
-    blocked_reply: "Otwórz rozmowę, aby zaplanować odpowiedź"
     confirm: "Zaplanuj"
     custom: "Niestandardowa..."
     send: "Zaplanuj wysłanie"

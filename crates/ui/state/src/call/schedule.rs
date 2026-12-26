@@ -164,6 +164,26 @@ fn all_day_times(date: NaiveDate) -> EventTimes {
     }
 }
 
+/// The moments the form's times mean, or why they cannot be saved. `kept` has the moments of the
+/// times that an edit did not touch.
+pub fn form_moments(
+    date: NaiveDate,
+    (start, end): (NaiveTime, NaiveTime),
+    zone: &impl TimeZone,
+    kept: (Option<DateTime<Utc>>, Option<DateTime<Utc>>),
+) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
+    let start = (kept.0)
+        .or_else(|| utc_of(zone, date, start))
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
+    let end = (kept.1)
+        .or_else(|| utc_of(zone, date, end))
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
+    if end <= start {
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
+    }
+    Ok((start, end))
+}
+
 fn timed(
     values: &FormValues,
     date: NaiveDate,
@@ -172,15 +192,7 @@ fn timed(
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
 ) -> Result<EventTimes, String> {
-    let start = start
-        .or_else(|| utc_of(zone, date, values.start))
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
-    let end = end
-        .or_else(|| utc_of(zone, date, values.end))
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
-    if end <= start {
-        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
-    }
+    let (start, end) = form_moments(date, (values.start, values.end), zone, (start, end))?;
     // The event goes out as wall-clock time in the mailbox zone. When the computer is in
     // another zone, the typed time has to be moved into that zone first, or the meeting
     // lands hours off (#882).

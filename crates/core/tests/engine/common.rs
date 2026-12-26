@@ -1496,6 +1496,27 @@ impl Remote for Handle {
         })
     }
 
+    async fn update_scheduled(
+        &self,
+        draft: &chatsvc::ScheduledDraft,
+        html: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+    ) -> Result<chatsvc::ScheduledDraft> {
+        self.scheduled.lock().unwrap().push((
+            draft.inner_thread_id.clone(),
+            html.to_owned(),
+            properties.clone(),
+            draft.send_at,
+            display_name.to_owned(),
+        ));
+        Ok(chatsvc::ScheduledDraft {
+            html: html.to_owned(),
+            properties: properties.clone(),
+            ..draft.clone()
+        })
+    }
+
     async fn invoke_card(&self, invoke: chatsvc::InvokeRequest) -> Result<chatsvc::InvokeResponse> {
         self.invokes.lock().unwrap().push(invoke);
         Ok(self

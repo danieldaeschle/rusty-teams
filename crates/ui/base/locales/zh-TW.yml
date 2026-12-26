@@ -2243,8 +2243,6 @@ composer:
     blocked_new_chat: "尚未支援在新建聊天中排程"
     blocked_notes: "您的私人空間不支援排程傳送"
     blocked_read_only: "唯讀模式"
-    blocked_replies: "目前尚未支援排程回覆"
-    blocked_reply: "請開啟對話再排程回覆"
     confirm: "排程"
     custom: "自訂..."
     send: "排程傳送"
