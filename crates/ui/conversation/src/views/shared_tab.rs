@@ -92,6 +92,7 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
+    pub folder_archive_available: bool,
     pub can_delete_selected: bool,
     pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
@@ -962,7 +963,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     download,
                     view.generation,
                     generation,
-                    entry.is_folder()
+                    view.folder_archive_available
+                        && entry.is_folder()
                         && view
                             .path
                             .is_some_and(|path| entry.can_modify_in(path.current())),

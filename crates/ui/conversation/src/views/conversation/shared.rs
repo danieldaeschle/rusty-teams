@@ -712,6 +712,11 @@ impl ConversationView {
                                 .shared
                                 .selected_mutable_files(self.shared.generation)
                                 .is_some(),
+                        folder_archive_available: state.mode.demo
+                            || state
+                                .engine
+                                .as_ref()
+                                .is_some_and(|engine| engine.can_attempt_folder_download()),
                         can_download_selected: self
                             .shared
                             .selected_files(self.shared.generation)
@@ -2485,6 +2490,85 @@ mod tests {
                         !deleted_ids.contains(&entry.id)
                     );
                 }
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn folder_archive_context_rejects_refresh_cover_and_org_reentry(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView, FolderArchiveContext};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let capture = |view: &ConversationView, cx: &gpui_kit::App| {
+                    let Listing::Ready(entries) = &view.shared.listing else {
+                        panic!("demo listing not ready")
+                    };
+                    let (index, entry) = entries
+                        .iter()
+                        .enumerate()
+                        .find(|(_, e)| e.is_folder())
+                        .unwrap();
+                    FolderArchiveContext {
+                        conversation: view.conversation_id().unwrap(),
+                        folder: view.shared.path.as_ref().unwrap().current().clone(),
+                        entry: entry.clone(),
+                        index,
+                        generation: view.shared.generation,
+                        org_epoch: view.app.read(cx).org_visibility_epoch(),
+                        demo: true,
+                        engine: None,
+                    }
+                };
+                let original = capture(view, cx);
+                assert!(view.folder_archive_context_matches(&original, cx));
+                view.load_library(cx);
+                assert!(!view.folder_archive_context_matches(&original, cx));
+                let pre_cover = capture(view, cx);
+                view.set_covered(true, cx);
+                assert!(!view.folder_archive_context_matches(&pre_cover, cx));
+                view.set_covered(false, cx);
+                let pre_switch = capture(view, cx);
+                let cancel = Arc::new(AtomicBool::new(false));
+                let app = view.app.clone();
+                assert!(app.update(cx, |state, _| {
+                    state.register_org_leave_cancellation(pre_switch.org_epoch, &cancel)
+                }));
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(cancel.load(Ordering::Acquire));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(!view.folder_archive_context_matches(&pre_switch, cx));
             });
         })
         .unwrap();

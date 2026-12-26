@@ -87,6 +87,15 @@ pub fn folder_archive_error_message(error: &FolderArchiveError) -> String {
     tr(key)
 }
 
+/// The state owns the cancellation lifetime, even when the detached worker
+/// temporarily retains the engine. Dropping the owner cannot publish later.
+pub(crate) struct FolderArchiveCancellation(Arc<AtomicBool>);
+impl Drop for FolderArchiveCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// What a file download was started from, so it can run again after a failure.
 #[derive(Debug, Clone)]
 pub struct DownloadRequest {
@@ -258,6 +267,8 @@ impl AppState {
         if !self.begin_download(key.clone(), &name, &source_title, cx) {
             return false;
         }
+        self.folder_archive_cancellations
+            .insert(key.clone(), FolderArchiveCancellation(cancelled.clone()));
         let engine = self.engine.clone();
         let demo = self.mode.demo;
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
@@ -311,6 +322,26 @@ impl AppState {
         })
         .detach();
         true
+    }
+
+    pub fn can_cancel_folder_archive(&self, key: &DownloadKey) -> bool {
+        self.folder_archive_cancellations
+            .get(key)
+            .is_some_and(|flag| !flag.0.load(Ordering::Acquire))
+            && matches!(
+                self.downloads.state(key),
+                Some(downloads::DownloadState::Saving(_))
+            )
+    }
+
+    pub fn cancel_folder_archive(&mut self, key: &DownloadKey, cx: &mut Context<Self>) {
+        if self.can_cancel_folder_archive(key) {
+            if let Some(flag) = self.folder_archive_cancellations.get(key) {
+                flag.0.store(true, Ordering::Release);
+                self.notify_downloads(cx);
+            }
+        }
+        // Keep Saving until the worker reports its actual terminal outcome.
     }
 
     pub fn download_request(&self, key: &DownloadKey) -> Option<DownloadRequest> {
@@ -551,6 +582,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let saved = outcome.is_ok();
+        self.folder_archive_cancellations.remove(key);
         self.downloads.finish(key, outcome);
         if saved {
             self.download_requests.remove(key);
@@ -660,6 +692,15 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_archive_owner_drop_cancels_worker() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let guard = FolderArchiveCancellation(cancelled.clone());
+        assert!(!cancelled.load(Ordering::Acquire));
+        drop(guard);
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 
     #[test]
     fn row_bulk_retry_matches_only_the_current_drive_and_item() {
