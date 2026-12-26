@@ -1291,7 +1291,9 @@ impl CalendarView {
                 MouseButton::Left,
                 cx.listener(move |view, press: &MouseDownEvent, window, cx| {
                     view.dragged = false;
-                    if movable {
+                    // The bottom edge's listener runs first and may have started a resize.
+                    let resizing = view.event_drag.as_ref().is_some_and(|drag| drag.resize);
+                    if movable && !resizing {
                         // So Escape reaches the grid.
                         window.focus(&view.grid_focus, cx);
                         view.press_event(drag_event.clone(), color, press.position, false, cx);
@@ -1381,8 +1383,6 @@ impl CalendarView {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, press: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                view.dragged = false;
                                 window.focus(&view.grid_focus, cx);
                                 let event = resize_event.clone();
                                 view.press_event(event, color, press.position, true, cx);
@@ -2863,6 +2863,43 @@ mod tests {
                 asks
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_the_bottom_edge_opens_the_meeting(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.follow_now.note_manual_scroll();
+            view.scroll
+                .set_offset(point(px(0.), px(-9. * view.hour_height)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let meeting = calendar.read_with(&visual, |state, _| {
+            let events = state.calendar_week.events.iter();
+            events
+                .into_iter()
+                .find(|event| state.can_move_event(event) && event.subject == "Release review")
+                .cloned()
+                .unwrap()
+        });
+        let edge = view.read_with(&visual, |view, _| {
+            let day = meeting.start.with_timezone(&Local).date_naive();
+            let columns = view.day_columns.borrow();
+            let column = columns.iter().find(|(date, _)| *date == day).unwrap().1;
+            let bottom = super::minute_of_day(meeting.end) as f32 / 60. * view.hour_height;
+            point(column.left() + px(20.), column.top() + px(bottom - 4.))
+        });
+        visual.simulate_click(edge, Modifiers::default());
+        visual.run_until_parked();
+        let opened = calendar.update(&mut visual, |state, _| {
+            state.take_calendar_event_peek_request()
+        });
+        assert_eq!(opened.map(|event| event.object_id), Some(meeting.object_id));
     }
 
     #[gpui_kit::test]
