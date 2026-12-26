@@ -68,6 +68,7 @@ impl AuthState {
     fn token_valid(&self, headers: &HeaderMap) -> bool {
         header_text(headers, AUTHORIZATION)
             .and_then(|value| value.strip_prefix(BEARER_PREFIX))
+            .filter(|_| !self.token.is_empty())
             .is_some_and(|presented| presented.as_bytes().ct_eq(self.token.as_bytes()).into())
     }
 }
@@ -182,5 +183,10 @@ mod tests {
             );
         }
         assert!(!auth().token_valid(&HeaderMap::new()));
+        let without_token = AuthState {
+            token: String::new(),
+            ..auth()
+        };
+        assert!(!without_token.token_valid(&headers(&[(AUTHORIZATION, "Bearer ")])));
     }
 }

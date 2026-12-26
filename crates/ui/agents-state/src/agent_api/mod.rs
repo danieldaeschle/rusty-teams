@@ -169,6 +169,7 @@ pub fn describe_server_error(error: &mcp::ServerError) -> String {
             "agent_api.cannot_start_server",
             &[("port", &port.to_string()), ("error", &source.to_string())],
         ),
+        mcp::ServerError::NoToken => error.to_string(),
     }
 }
 
@@ -1229,6 +1230,10 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
+        if self.token.is_empty() {
+            // It could not be read or saved when the app started.
+            self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
+        }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
         let port = self.hub.policy().port;
         self.status = ServerStatus::Starting;

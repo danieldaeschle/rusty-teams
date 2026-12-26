@@ -44,10 +44,12 @@ pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalSer
         return Ok(None);
     };
     let policy = parse(&settings);
-    Ok(policy.enabled.then_some(LocalServer {
-        port: policy.port,
-        token,
-    }))
+    Ok(
+        (policy.enabled && !token.is_empty()).then_some(LocalServer {
+            port: policy.port,
+            token,
+        }),
+    )
 }
 
 pub fn save(store: &Store, policy: &AgentPolicy) {
@@ -255,6 +257,22 @@ mod tests {
             .unwrap();
         assert_eq!(load(&store), AgentPolicy::default());
         assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn a_server_without_a_token_is_not_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let store = Store::open(&path).unwrap();
+        let policy = AgentPolicy {
+            enabled: true,
+            ..AgentPolicy::default()
+        };
+        save(&store, &policy);
+        store.set_meta(TOKEN_KEY, "").unwrap();
+        assert!(local_server(&path).unwrap().is_none());
+        let token = load_or_create_token(&store).unwrap();
+        assert_eq!(local_server(&path).unwrap().unwrap().token, token);
     }
 
     #[test]
