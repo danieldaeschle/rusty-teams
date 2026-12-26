@@ -167,15 +167,16 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         files::send(state, engine, entry.proposal, delivery, cx);
         return true;
     }
+    if !agent_api::take_for_sending(&entry.proposal, delivery.target, cx) {
+        return false;
+    }
     if !entry.proposal.messages.is_empty() {
-        agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
         send_batch(state, engine, entry.proposal, delivery, cx);
         return true;
     }
     if let Some(record) = delivery.record() {
         state.read(cx).store.put_outbox(&record).ok();
     }
-    agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
     true
 }
@@ -246,9 +247,9 @@ fn schedule(
     let Delivery {
         id: delivery_id,
         conversation_id,
+        target,
         thread_root_id,
         outgoing,
-        ..
     } = delivery;
     let html = outgoing.html();
     let mentions = outgoing.mentions;
@@ -281,6 +282,11 @@ fn schedule(
             Err(error) => Err(short_error(&error)),
         };
         cx.update(|cx| match result {
+            // The right to write without a review may have ended during the request.
+            Ok(draft) if !hub.may_upload(&proposal, target) => {
+                cancel(&state, engine, draft, cx);
+                agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+            }
             Ok(draft) if agent_api::take_sent(&proposal, cx) => {
                 state
                     .update(cx, |state, cx| state.scheduled_upserted(draft, cx))

@@ -551,6 +551,31 @@ pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
     })
 }
 
+/// Right before a draft goes out: resolves it as sent. False when the user took the right to
+/// write without a review away meanwhile; then it stays as a draft that waits for them.
+pub fn take_for_sending(proposal: &Proposal, target: store::OutboxTarget, cx: &mut App) -> bool {
+    if !proposal.direct {
+        resolve_proposal(&proposal.conversation_id, Outcome::Sent, cx);
+        return true;
+    }
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            let taken = api.hub.take_direct(proposal, target);
+            let conversation_id = &proposal.conversation_id;
+            let current = (api.proposals.get_mut(conversation_id))
+                .filter(|entry| entry.proposal.id == proposal.id);
+            if let Some(entry) = current {
+                entry.proposal.direct = false;
+                if taken {
+                    api.proposals.remove(conversation_id);
+                }
+            }
+            cx.notify();
+            taken
+        })
+    })
+}
+
 pub fn begin_upload(proposal: &Proposal, cx: &mut App) -> Option<Arc<AgentHub>> {
     handle(cx)?.update(cx, |api, cx| {
         let entry = api.proposals.get_mut(&proposal.conversation_id)?;

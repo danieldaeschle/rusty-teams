@@ -1470,8 +1470,10 @@ impl AgentHub {
             .map_err(|error| error.to_string())
     }
 
-    fn accept_stored(&self, proposal: Proposal) -> Result<Proposal, String> {
+    fn accept_stored(&self, mut proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
+        // The user may have taken the right away while the draft was prepared and stored.
+        proposal.direct = proposal.direct && self.may_write_directly(&state, &proposal);
         if is_uploading(&state, &proposal.conversation_id) {
             drop(state);
             // Only frees the space of its files. The next start does it when this fails.
@@ -1573,6 +1575,44 @@ impl AgentHub {
         let conversation_id = &proposal.conversation_id;
         effective_policy(&state).can_write(kind, conversation_id)
             && !needs_review(&state, conversation_id, proposal.writer.as_deref())
+    }
+
+    /// Lets go of a draft that goes out without a review, as sent. Checked under the lock that
+    /// also holds the rights: false when they are gone meanwhile, the draft then waits for the
+    /// user.
+    pub fn take_direct(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+        let mut state = self.lock();
+        if !may_upload(&state, proposal, target) {
+            drop(state);
+            self.hold(&proposal.id);
+            return false;
+        }
+        let conversation_id = proposal.conversation_id.clone();
+        let Some(current) = state.pending.remove(&conversation_id) else {
+            return false;
+        };
+        state.uploading.remove(&conversation_id);
+        self.finish(&mut state, &current, Outcome::Sent, None, false);
+        let _ = self.ui.send(UiEvent::ProposalRemoved { conversation_id });
+        drop(state);
+        self.wake.notify_waiters();
+        true
+    }
+
+    fn may_write_directly(&self, state: &HubState, proposal: &Proposal) -> bool {
+        let conversation_id = &proposal.conversation_id;
+        let policy = effective_policy(state);
+        let kind = crate::tools::conversation_kind(&self.store, conversation_id);
+        let can_write = match kind.ok().flatten() {
+            Some(kind) => policy.can_write(kind, conversation_id),
+            None => [
+                crate::ConversationKind::Chat,
+                crate::ConversationKind::Channel,
+            ]
+            .into_iter()
+            .any(|kind| policy.can_write(kind, conversation_id)),
+        };
+        can_write && !needs_review(state, conversation_id, proposal.writer.as_deref())
     }
 
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
@@ -3254,6 +3294,84 @@ mod tests {
         assert!(!hub.begin_direct_reaction_execution(&direct.id));
         assert!(!hub.pending_reactions("c1")[0].direct);
         assert!(hub.begin_reaction_execution(&direct.id));
+    }
+
+    /// A hub that sends without a review, and one draft for its chat.
+    fn direct_draft() -> (Arc<AgentHub>, UnboundedReceiver<UiEvent>, Proposal) {
+        let (hub, ui, store) = hub_with(AgentPolicy {
+            review: false,
+            ..open_policy()
+        });
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "c1".to_owned(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        let draft = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                direct: true,
+                ..NewProposal::default()
+            })
+            .unwrap();
+        assert!(draft.direct);
+        (hub, ui, draft)
+    }
+
+    fn rights_taken_away() -> [AgentPolicy; 4] {
+        let direct = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        [
+            open_policy(),
+            AgentPolicy {
+                write: false,
+                ..direct.clone()
+            },
+            AgentPolicy {
+                enabled: false,
+                ..direct.clone()
+            },
+            AgentPolicy {
+                chats: Access::None,
+                ..direct
+            },
+        ]
+    }
+
+    #[test]
+    fn a_draft_stored_after_the_right_is_gone_waits_for_the_user() {
+        for policy in rights_taken_away() {
+            let (hub, _ui, draft) = direct_draft();
+            hub.set_policy(policy.clone());
+            let later = Proposal {
+                id: "later".to_owned(),
+                ..draft
+            };
+            hub.store_proposal(&later).unwrap();
+            assert!(!hub.accept_stored(later).unwrap().direct, "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_direct_draft_goes_out_only_while_the_right_lasts() {
+        let flat = store::OutboxTarget::Flat;
+        let (hub, _ui, draft) = direct_draft();
+        assert!(hub.take_direct(&draft, flat));
+        assert!(hub.pending_proposal("c1").is_none());
+        assert!(!hub.take_direct(&draft, flat), "only once");
+        for policy in rights_taken_away() {
+            let (hub, _ui, draft) = direct_draft();
+            hub.set_policy(policy.clone());
+            assert!(!hub.take_direct(&draft, flat), "{policy:?}");
+            let waiting = hub
+                .pending_proposal("c1")
+                .expect("the draft is still there");
+            assert_eq!((waiting.id, waiting.direct), (draft.id, false));
+        }
     }
 
     #[test]
