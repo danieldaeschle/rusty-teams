@@ -440,6 +440,20 @@ fn events_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -
 }
 
 impl EventKind {
+    /// The names of the kinds, as `type` in JSON.
+    pub const TYPES: [&'static str; 10] = [
+        "new_message",
+        "user_typing",
+        "user_sent",
+        "proposal_resolved",
+        "reaction_resolved",
+        "message_change_resolved",
+        "reaction_changed",
+        "proposal_held",
+        "free_writing_changed",
+        "meeting_resolved",
+    ];
+
     /// Visibility for the `wait_for_event` tool. The notice that a user-granted write window
     /// closed still arrives when the access went with it.
     fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {

@@ -3,7 +3,9 @@
 
 mod arguments;
 mod client;
+mod event;
 mod failure;
+mod meeting;
 mod output;
 mod save;
 mod time;
@@ -70,6 +72,10 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Message { verb } => arguments::message(verb, &mut printer).await,
         Noun::File { verb } => arguments::file(verb, &mut printer).await,
         Noun::Reaction { verb } => arguments::reaction(verb, &mut printer).await,
+        Noun::Meeting { verb } => meeting::meeting(verb, &mut printer).await,
+        Noun::Availability { verb } => meeting::availability(verb, &mut printer).await,
+        Noun::Transcript { verb } => meeting::transcript(verb, &mut printer).await,
+        Noun::Event { verb } => event::event(verb, arguments.output, &mut printer).await,
     }
 }
 

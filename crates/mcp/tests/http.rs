@@ -2848,6 +2848,97 @@ async fn a_sent_message_comes_back_with_its_id_or_the_reason() {
 }
 
 #[tokio::test]
+async fn the_command_reads_the_calendar_with_the_rights_of_the_settings() {
+    let window = json!({"since": "2026-10-01T00:00:00Z", "until": "2026-10-31T00:00:00Z"});
+    let harness = Harness::start(false).await;
+    let (status, answer) = command(&harness, "meeting/list", window.clone()).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (403, &json!("access_off"))
+    );
+    let asked = json!({"conversation": MEETING_CHAT});
+    let (_, answer) = command(&harness, "transcript/get", asked.clone()).await;
+    assert_eq!(answer["error"]["code"], "access_off");
+
+    let harness = Harness::start_with(false, true, true).await;
+    let (_, answer) = command(&harness, "meeting/list", window).await;
+    let first = &answer["items"][0];
+    assert!(
+        first["title"].is_string() && first["conversation_id"].is_string(),
+        "{answer}"
+    );
+    let (_, answer) = command(&harness, "transcript/get", asked).await;
+    assert_eq!(answer["conversation_id"], MEETING_CHAT);
+    assert_eq!(answer["turns"][0]["speaker"], "Ada Example");
+    let long = json!({"since": "2026-01-01T00:00:00Z", "until": "2026-12-01T00:00:00Z"});
+    assert_eq!(command(&harness, "meeting/list", long).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_meeting_of_the_command_waits_for_the_review() {
+    let harness = Harness::start(true).await;
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..harness.hub.saved_policy()
+    });
+    let start = Utc::now() + chrono::Duration::days(1);
+    let end = start + chrono::Duration::minutes(30);
+    let asked =
+        json!({"title": "Sync", "start": start, "end": end, "invite": ["mara@example.com"]});
+    let (_, started) = command(&harness, "meeting/create", asked).await;
+    assert_eq!(started["state"], "pending");
+    let proposal = started["proposal_id"].as_str().unwrap();
+    harness.hub.resolve_meeting(
+        proposal,
+        mcp::MeetingOutcome::Created,
+        Some("https://teams.example/new".to_owned()),
+    );
+    let wait = json!({"proposal": proposal, "since": started["since"], "timeout_seconds": 1});
+    let (_, decided) = command(&harness, "proposal/wait", wait).await;
+    assert_eq!(decided["state"], "created");
+    assert_eq!(decided["join_url"], "https://teams.example/new");
+
+    let asked = json!({"people": ["mara@example.com"], "since": start, "until": end});
+    let (_, answer) = command(&harness, "availability/list", asked).await;
+    assert_eq!(answer["items"][0]["busy"][0]["status"], "busy");
+    let asked = json!({"people": ["nobody"], "since": start, "until": end});
+    assert_eq!(command(&harness, "availability/list", asked).await.0, 400);
+}
+
+#[tokio::test]
+async fn the_command_watches_the_conversations_and_kinds_it_asked_for() {
+    let harness = Harness::start(true).await;
+    let (_, first) = command(&harness, "event/wait", json!({"timeout_seconds": 0})).await;
+    assert_eq!(first["items"], json!([]));
+    let asked = json!({"conversation": ALLOWED_CHAT, "text": "Build is green"});
+    let (_, started) = command(&harness, "message/send", asked).await;
+    let proposal = started["proposal_id"].as_str().unwrap();
+    assert!(harness.hub.resolve(proposal, Outcome::Discarded));
+    let watch = |types: Value, conversations: Value| {
+        json!({
+            "since": first["since"], "types": types, "conversations": conversations,
+            "timeout_seconds": 0,
+        })
+    };
+    let asked = watch(json!(["proposal_resolved"]), json!([ALLOWED_CHAT]));
+    let (_, seen) = command(&harness, "event/wait", asked).await;
+    assert_eq!(seen["items"][0]["outcome"], "discarded");
+    assert!(seen["items"][0]["time"].is_string());
+    let (_, other) = command(
+        &harness,
+        "event/wait",
+        watch(json!(["new_message"]), json!([])),
+    )
+    .await;
+    assert_eq!(other["items"], json!([]));
+    assert_eq!(other["since"], seen["since"]);
+    let asked = watch(json!([]), json!([HIDDEN_CHAT]));
+    assert_eq!(command(&harness, "event/wait", asked).await.0, 404);
+    let asked = watch(json!(["nonsense"]), json!([]));
+    assert_eq!(command(&harness, "event/wait", asked).await.0, 400);
+}
+
+#[tokio::test]
 async fn the_command_writes_only_with_the_right_and_only_what_is_there() {
     let harness = Harness::start(false).await;
     let asked = json!({"conversation": ALLOWED_CHAT, "text": "Hello"});
