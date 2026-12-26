@@ -68,6 +68,40 @@ impl AppSource {
         }
         Ok(Calendar::new(session))
     }
+
+    /// A picture of `message` as it was sent, fetched when it is not cached.
+    async fn stored_picture(
+        &self,
+        message: &MessageRecord,
+        image_id: &str,
+    ) -> Result<(teams_core::ImageRef, Vec<u8>), SourceError> {
+        let engine = self.engine()?;
+        let image = teams_core::images(message)
+            .into_iter()
+            .find(|image| image.id == image_id)
+            .ok_or_else(|| SourceError::Failed(format!("unknown image_id {image_id}")))?;
+        let mut events = engine.subscribe();
+        if engine.image(image.key()).is_none() {
+            engine.fetch_image(&image).await.map_err(|error| {
+                SourceError::Failed(format!("image could not be fetched: {error}"))
+            })?;
+        }
+        let stored = match engine.image(image.key()) {
+            Some(stored) => stored,
+            None => {
+                wait_for_image(&mut events, image.key()).await;
+                if engine.image(image.key()).is_none() {
+                    engine.fetch_image(&image).await.map_err(|error| {
+                        SourceError::Failed(format!("image could not be fetched: {error}"))
+                    })?;
+                }
+                engine.image(image.key()).ok_or_else(|| {
+                    SourceError::Failed("the image is still loading, try again".to_owned())
+                })?
+            }
+        };
+        Ok((image, stored.bytes))
+    }
 }
 
 impl TeamsSource for AppSource {
@@ -77,6 +111,10 @@ impl TeamsSource for AppSource {
 
     fn me_id(&self) -> Option<String> {
         crate::data::me(&self.store).map(|person| person.user_id)
+    }
+
+    fn connected(&self) -> bool {
+        self.engine().is_ok()
     }
 
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
@@ -200,33 +238,9 @@ impl TeamsSource for AppSource {
         max_edge: u32,
     ) -> SourceFuture<'a, EncodedImage> {
         Box::pin(async move {
-            let engine = self.engine()?;
-            let image = teams_core::images(message)
-                .into_iter()
-                .find(|image| image.id == image_id)
-                .ok_or_else(|| SourceError::Failed(format!("unknown image_id {image_id}")))?;
-            let mut events = engine.subscribe();
-            if engine.image(image.key()).is_none() {
-                engine.fetch_image(&image).await.map_err(|error| {
-                    SourceError::Failed(format!("image could not be fetched: {error}"))
-                })?;
-            }
-            let stored = match engine.image(image.key()) {
-                Some(stored) => stored,
-                None => {
-                    wait_for_image(&mut events, image.key()).await;
-                    if engine.image(image.key()).is_none() {
-                        engine.fetch_image(&image).await.map_err(|error| {
-                            SourceError::Failed(format!("image could not be fetched: {error}"))
-                        })?;
-                    }
-                    engine.image(image.key()).ok_or_else(|| {
-                        SourceError::Failed("the image is still loading, try again".to_owned())
-                    })?
-                }
-            };
+            let (image, bytes) = self.stored_picture(message, image_id).await?;
             let kind = image.kind();
-            let scaled = tokio::task::spawn_blocking(move || downscale(&stored.bytes, max_edge))
+            let scaled = tokio::task::spawn_blocking(move || downscale(&bytes, max_edge))
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?
                 .map_err(SourceError::Failed)?;
@@ -238,6 +252,27 @@ impl TeamsSource for AppSource {
                 width: scaled.width,
                 height: scaled.height,
             })
+        })
+    }
+
+    fn picture_file<'a>(
+        &'a self,
+        message: &'a MessageRecord,
+        image_id: &'a str,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async move {
+            let folder = self
+                .files_folder
+                .get()
+                .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?
+                .clone();
+            let (picture, bytes) = self.stored_picture(message, image_id).await?;
+            let name = message.message_id.clone();
+            tokio::task::spawn_blocking(move || {
+                super::files::save_picture(&folder, &name, &picture.url, &bytes)
+            })
+            .await
+            .map_err(|error| SourceError::Failed(error.to_string()))?
         })
     }
 

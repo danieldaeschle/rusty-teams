@@ -8,7 +8,7 @@ superseded-by:
 
 ## Context
 
-ADR 0007 lets local agent CLIs write through the MCP server, and every draft goes through review unless review is off. Issue #687 adds windows in which an agent writes without review: one the agent asks for on a draft card, and one the user opens from the chat menu, also in a chat that Settings > MCP does not allow. Before this, a window held for the `agent` name the agent passed itself, so any client could claim it. The options were to trust that name, to bind the window to something the server knows, or to drop windows the agent asks for.
+ADR 0007 lets local agent CLIs write through the MCP server, and every draft goes through review unless review is off. Issue #687 adds windows in which an agent writes without review: one the agent asks for on a draft card, and one the user opens from the chat menu, also in a chat that Settings > MCP and CLI does not allow. Before this, a window held for the `agent` name the agent passed itself, so any client could claim it. The options were to trust that name, to bind the window to something the server knows, or to drop windows the agent asks for.
 
 ## Decision
 

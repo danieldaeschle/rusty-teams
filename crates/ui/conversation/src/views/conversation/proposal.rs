@@ -395,6 +395,9 @@ impl ConversationView {
                 // The answer to a thread is written in the pane, which may hold a draft already,
                 // also while it is closed.
                 if self.pane_root() != Some(root.as_str()) {
+                    if self.keeps_pane(root) {
+                        return Err(tr("proposal.composer_busy"));
+                    }
                     let key = format!(
                         "{};messageid={root}",
                         self.conversation_id().unwrap_or_default()

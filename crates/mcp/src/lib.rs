@@ -1,4 +1,5 @@
 mod auth;
+mod command;
 mod events;
 mod history;
 mod hub;
@@ -13,6 +14,7 @@ mod skills;
 mod source;
 mod tools;
 
+pub use command::COMMAND_ROUTE;
 pub use hub::{
     AgentHub, AppSession, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk,
     MeetingOutcome, MeetingProposal, MessageAction, NewProposal, NewReactionProposal, Outcome,
@@ -24,7 +26,8 @@ pub use policy::{Access, AgentPolicy, ConversationKind, DEFAULT_PORT};
 pub use remote::{ListedTool, ToolSession};
 pub use server::{ServerError, ServerHandle, start};
 pub use settings::{
-    load as load_policy, load_or_create_token, regenerate_token, save as save_policy,
+    LocalServer, load as load_policy, load_or_create_token, local_server, regenerate_token,
+    save as save_policy,
 };
 pub use source::{
     BusySlot, CreatedMeeting, EncodedImage, FileInfo, FilePicture, ForwardedInfo, ImageInfo,

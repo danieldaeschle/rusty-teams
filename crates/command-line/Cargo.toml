@@ -1,0 +1,22 @@
+[package]
+name = "command-line"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+chrono.workspace = true
+clap = { workspace = true, features = ["wrap_help"] }
+clap_complete = "4"
+mcp.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde_json.workspace = true
+store.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+
+[dev-dependencies]
+tempfile.workspace = true

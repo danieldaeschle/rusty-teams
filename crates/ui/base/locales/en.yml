@@ -90,7 +90,7 @@ settings:
     calendar_accounts: Calendar accounts
     devices: Devices
     agents: Agents
-    mcp: MCP
+    mcp: "MCP and CLI"
     help: Help
     about: About
     agent_runs: "Agent runs"
@@ -507,9 +507,9 @@ settings:
     no_chat: "No chat visible"
     none: "None"
     not_installed: "Not installed"
-    note_direct: "Agents only see what is allowed here. Without review they send as you."
-    note_review: "Agents only see what is allowed here. They never send - you do."
-    off: "Off - agents cannot reach Rusty Teams"
+    note_direct: "Agents and the \"teams\" command only see what is allowed here. Without review they send as you."
+    note_review: "Agents and the \"teams\" command only see what is allowed here. They never send - you do."
+    off: "Off - agents and the \"teams\" command cannot reach Rusty Teams"
     out_of_date: "Out of date - Update"
     port: "Port"
     port_detail: "Only this computer can connect"
@@ -519,9 +519,9 @@ settings:
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"
-    running: "Agents on this computer can read and write"
+    running: "Agents and the \"teams\" command on this computer can reach Rusty Teams"
     selected: "Selected"
-    server: "MCP server"
+    server: "Local access"
     token: "Token"
     transcripts: "Meeting transcripts"
     transcripts_detail: "Spoken text goes to the agent's provider"
@@ -846,6 +846,7 @@ calls:
     reconnecting: Reconnecting...
     microphone: Microphone
     speaker: Speaker
+    mute_speaker: "Mute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold

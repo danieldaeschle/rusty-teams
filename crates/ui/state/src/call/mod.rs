@@ -23,6 +23,7 @@ pub mod schedule;
 pub mod scheduler;
 pub mod second_ringer;
 pub mod share_actions;
+pub mod speaker_level;
 pub mod speed_dial;
 pub mod system_mic;
 pub mod target;
@@ -79,6 +80,7 @@ pub use schedule::{
 };
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
+pub use speaker_level::SpeakerLevel;
 pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{

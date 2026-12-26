@@ -295,7 +295,12 @@ fn main() {
         }
         _ => {}
     }
-    let arguments = match parse_arguments(std::env::args().skip(1)) {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if command_line::is_command(&words) {
+        app_base::shell_console::attach();
+        std::process::exit(command_line::run(std::env::args_os()));
+    }
+    let arguments = match parse_arguments(words) {
         Ok(arguments) => arguments,
         Err(error) => {
             eprintln!("{error}");

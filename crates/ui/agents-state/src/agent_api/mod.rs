@@ -165,6 +165,8 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
         Some("claude") => "Claude",
         Some("copilot") => "Copilot",
         Some("codex") => "Codex",
+        // `mcp::command` writes under this name.
+        Some("command-line") => "CLI",
         _ => "Agent",
     }
 }
@@ -396,7 +398,7 @@ pub fn allow_free_writing(conversation_id: &str, minutes: u32, proposal: &Propos
     );
 }
 
-/// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP.
+/// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP and CLI.
 pub fn let_agents_write(conversation_id: &str, until: DateTime<chrono::Utc>, cx: &mut App) {
     grant_free_writing_until(conversation_id, until, None, None, true, cx);
 }

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::source::MeetingDraft;
 
 pub const MEETINGS_DISABLED: &str =
-    "organizing meetings is turned off (enable it in rusty-teams Settings > MCP)";
+    "organizing meetings is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MAX_AVAILABILITY_PEOPLE: usize = 20;
 const MAX_AVAILABILITY_DAYS: i64 = 14;
 const MAX_ATTENDEES: usize = 50;
