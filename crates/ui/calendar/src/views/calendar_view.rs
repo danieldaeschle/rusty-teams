@@ -2935,10 +2935,10 @@ mod tests {
 
         let sections =
             |event: &CalendarEvent| -> Vec<Vec<MenuEntry>> { menu_sections(event, false, true) };
-        let start = chrono::Local::now()
-            .date_naive()
-            .and_time(chrono::NaiveTime::MIN);
-        let start = super::utc_of(start + chrono::Duration::hours(9));
+        let start = Local
+            .with_ymd_and_hms(2026, 12, 14, 9, 0, 0)
+            .unwrap()
+            .to_utc();
         let organized = CalendarEvent {
             object_id: "meeting".into(),
             subject: "Standup".into(),
