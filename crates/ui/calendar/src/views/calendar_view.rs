@@ -1670,8 +1670,6 @@ fn ask_what_to_move(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // A series move keeps each length, so a new end is for this occurrence only.
-    let same_length = end - start == event.end - event.start;
     window.open_alert_dialog(cx, move |alert, _, _| {
         let choice = |id: &'static str, label: &str, series: bool| {
             let (calendar, event) = (calendar.clone(), event.clone());
@@ -1687,7 +1685,7 @@ fn ask_what_to_move(
         let cancel = Button::new("calendar-move-cancel")
             .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let series = (same_length && can_move_series(&event, start))
+        let series = can_move_series(&event, start, end)
             .then(|| choice("calendar-move-series", "calendar.peek.entire_series", true));
         let label = if is_occurrence(&event) {
             "calendar.peek.this_occurrence"

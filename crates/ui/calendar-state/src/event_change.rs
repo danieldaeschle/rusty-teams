@@ -53,10 +53,12 @@ pub fn toggled_category(names: &[String], name: &str) -> Vec<String> {
     toggled
 }
 
-/// Moving the whole series changes its time of day only, so the drop has to stay on the same day.
-pub fn can_move_series(event: &CalendarEvent, start: DateTime<Utc>) -> bool {
+/// Moving the whole series changes its time of day only, so it keeps its day and length.
+pub fn can_move_series(event: &CalendarEvent, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
     let day = |moment: DateTime<Utc>| moment.with_timezone(&Local).date_naive();
-    event.series_master_id.is_some() && day(event.start) == day(start)
+    event.series_master_id.is_some()
+        && day(event.start) == day(start)
+        && end - start == event.end - event.start
 }
 
 /// An occurrence at `start`'s time of day on its own date, in the zone the event was written in: there
@@ -422,13 +424,16 @@ mod tests {
     fn the_entire_series_is_offered_only_on_the_same_day() {
         let event = own_occurrence("monday", 14);
         let later = event.start + chrono::Duration::minutes(30);
-        assert!(can_move_series(&event, later));
-        assert!(!can_move_series(&event, later + chrono::Duration::days(1)));
+        let hour = chrono::Duration::hours(1);
+        assert!(can_move_series(&event, later, later + hour));
+        let next_day = later + chrono::Duration::days(1);
+        assert!(!can_move_series(&event, next_day, next_day + hour));
+        assert!(!can_move_series(&event, event.start, event.end + hour));
         let lone = CalendarEvent {
             series_master_id: None,
             ..event
         };
-        assert!(!can_move_series(&lone, later));
+        assert!(!can_move_series(&lone, later, later + hour));
     }
 
     #[test]
