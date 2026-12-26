@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Vypnuté: iba \"Nová správa\""
     team_mentions: "@zmienky tímu"
   appearance:
+    app_icon: Ikona aplikácie
+    app_icon_detail: Použite farbu zvýraznenia tohto účtu alebo ponechajte pôvodnú ikonu Rusty Teams.
+    app_icon_auto: Farba zvýraznenia
+    app_icon_original: Pôvodná
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
     color_scheme: Farebná schéma

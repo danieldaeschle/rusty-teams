@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Aus: nur «Neue Nachricht»"
     team_mentions: "@Erwähnungen im Team"
   appearance:
+    app_icon: App-Symbol
+    app_icon_detail: Akzentfarbe dieses Kontos oder das ursprüngliche Rusty Teams-Symbol verwenden.
+    app_icon_auto: Akzentfarbe
+    app_icon_original: Original
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
     color_scheme: Farbschema

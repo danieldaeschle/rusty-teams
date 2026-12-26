@@ -144,7 +144,7 @@ impl ColdStartEmailPrompt {
 impl Render for ColdStartEmailPrompt {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let checking = self.checking;
-        let app_icon = crate::active_appearance::current(cx).app_icon;
+        let app_icon = crate::active_appearance::current(cx).app_icon();
         v_flex()
             .id("cold-start-email-prompt")
             .debug_selector(|| "shell/email-prompt".into())

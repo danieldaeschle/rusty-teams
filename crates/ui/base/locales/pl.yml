@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Wyłączone: tylko \"Nowa wiadomość\""
     team_mentions: "@wzmianki zespołu"
   appearance:
+    app_icon: Ikona aplikacji
+    app_icon_detail: Użyj koloru akcentu tego konta lub zachowaj oryginalną ikonę Rusty Teams.
+    app_icon_auto: Kolor akcentu
+    app_icon_original: Oryginalna
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
     color_scheme: Schemat kolorów

@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "عند التعطيل: \"رسالة جديدة\" فقط"
     team_mentions: "الإشارات للفريق @"
   appearance:
+    app_icon: أيقونة التطبيق
+    app_icon_detail: استخدم لون تمييز هذا الحساب أو احتفظ بأيقونة Rusty Teams الأصلية.
+    app_icon_auto: لون التمييز
+    app_icon_original: الأصلية
     app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
     app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
     color_scheme: مخطط الألوان

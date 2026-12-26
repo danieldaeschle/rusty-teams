@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "关闭后仅显示“新消息”"
     team_mentions: "@提及团队"
   appearance:
+    app_icon: 应用图标
+    app_icon_detail: 使用此帐户的强调色或保留原始 Rusty Teams 图标。
+    app_icon_auto: 匹配强调色
+    app_icon_original: 原始图标
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
     color_scheme: 配色方案

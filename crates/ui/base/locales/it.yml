@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Disattivato: solo \"Nuovo messaggio\""
     team_mentions: "@menzioni del team"
   appearance:
+    app_icon: Icona dell’app
+    app_icon_detail: Usa il colore principale di questo account o mantieni l’icona originale di Rusty Teams.
+    app_icon_auto: Colore principale
+    app_icon_original: Originale
     app_bar_auto_collapse: "Comprimi automaticamente la barra delle app"
     app_bar_auto_collapse_detail: "La barra delle app si comprime dopo la scelta di un'app. Il pulsante del menu in alto a sinistra la apre."
     color_scheme: Combinazione di colori

@@ -329,6 +329,10 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    app_icon: アプリアイコン
+    app_icon_detail: このアカウントのアクセント カラーまたは元の Rusty Teams アイコンを使用します。
+    app_icon_auto: アクセント カラー
+    app_icon_original: オリジナル
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ

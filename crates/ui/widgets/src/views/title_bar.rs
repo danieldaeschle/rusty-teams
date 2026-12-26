@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{TitleBar, h_flex};
@@ -55,16 +55,55 @@ pub fn window_options() -> WindowOptions {
     options
 }
 
-pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
-    static IMAGES: [OnceLock<Arc<Image>>; AppIcon::ALL.len()] =
-        [const { OnceLock::new() }; AppIcon::ALL.len()];
-    let index = AppIcon::ALL
-        .iter()
-        .position(|candidate| *candidate == app_icon)
-        .unwrap_or(0);
-    IMAGES[index]
-        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, app_icon.png().to_vec())))
-        .clone()
+pub fn app_icon_image(icon: AppIcon) -> Arc<Image> {
+    cached_icon(icon, false)
+}
+
+// Original, current account accent and its settings preview.
+type IconSlot = Option<(AppIcon, Arc<Image>)>;
+thread_local! {
+    static IMAGES: std::cell::RefCell<[IconSlot; 3]> = const { std::cell::RefCell::new([None,None,None]) };
+}
+
+/// GPUI caches decoded assets separately from the encoded images in these slots.
+pub(crate) fn discard_old_icons(accent: AppIcon, cx: &mut App) {
+    IMAGES.with_borrow_mut(|images| {
+        for slot in &mut images[1..] {
+            if slot.as_ref().is_some_and(|(key, _)| *key != accent)
+                && let Some((_, image)) = slot.take()
+            {
+                ImageSource::Image(image).remove_asset(cx);
+            }
+        }
+    });
+}
+
+fn cached_icon(icon: AppIcon, preview: bool) -> Arc<Image> {
+    IMAGES.with_borrow_mut(|images| {
+        let slot = &mut images[if preview {
+            2
+        } else {
+            usize::from(icon != AppIcon::RustyTeams)
+        }];
+        if let Some((key, image)) = slot
+            && *key == icon
+        {
+            return image.clone();
+        }
+        let bytes = if preview {
+            icon.preview_png().unwrap_or_else(|_| icon.png().to_vec())
+        } else {
+            icon.png().to_vec()
+        };
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
+        *slot = Some((icon, image.clone()));
+        image
+    })
+}
+
+/// The diagonal bands are a settings illustration. The desktop uses one colour.
+pub fn app_icon_preview(icon: AppIcon) -> Arc<Image> {
+    cached_icon(icon, true)
 }
 
 fn mode_pill(label: String) -> Div {
@@ -482,6 +521,25 @@ fn shortcut_hint() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[gpui_kit::test]
+    fn app_icon_cache_releases_old_accents(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let a = AppIcon::Accent(0x1984eb);
+            let b = AppIcon::Accent(0xab341a);
+            let first = super::app_icon_image(a);
+            let preview = super::app_icon_preview(a);
+            super::discard_old_icons(a, cx);
+            assert!(std::sync::Arc::ptr_eq(&first, &super::app_icon_image(a)));
+            assert!(std::sync::Arc::ptr_eq(
+                &preview,
+                &super::app_icon_preview(a)
+            ));
+            super::discard_old_icons(b, cx);
+            assert_eq!(std::sync::Arc::strong_count(&first), 1);
+            assert_eq!(std::sync::Arc::strong_count(&preview), 1);
+        });
+    }
+
     use crate::i18n::tr;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -523,7 +581,7 @@ mod tests {
                 )
                 .child(render_title_bar(
                     None,
-                    AppIcon::ALL[0],
+                    AppIcon::RustyTeams,
                     Some("work".into()),
                     Some(tr("title_bar.demo")),
                     super::TitleNav {

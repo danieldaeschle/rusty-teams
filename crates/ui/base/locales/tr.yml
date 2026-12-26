@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Kapalı: yalnızca \"Yeni ileti\""
     team_mentions: Ekip @bahsetmeleri
   appearance:
+    app_icon: Uygulama simgesi
+    app_icon_detail: Bu hesabın vurgu rengini kullanın veya orijinal Rusty Teams simgesini koruyun.
+    app_icon_auto: Vurgu rengi
+    app_icon_original: Orijinal
     app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
     app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
     color_scheme: Renk şeması

@@ -2175,7 +2175,7 @@ impl Render for AppShell {
         let search_query = state.search_page.as_ref().and_then(|page| page.label());
         let title_bar = render_title_bar(
             show_apps,
-            crate::active_appearance::current(cx).app_icon,
+            crate::active_appearance::current(cx).app_icon(),
             state
                 .account
                 .name()

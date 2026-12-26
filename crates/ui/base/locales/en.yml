@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Off: only \"New message\""
     team_mentions: "Team @mentions"
   appearance:
+    app_icon: App icon
+    app_icon_detail: Use this account’s accent color or keep the original Rusty Teams icon.
+    app_icon_auto: Match accent color
+    app_icon_original: Original
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
     color_scheme: Color scheme

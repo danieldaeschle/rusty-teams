@@ -259,6 +259,10 @@ settings:
     teams_channels: Teams en kanalen
     show_preview: Berichtvoorbeeld tonen
   appearance:
+    app_icon: App-pictogram
+    app_icon_detail: Gebruik de accentkleur van dit account of houd het oorspronkelijke Rusty Teams-pictogram.
+    app_icon_auto: Accentkleur
+    app_icon_original: Origineel
     color_scheme: Kleurenschema
     color_scheme_detail: De kleuren voor Rusty Teams
     theme: Thema

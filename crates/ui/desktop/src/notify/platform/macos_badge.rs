@@ -44,20 +44,30 @@ pub fn is_bundled() -> bool {
     NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
-/// Run outside an `.app` (`cargo run`), the Dock shows a generic executable icon:
-/// show the app icon instead. A bundled app keeps the icon from its bundle.
-pub fn set_unbundled_dock_icon() {
+/// Override the running Dock icon without modifying the signed app bundle.
+pub fn set_dock_icon(png: &[u8]) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    if is_bundled() {
+    let app = NSApplication::sharedApplication(mtm);
+    let default = png == app_base::app_icon::ORIGINAL;
+    if default && is_bundled() {
+        // Passing nil restores the original bundle icon.
+        unsafe { app.setApplicationIconImage(None) };
         return;
     }
-    let data = NSData::with_bytes(DOCK_ICON_PNG);
+    let data = if default {
+        NSData::with_bytes(DOCK_ICON_PNG)
+    } else {
+        let Ok(padded) = super::dock_art::padded_icon(png) else {
+            return;
+        };
+        NSData::with_bytes(&padded)
+    };
     let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
         return;
     };
-    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    unsafe { app.setApplicationIconImage(Some(&image)) };
 }
 
 fn label(count: usize) -> Option<Retained<NSString>> {

@@ -5,7 +5,7 @@ use gpui_kit::*;
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{FontChoice, ThemeChoice};
+use crate::appearance::{AppIcon, FontChoice, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette, Shade};
 use crate::views::settings_rows::{
@@ -77,6 +77,37 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         }
         None => tr("settings.appearance.color_scheme_detail"),
     };
+    let icon_tiles = [false, true].into_iter().map(|original| {
+        let app = app.clone();
+        let (id, label, image) = if original {
+            (
+                "rusty-teams",
+                tr("settings.appearance.app_icon_original"),
+                app_widgets::views::title_bar::app_icon_image(AppIcon::RustyTeams),
+            )
+        } else {
+            (
+                "auto",
+                tr("settings.appearance.app_icon_auto"),
+                app_widgets::views::title_bar::app_icon_preview(current.scheme_icon()),
+            )
+        };
+        tile(
+            SharedString::from(format!("settings-app-icon-{id}")),
+            label,
+            original == current.original_icon,
+            preview_frame(theme::background())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(image).size(px(64.))),
+        )
+        .w(px(192.))
+        .on_click(move |_, _, cx| {
+            let store = app.read(cx).store.clone();
+            active_appearance::set_app_icon(original, &store, cx);
+        })
+    });
     let theme_choices = ThemeChoice::ALL
         .into_iter()
         .map(|choice| {
@@ -142,6 +173,11 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             scheme_detail,
             scheme_tiles,
         ))
+        .child(choice_group(
+            tr("settings.appearance.app_icon"),
+            tr("settings.appearance.app_icon_detail"),
+            icon_tiles,
+        ))
         .child(caption(tr("settings.caption.app_bar")))
         .child(
             toggle_row(
@@ -179,7 +215,12 @@ fn choice_group(
         )
 }
 
-fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> Stateful<Div> {
+fn tile(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    selected: bool,
+    preview: Div,
+) -> Stateful<Div> {
     v_flex()
         .id(id)
         .w(px(TILE_WIDTH))
@@ -203,7 +244,7 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                         .text_size(theme::text_body())
                         .line_height(px(20.))
                         .text_color(theme::text())
-                        .child(label),
+                        .child(label.into()),
                 )
                 .child(radio(selected)),
         )

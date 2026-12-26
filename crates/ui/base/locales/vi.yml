@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Tắt: chỉ hiện \"Tin nhắn mới\""
     team_mentions: "@đề cập nhóm"
   appearance:
+    app_icon: "Biểu tượng ứng dụng"
+    app_icon_detail: "Dùng màu nhấn của tài khoản này hoặc giữ biểu tượng Rusty Teams gốc."
+    app_icon_auto: "Theo màu nhấn"
+    app_icon_original: "Gốc"
     app_bar_auto_collapse: "Tự động thu gọn thanh ứng dụng"
     app_bar_auto_collapse_detail: "Thanh ứng dụng thu gọn sau khi bạn chọn một ứng dụng. Nút menu ở góc trên bên trái sẽ mở thanh này."
     color_scheme: "Bảng màu"

@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "關閉時僅顯示「新訊息」"
     team_mentions: "團隊 @提及"
   appearance:
+    app_icon: 應用程式圖示
+    app_icon_detail: 使用此帳戶的輔色或保留原始 Rusty Teams 圖示。
+    app_icon_auto: 符合輔色
+    app_icon_original: 原始圖示
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     color_scheme: 配色方案

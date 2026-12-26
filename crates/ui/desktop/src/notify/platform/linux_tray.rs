@@ -272,7 +272,7 @@ impl Drop for Tray {
 }
 
 fn is_default_icon(icon_png: &[u8]) -> bool {
-    icon_png == app_base::app_icon::AppIcon::default().png()
+    icon_png == app_base::app_icon::ORIGINAL
 }
 
 fn in_flatpak() -> bool {
@@ -432,15 +432,13 @@ mod tests {
         assert!(available.icon_name().is_empty());
         let chosen_icon = item(false, TrayPresenceKind::Unknown);
         assert!(chosen_icon.icon_name().is_empty());
-        assert!(is_default_icon(
-            app_base::app_icon::AppIcon::RustyTeams.png()
-        ));
+        assert!(is_default_icon(app_base::app_icon::ORIGINAL));
         assert!(!is_default_icon(b"another icon"));
     }
 
     #[test]
     fn icons_come_in_every_size_as_argb() {
-        let png = app_base::app_icon::AppIcon::RustyTeams.png();
+        let png = app_base::app_icon::ORIGINAL;
         let bases = tray_bases(png).unwrap();
         let plain = tray_icons(&bases, None);
         assert_eq!(plain.len(), TRAY_ICON_SIZES.len());
@@ -460,7 +458,7 @@ mod tests {
 
     #[test]
     fn the_dot_takes_the_colour_of_the_presence_in_every_size() {
-        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::ORIGINAL).unwrap();
         let colours = [
             (TrayPresenceKind::Available, [0xff, 0x22, 0xc5, 0x5e]),
             (TrayPresenceKind::Busy, [0xff, 0xef, 0x44, 0x44]),
@@ -480,7 +478,7 @@ mod tests {
     #[test]
     fn a_presence_nobody_knows_yet_composites_no_dot() {
         assert!(presence_dot(TrayPresenceKind::Unknown).is_none());
-        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::ORIGINAL).unwrap();
         let unknown = tray_icons(&bases, presence_dot(TrayPresenceKind::Unknown));
         for (icon, base) in unknown.iter().zip(&bases) {
             assert_eq!(icon.data, argb_icon(base.width(), base.as_raw()).data);
@@ -489,7 +487,7 @@ mod tests {
 
     #[test]
     fn the_dot_leaves_the_rest_of_the_icon_alone() {
-        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::ORIGINAL).unwrap();
         let plain = tray_icons(&bases, None);
         let busy = tray_icons(&bases, presence_dot(TrayPresenceKind::Busy));
         for (busy, plain) in busy.iter().zip(&plain) {
@@ -502,7 +500,7 @@ mod tests {
 
     #[test]
     fn the_edge_of_the_dot_blends_into_the_icon() {
-        let bases = tray_bases(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
+        let bases = tray_bases(app_base::app_icon::ORIGINAL).unwrap();
         let plain = tray_icons(&bases, None);
         let colour = presence_dot(TrayPresenceKind::Available).unwrap();
         let flat = [colour[3], colour[0], colour[1], colour[2]];

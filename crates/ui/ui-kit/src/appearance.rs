@@ -128,10 +128,32 @@ pub struct AppearanceSettings {
     /// The saved scheme from a theme file that is not there (yet). It is written back as it was,
     /// so a file that is late or has a typo does not cost the user the choice.
     pub pending_scheme: Option<&'static str>,
-    pub app_icon: AppIcon,
+    pub original_icon: bool,
     pub theme: ThemeChoice,
     pub zoom: f32,
     pub font: FontChoice,
+}
+
+impl AppearanceSettings {
+    pub fn app_icon(&self) -> AppIcon {
+        if self.original_icon {
+            AppIcon::RustyTeams
+        } else {
+            self.scheme_icon()
+        }
+    }
+
+    pub fn scheme_icon(&self) -> AppIcon {
+        // Presets are schemes too. Keep a consistent account colour when
+        // switching light/dark modes, respecting single-shade themes.
+        let shade = self.color_scheme.effective_shade(Shade::Dark);
+        let accent = self.color_scheme.palette(shade).accent;
+        if accent == theme::default_scheme().palette(shade).accent {
+            AppIcon::RustyTeams
+        } else {
+            AppIcon::Accent(accent)
+        }
+    }
 }
 
 impl Default for AppearanceSettings {
@@ -139,7 +161,7 @@ impl Default for AppearanceSettings {
         AppearanceSettings {
             color_scheme: theme::default_scheme(),
             pending_scheme: None,
-            app_icon: AppIcon::default(),
+            original_icon: false,
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
             font: FontChoice::default(),
@@ -216,7 +238,11 @@ fn serialize(settings: &AppearanceSettings) -> String {
     format!(
         "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
         settings.pending_scheme.unwrap_or(settings.color_scheme.id),
-        settings.app_icon.key(),
+        if settings.original_icon {
+            "original"
+        } else {
+            "auto"
+        },
         settings.theme.key(),
         settings.zoom,
         settings.font.key()
@@ -235,9 +261,8 @@ fn parse(text: &str) -> AppearanceSettings {
                 }
             }
             Some((APP_ICON_KEY, value)) => {
-                if let Some(icon) = AppIcon::from_key(value) {
-                    settings.app_icon = icon;
-                }
+                // Earlier releases always wrote rusty-teams, even for automatic choices.
+                settings.original_icon = value == "original";
             }
             Some((THEME_KEY, value)) => {
                 if let Some(choice) = ThemeChoice::from_key(value) {
@@ -268,7 +293,7 @@ mod tests {
     fn defaults_are_the_rusty_teams_look() {
         let settings = AppearanceSettings::default();
         assert_eq!(settings.color_scheme.id, "rusty-teams");
-        assert_eq!(settings.app_icon, AppIcon::RustyTeams);
+        assert_eq!(settings.app_icon(), AppIcon::RustyTeams);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.zoom, 1.);
     }
@@ -278,7 +303,7 @@ mod tests {
         let settings = AppearanceSettings {
             color_scheme: theme::SCHEMES[1],
             pending_scheme: None,
-            app_icon: AppIcon::RustyTeams,
+            original_icon: true,
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
             font: FontChoice::System,
@@ -302,7 +327,7 @@ mod tests {
             AppearanceSettings::default()
         );
         assert_eq!(
-            parse("app_icon=microsoft-teams").app_icon,
+            parse("app_icon=microsoft-teams").app_icon(),
             AppIcon::RustyTeams
         );
     }
@@ -328,7 +353,7 @@ mod tests {
         let changed = AppearanceSettings {
             color_scheme: theme::scheme_by_id("teams").unwrap(),
             pending_scheme: None,
-            app_icon: AppIcon::RustyTeams,
+            original_icon: true,
             theme: ThemeChoice::Light,
             zoom: 0.9,
             font: FontChoice::System,
@@ -382,9 +407,21 @@ mod tests {
     }
 
     #[test]
-    fn both_icons_are_png() {
-        for icon in AppIcon::ALL {
-            assert!(icon.png().starts_with(b"\x89PNG"), "{}", icon.key());
-        }
+    fn app_icon_follows_scheme_unless_overridden() {
+        let mut settings = parse("color_scheme=teams");
+        assert!(!settings.original_icon);
+        assert_eq!(
+            settings.app_icon(),
+            AppIcon::Accent(settings.color_scheme.palette(Shade::Dark).accent)
+        );
+        assert_eq!(parse(&serialize(&settings)), settings);
+        assert_eq!(parse("color_scheme=teams\napp_icon=rusty-blue"), settings);
+        assert_eq!(parse("color_scheme=teams\napp_icon=rusty-teams"), settings);
+        settings.color_scheme = theme::default_scheme();
+        assert_eq!(settings.app_icon(), AppIcon::RustyTeams);
+        assert_eq!(
+            parse("color_scheme=teams\napp_icon=original").app_icon(),
+            AppIcon::RustyTeams
+        );
     }
 }

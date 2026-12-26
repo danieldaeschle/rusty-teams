@@ -383,6 +383,10 @@ settings:
     show_preview_detail: "Desativado: apenas \"Nova mensagem\""
     team_mentions: "@Menções à equipe"
   appearance:
+    app_icon: Ícone do aplicativo
+    app_icon_detail: Use a cor de destaque desta conta ou mantenha o ícone original do Rusty Teams.
+    app_icon_auto: Cor de destaque
+    app_icon_original: Original
     app_bar_auto_collapse: "Recolher a barra de aplicativos automaticamente"
     app_bar_auto_collapse_detail: "A barra de aplicativos é recolhida depois que você seleciona um aplicativo. O botão de menu no canto superior esquerdo a abre."
     color_scheme: Esquema de cores

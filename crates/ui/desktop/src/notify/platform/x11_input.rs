@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn the_window_icon_property_holds_every_size_in_argb() {
-        let png = app_base::app_icon::AppIcon::RustyTeams.png();
+        let png = app_base::app_icon::ORIGINAL;
         let property = window_icon_property(png).unwrap();
         let expected: usize = WINDOW_ICON_SIZES
             .iter()
@@ -279,7 +279,7 @@ mod tests {
             )
             .unwrap();
         connection.flush().unwrap();
-        let property = window_icon_property(app_base::app_icon::AppIcon::RustyTeams.png()).unwrap();
+        let property = window_icon_property(app_base::app_icon::ORIGINAL).unwrap();
         write_window_icon(Some(&display), window, &property).unwrap();
         let atom = connection
             .intern_atom(false, b"_NET_WM_ICON")

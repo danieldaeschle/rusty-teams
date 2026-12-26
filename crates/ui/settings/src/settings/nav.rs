@@ -111,6 +111,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.theme"),
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
+            tr("settings.appearance.app_icon"),
         ],
         SettingsSection::Files => vec![
             tr("settings.files.office"),
@@ -552,6 +553,7 @@ mod tests {
                 "settings.appearance.language.title",
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
+                "settings.appearance.app_icon",
             ],
             SettingsSection::Files => &[
                 "settings.files.office",
