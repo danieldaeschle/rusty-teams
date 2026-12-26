@@ -163,7 +163,8 @@ pub async fn create_across_targets(
             Err(error) => failed.push(format!("{} ({error})", target.key())),
         }
     }
-    let _ = store::save_calendar_accounts(&store, &accounts);
+    let _ = store::merge_google_tokens(&store, &accounts);
+    let _ = store::merge_caldav_metadata(&store, &accounts);
     if !failed.is_empty() {
         crate::diagnostics::record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
