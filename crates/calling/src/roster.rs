@@ -162,6 +162,10 @@ pub struct Member {
     pub server_muted: bool,
     pub in_lobby: bool,
     pub(crate) joined: bool,
+    /// Unlike `joined`, this requires explicit call evidence from a preview roster.
+    pub(crate) joined_elsewhere: bool,
+    /// A name edit can confirm membership without confirming a lobby endpoint.
+    pub(crate) lobby_confirmed_at: u64,
     pub(crate) membership_since: u64,
     /// Last roster sequence confirming this membership, independent of the
     /// participant's version. A name edit confirms presence without a new join.
@@ -211,6 +215,7 @@ pub struct Roster {
     meeting_floor: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
     preview: bool,
+    preview_endpoint: Option<String>,
     // A count drop invalidates names without proving anyone specific left.
     // A full list at that same sequence can still confirm them.
     preview_cutoffs: BTreeMap<String, u64>,
@@ -381,6 +386,18 @@ impl Roster {
                 known.map(|index| &self.members[index]),
             );
             if self.preview {
+                if member.in_lobby && participant.get("endpoints").is_some() {
+                    member.lobby_confirmed_at = sequence;
+                }
+                if let Some(local) = &self.preview_endpoint
+                    && let Some(endpoints) = participant.get("endpoints")
+                {
+                    member.joined_elsewhere = endpoints.as_object().is_some_and(|entries| {
+                        entries
+                            .iter()
+                            .any(|(id, ep)| !id.eq_ignore_ascii_case(local) && live_endpoint(ep))
+                    });
+                }
                 member.confirmed_at = member.confirmed_at.max(sequence);
                 // Only a complete roster makes a first sighting a known join.
                 let was_joined = known.is_some_and(|index| self.members[index].joined);
@@ -408,6 +425,13 @@ impl Roster {
     /// Keep accepting updates for them until a full snapshot or a departure arrives.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
         self.apply_full(snapshot, false)
+    }
+
+    pub(crate) fn for_preview(endpoint: &str) -> Self {
+        Self {
+            preview_endpoint: Some(endpoint.to_owned()),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn apply_preview_delta(&mut self, body: &Value, complete: bool) -> bool {
@@ -1102,6 +1126,8 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         server_muted,
         in_lobby,
         joined,
+        joined_elsewhere: previous.is_some_and(|member| member.joined_elsewhere),
+        lobby_confirmed_at: previous.map_or(0, |member| member.lobby_confirmed_at),
         // Metadata changes do not start a new stay, but lobby admission does.
         membership_since: previous
             .filter(|member| member.joined == joined)

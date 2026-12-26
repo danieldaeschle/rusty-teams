@@ -12,7 +12,6 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -1114,57 +1113,16 @@ impl PrejoinView {
         if attendance.people.is_empty() {
             return Some(centered_note(&label));
         }
-        let app = self.app.clone();
-        Some(
-            Popover::new("prejoin-people")
-                .anchor(Anchor::TopRight)
-                .offset(px(6.))
-                .trigger(
-                    Button::new("prejoin-people-button")
-                        .ghost()
-                        .compact()
-                        .icon(IconName::Users)
-                        .label(label)
-                        .tooltip(tr("calls.prejoin.in_meeting")),
-                )
-                .content(move |_, _, cx| {
-                    let state = app.read(cx);
-                    v_flex()
-                        .w(px(250.))
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr("calls.prejoin.in_meeting")),
-                        )
-                        .child(
-                            v_flex()
-                                .id("prejoin-people-list")
-                                .max_h(px(280.))
-                                .overflow_y_scroll()
-                                .children(attendance.people.iter().map(|person| {
-                                    h_flex()
-                                        .flex_none()
-                                        .py(px(4.))
-                                        .gap(px(8.))
-                                        .child(person_avatar(
-                                            &state.directory,
-                                            person.user_id.as_deref(),
-                                            &person.name,
-                                            28.,
-                                        ))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .truncate()
-                                                .child(person.name.clone()),
-                                        )
-                                })),
-                        )
-                })
-                .into_any_element(),
-        )
+        Some(app_widgets::views::attendance::people_popover(
+            "prejoin-people",
+            self.app.clone(),
+            attendance,
+            Button::new("prejoin-people-button")
+                .ghost()
+                .compact()
+                .icon(IconName::Users)
+                .label(label),
+        ))
     }
 }
 
