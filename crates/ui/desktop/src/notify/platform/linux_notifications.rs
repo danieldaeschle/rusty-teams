@@ -351,7 +351,7 @@ fn fingerprint(note: &BusNotification) -> u64 {
 }
 
 /// Coalesces queued `Command::Sync` snapshots without dropping an unsuppressed OS alert sound
-/// from an earlier update for the same conversation within the 40ms debounce window.
+/// from an earlier update for the same toast within the 40ms debounce window.
 fn merge_sync_visible(
     previous: &[BusNotification],
     mut latest: Vec<BusNotification>,
@@ -359,11 +359,11 @@ fn merge_sync_visible(
     let unsuppressed: std::collections::HashSet<&str> = previous
         .iter()
         .filter(|note| !note.suppress_sound)
-        .map(|note| note.replace_key.as_str())
+        .map(|note| note.logical_key.as_str())
         .collect();
     if !unsuppressed.is_empty() {
         for note in &mut latest {
-            if unsuppressed.contains(note.replace_key.as_str()) {
+            if unsuppressed.contains(note.logical_key.as_str()) {
                 note.suppress_sound = false;
             }
         }
@@ -401,6 +401,7 @@ async fn worker(
     let mut by_replace: HashMap<String, Published> = HashMap::new();
     let mut by_dbus: HashMap<u32, String> = HashMap::new();
     let mut history = History::default();
+    let mut pending_sound: std::collections::HashSet<String> = std::collections::HashSet::new();
     let supports_inline_reply = caps.iter().any(|cap| cap == "inline-reply");
     let supports_body_markup = caps.iter().any(|cap| cap == "body-markup");
 
@@ -478,6 +479,7 @@ async fn worker(
                             by_replace: &mut by_replace,
                             by_dbus: &mut by_dbus,
                             history: &mut history,
+                            pending_sound: &mut pending_sound,
                         },
                         Signals {
                             closed: &mut closed_stream,
@@ -502,6 +504,7 @@ struct Tables<'a> {
     by_replace: &'a mut HashMap<String, Published>,
     by_dbus: &'a mut HashMap<u32, String>,
     history: &'a mut History,
+    pending_sound: &'a mut std::collections::HashSet<String>,
 }
 
 /// What `apply_sync` must keep reading while it closes notifications.
@@ -553,8 +556,10 @@ async fn apply_sync(
         by_replace,
         by_dbus,
         history,
+        pending_sound,
     } = tables;
     for logical in close {
+        pending_sound.remove(&logical);
         if let Some((replace_key, dbus_id)) = by_replace
             .iter()
             .find(|(_, published)| published.logical_key == logical)
@@ -570,6 +575,11 @@ async fn apply_sync(
         .iter()
         .map(|note| note.replace_key.clone())
         .collect();
+    let visible_logical: std::collections::HashSet<_> = visible
+        .iter()
+        .map(|note| note.logical_key.clone())
+        .collect();
+    pending_sound.retain(|logical| visible_logical.contains(logical));
     by_replace.retain(|key, published| {
         if visible_keys.contains(key) {
             true
@@ -619,12 +629,18 @@ async fn apply_sync(
             }
         }
     }
-    for note in visible {
+    for mut note in visible {
+        if !note.suppress_sound {
+            pending_sound.insert(note.logical_key.clone());
+        } else if pending_sound.contains(&note.logical_key) {
+            note.suppress_sound = false;
+        }
         let print = fingerprint(&note);
         if let Some(existing) = by_replace.get(&note.replace_key)
             && existing.fingerprint == print
             && existing.logical_key == note.logical_key
         {
+            pending_sound.remove(&note.logical_key);
             continue;
         }
         let live = by_replace
@@ -645,6 +661,7 @@ async fn apply_sync(
         .await
         {
             Ok(dbus_id) => {
+                pending_sound.remove(&note.logical_key);
                 if kept.is_some() {
                     history.take(&note.replace_key);
                 }
@@ -1005,28 +1022,32 @@ mod tests {
 
     #[test]
     fn coalescing_sync_batches_preserves_unsuppressed_sound() {
-        let base = |replace_key: &str, body: &str, suppress_sound: bool| BusNotification {
-            logical_key: format!("message:{body}"),
-            message_count: Some(1),
-            replace_key: replace_key.into(),
-            summary: "Priya".into(),
-            body: body.into(),
-            actions: Vec::new(),
-            timeout_ms: 6000,
-            urgency: 1,
-            category: "im.received".into(),
-            image: None,
-            suppress_sound,
+        let base = |logical_key: &str, replace_key: &str, body: &str, suppress_sound: bool| {
+            BusNotification {
+                logical_key: logical_key.into(),
+                message_count: Some(1),
+                replace_key: replace_key.into(),
+                summary: "Priya".into(),
+                body: body.into(),
+                actions: Vec::new(),
+                timeout_ms: 6000,
+                urgency: 1,
+                category: "im.received".into(),
+                image: None,
+                suppress_sound,
+            }
         };
         let merged = merge_sync_visible(
-            &[base("conversation:a", "first", false)],
+            &[base("message:1", "conversation:a", "first", false)],
             vec![
-                base("conversation:a", "second", true),
-                base("conversation:b", "other", true),
+                base("message:1", "conversation:a", "second", true),
+                base("message:2", "conversation:a", "repeat", true),
+                base("message:3", "conversation:b", "other", true),
             ],
         );
         assert!(!merged[0].suppress_sound);
         assert!(merged[1].suppress_sound);
+        assert!(merged[2].suppress_sound);
     }
 
     #[test]
