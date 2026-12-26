@@ -3,7 +3,7 @@ import io
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from nightly import delete_nightly, main, nightly_tag, next_version, stale_nightlies
 
@@ -34,24 +34,80 @@ class PruneTests(unittest.TestCase):
 
 
 class ExistingTagTests(unittest.TestCase):
-    def invoke(self, runs):
+    def invoke(self, runs, tags=None):
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, runs]) as run:
+        side_effect = ["owner/repo", TAG, SHA, runs]
+        if tags is not None:
+            # The unchanged-HEAD path lists the tags again to retry the cleanup.
+            side_effect.append(tags)
+        with patch("nightly.run", side_effect=side_effect) as run:
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 result = main()
-        self.assertEqual(run.call_count, 4)
+        self.assertEqual(run.call_count, len(side_effect))
         self.assertEqual(
-            run.call_args.args[:5],
+            run.call_args_list[3].args[:5],
             ("gh", "api", "-X", "GET", f"repos/owner/repo/actions/runs?branch={TAG}&head_sha={SHA}&per_page=100"),
         )
         return result, stdout.getvalue(), stderr.getvalue()
 
     def test_existing_build_keeps_the_skip(self):
-        result, stdout, stderr = self.invoke(f".github/workflows/build.yml\t{TAG}\t{SHA}")
+        result, stdout, stderr = self.invoke(f".github/workflows/build.yml\t{TAG}\t{SHA}", tags=f"{TAG}\nv0.7.0")
         self.assertEqual(result, 0)
         self.assertIn(f"found a build.yml run for {TAG}", stdout)
         self.assertEqual(stderr, "")
+
+    def test_a_failed_cleanup_is_retried_on_the_next_unchanged_head_run(self):
+        nightlies = [f"v0.7.0-nightly.2026112{day}0300" for day in range(8)]
+        tags = "\n".join([TAG, *nightlies, "v0.7.0"])
+        builds = f".github/workflows/build.yml\t{TAG}\t{SHA}"
+        stale = nightlies[:2]  # 9 nightlies, the newest 7 are kept, oldest first
+
+        # First run on this HEAD: the cleanup fails and the run fails loudly.
+        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+            with patch("nightly.delete_nightly", side_effect=subprocess.CalledProcessError(1, "gh api")) as delete:
+                with redirect_stdout(io.StringIO()):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        main()
+        delete.assert_called_once_with("owner/repo", stale[0])
+
+        # Second run on the same HEAD: the cleanup is attempted again and succeeds.
+        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+            with patch("nightly.delete_nightly") as delete:
+                with redirect_stdout(io.StringIO()):
+                    result = main()
+        self.assertEqual(result, 0)
+        self.assertEqual(delete.call_args_list, [call("owner/repo", tag) for tag in stale])
+
+    def test_the_confirmed_head_tag_is_never_pruned(self):
+        newer = [f"v0.7.0-nightly.2026121{day}0300" for day in range(8)]
+        tags = "\n".join([TAG, *newer, "v0.7.0"])
+        builds = f".github/workflows/build.yml\t{TAG}\t{SHA}"
+        # HEAD's tag sorts older than the newest 7 nightlies (e.g. main was
+        # reset), so it is stale; the cleanup must still never delete it.
+        self.assertEqual(stale_nightlies(tags.split()), [TAG, newer[0]])
+
+        # A deletion fails: the run fails loudly, the protected tag is skipped,
+        # and the next run on the same HEAD retries the cleanup for the rest.
+        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+            with patch("nightly.delete_nightly", side_effect=subprocess.CalledProcessError(1, "gh api")) as delete:
+                with redirect_stdout(io.StringIO()):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        main()
+        delete.assert_called_once_with("owner/repo", newer[0])
+
+        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+            with patch("nightly.delete_nightly") as delete:
+                with redirect_stdout(io.StringIO()):
+                    result = main()
+        self.assertEqual(result, 0)
+        delete.assert_called_once_with("owner/repo", newer[0])
+
+    def test_manual_recovery_path_does_not_prune(self):
+        with patch("nightly.prune_stale") as prune:
+            result, _, _ = self.invoke("")
+        self.assertEqual(result, 1)
+        prune.assert_not_called()
 
     def test_missing_build_reports_manual_recovery_without_dispatching(self):
         result, stdout, stderr = self.invoke("")
