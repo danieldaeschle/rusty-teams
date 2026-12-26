@@ -275,19 +275,15 @@ fn schedule(
                 agent_api::settle_delivery(&delivery_id, Ok(None), cx);
             }
             // Discarded while the request was on its way.
-            Ok(draft) if !draft.id.is_empty() => cancel(&state, engine, draft, cx),
-            // Teams did not name it yet, so it cannot be taken back here.
-            Ok(draft) => {
-                state
-                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
-                    .ok();
-            }
+            Ok(draft) => cancel(&state, engine, draft, cx),
             Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
         });
     })
     .detach();
     true
 }
+
+const NAMING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// When this fails too, the message shows in the conversation, where the user can delete it.
 fn cancel(
@@ -296,8 +292,22 @@ fn cancel(
     draft: teams_core::ScheduledDraft,
     cx: &mut App,
 ) {
-    let draft_id = draft.id.clone();
-    let receiver = runtime::spawn(async move { engine.cancel_scheduled(&draft_id).await });
+    let (draft_id, client_id) = (draft.id.clone(), draft.client_message_id.clone());
+    let receiver = runtime::spawn(async move {
+        // Teams sometimes names a new draft only after a while.
+        let draft_id = if draft_id.is_empty() {
+            tokio::time::sleep(NAMING_WAIT).await;
+            let known = engine.scheduled_messages().await?.into_iter();
+            known
+                .filter(|known| known.client_message_id == client_id)
+                .map(|known| known.id)
+                .next()
+                .ok_or(teams_core::Error::UnknownConversation(client_id))?
+        } else {
+            draft_id
+        };
+        engine.cancel_scheduled(&draft_id).await
+    });
     let state = state.clone();
     cx.spawn(async move |cx| {
         if !matches!(receiver.await, Ok(Ok(()))) {

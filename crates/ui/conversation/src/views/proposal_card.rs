@@ -780,15 +780,19 @@ pub fn render(
             theme::text(),
             actions.discard.clone(),
         ))
-        .when(!stale && !failed, |row| {
-            row.child(card_button(
-                "proposal-request-changes",
-                tr("proposal.request_changes"),
-                theme::surface_raised(),
-                theme::text(),
-                actions.request_changes.clone(),
-            ))
-        })
+        // A draft whose time has passed can only go out with another one, which the agent sets.
+        .when(
+            !stale && (!failed || entry.proposal.send_at.is_some()),
+            |row| {
+                row.child(card_button(
+                    "proposal-request-changes",
+                    tr("proposal.request_changes"),
+                    theme::surface_raised(),
+                    theme::text(),
+                    actions.request_changes.clone(),
+                ))
+            },
+        )
         .children(allow_chips)
         .children(session.map(|session_id| {
             div()
