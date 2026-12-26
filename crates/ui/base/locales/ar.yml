@@ -1463,6 +1463,8 @@ agents:
     empty: "لا توجد عمليات تشغيل للوكلاء بعد. مرّر المؤشر فوق رسالة وانقر زر الروبوت."
     running: قيد التشغيل
     show: إظهار
+    cancel_follow_up: "إلغاء المتابعة"
+    follow_ups: "المتابعات"
   settings:
     note: "يتلقى الوكلاء الرسالة ومُرسِلها وما يصل إلى 20 رسالة سابقة. لا يُرسَل أي شيء إلى Teams دون موافقتك."
     on_this_computer: على هذا الكمبيوتر
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "يستيقظ في %{time} - %{reason}"
   revision_requested: "تم طلب تغييرات - %{feedback}"
   woke_up: "استيقظ - %{reason}"
+  follows_up: "يتابع في %{time} إذا لم يرد أحد"
+  followed_up: "تمت المتابعة - لم يرد أحد"
+  follow_up_replied: "أُلغيت المتابعة - رد شخص ما"
+  follow_up_unreadable: "أُلغيت المتابعة - لم تعد المحادثة قابلة للقراءة"
   age_now: "الآن"
   age_minutes: "%{n}د"
   age_hours: "%{n}س"

@@ -1463,6 +1463,8 @@ agents:
     empty: Brak uruchomień agentów. Wskaż wiadomość i kliknij przycisk z robotem.
     running: Uruchomione
     show: Pokaż
+    cancel_follow_up: "Anuluj przypomnienie"
+    follow_ups: "Przypomnienia"
   settings:
     note: "Agenci dostają wiadomość, jej nadawcę i do 20 wcześniejszych wiadomości. Bez Twojej zgody nic nie trafia do Teams."
     on_this_computer: NA TYM KOMPUTERZE
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Wznowi pracę o %{time} - %{reason}"
   revision_requested: "Poproszono o zmiany - %{feedback}"
   woke_up: "Wznowiono pracę - %{reason}"
+  follows_up: "Przypomni o %{time}, jeśli nikt nie odpowie"
+  followed_up: "Przypomniano - nikt nie odpowiedział"
+  follow_up_replied: "Przypomnienie porzucone - ktoś odpowiedział"
+  follow_up_unreadable: "Przypomnienie porzucone - czat nieczytelny"
   age_now: "teraz"
   age_minutes: "%{n} min"
   age_hours: "%{n} godz."

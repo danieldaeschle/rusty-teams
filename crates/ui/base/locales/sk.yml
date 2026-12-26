@@ -1463,6 +1463,8 @@ agents:
     empty: Zatiaľ neprebehlo žiadne spustenie agenta. Prejdite kurzorom na správu a kliknite na tlačidlo robota.
     running: Prebieha
     show: Zobraziť
+    cancel_follow_up: "Zrušiť pripomenutie"
+    follow_ups: "Pripomenutia"
   settings:
     note: "Agenti dostanú správu, jej odosielateľa a až 20 predchádzajúcich správ. Bez vášho súhlasu sa do Teams nič neodošle."
     on_this_computer: V TOMTO POČÍTAČI
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Prebudí sa o %{time} – %{reason}"
   revision_requested: "Požadované zmeny – %{feedback}"
   woke_up: "Prebudil sa – %{reason}"
+  follows_up: "Pripomenie o %{time}, ak nikto neodpovie"
+  followed_up: "Pripomenuté - nikto neodpovedal"
+  follow_up_replied: "Pripomenutie zrušené - niekto odpovedal"
+  follow_up_unreadable: "Pripomenutie zrušené - chat nečitateľný"
   age_now: "teraz"
   age_minutes: "%{n} min"
   age_hours: "%{n} h"

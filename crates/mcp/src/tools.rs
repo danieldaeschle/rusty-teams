@@ -45,6 +45,7 @@ use store::SavedRecording;
 const REVIEW_NEXT: &str = "The user reviews this now. Before you end your turn, call wait_for_event until the result for this proposal_id arrives; revision_requested carries feedback: write it again with that feedback. If you stop earlier, the result comes with your next call as your_outcomes.";
 const WAIT_FOR_EVENT: &str = "wait_for_event";
 const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
+const FOLLOW_UP: &str = "follow_up";
 const SESSION_ID: &str = "session_id";
 pub(crate) const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI)";
@@ -330,6 +331,18 @@ pub struct ScheduleWakeupParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FollowUpParams {
+    /// The session_id from your task prompt.
+    pub session_id: String,
+    /// Raw conversation id as returned by list_chats or list_channels.
+    pub conversation_id: String,
+    /// Seconds of silence after the user's latest message, 60 to 86400.
+    pub after_seconds: u64,
+    /// What to do when you are resumed, written for yourself.
+    pub prompt: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WaitForEventParams {
     /// Seconds to wait for an event. Default 25, max 50.
     pub timeout_seconds: Option<u64>,
@@ -467,7 +480,7 @@ fn with_proven_session(
         Some(session_id) => {
             arguments.insert(SESSION_ID.to_owned(), json!(session_id));
         }
-        None if request.name == SCHEDULE_WAKEUP => {
+        None if request.name == SCHEDULE_WAKEUP || request.name == FOLLOW_UP => {
             arguments.insert(SESSION_ID.to_owned(), json!(""));
         }
         None => {
@@ -1181,6 +1194,24 @@ impl TeamsTools {
             &params.reason,
         )?;
         Ok(render(json!({ "due_at": timestamp(wakeup.due_at) })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Come back when nobody replied: rusty-teams resumes this session with prompt when nobody else has written in the conversation for after_seconds (60 to 86400), counted from the user's latest message there. A reaction does not count as a reply; anybody else writing drops the follow-up. It survives a restart and shows in the Agents view, where the user can cancel it. Only for sessions rusty-teams started, refused when the agent can't be resumed or may not read the conversation; a new call for the same conversation replaces the pending one. Resuming sends nothing by itself: what you write then goes through the normal review or write window."
+    )]
+    async fn follow_up(
+        &self,
+        Parameters(params): Parameters<FollowUpParams>,
+    ) -> Result<String, String> {
+        ensure_short(&[("prompt", &params.prompt)])?;
+        let follow_up = self.hub.follow_up(
+            &params.session_id,
+            &params.conversation_id,
+            Duration::from_secs(params.after_seconds),
+            &params.prompt,
+        )?;
+        Ok(render(json!({ "due_at": timestamp(follow_up.due_at) })))
     }
 
     #[tool(
@@ -2327,7 +2358,7 @@ list_meetings and get_transcript only work when the user turned on calendar or t
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting, if the agent can be resumed. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting, or follow_up to come back when nobody replied in a conversation, if the agent can be resumed. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TeamsTools {

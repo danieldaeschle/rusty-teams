@@ -4,7 +4,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::runs::{AgentRun, AgentRuns, RunState};
+use super::runs::{AgentRun, AgentRuns, PendingFollowUp, RunState};
 use super::spinner::spinner;
 use crate::i18n::tr;
 use crate::theme;
@@ -48,6 +48,54 @@ impl AgentsPanel {
             conversation_id: run.conversation_id.clone(),
             message_id: run.message_id.clone(),
         });
+    }
+
+    fn follow_up_row(&self, follow_up: &PendingFollowUp, cx: &mut Context<Self>) -> Stateful<Div> {
+        let title = self
+            .runs
+            .read(cx)
+            .follow_up_chat_title(follow_up, cx)
+            .map(|title| format!("{title} - "))
+            .unwrap_or_default();
+        let session_id = follow_up.session_id.clone();
+        let conversation_id = follow_up.conversation_id.clone();
+        let runs = self.runs.clone();
+        h_flex()
+            .id(format!(
+                "agent-follow-up-row:{}:{}",
+                follow_up.session_id, follow_up.conversation_id
+            ))
+            .mx(px(6.))
+            .px(px(10.))
+            .py(px(4.))
+            .gap(px(12.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted())
+                    .child(format!("{title}{}", follow_up.step())),
+            )
+            .child(
+                div()
+                    .id(format!(
+                        "agent-follow-up-cancel:{}:{}",
+                        follow_up.session_id, follow_up.conversation_id
+                    ))
+                    .flex_none()
+                    .cursor_pointer()
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::accent_text())
+                    .child(tr("agents.panel.cancel_follow_up"))
+                    .on_click(move |_, _, cx| {
+                        runs.update(cx, |runs, cx| {
+                            runs.cancel_follow_up(&session_id, &conversation_id, cx)
+                        });
+                    }),
+            )
     }
 
     fn row(&self, run: &AgentRun, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -140,40 +188,87 @@ impl Render for AgentsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let runs = self.runs.read(cx);
         let (running, finished) = split_runs(runs.recent(HISTORY_WINDOW));
+        let follow_ups: std::collections::HashMap<u64, Vec<PendingFollowUp>> = running
+            .iter()
+            .chain(finished.iter())
+            .map(|run| (run.id, runs.follow_ups_for_run(run)))
+            .collect();
+        let shown: std::collections::HashSet<(String, String)> = follow_ups
+            .values()
+            .flatten()
+            .map(|follow_up| {
+                (
+                    follow_up.session_id.clone(),
+                    follow_up.conversation_id.clone(),
+                )
+            })
+            .collect();
+        let orphaned: Vec<PendingFollowUp> = runs
+            .all_follow_ups()
+            .into_iter()
+            .filter(|follow_up| {
+                !shown.contains(&(
+                    follow_up.session_id.clone(),
+                    follow_up.conversation_id.clone(),
+                ))
+            })
+            .collect();
         let (running, finished): (Vec<AgentRun>, Vec<AgentRun>) = (
             running.into_iter().cloned().collect(),
             finished.into_iter().cloned().collect(),
         );
         let empty = running.is_empty() && finished.is_empty();
-        let list = v_flex()
-            .id("agents-list")
-            .debug_selector(|| "shell/islands/sidebar/agents".into())
-            .flex_1()
-            .min_h_0()
-            .pb(px(12.))
-            .overflow_y_scrollbar()
-            .track_scroll(&self.scroll)
-            .when(!running.is_empty(), |list| {
-                list.child(section_header(tr("agents.panel.running")))
-                    .children(running.iter().map(|run| self.row(run, cx)))
-            })
-            .when(!finished.is_empty(), |list| {
-                list.child(section_header(tr("common.done")))
-                    .children(finished.iter().map(|run| self.row(run, cx)))
-            })
-            .when(empty, |list| {
-                list.child(
-                    div()
-                        .debug_selector(|| AGENTS_EMPTY.into())
-                        .w_full()
-                        .py(px(EMPTY_PAD_Y))
-                        .px(px(24.))
-                        .text_center()
-                        .text_size(theme::text_label())
-                        .text_color(theme::text_muted())
-                        .child(tr("agents.panel.empty")),
-                )
-            });
+        let list =
+            v_flex()
+                .id("agents-list")
+                .debug_selector(|| "shell/islands/sidebar/agents".into())
+                .flex_1()
+                .min_h_0()
+                .pb(px(12.))
+                .overflow_y_scrollbar()
+                .track_scroll(&self.scroll)
+                .when(!running.is_empty(), |list| {
+                    list.child(section_header(tr("agents.panel.running")))
+                        .children(running.iter().flat_map(|run| {
+                            let mut rows = vec![self.row(run, cx).into_any_element()];
+                            rows.extend(follow_ups[&run.id].iter().map(|follow_up| {
+                                self.follow_up_row(follow_up, cx).into_any_element()
+                            }));
+                            rows
+                        }))
+                })
+                .when(!finished.is_empty(), |list| {
+                    list.child(section_header(tr("common.done"))).children(
+                        finished.iter().flat_map(|run| {
+                            let mut rows = vec![self.row(run, cx).into_any_element()];
+                            rows.extend(follow_ups[&run.id].iter().map(|follow_up| {
+                                self.follow_up_row(follow_up, cx).into_any_element()
+                            }));
+                            rows
+                        }),
+                    )
+                })
+                .when(!orphaned.is_empty(), |list| {
+                    list.child(section_header(tr("agents.panel.follow_ups")))
+                        .children(
+                            orphaned
+                                .iter()
+                                .map(|follow_up| self.follow_up_row(follow_up, cx)),
+                        )
+                })
+                .when(empty, |list| {
+                    list.child(
+                        div()
+                            .debug_selector(|| AGENTS_EMPTY.into())
+                            .w_full()
+                            .py(px(EMPTY_PAD_Y))
+                            .px(px(24.))
+                            .text_center()
+                            .text_size(theme::text_label())
+                            .text_color(theme::text_muted())
+                            .child(tr("agents.panel.empty")),
+                    )
+                });
         with_top_edge(list, &self.scroll, AGENTS_SCROLL_DIVIDER)
     }
 }

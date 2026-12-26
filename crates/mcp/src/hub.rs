@@ -48,6 +48,17 @@ pub struct Wakeup {
     pub reason: String,
 }
 
+/// A run that asks to be resumed with `prompt` when nobody else writes in a
+/// conversation for `after_seconds`, counted from the user's latest message there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUp {
+    pub session_id: String,
+    pub conversation_id: String,
+    pub after_seconds: u64,
+    pub due_at: DateTime<Utc>,
+    pub prompt: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProposalMention {
     pub user_id: String,
@@ -641,6 +652,14 @@ pub enum UiEvent {
     },
     MeetingProposalsChanged,
     WakeupScheduled(Wakeup),
+    FollowUpScheduled(FollowUp),
+    /// A message landed in a conversation; follow-ups there count from the
+    /// user's own messages and drop when anybody else writes.
+    MessageArrived {
+        conversation_id: String,
+        sender_is_me: bool,
+        created_at: DateTime<Utc>,
+    },
     RevisionRequested(Revision),
     AgentListening {
         conversation_id: String,
@@ -666,6 +685,8 @@ struct HubState {
     /// draft_new_chat calls waiting for the app to offer the draft or say why it did not.
     new_chat_answers: HashMap<String, oneshot::Sender<Result<(), String>>>,
     app_sessions: HashMap<String, AppSession>,
+    /// When the user last wrote in a conversation, as seen arriving; follow-ups count from it.
+    last_own_message: HashMap<String, DateTime<Utc>>,
     session_tokens: HashMap<String, String>,
     revisions: HashMap<String, Revision>,
     outcomes: Outcomes,
@@ -815,6 +836,46 @@ impl AgentHub {
         };
         let _ = self.ui.send(UiEvent::WakeupScheduled(wakeup.clone()));
         Ok(wakeup)
+    }
+
+    pub fn follow_up(
+        &self,
+        session_id: &str,
+        conversation_id: &str,
+        after: Duration,
+        prompt: &str,
+    ) -> Result<FollowUp, String> {
+        self.ensure_can_be_woken(session_id).map_err(|error| {
+            error.replace("no wake-up was scheduled", "no follow-up was scheduled")
+        })?;
+        if !self.conversation_authorized(conversation_id) {
+            return Err(
+                "no follow-up was scheduled: this conversation is not one the agent may read"
+                    .to_owned(),
+            );
+        }
+        let after = after.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
+        let after_chrono = chrono::Duration::from_std(after).unwrap_or_default();
+        let now = Utc::now();
+        // Counted from the user's latest message seen arriving; never sooner
+        // than the minimum delay from now, so an already-silent chat does not
+        // resume the session in the same breath.
+        let due_at = self
+            .lock()
+            .last_own_message
+            .get(conversation_id)
+            .map(|sent| *sent + after_chrono)
+            .unwrap_or(now + after_chrono)
+            .max(now + chrono::Duration::from_std(MIN_WAKEUP_DELAY).unwrap_or_default());
+        let follow_up = FollowUp {
+            session_id: session_id.to_owned(),
+            conversation_id: conversation_id.to_owned(),
+            after_seconds: after.as_secs(),
+            due_at,
+            prompt: prompt.to_owned(),
+        };
+        let _ = self.ui.send(UiEvent::FollowUpScheduled(follow_up.clone()));
+        Ok(follow_up)
     }
 
     fn ensure_can_be_woken(&self, session_id: &str) -> Result<(), String> {
@@ -1895,7 +1956,17 @@ impl AgentHub {
         sender: Option<String>,
         preview: &str,
     ) {
+        let _ = self.ui.send(UiEvent::MessageArrived {
+            conversation_id: conversation_id.to_owned(),
+            sender_is_me,
+            created_at,
+        });
         if sender_is_me {
+            self.lock()
+                .last_own_message
+                .entry(conversation_id.to_owned())
+                .and_modify(|sent| *sent = (*sent).max(created_at))
+                .or_insert(created_at);
             let answers_pending = self
                 .pending_proposal(conversation_id)
                 .is_some_and(|proposal| created_at >= proposal.created_at);
@@ -4098,6 +4169,33 @@ mod tests {
             .unwrap();
         assert!(wakeup.due_at >= before + chrono::Duration::seconds(60));
         assert_eq!(events.try_recv().unwrap(), UiEvent::WakeupScheduled(wakeup));
+    }
+
+    #[test]
+    fn a_follow_up_needs_a_wakeable_session_and_a_readable_conversation() {
+        let (hub, mut events, store) = hub_with(open_policy());
+        seed_chats(&store, &["19:alpha@thread.v2"]);
+        let follow = |session: &str, conversation: &str| {
+            hub.follow_up(session, conversation, Duration::from_secs(5), "nudge them")
+        };
+        assert!(
+            follow("desktop", "19:alpha@thread.v2")
+                .unwrap_err()
+                .starts_with("no follow-up was scheduled")
+        );
+        hub.set_app_sessions(HashMap::from([(
+            "app-run".to_owned(),
+            wakeable_session("claude"),
+        )]));
+        assert!(follow("app-run", "19:unknown@thread.v2").is_err());
+        let before = Utc::now();
+        let follow_up = follow("app-run", "19:alpha@thread.v2").unwrap();
+        assert_eq!(follow_up.after_seconds, 60);
+        assert!(follow_up.due_at >= before + chrono::Duration::seconds(60));
+        assert_eq!(
+            events.try_recv().unwrap(),
+            UiEvent::FollowUpScheduled(follow_up)
+        );
     }
 
     fn seed_chats(store: &Store, ids: &[&str]) {

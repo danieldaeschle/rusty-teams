@@ -1463,6 +1463,8 @@ agents:
     empty: 尚無代理程式執行紀錄。將游標移至訊息上並點按機器人按鈕即可啟動。
     running: 執行中
     show: 顯示
+    cancel_follow_up: "取消跟進"
+    follow_ups: "跟進"
   settings:
     note: "代理程式會收到該訊息、寄件者及最多前 20 則訊息。未經您的確認不會傳送任何內容至 Teams。"
     on_this_computer: 在這台電腦上
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "將於 %{time} 喚醒 - %{reason}"
   revision_requested: "已要求修改 - %{feedback}"
   woke_up: "已喚醒 - %{reason}"
+  follows_up: "若無人回覆，將於 %{time} 跟進"
+  followed_up: "已跟進 - 無人回覆"
+  follow_up_replied: "跟進已取消 - 有人回覆了"
+  follow_up_unreadable: "跟進已取消 - 聊天不可讀"
   age_now: "剛剛"
   age_minutes: "%{n} 分鐘"
   age_hours: "%{n} 小時"

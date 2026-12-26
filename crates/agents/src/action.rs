@@ -17,7 +17,7 @@ const ANSWER_TEMPLATE: &str = concat!(
 /// A macro, because `concat!` takes only literals.
 macro_rules! wakeup_hint {
     () => {
-        " To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart."
+        " To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. To come back when nobody replied in a conversation, call `follow_up` the same way."
     };
 }
 const BUILD_TEMPLATE: &str = concat!(

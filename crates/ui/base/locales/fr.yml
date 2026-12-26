@@ -1463,6 +1463,8 @@ agents:
     empty: "Aucune exécution d'agent pour l'instant. Survolez un message et cliquez sur le bouton robot."
     running: En cours
     show: Afficher
+    cancel_follow_up: "Annuler la relance"
+    follow_ups: "Relances"
   settings:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans votre accord."
     on_this_computer: SUR CET ORDINATEUR
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Se réveille à %{time} - %{reason}"
   revision_requested: "Modifications demandées - %{feedback}"
   woke_up: "Réveillé - %{reason}"
+  follows_up: "Relance à %{time} si personne ne répond"
+  followed_up: "Relancé - personne n'a répondu"
+  follow_up_replied: "Relance abandonnée - quelqu'un a répondu"
+  follow_up_unreadable: "Relance abandonnée - conversation illisible"
   age_now: "à l'instant"
   age_minutes: "%{n} min"
   age_hours: "%{n} h"

@@ -1463,6 +1463,8 @@ agents:
     empty: Ancora nessuna esecuzione di agenti. Passa il mouse su un messaggio e fai clic sul pulsante del robot.
     running: In esecuzione
     show: Mostra
+    cancel_follow_up: "Annulla ricontatto"
+    follow_ups: "Ricontatti"
   settings:
     note: "Gli agenti ricevono il messaggio, il mittente e fino a 20 messaggi precedenti. Nulla viene inviato a Teams senza di te."
     on_this_computer: SU QUESTO COMPUTER
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "Si riattiva alle %{time} - %{reason}"
   revision_requested: "Modifiche richieste - %{feedback}"
   woke_up: "Riattivato - %{reason}"
+  follows_up: "Ricontatta alle %{time} se nessuno risponde"
+  followed_up: "Ricontattato - nessuno ha risposto"
+  follow_up_replied: "Ricontatto annullato - qualcuno ha risposto"
+  follow_up_unreadable: "Ricontatto annullato - chat non più leggibile"
   age_now: ora
   age_minutes: "%{n} min"
   age_hours: "%{n} h"

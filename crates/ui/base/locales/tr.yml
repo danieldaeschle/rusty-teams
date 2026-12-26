@@ -1463,6 +1463,8 @@ agents:
     empty: Henüz agent çalıştırması yok. Bir iletinin üzerine gelip robot düğmesine tıklayın.
     running: Çalışıyor
     show: Göster
+    cancel_follow_up: "Takibi iptal et"
+    follow_ups: "Takipler"
   settings:
     note: Agent'lar iletiyi, göndereni ve en fazla 20 önceki iletiyi alır. Siz olmadan Teams'e hiçbir şey gönderilmez.
     on_this_computer: BU BİLGİSAYARDA
@@ -3138,6 +3140,10 @@ agent_run:
   wakes_up: "%{time} saatinde uyanır - %{reason}"
   revision_requested: "Değişiklik istendi: %{feedback}"
   woke_up: Uyandı - %{reason}
+  follows_up: "Kimse yanıt vermezse %{time} saatinde takip eder"
+  followed_up: "Takip edildi - kimse yanıt vermedi"
+  follow_up_replied: "Takip bırakıldı - biri yanıt verdi"
+  follow_up_unreadable: "Takip bırakıldı - sohbet okunamıyor"
   age_now: şimdi
   age_minutes: "%{n} dk"
   age_hours: "%{n} sa"
