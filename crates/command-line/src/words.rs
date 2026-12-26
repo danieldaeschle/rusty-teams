@@ -5,13 +5,17 @@ const WITH_VALUE: &[&str] = &["--account", "--output", "-o"];
 
 const NOUNS: &[&str] = &[
     "app",
+    "availability",
     "conversation",
+    "event",
     "file",
     "help",
+    "meeting",
     "member",
     "message",
     "reaction",
     "team",
+    "transcript",
 ];
 
 /// Whether these arguments (without the program's own name) are a command. Everything else starts

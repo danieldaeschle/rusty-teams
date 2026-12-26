@@ -119,6 +119,26 @@ impl SessionLifetime {
     }
 }
 
+/// Non-owning publication check for already verified local operations.
+/// No transport, account or access token is retained by this guard.
+pub struct SessionEpochGuard {
+    epoch: Weak<AtomicU64>,
+    revoked: Weak<AtomicBool>,
+    expected_epoch: u64,
+}
+
+impl SessionEpochGuard {
+    pub fn is_current(&self) -> bool {
+        self.epoch
+            .upgrade()
+            .is_some_and(|epoch| epoch.load(Ordering::Acquire) == self.expected_epoch)
+            && self
+                .revoked
+                .upgrade()
+                .is_some_and(|revoked| !revoked.load(Ordering::SeqCst))
+    }
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
@@ -242,10 +262,102 @@ impl Session {
         self.native.is_some()
     }
 
+    /// Open a strict direct Graph v1.0 content response in this original
+    /// session. Caller must first verify exact drive/item identity and size.
+    /// No redirect/fallback or alternate audience; older tenant behavior
+    /// fails closed rather than forwarding a bearer to a signed URL.
+    pub async fn open_library_content_once(
+        &self,
+        expected_key: (u64, u64),
+        drive: &str,
+        item: &str,
+        expected_size: u64,
+        stopped: &AtomicBool,
+    ) -> std::result::Result<crate::GraphContentRead, crate::GraphContentError> {
+        use crate::strict_content::{self, GraphContentError};
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        if !strict_content::path_id(drive)
+            || !strict_content::path_id(item)
+            || expected_size > strict_content::MAX_CONTENT_BYTES
+        {
+            return Err(GraphContentError::InvalidRequest);
+        }
+        let native = self.native.as_ref().ok_or(GraphContentError::Unavailable)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(GraphContentError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(GraphContentError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) = native.token(self, &scope, false).await else {
+            return Err(GraphContentError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        strict_content::open(
+            client,
+            self,
+            expected_key,
+            drive,
+            item,
+            expected_size,
+            &token,
+            stopped,
+        )
+        .await
+    }
+
+    /// Open a direct Graph body, with the documented fresh metadata fallback
+    /// only for an authenticated 302. No redirection Location is used. The
+    /// immutable verified file identity is checked again for the fallback.
+    pub async fn open_verified_library_content_once(
+        &self,
+        expected_key: (u64, u64),
+        file: &crate::VerifiedLibraryFile<'_>,
+        stopped: &AtomicBool,
+    ) -> std::result::Result<crate::GraphContentRead, crate::GraphContentError> {
+        use crate::strict_content::{self, GraphContentError};
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        if !file.valid() {
+            return Err(GraphContentError::InvalidRequest);
+        }
+        let native = self.native.as_ref().ok_or(GraphContentError::Unavailable)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(GraphContentError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(GraphContentError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) = native.token(self, &scope, false).await else {
+            return Err(GraphContentError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        strict_content::open_verified(client, self, expected_key, file, &token, stopped).await
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
         (self.cache_id, self.cache_epoch.load(Ordering::Acquire))
+    }
+
+    /// Observe the exact current session epoch without retaining the session
+    /// or its credentials. The caller must separately check its operation
+    /// deadline and user-visible context.
+    pub fn epoch_guard(&self, expected: (u64, u64)) -> Option<SessionEpochGuard> {
+        if self.cache_key() != expected || self.is_revoked() {
+            return None;
+        }
+        Some(SessionEpochGuard {
+            epoch: Arc::downgrade(&self.cache_epoch),
+            revoked: Arc::downgrade(&self.revoked),
+            expected_epoch: expected.1,
+        })
     }
 
     /// Ends with the last clone of this session, so a cache can drop what it holds for it.
@@ -1180,6 +1292,78 @@ mod tests {
         assert!(matches!(write(&before).await, Error::Cdp(_)));
         assert!(matches!(write(&after).await, Error::WriteInterrupted(_)));
         assert_eq!(stalled.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn folder_publication_epoch_guard_is_weak_and_revoked() {
+        let session =
+            Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
+                .await
+                .unwrap();
+        let key = session.cache_key();
+        let guard = session.epoch_guard(key).unwrap();
+        assert!(guard.is_current());
+        let tenant = session.in_tenant("other");
+        assert!(tenant.epoch_guard(key).is_none());
+        session.end_token_cooldowns();
+        assert!(!guard.is_current());
+        let guard = session.epoch_guard(session.cache_key()).unwrap();
+        session.revoked.store(true, Ordering::SeqCst);
+        assert!(!guard.is_current());
+        assert!(session.epoch_guard(session.cache_key()).is_none());
+        let independent =
+            Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
+                .await
+                .unwrap();
+        let guard = independent.epoch_guard(independent.cache_key()).unwrap();
+        drop(independent);
+        assert!(!guard.is_current());
+    }
+
+    #[tokio::test]
+    async fn strict_content_refuses_before_native_token_lookup() {
+        let tab = ScriptedTab::answering(vec![]);
+        let page_only = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let native = native_session(tab.clone()).await;
+        let stopped = AtomicBool::new(false);
+        let key = native.cache_key();
+        use crate::GraphContentError;
+        assert!(matches!(
+            page_only
+                .open_library_content_once(page_only.cache_key(), "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Unavailable)
+        ));
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "../item", 3, &stopped)
+                .await,
+            Err(GraphContentError::InvalidRequest)
+        ));
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", u64::MAX, &stopped)
+                .await,
+            Err(GraphContentError::InvalidRequest)
+        ));
+        stopped.store(true, Ordering::Release);
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Stopped)
+        ));
+        stopped.store(false, Ordering::Release);
+        native.end_token_cooldowns();
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Stopped)
+        ));
+        assert!(tab.expressions().is_empty());
     }
 
     #[tokio::test]

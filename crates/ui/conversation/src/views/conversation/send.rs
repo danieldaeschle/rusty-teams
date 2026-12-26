@@ -1173,6 +1173,11 @@ fn settle_send(
     result: SendResult,
     cx: &mut AsyncWindowContext,
 ) {
+    if !send_left_queued(&result) {
+        let told = crate::agent_direct::delivery_result(&result);
+        cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
+            .ok();
+    }
     let mut result = Some(result);
     let handed = this.update(cx, |this, cx| {
         if let Some(result) = result.take() {

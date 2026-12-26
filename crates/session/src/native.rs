@@ -378,7 +378,7 @@ impl NativeHttp {
         answers.into_iter().map(|(_, answer)| answer).collect()
     }
 
-    async fn token(
+    pub(crate) async fn token(
         &self,
         session: &Session,
         scope: &Scope,

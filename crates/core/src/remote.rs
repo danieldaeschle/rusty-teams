@@ -25,12 +25,13 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, Graph, Member, Message, MessageExtras,
-    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
+    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
+    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
+use crate::library::FolderDownloadApiError;
 use crate::native::NativeChats;
 use crate::profile::PersonProfile;
 
@@ -287,6 +288,27 @@ pub trait Remote {
         _cancelled: &AtomicBool,
     ) -> Result<bool> {
         Err(Error::Unsupported("deleting library files"))
+    }
+
+    fn can_attempt_folder_download(&self) -> bool {
+        false
+    }
+
+    async fn prepare_folder_download(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _cancelled: &AtomicBool,
+    ) -> std::result::Result<Option<LibraryFolderManifest>, FolderDownloadApiError> {
+        Err(FolderDownloadApiError::Unsupported)
+    }
+
+    fn folder_download_operation<'a>(
+        &'a self,
+        _manifest: &'a LibraryFolderManifest,
+        _cancelled: &'a AtomicBool,
+    ) -> std::result::Result<FolderDownloadOperation<'a>, FolderDownloadApiError> {
+        Err(FolderDownloadApiError::Unsupported)
     }
 
     async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
@@ -1344,6 +1366,33 @@ impl Remote for Graph {
         Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
     }
 
+    fn can_attempt_folder_download(&self) -> bool {
+        self.session().is_native() && !self.session().is_revoked()
+    }
+
+    async fn prepare_folder_download(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<Option<LibraryFolderManifest>, FolderDownloadApiError> {
+        if !self.can_attempt_folder_download() {
+            return Err(FolderDownloadApiError::Unsupported);
+        }
+        Graph::prepare_folder_download(self, parent, listed, cancelled)
+            .await
+            .map_err(FolderDownloadApiError::Manifest)
+    }
+
+    fn folder_download_operation<'a>(
+        &'a self,
+        manifest: &'a LibraryFolderManifest,
+        cancelled: &'a AtomicBool,
+    ) -> std::result::Result<FolderDownloadOperation<'a>, FolderDownloadApiError> {
+        Graph::folder_download_operation(self, manifest, cancelled)
+            .map_err(FolderDownloadApiError::Operation)
+    }
+
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
@@ -2089,6 +2138,56 @@ fn directory_address_unknown(error: &graph::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn folder_remote_page_transport_refuses_before_reading() {
+        struct NoReads;
+        impl session::Transport for NoReads {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(
+                &self,
+                _: session::App,
+                _: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                panic!("no remote read")
+            }
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                panic!("no wake")
+            }
+            fn diagnose(
+                &self,
+                _: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                panic!("no diagnosis")
+            }
+        }
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(NoReads),
+            session::SessionConfig {
+                native_http: false,
+                ..session::SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let graph = Graph::new(session);
+        assert!(!Remote::can_attempt_folder_download(&graph));
+        let parent = DriveFolder {
+            drive_id: "b!drive".into(),
+            item_id: "parent".into(),
+        };
+        let entry: DriveEntry = serde_json::from_value(serde_json::json!({
+            "id": "folder", "name": "Archive", "folder": {}, "eTag": "v1",
+            "parentReference": { "driveId": "b!drive", "id": "parent" }
+        }))
+        .unwrap();
+        assert!(matches!(
+            Remote::prepare_folder_download(&graph, &parent, &entry, &AtomicBool::new(false)).await,
+            Err(FolderDownloadApiError::Unsupported)
+        ));
+    }
 
     #[test]
     fn only_a_missing_address_is_an_unknown_directory() {

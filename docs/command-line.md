@@ -48,7 +48,7 @@ Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
 | 3 | App closed, local access off, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
-| 6 | Not done: discarded, changes requested, outdated or replaced by a newer draft | Read `state` and `feedback` in the output |
+| 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |
 | 7 | Handed over, but not decided yet | Do not repeat it, look in the app |
 
 With `json` and `jsonl` an error is one object on the error output: `{"error": {"code": "not_found", "message": "..."}}`. If `--all` stops halfway, it also has the `next_cursor`.
@@ -63,9 +63,21 @@ teams reaction add "19:abc@thread.v2" 1700000000000 👍
 
 Turn on **Write messages and reactions** in Settings first. With **Review before sending** on, the command shows a draft in the app and waits for your decision. `--timeout 10m` stops waiting, `--no-wait` does not wait at all. The draft stays in the app in both cases.
 
-Exit code 0 means that you accepted it. A message is then queued for delivery. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
+Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
+
+## Calendar and events
+
+```bash
+teams meeting list --until +2d
+teams availability list mara@example.com jonas@example.com --since 2026-12-28 --until 2026-12-29
+teams meeting create "Release sync" --start 2026-12-28T10:00:00+01:00 --end 2026-12-28T10:30:00+01:00 --invite mara@example.com
+teams transcript get "19:meeting_abc@thread.v2"
+teams event watch -o jsonl --type new_message | jq -r '.preview'
+```
+
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
 
 ## Export a chat with its pictures and files
 
