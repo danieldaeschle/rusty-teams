@@ -38,6 +38,7 @@ pub mod ffi {
         source_type: SourceType,
         include_cursor: bool,
         allow_sck_system_picker: bool,
+        allow_wgc: bool,
     }
 
     enum CaptureResult {

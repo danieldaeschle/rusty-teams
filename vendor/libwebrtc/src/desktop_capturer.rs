@@ -74,6 +74,12 @@ impl DesktopCapturerOptions {
         Self { sys_handle: imp_dc::DesktopCapturerOptions::new(source_type) }
     }
 
+    /// Sets whether Windows Graphics Capture may be used, on by default. Without it Windows
+    /// captures with desktop duplication or GDI. No effect on other systems.
+    pub fn set_allow_wgc(&mut self, allow: bool) {
+        self.sys_handle = self.sys_handle.with_wgc(allow);
+    }
+
     /// Sets whether to include the cursor in captured frames.
     pub fn set_include_cursor(&mut self, include: bool) {
         self.sys_handle = self.sys_handle.with_cursor(include);
