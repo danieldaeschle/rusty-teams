@@ -312,6 +312,7 @@ mod tests {
             status_change: false,
             reminder: false,
             urgent,
+            os_sound: false,
             org: None,
             source: None,
         }

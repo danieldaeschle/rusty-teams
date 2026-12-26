@@ -804,6 +804,42 @@ impl NotificationCenter {
         sound_cache::play(file_name, cx);
     }
 
+    /// Whether this instance currently has a Linux desktop notification daemon able to play
+    /// the OS alert sound.
+    pub fn desktop_sound_available(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.desktop
+                .as_ref()
+                .is_some_and(DesktopNotifications::connected)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    /// Plays the Teams notification sound when active, or marks the visible toast so the Linux
+    /// desktop notification daemon plays its alert sound instead. Queued toasts play Teams' sound
+    /// immediately rather than delaying sound until promotion.
+    fn trigger_toast_sound(&mut self, id: u64, urgent: bool, cx: &App) {
+        let os_allowed = self
+            .stack
+            .get(id)
+            .is_some_and(|toast| !toast.queued && !toast.dismissed)
+            && !self.settings.plays_teams_notification_sound()
+            && self.desktop_sound_available();
+        if os_allowed {
+            if let Some(model) = self.stack.get_mut(id) {
+                model.os_sound = true;
+            }
+        } else if urgent {
+            self.play_urgent_sound(cx);
+        } else {
+            self.play_notification_sound(cx);
+        }
+    }
+
     /// The window shows `state` now: selection, badge and tray follow it.
     pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.watch_org(state, cx);
@@ -1192,11 +1228,7 @@ impl NotificationCenter {
             || first_mention
             || (decision.urgent_sound && throttle_allows);
         if decision.sound && audible && !self.app.read(cx).mode.demo {
-            if decision.urgent_sound {
-                self.play_urgent_sound(cx);
-            } else {
-                self.play_notification_sound(cx);
-            }
+            self.trigger_toast_sound(outcome.id, decision.urgent_sound, cx);
         }
         // Linux has its own D-Bus backend with inline replies. Demo messages
         // stay local except when the user explicitly sends a test.
@@ -1284,7 +1316,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1350,7 +1382,7 @@ impl NotificationCenter {
             model.source = Some(source.clone());
         }
         if decision.sound {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1410,7 +1442,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.app.read(cx).mode.demo {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1496,7 +1528,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.demo_mode {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -2402,6 +2434,7 @@ impl NotificationCenter {
         payload: DesktopPayload,
         image: Option<NotificationImage>,
         message_count: Option<u32>,
+        suppress_sound: bool,
     ) -> BusNotification {
         BusNotification {
             logical_key: payload.key.replace_token(),
@@ -2418,6 +2451,7 @@ impl NotificationCenter {
             urgency: payload.urgency as u8,
             category: payload.category.to_owned(),
             image,
+            suppress_sound,
         }
     }
 
@@ -2567,7 +2601,19 @@ impl NotificationCenter {
             let image = self.avatar_notification_image(source.read(cx), toast.sender_id.as_deref());
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image, Some(toast.count)));
+            let suppress_sound =
+                !(toast.os_sound && !self.settings.plays_teams_notification_sound());
+            if toast.os_sound
+                && let Some(model) = self.stack.get_mut(toast.id)
+            {
+                model.os_sound = false;
+            }
+            visible.push(Self::to_bus(
+                payload,
+                image,
+                Some(toast.count),
+                suppress_sound,
+            ));
         }
         for (payload, caller_id) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
@@ -2575,11 +2621,11 @@ impl NotificationCenter {
             }
             let image = self.avatar_notification_image(self.home.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image, None));
+            visible.push(Self::to_bus(payload, image, None, true));
         }
         for payload in meeting_payloads {
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, None, None));
+            visible.push(Self::to_bus(payload, None, None, true));
         }
         self.desktop_avatar_cache
             .retain(|user_id, _| used_avatars.contains(user_id));

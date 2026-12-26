@@ -171,6 +171,7 @@ mod tests {
             status_change: false,
             reminder: false,
             urgent: false,
+            os_sound: false,
             org: None,
             source: None,
         }
