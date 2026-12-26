@@ -390,8 +390,20 @@ impl ConversationView {
                 self.send_typing_in(root_id, *active, cx);
             }
             ComposerEvent::Edited => self.keep_reply_editor_in_view(window, cx),
-            ComposerEvent::Schedule { .. }
-            | ComposerEvent::EditLast
+            ComposerEvent::Schedule { outgoing, send_at } => {
+                let Some(root_id) = self.reply_root().cloned() else {
+                    return;
+                };
+                self.schedule_in_thread(
+                    root_id,
+                    (**outgoing).clone(),
+                    *send_at,
+                    composer.clone(),
+                    window,
+                    cx,
+                );
+            }
+            ComposerEvent::EditLast
             | ComposerEvent::FocusMessages
             | ComposerEvent::ClosePost
             | ComposerEvent::RestorePost(_) => {}
