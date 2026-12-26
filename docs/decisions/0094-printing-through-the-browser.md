@@ -12,8 +12,8 @@ The event form of the Teams web client has Print: a preview with the title, loca
 
 ## Decision
 
-- The app shows the preview. "Print" opens the same content as a page in the browser chosen in Settings, and the page opens the print dialog.
-- The page comes from a loopback address with a random path. It is served once, within two minutes: the address is on the command line of the browser, which other users of the computer may see. It is not a file: a browser in a Snap or Flatpak cannot read temporary files, and a file would leave the meeting on the disk.
+- The app shows the preview. "Print" opens the same content as a page in the browser chosen in Settings, or in the one of the system when that does not start, like every link, and the page opens the print dialog.
+- The page comes from a loopback address with a random path. It is served once, within two minutes: the address is on the command line of the browser, which other users of the computer may see. For the same reason only a connection of the user who runs the app gets it: Linux and macOS tell whose connection it is, and on Windows other users cannot read the command line. It is not a file: a browser in a Snap or Flatpak cannot read temporary files, and a file would leave the meeting on the disk.
 - The page has no links and loads nothing. Its policy allows only its own style and script.
 - Without "Show all attendees" the first five people of each group are named, then "+2 more". The check box is there only when it changes something. The issue names the check box, but we have no source for what Teams shows without it.
 - A time zone picked in the form is printed beside the times. We have no source for that either.
