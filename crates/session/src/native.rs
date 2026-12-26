@@ -84,6 +84,7 @@ impl SharedFailure {
 enum RefreshPolicy {
     Normal,
     Forced,
+    AccessOverviewInitial,
     AccessOverview,
 }
 
@@ -93,7 +94,11 @@ impl RefreshPolicy {
     }
 
     fn forced(self) -> bool {
-        self != Self::Normal
+        matches!(self, Self::Forced | Self::AccessOverview)
+    }
+
+    fn isolated_access(self) -> bool {
+        matches!(self, Self::AccessOverviewInitial | Self::AccessOverview)
     }
 }
 
@@ -241,7 +246,8 @@ impl NativeHttp {
                     .await?
             }
         } else {
-            self.token(session, scope, false).await?
+            self.token_with_policy(session, scope, RefreshPolicy::AccessOverviewInitial)
+                .await?
         };
         // Failure or cancellation leaves the request for refresh pending.
         // A later rejection must not be cleared by a prior lookup.
@@ -361,10 +367,11 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
-                // An access overview already removed precisely its rejected token. Its
-                // deferred refresh is not a failure of a concurrent file transfer:
-                // preserve any replacement and let ordinary waiters try their own lookup.
-                if policy == RefreshPolicy::AccessOverview {
+                // An overview lookup (initial or deferred refresh) is not a failure
+                // of a concurrent file transfer. Preserve any replacement and let
+                // ordinary waiters try their own lookup. The shared per-scope gate
+                // still serializes token acquisition, including its bounded wait.
+                if policy.isolated_access() {
                     return Err(error);
                 }
                 // A forced lookup means the held token was refused. Without a fresh one, the next
@@ -1473,6 +1480,15 @@ mod tests {
 
     #[tokio::test]
     async fn access_overview_failure_does_not_fail_an_ordinary_waiter() {
+        assert_access_overview_failure_is_isolated(RefreshPolicy::AccessOverview).await;
+    }
+
+    #[tokio::test]
+    async fn access_overview_cold_failure_does_not_fail_an_ordinary_waiter() {
+        assert_access_overview_failure_is_isolated(RefreshPolicy::AccessOverviewInitial).await;
+    }
+
+    async fn assert_access_overview_failure_is_isolated(policy: RefreshPolicy) {
         let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
         let scope = Scope::graph("Files.ReadWrite");
         let now = SystemTime::now()
@@ -1483,7 +1499,7 @@ mod tests {
         let (release, wait) = tokio::sync::oneshot::channel();
         let mut overview = Box::pin(native.single_flight_for_policy(
             &scope,
-            RefreshPolicy::AccessOverview,
+            policy,
             Duration::ZERO,
             || async {
                 wait.await.unwrap();
@@ -1505,6 +1521,51 @@ mod tests {
         release.send(()).unwrap();
         assert_eq!(overview.await, Err("overview refresh failed"));
         assert_eq!(ordinary.await, Ok((App::Teams, token)));
+    }
+
+    #[tokio::test]
+    async fn access_overview_cold_lookup_uses_ordinary_token_without_force() {
+        use crate::session::SessionConfig;
+        use crate::test_tab::ScriptedTab;
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let fresh = token_expiring_at(now + 7200);
+        let tab = ScriptedTab::answering(vec![json!(fresh)]);
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                native_http: true,
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh,
+        );
+        let calls = tab.expressions();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("\"forceRefresh\":false"));
+        assert_eq!(native.held(&scope, None).unwrap().1, fresh);
+        assert!(native.access_refresh.lock().unwrap().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh,
+        );
+        assert_eq!(tab.expressions().len(), 1);
     }
 
     #[test]
