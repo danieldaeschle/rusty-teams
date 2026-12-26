@@ -1,5 +1,5 @@
 {
-  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, else the chat service. No data of a real account.",
+  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, personal for the chat service of a personal account, else the chat service. No data of a real account.",
   "requests": {
     "send a message": {
       "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`",
@@ -84,6 +84,29 @@
     },
     "take a reaction back": {
       "source": "chunk 129368 `ey` with the property emotions",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "<string>"
+        }
+      }
+    },
+    "react on a personal account": {
+      "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "fire",
+          "value": "<number>"
+        }
+      }
+    },
+    "take a reaction back on a personal account": {
+      "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
+      "service": "personal",
       "method": "DELETE",
       "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
       "body": {

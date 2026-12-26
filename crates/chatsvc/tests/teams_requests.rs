@@ -22,6 +22,7 @@ const CHAT: &str = "19:chat@thread.v2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
+const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
 
 #[derive(Default)]
 struct Recorder {
@@ -88,6 +89,7 @@ fn check(name: &str, request: &Request) {
         .replace("{person}", &format!("8:orgid:{PERSON}"));
     let service = match expected["service"].as_str() {
         Some("presence") => PRESENCE_SERVICE,
+        Some("personal") => PERSONAL_SERVICE,
         _ => SERVICE,
     };
     let sent = decoded(request.url.strip_prefix(service).expect("another service"));
@@ -147,6 +149,30 @@ async fn messages_are_written_as_teams_does() {
     let request = sent!(Recorder::answering(forwarded), |messages| messages
         .forward_messages(CHAT, "19:other@thread.v2", &["42".to_owned()], ""));
     check("forward messages", &request);
+}
+
+#[tokio::test]
+async fn personal_reactions_are_written_as_teams_does() {
+    let recorder = Recorder::default();
+    let messages = Messages::for_personal(&recorder);
+    chatsvc::personal::set_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    check("react on a personal account", &recorder.only());
+
+    chatsvc::personal::unset_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    let removals = recorder.requests.lock().unwrap();
+    for request in removals.iter() {
+        check("take a reaction back on a personal account", request);
+    }
+    // The glyph is the key this app stored a reaction under before.
+    let keys: Vec<_> = removals
+        .iter()
+        .map(|request| request.body.as_ref().unwrap()["emotions"]["key"].clone())
+        .collect();
+    assert_eq!(keys, ["fire", "\u{1F525}"]);
 }
 
 #[tokio::test]
