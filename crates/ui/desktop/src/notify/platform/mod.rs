@@ -25,6 +25,8 @@ mod linux_tray;
 mod macos_audio_device;
 #[cfg(target_os = "macos")]
 mod macos_badge;
+#[cfg(target_os = "macos")]
+mod macos_popup;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]
@@ -40,6 +42,8 @@ pub use linux_notifications::{
 pub use linux_tray::Tray;
 #[cfg(target_os = "macos")]
 pub use macos_badge::{LauncherBadge, is_bundled};
+#[cfg(target_os = "macos")]
+pub use macos_popup::PopupWindow;
 #[cfg(not(windows))]
 pub use stub::*;
 
