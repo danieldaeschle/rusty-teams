@@ -174,6 +174,12 @@ impl Extents {
 pub enum AppVerb {
     /// Whether the app runs, is connected, and what the command may see.
     Status,
+    /// Shows a conversation in the app, as a click on it does. It is read then.
+    Open {
+        conversation: String,
+        /// Goes to this message.
+        message: Option<String>,
+    },
     /// The script that completes commands in your shell.
     Completion { shell: clap_complete::Shell },
 }
@@ -648,6 +654,14 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
             clap_complete::generate(shell, &mut Arguments::command(), "teams", &mut script);
             std::io::Write::write_all(&mut std::io::stdout(), &script)?;
             Ok(())
+        }
+        AppVerb::Open {
+            conversation,
+            message,
+        } => {
+            let asked = json!({"conversation": conversation, "message": message});
+            let done = Client::new()?.ask("app", "open", &asked).await?;
+            printer.single(&done, fields)
         }
         AppVerb::Status => {
             let status = match Client::new() {
@@ -1373,6 +1387,8 @@ mod tests {
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));
         assert!(parses("teams meeting get ID"));
+        assert!(parses("teams app open 19:x 1"));
+        assert!(!parses("teams app open"));
         assert!(parses("teams person get me"));
         assert!(parses("teams tab list 19:x --limit 5"));
         assert!(parses("teams meeting delete ID --no-wait"));

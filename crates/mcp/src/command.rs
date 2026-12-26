@@ -203,6 +203,10 @@ async fn answer(
 ) -> Response {
     let result = match (noun.as_str(), verb.as_str()) {
         ("app", "status") => commands.status(),
+        ("app", "open") => match parse(&body) {
+            Ok(asked) => commands.open(asked).await,
+            Err(error) => Err(error),
+        },
         ("conversation", "list") => parse(&body).and_then(|asked| commands.conversations(asked)),
         ("conversation", "get") => parse(&body).and_then(|asked| commands.conversation(asked)),
         ("conversation", "set") => match parse(&body) {
@@ -560,6 +564,12 @@ struct SetCallAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct OpenAsked {
+    conversation: String,
+    message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct CreateChatAsked {
     people: Vec<String>,
     title: Option<String>,
@@ -908,6 +918,25 @@ impl Commands {
                 "calls": policy.calls,
             },
         }))
+    }
+
+    async fn open(&self, asked: OpenAsked) -> Answer {
+        let store = self.store()?;
+        self.readable(&store, &asked.conversation)?;
+        if let Some(message) = &asked.message {
+            store
+                .messages_by_id(&asked.conversation, std::slice::from_ref(message))
+                .map_err(Failure::internal)?
+                .remove(message)
+                .filter(|message| !message.deleted)
+                .ok_or_else(|| Failure::not_found(format!("no message {message}")))?;
+        }
+        let show = CallRequest::Show {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        (self.hub.ask_call(show).await).map_err(|error| Failure::new("unavailable", error))?;
+        Ok(json!({"state": "opened"}))
     }
 
     /// Every allowed conversation, newest first, with the fields to filter on.

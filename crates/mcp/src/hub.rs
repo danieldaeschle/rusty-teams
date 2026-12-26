@@ -330,6 +330,11 @@ pub enum CallRequest {
     Decline,
     /// Opens the screen before a meeting, by its link or its chat.
     Join(String),
+    /// Shows a conversation in the main window, at a message or at its end.
+    Show {
+        conversation_id: String,
+        message_id: Option<String>,
+    },
 }
 
 /// The running call. None in an answer: there is no call.

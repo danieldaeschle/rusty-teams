@@ -3663,6 +3663,23 @@ async fn the_command_finds_only_people_of_allowed_chats() {
 }
 
 #[tokio::test]
+async fn the_command_opens_only_what_it_may_read() {
+    let harness = Harness::start(true).await;
+    let newest = harness.store.messages(ALLOWED_CHAT, None, 1).unwrap();
+    let message = newest[0].message_id.as_str();
+    for (conversation, message, expected) in [
+        // No app runs behind this server, so nobody answers what passed the checks.
+        (ALLOWED_CHAT, Some(message), 502),
+        (ALLOWED_CHAT, Some("unknown"), 404),
+        (HIDDEN_CHAT, None, 404),
+    ] {
+        let asked = json!({"conversation": conversation, "message": message});
+        let (status, answer) = command(&harness, "app/open", asked).await;
+        assert_eq!(status, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn the_command_shows_a_known_person_and_the_tabs_of_a_channel() {
     let harness = Harness::start(true).await;
     let asked = json!({"person": "user-ada"});

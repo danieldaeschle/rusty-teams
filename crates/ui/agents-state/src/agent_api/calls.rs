@@ -37,6 +37,20 @@ pub(super) fn answer(request: CallRequest, cx: &mut App) -> CallAnswer {
                 }
                 state.call_summary()
             }
+            CallRequest::Show {
+                conversation_id,
+                message_id,
+            } => {
+                let selection = crate::app_state::selection_for_or_store(
+                    &state.sidebar,
+                    &state.store,
+                    &conversation_id,
+                );
+                if let Some(selection) = selection {
+                    state.open_message(selection, message_id.unwrap_or_default(), cx);
+                }
+                None
+            }
             CallRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
         })
         .map(call_now))

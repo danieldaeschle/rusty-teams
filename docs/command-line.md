@@ -9,6 +9,8 @@ teams message list "19:abc@thread.v2" --since 7d
 teams message search "release notes" --from Mara
 ```
 
+`teams app open CONVERSATION [MESSAGE]` shows a conversation in the app, which marks it as read.
+
 `teams --help` lists all commands, `teams message list --help` explains one.
 
 ## Before the first use
