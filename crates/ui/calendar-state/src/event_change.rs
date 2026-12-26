@@ -486,6 +486,28 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_new_end_is_shown_and_saved(cx: &mut TestAppContext) {
+        let events = [own_occurrence("monday", 14)];
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (app, calendar) = loaded(&events, mode, cx);
+        let (start, end) = (
+            events[0].start,
+            events[0].start + chrono::Duration::hours(2),
+        );
+        calendar.update(cx, |state, cx| {
+            state.move_calendar_event(&events[0], start, end, false, cx);
+            assert_eq!(state.calendar_week.events[0].end, end);
+        });
+        // What the demo's refresh applies to the events it makes again.
+        let mut refreshed = events.clone();
+        app.read_with(cx, |state, _| state.apply_demo_edits(&mut refreshed));
+        assert_eq!((refreshed[0].start, refreshed[0].end), (start, end));
+    }
+
+    #[gpui_kit::test]
     fn a_series_move_gives_every_occurrence_the_same_time(cx: &mut TestAppContext) {
         let hour = chrono::Duration::hours(1);
         let mut moved_alone = own_occurrence("tuesday", 15);
