@@ -9,6 +9,7 @@ use gpui_kit::component::{
     h_flex,
     input::Textarea,
     menu::{DropdownMenu as _, PopupMenuItem},
+    switch::Switch,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -151,7 +152,7 @@ fn available_environments(windows: bool) -> impl Iterator<Item = (String, Enviro
         .filter(move |(_, environment)| windows || matches!(environment, Environment::Host))
 }
 
-fn output_choices() -> [(String, OutputFormat); 3] {
+fn output_choices() -> [(String, OutputFormat); 4] {
     [
         (
             tr("agents.settings.output_claude"),
@@ -161,6 +162,7 @@ fn output_choices() -> [(String, OutputFormat); 3] {
             tr("agents.settings.output_copilot"),
             OutputFormat::CopilotJsonl,
         ),
+        (tr("agents.settings.output_acp"), OutputFormat::Acp),
         (tr("agents.settings.output_text"), OutputFormat::Text),
     ]
 }
@@ -239,6 +241,7 @@ impl AgentsSettings {
             placeholder_problem(&problems, &profile.id, &profile.open_session_command);
         let named_distro = matches!(profile.environment, Environment::Wsl { distro: Some(_) });
         let chat = profile.is_chat();
+        let acp = !chat && profile.output == OutputFormat::Acp;
         let status = match &self.probe {
             Probe::Idle => None,
             Probe::Running => Some((
@@ -266,6 +269,8 @@ impl AgentsSettings {
             }
             AgentBackend::Command => false,
         };
+        // The key was entered for another address, so it is not used for this one.
+        let key_left_behind = !key_saved && !form_state.key_home.key.is_empty();
         let model_problem = problems.iter().find_map(|problem| match problem {
             agents::SettingsProblem::EmptyModel { agent_id } if agent_id == &profile.id => {
                 Some(tr("agents.settings.choose_model"))
@@ -351,13 +356,13 @@ impl AgentsSettings {
                     .when(chat, |slot| {
                         slot.child(field(
                             tr("agents.settings.api_key"),
-                            text_field(&form_state.api_key, true, false, cx),
+                            text_field(&form_state.api_key, true, key_left_behind, cx),
                             Some(hint(if key_saved {
                                 tr("agents.settings.api_key_saved")
                             } else {
                                 tr("agents.settings.api_key_stored")
                             })),
-                            None,
+                            key_left_behind.then(|| tr("agents.settings.api_key_other_address")),
                         ))
                     })
                     .into_any_element(),
@@ -393,7 +398,11 @@ impl AgentsSettings {
                         slot.child(field(
                             tr("agents.settings.command"),
                             text_field(&form_state.command, true, command_problem.is_some(), cx),
-                            Some(hint(tr("agents.settings.command_hint"))),
+                            Some(hint(if profile.output == OutputFormat::Acp {
+                                tr("agents.settings.command_hint_acp")
+                            } else {
+                                tr("agents.settings.command_hint")
+                            })),
                             command_problem,
                         ))
                     })
@@ -418,7 +427,10 @@ impl AgentsSettings {
                     .into_any_element(),
                 div()
                     .w_full()
-                    .when(!chat, |slot| {
+                    .when(acp, |slot| {
+                        slot.child(teams_tools_toggle(profile.uses_teams_mcp(), this.clone()))
+                    })
+                    .when(!chat && !acp, |slot| {
                         slot.child(field(
                             tr("agents.settings.mcp_flag"),
                             text_field(&form_state.mcp_flag, true, false, cx),
@@ -447,19 +459,21 @@ impl AgentsSettings {
                             move |_, _, cx| test_this.update(cx, |this, cx| this.test_agent(cx)),
                         ),
                     )
-                    .children(status.map(|(text, color)| {
+                    // Wraps: it can say why something failed, which nothing else shows.
+                    .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .truncate()
+                            .debug_selector(|| "agent-form/status".into())
                             .text_size(theme::text_small())
-                            .text_color(color)
-                            .child(text)
-                    }))
-                    .child(div().flex_1())
+                            .children(
+                                status.map(|(text, color)| div().text_color(color).child(text)),
+                            ),
+                    )
                     .child(
                         div()
                             .id("agent-delete")
+                            .flex_none()
                             .cursor_pointer()
                             .text_size(theme::text_label())
                             .text_color(theme::red_soft())
@@ -680,6 +694,99 @@ impl AgentsSettings {
                     .into_any_element(),
             ]))
     }
+}
+
+pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    let switch_settings = settings.clone();
+    h_flex()
+        .id("show-agents-instead-of-copilot")
+        .w_full()
+        .px(px(PAGE_PADDING))
+        .pt(px(16.))
+        .gap(px(12.))
+        .items_center()
+        .cursor_pointer()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("agents.settings.show_agents")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("agents.settings.show_agents_detail")),
+                ),
+        )
+        .child(
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Switch::new("show-agents-instead-of-copilot-switch")
+                        .checked(shown)
+                        .accessibility_label(tr("agents.settings.show_agents"))
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            switch_settings.update(cx, |this, cx| {
+                                this.set_show_agents_instead_of_copilot(checked, cx)
+                            })
+                        }),
+                ),
+        )
+        .on_click(move |_, _, cx| {
+            settings.update(cx, |this, cx| {
+                this.set_show_agents_instead_of_copilot(!shown, cx)
+            })
+        })
+}
+
+fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    let switch_settings = settings.clone();
+    h_flex()
+        .id("acp-teams-tools")
+        .w_full()
+        .gap(px(12.))
+        .items_center()
+        .cursor_pointer()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("agents.settings.teams_tools")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("agents.settings.teams_tools_detail")),
+                ),
+        )
+        .child(
+            // The switch is what the keyboard reaches. A click on it is its own, not the row's.
+            div()
+                .debug_selector(|| "agent-form/teams-tools-switch".into())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Switch::new("acp-teams-tools-switch")
+                        .checked(on)
+                        .accessibility_label(tr("agents.settings.teams_tools"))
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            switch_settings
+                                .update(cx, |this, cx| this.set_acp_teams_tools(checked, cx))
+                        }),
+                ),
+        )
+        .on_click(move |_, _, cx| settings.update(cx, |this, cx| this.set_acp_teams_tools(!on, cx)))
 }
 
 pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {

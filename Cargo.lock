@@ -116,10 +116,12 @@ dependencies = [
  "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -353,6 +355,7 @@ dependencies = [
  "image",
  "log",
  "mcp",
+ "rusqlite",
  "serde",
  "serde_json",
  "session",
@@ -360,6 +363,7 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+ "url",
  "uuid",
 ]
 
@@ -565,6 +569,7 @@ dependencies = [
  "graph",
  "log",
  "mcp",
+ "rusqlite",
  "serde_json",
  "session",
  "store",

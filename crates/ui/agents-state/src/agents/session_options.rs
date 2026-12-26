@@ -62,7 +62,7 @@ pub fn run_options(runs: &[&AgentRun], state: &AppState, now: DateTime<Utc>) -> 
     let mut seen = HashSet::new();
     runs.iter()
         .filter(|run| {
-            !run.session_id.is_empty()
+            run.agent_session_id().is_some()
                 && (run.launched || run.sent_to.is_some())
                 && seen.insert(run.session_id.clone())
         })

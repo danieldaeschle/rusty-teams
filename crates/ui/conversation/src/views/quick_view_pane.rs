@@ -341,6 +341,13 @@ impl QuickViewPane {
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
         ];
+        cx.on_release(|this, cx| {
+            // Nobody can stop an agent that goes on in a chat no longer shown.
+            if let Some(detail) = &this.detail_conversation {
+                detail.update(cx, |view, cx| view.dispose_agents_chat(cx));
+            }
+        })
+        .detach();
         QuickViewPane {
             app,
             activity,
@@ -366,6 +373,9 @@ impl QuickViewPane {
     fn hide_detail(&mut self, cx: &mut Context<Self>) {
         self.selected_saved = None;
         self.cover_detail(cx);
+        if let Some(detail) = &self.detail_conversation {
+            detail.update(cx, |view, cx| view.stop_agents_turn(cx));
+        }
     }
 
     /// A detail nobody sees must not mark its chat read, and hands its draft over.
@@ -978,11 +988,18 @@ mod tests {
     use store::{ChatRecord, MemberRecord, Sidebar};
     use teams_core::SavedMessage;
 
-    use super::{ReminderFilter, draft_rows, mention_rows, reminder_rows, saved_rows};
+    use gpui_kit::{AppContext as _, WindowOptions};
+
+    use super::{
+        QuickViewPane, ReminderFilter, draft_rows, mention_rows, reminder_rows, saved_rows,
+    };
     use crate::activity::{Actor, Entry, Kind};
+    use crate::activity_center::ActivityCenter;
+    use crate::app_state::{AppState, Mode};
     use crate::data::Person;
     use crate::local_previews::LocalPreview;
     use crate::sidebar_model::AvatarSpec;
+    use crate::views::conversation::ConversationView;
 
     fn entry(id: &str, kind: Kind, minute: u32) -> Entry {
         Entry {
@@ -998,6 +1015,40 @@ mod tests {
             updated_at: Utc.with_ymd_and_hms(2026, 11, 8, 9, minute, 0).unwrap(),
             ..Entry::default()
         }
+    }
+
+    /// On Linux and macOS the main window closes into the tray, and the app goes on without it.
+    #[gpui_kit::test]
+    fn the_agents_panel_of_a_saved_message_ends_with_the_view(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut detail = None;
+        let (handle, pane) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+                let view = cx.new(|cx| ConversationView::new(app.clone(), window, cx));
+                view.update(cx, |view, _| view.mark_agents_chat_open());
+                detail = Some(view.clone());
+                cx.new(|cx| {
+                    let mut pane = QuickViewPane::new(app, activity, cx);
+                    pane.detail_conversation = Some(view);
+                    pane
+                })
+            })
+            .unwrap()
+        });
+        let detail = detail.unwrap();
+        // Hidden, it stays for when it is shown again, but no agent goes on in it.
+        let stopped = detail.update(cx, |view, _| view.mark_agents_turn_running());
+        pane.update(cx, |pane, cx| pane.hide_detail(cx));
+        assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+        drop(pane);
+        assert!(detail.read_with(cx, |view, _| view.is_agents_chat_open()));
+        cx.update_window(handle, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!detail.read_with(cx, |view, _| view.is_agents_chat_open()));
     }
 
     #[test]

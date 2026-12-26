@@ -886,6 +886,31 @@ pub(crate) mod frames {
         (selection, reopen_view::load(&store))
     }
 
+    /// On Linux and macOS the main window closes into the tray, and the app goes on without it.
+    #[gpui_kit::test]
+    fn the_agents_panel_ends_with_the_main_window(cx: &mut TestAppContext) {
+        let (first, state) = mount(cx);
+        cx.run_until_parked();
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        let (handle, shell) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AppShell::new(state, None, Startup::default(), window, cx))
+            })
+            .expect("open test window")
+        });
+        cx.run_until_parked();
+        let conversation = shell.read_with(cx, |shell, _| shell.conversation().clone());
+        drop(shell);
+        conversation.update(cx, |view, _| view.mark_agents_chat_open());
+        cx.update_window(handle, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        assert!(!conversation.read_with(cx, |view, _| view.is_agents_chat_open()));
+    }
+
     /// A start hidden in the tray closes its window before the user saw it. The demo never starts
     /// hidden, so the wait is set by hand.
     #[gpui_kit::test]

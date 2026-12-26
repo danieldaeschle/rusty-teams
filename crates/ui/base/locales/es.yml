@@ -819,6 +819,7 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+    test_stop_unconfirmed: "No se ha podido confirmar que el agente iniciado para la prueba se haya detenido; puede que siga en ejecución."
     actions_moved: "Las acciones del agente eliminado ahora usan %{name}."
   toast:
     open_chat: Abrir chat
@@ -1030,6 +1031,9 @@ proposal:
   return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
+conversation:
+  agents:
+    models_stop_unconfirmed: "No se ha podido confirmar que el agente iniciado para cargar sus modelos se haya detenido; puede que siga en ejecución."
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"

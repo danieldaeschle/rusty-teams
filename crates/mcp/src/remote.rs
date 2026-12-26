@@ -11,6 +11,8 @@ pub struct ListedTool {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// The tool says it changes nothing.
+    pub read_only: bool,
 }
 
 pub struct ToolSession {
@@ -42,6 +44,11 @@ impl ToolSession {
                 name: tool.name.to_string(),
                 description: tool.description.unwrap_or_default().to_string(),
                 parameters: Value::Object(tool.input_schema.as_ref().clone()),
+                read_only: tool
+                    .annotations
+                    .as_ref()
+                    .and_then(|annotations| annotations.read_only_hint)
+                    == Some(true),
             })
             .collect())
     }

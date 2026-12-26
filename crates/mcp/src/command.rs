@@ -24,11 +24,11 @@ use crate::meetings::{
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{SourceError, TeamsSource};
 use crate::tools::{
-    AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
-    GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, NOT_ALLOWED,
-    NOT_LOADED, ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools,
-    WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind, message_view,
-    people_of, timestamp,
+    AddReactionParams, CountedWrite, DeleteMessageParams, EditMessageParams, FileParams,
+    GetFileParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
+    NOT_ALLOWED, NOT_LOADED, ReadMessagesParams, RecentMessagesParams, RemoveReactionParams,
+    TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
+    message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -917,7 +917,7 @@ impl Commands {
         };
         let result = self
             .tools
-            .write_message_as(params, Some(AGENT.to_owned()))
+            .write_message_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await;
         self.started(since, result)
     }
@@ -933,7 +933,7 @@ impl Commands {
         };
         let result = self
             .tools
-            .edit_message_as(params, Some(AGENT.to_owned()))
+            .edit_message_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await;
         self.started(since, result)
     }
@@ -947,7 +947,7 @@ impl Commands {
         };
         let result = self
             .tools
-            .delete_message_as(params, Some(AGENT.to_owned()))
+            .delete_message_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await;
         self.started(since, result)
     }
@@ -963,7 +963,9 @@ impl Commands {
                 emoji,
                 session_id: None,
             };
-            self.tools.add_reaction_as(params, agent).await
+            self.tools
+                .add_reaction_as(params, agent, CountedWrite::default())
+                .await
         } else {
             let params = RemoveReactionParams {
                 conversation_id,
@@ -971,7 +973,9 @@ impl Commands {
                 emoji,
                 session_id: None,
             };
-            self.tools.remove_reaction_as(params, agent).await
+            self.tools
+                .remove_reaction_as(params, agent, CountedWrite::default())
+                .await
         };
         self.started(since, result)
     }
@@ -1057,7 +1061,7 @@ impl Commands {
         meeting_draft(&params, Utc::now()).map_err(Failure::argument)?;
         let result = self
             .tools
-            .create_meeting_as(params, Some(AGENT.to_owned()))
+            .create_meeting_as(params, Some(AGENT.to_owned()), CountedWrite::default())
             .await
             .map_err(Failure::from_calendar)?;
         self.started(since, Ok(result))

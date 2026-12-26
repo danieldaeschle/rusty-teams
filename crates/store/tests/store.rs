@@ -918,6 +918,31 @@ fn rusqlite_open(path: &std::path::Path) -> Connection {
 }
 
 #[test]
+fn meta_values_written_together_are_all_kept_or_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("metas.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        store.set_metas(&[("a", "1"), ("b", "1")]).unwrap();
+        assert_eq!(store.meta("b").unwrap().as_deref(), Some("1"));
+    }
+    {
+        // The second write is refused: the first one is not kept either.
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER refuse_b BEFORE UPDATE ON meta WHEN NEW.key = 'b'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(store.set_metas(&[("a", "2"), ("b", "2")]).is_err());
+    assert_eq!(store.meta("a").unwrap().as_deref(), Some("1"));
+    assert_eq!(store.meta("b").unwrap().as_deref(), Some("1"));
+}
+
+#[test]
 fn meta_values_and_times_round_trip() {
     let store = Store::open_in_memory().unwrap();
     assert_eq!(store.meta("k").unwrap(), None);

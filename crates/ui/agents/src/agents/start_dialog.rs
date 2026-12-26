@@ -113,7 +113,8 @@ impl StartDialog {
         let asks_for_directory = profile.as_ref().is_none_or(|profile| profile.is_command());
         let run_sessions = match runs {
             Some(runs) if offers_sessions => {
-                run_options(&runs.for_agent(&action.agent_id), app.read(cx), Utc::now())
+                let continuable = runs.continuable_for_agent(&action.agent_id);
+                run_options(&continuable, app.read(cx), Utc::now())
             }
             _ => Vec::new(),
         };

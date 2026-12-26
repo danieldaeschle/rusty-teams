@@ -60,6 +60,28 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Makes a stored draft the one that waits in its conversation. What waited there is closed in
+    /// the same step, so a crash never leaves two.
+    pub fn publish_agent_proposal(
+        &self,
+        proposal_id: &str,
+        published_at: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE agent_proposals SET state = 'superseded', resolved_at = ?2
+             WHERE conversation_id = (SELECT conversation_id FROM agent_proposals WHERE id = ?1)
+             AND state = ?3 AND id <> ?1",
+            params![proposal_id, to_millis(published_at), PENDING_STATE],
+        )?;
+        transaction.execute(
+            "UPDATE agent_proposals SET state = ?2 WHERE id = ?1",
+            params![proposal_id, PENDING_STATE],
+        )?;
+        Ok(transaction.commit()?)
+    }
+
     /// Oldest first.
     pub fn pending_agent_proposals(&self) -> Result<Vec<AgentProposalRecord>> {
         let connection = self.read()?;
@@ -74,6 +96,44 @@ impl Store {
             proposal.images = load_images(&connection, PROPOSAL_OWNER, &proposal.id)?;
         }
         Ok(proposals)
+    }
+
+    /// Stores the app session `session_id`, which writes as `writer`, as the owner of the drafts,
+    /// message changes and meetings `ids`: it has another id than when it wrote them.
+    pub fn set_agent_draft_owner(
+        &self,
+        ids: &[&str],
+        session_id: &str,
+        writer: &str,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        for id in ids {
+            for table in ["agent_proposals", "agent_reaction_proposals"] {
+                transaction.execute(
+                    &format!("UPDATE {table} SET session_id = ?2, writer = ?3 WHERE id = ?1"),
+                    params![id, session_id, writer],
+                )?;
+            }
+            transaction.execute(
+                "UPDATE agent_meeting_proposals SET session_id = ?2 WHERE id = ?1",
+                params![id, session_id],
+            )?;
+        }
+        Ok(transaction.commit()?)
+    }
+
+    /// Closes the drafts that are stored in `state` and have no end yet, such as those the app
+    /// ended with before it published them.
+    pub fn close_agent_proposals_in(
+        &self,
+        state: &str,
+        resolved_at: DateTime<Utc>,
+    ) -> Result<usize> {
+        Ok(self.lock()?.execute(
+            "UPDATE agent_proposals SET state = 'superseded', resolved_at = ?2 WHERE state = ?1",
+            params![state, to_millis(resolved_at)],
+        )?)
     }
 
     pub fn sweep_agent_proposal_images(&self) -> Result<usize> {

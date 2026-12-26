@@ -12,7 +12,7 @@ ADR 0007 lets agents write messages and add reactions through the MCP server, ea
 
 ## Decision
 
-- A pending reaction, edit, delete or reaction removal is one per-message proposal with an action. A new one for the same message replaces the old one (outcome `superseded`).
+- A pending reaction, edit, delete or reaction removal is one per-message proposal with an action. A new one for the same message replaces the old one (outcome `superseded`). A run the app started, whose token proves its session, replaces only its own session's change; while another writer's change waits, its call is refused. A caller with the global token gets a new writer on every reconnect, so it replaces any writer's change.
 - Review shows under the message: the reaction note gains "remove 👍" and "delete this message"; an edit shows its whole new text under the old message, with Accept and Discard.
 - Accept goes through the same code as a manual edit, delete or reaction, so demo mode, personal accounts, undo for a delete and the quotes and pictures an edit keeps behave the same. In a write window, or with review off, rusty-teams does it right away.
 - Only the user's own messages and reactions can be changed; the server checks the sender and the reaction before it accepts the call. There is no time limit, as in Teams.

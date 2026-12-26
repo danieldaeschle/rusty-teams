@@ -108,6 +108,19 @@ impl Outcomes {
         self.last_seen.get(writer).map(|seen| *seen + LISTEN_WINDOW)
     }
 
+    /// The writer `from` goes on as `to`.
+    pub fn rename_writer(&mut self, from: &str, to: &str) {
+        if let Some(seen) = self.last_seen.remove(from) {
+            let last = self.last_seen.entry(to.to_owned()).or_insert(seen);
+            *last = seen.max(*last);
+        }
+        for outcome in &mut self.unseen {
+            if outcome.writer.as_deref() == Some(from) {
+                outcome.writer = Some(to.to_owned());
+            }
+        }
+    }
+
     /// Take visible outcomes from this writer without changing the order of withheld entries.
     pub fn take(
         &mut self,
@@ -138,7 +151,7 @@ impl Outcomes {
 }
 
 impl UnseenOutcome {
-    fn belongs_to(&self, writers: &[String]) -> bool {
+    pub(crate) fn belongs_to(&self, writers: &[String]) -> bool {
         self.writer
             .as_ref()
             .is_some_and(|writer| writers.contains(writer))

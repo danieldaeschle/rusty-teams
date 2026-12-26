@@ -1,4 +1,3 @@
-use crate::hub::AgentHub;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
@@ -8,17 +7,33 @@ use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
-#[derive(Clone, Debug)]
+use crate::command::COMMAND_ROUTE;
+use crate::hub::AgentHub;
+use crate::tokens::{Grant, Issued};
+
+/// Not `Debug`: it holds the caller's token.
+#[derive(Clone)]
 pub(crate) enum Caller {
     Global,
-    Session(String),
+    /// The app session `credential` proves: a session token on `/mcp`, a run token on
+    /// `/mcp-run`. Every call checks it again, see [`AgentHub::call_live`] and
+    /// [`AgentHub::begin_write`].
+    Session {
+        credential: String,
+    },
+    /// An agent of the panel with its own token for `/mcp-readonly`. It proves no session, and is
+    /// checked again like a session's: it is taken back when the agent is deleted.
+    Panel {
+        credential: String,
+    },
 }
 
 impl Caller {
-    pub(crate) fn session_id(&self) -> Option<&str> {
+    /// The token the app can take back; `None` for the global token.
+    pub(crate) fn credential(&self) -> Option<&str> {
         match self {
             Self::Global => None,
-            Self::Session(id) => Some(id),
+            Self::Session { credential } | Self::Panel { credential } => Some(credential),
         }
     }
 }
@@ -26,12 +41,25 @@ impl Caller {
 pub const MAX_BODY_BYTES: usize = 24 * 1024 * 1024;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 const BEARER_PREFIX: &str = "Bearer ";
+pub const READ_ONLY_PATH: &str = "/mcp-readonly";
+pub const RUN_PATH: &str = "/mcp-run";
 
 #[derive(Clone)]
 pub struct AuthState {
     pub port: u16,
+    /// The user's own token. It opens `/mcp` and, for the `teams` command, [`COMMAND_ROUTE`]. The
+    /// session tokens of the hub open `/mcp` only.
     pub token: String,
+    /// Knows the tokens handed to single agents, for the other paths.
     pub hub: Arc<AgentHub>,
+}
+
+/// What a request with a valid token may reach.
+enum Access {
+    Full,
+    /// The token of a command-line run, which proves its app session.
+    Session(String),
+    Agent(Issued),
 }
 
 impl AuthState {
@@ -65,11 +93,36 @@ impl AuthState {
         }
     }
 
-    fn token_valid(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, AUTHORIZATION)
-            .and_then(|value| value.strip_prefix(BEARER_PREFIX))
-            .is_some_and(|presented| presented.as_bytes().ct_eq(self.token.as_bytes()).into())
+    /// `None` when the token is missing, unknown, or one for another path.
+    fn access(&self, headers: &HeaderMap, path: &str) -> Option<Access> {
+        let presented = header_text(headers, AUTHORIZATION)?.strip_prefix(BEARER_PREFIX)?;
+        let is_command = under(path, COMMAND_ROUTE);
+        if is_command || under(path, "/mcp") {
+            let same: bool = presented.as_bytes().ct_eq(self.token.as_bytes()).into();
+            if same && !self.token.is_empty() {
+                return Some(Access::Full);
+            }
+            // A command writes as the user's own tool, with none of what binds an agent's run.
+            if is_command {
+                return None;
+            }
+            return self
+                .hub
+                .authenticate_session(presented)
+                .map(|_| Access::Session(presented.to_owned()));
+        }
+        let issued = self.hub.tokens().find(presented)?;
+        let own_path = match issued.grant {
+            Grant::ReadOnly => READ_ONLY_PATH,
+            Grant::Session(_) => RUN_PATH,
+        };
+        under(path, own_path).then_some(Access::Agent(issued))
     }
+}
+
+fn under(path: &str, root: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn header_text(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str> {
@@ -85,15 +138,22 @@ pub async fn require_auth(
     if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let caller = if auth.token_valid(headers) {
-        Caller::Global
-    } else if let Some(session) = header_text(headers, AUTHORIZATION)
-        .and_then(|value| value.strip_prefix(BEARER_PREFIX))
-        .and_then(|token| auth.hub.authenticate_session(token))
-    {
-        Caller::Session(session)
-    } else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let caller = match auth.access(headers, request.uri().path()) {
+        Some(Access::Full) => Caller::Global,
+        Some(Access::Session(credential)) => Caller::Session { credential },
+        Some(Access::Agent(issued)) => {
+            let caller = match &issued.grant {
+                Grant::ReadOnly => Caller::Panel {
+                    credential: issued.token.clone(),
+                },
+                Grant::Session(_) => Caller::Session {
+                    credential: issued.token.clone(),
+                },
+            };
+            request.extensions_mut().insert(issued);
+            caller
+        }
+        None => return StatusCode::UNAUTHORIZED.into_response(),
     };
     request.extensions_mut().insert(caller);
     next.run(request).await
@@ -110,14 +170,12 @@ mod tests {
     use super::*;
 
     fn auth() -> AuthState {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (ui, _) = tokio::sync::mpsc::unbounded_channel();
         AuthState {
             port: 47615,
             token: "secret".to_owned(),
-            hub: AgentHub::new(
-                Arc::new(store::Store::open_in_memory().unwrap()),
-                crate::policy::AgentPolicy::default(),
-                tokio::sync::mpsc::unbounded_channel().0,
-            ),
+            hub: AgentHub::new(store, crate::AgentPolicy::default(), ui),
         }
     }
 
@@ -166,21 +224,54 @@ mod tests {
     }
 
     #[test]
-    fn token_needs_the_exact_bearer_value() {
-        let cases = [
-            ("Bearer secret", true),
-            ("Bearer secre", false),
-            ("Bearer secrets", false),
-            ("bearer secret", false),
-            ("secret", false),
+    fn each_token_opens_only_its_own_path() {
+        let auth = auth();
+        let tokens = auth.hub.tokens();
+        let (reader, run) = (
+            tokens.read_only("panel"),
+            tokens.for_run("acp", "session-1"),
+        );
+        let opens = |token: &str, path: &str| {
+            let value = format!("Bearer {token}");
+            auth.access(&headers(&[(AUTHORIZATION, &value)]), path)
+                .is_some()
+        };
+        let paths = [
+            "/mcp",
+            "/mcp/stream",
+            "/mcp-readonly",
+            "/mcp-readonly/stream",
+            "/mcp-run",
+            "/mcp-run/stream",
+            "/mcp-runs",
+            "/command/v1/message/send",
+            "/command/v10",
+            "/",
         ];
-        for (value, valid) in cases {
-            assert_eq!(
-                auth().token_valid(&headers(&[(AUTHORIZATION, value)])),
-                valid,
-                "{value}"
+        let opened = |token: &str| -> Vec<&str> {
+            paths
+                .into_iter()
+                .filter(|path| opens(token, path))
+                .collect()
+        };
+        assert_eq!(
+            opened("secret"),
+            ["/mcp", "/mcp/stream", "/command/v1/message/send"]
+        );
+        assert_eq!(opened(&reader), ["/mcp-readonly", "/mcp-readonly/stream"]);
+        assert_eq!(opened(&run), ["/mcp-run", "/mcp-run/stream"]);
+        for wrong in ["", "secre", "secrets"] {
+            assert!(opened(wrong).is_empty(), "{wrong:?}");
+        }
+        for (value, path) in [("bearer secret", "/mcp"), ("secret", "/mcp")] {
+            assert!(
+                auth.access(&headers(&[(AUTHORIZATION, value)]), path)
+                    .is_none()
             );
         }
-        assert!(!auth().token_valid(&HeaderMap::new()));
+        assert!(auth.access(&HeaderMap::new(), "/mcp").is_none());
+
+        tokens.revoke(&run);
+        assert!(opened(&run).is_empty());
     }
 }

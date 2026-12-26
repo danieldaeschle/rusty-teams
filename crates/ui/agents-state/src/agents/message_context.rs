@@ -1,4 +1,8 @@
-use agents::{AgentAction, AgentProfile, MessageContext, ThreadMessage, build_prompt};
+use std::collections::{HashMap, HashSet};
+
+use agents::{
+    AgentAction, AgentProfile, ChangedMessages, MessageContext, ThreadMessage, build_prompt,
+};
 use chrono::Local;
 use store::MessageRecord;
 
@@ -119,8 +123,75 @@ pub fn preview_prompt(
     ))
 }
 
+/// The messages a panel session was given: message id to the text it got, or `None` once it was
+/// told that the message is deleted. Text only, so neither a reaction nor a sender name that
+/// loads late counts as a change.
+pub type GivenMessages = HashMap<String, Option<String>>;
+
+/// What one question tells the session of the chat's messages.
+#[derive(Default)]
+pub struct ToldMessages {
+    /// The recent messages, which every prompt may carry.
+    pub recent: GivenMessages,
+    /// What [`changed_messages`] says about those given before.
+    pub changed: GivenMessages,
+    /// The prompt goes to a session that keeps what it was given: of `recent` it carries only the
+    /// messages that are new to it. One edited since then is in `changed`, or is told next time.
+    pub only_new: bool,
+}
+
+impl ToldMessages {
+    /// Once the agent has them. A session that started in place of the one that was asked has
+    /// nothing `given` yet and got no changes either, only the recent messages.
+    pub fn add_to(mut self, given: &mut GivenMessages) {
+        self.changed.retain(|id, _| given.contains_key(id));
+        for (id, text) in self.recent {
+            if !(self.only_new && given.contains_key(&id)) {
+                given.insert(id, text);
+            }
+        }
+        given.extend(self.changed);
+    }
+}
+
 /// Newest non-deleted messages of a chat, oldest-first, capped at [`THREAD_LIMIT`].
 pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessage> {
+    recent_thread_with_ids(state, conversation_id)
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect()
+}
+
+/// Same as [`recent_thread`], paired with each message's stable `message_id` for delta tracking.
+pub fn recent_thread_with_ids(
+    state: &AppState,
+    conversation_id: &str,
+) -> Vec<(String, ThreadMessage)> {
+    let mut records = recent_records(state, conversation_id);
+    records.retain(|entry| !entry.deleted);
+    let skipped = records.len().saturating_sub(THREAD_LIMIT);
+    thread_messages(state, &records[skipped..])
+}
+
+/// The stored messages behind [`recent_thread_with_ids`], deleted ones included.
+fn recent_records(state: &AppState, conversation_id: &str) -> Vec<MessageRecord> {
+    // Deleted rows still count toward the SQL limit, so widen the query until enough live
+    // messages are found, the conversation is exhausted, or the safety cap is reached.
+    let mut fetch = THREAD_LIMIT;
+    loop {
+        let page = state
+            .store
+            .messages(conversation_id, None, fetch)
+            .unwrap_or_default();
+        let live = page.iter().filter(|entry| !entry.deleted).count();
+        if live >= THREAD_LIMIT || page.len() < fetch || fetch >= 2_000 {
+            return page;
+        }
+        fetch = fetch.saturating_mul(2).min(2_000);
+    }
+}
+
+fn thread_messages(state: &AppState, records: &[MessageRecord]) -> Vec<(String, ThreadMessage)> {
     let names = local_names(state);
     let sender_of = |entry: &MessageRecord| {
         entry
@@ -135,25 +206,90 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
             })
             .unwrap_or_else(|| UNKNOWN_SENDER.to_owned())
     };
-    let mut records = state
-        .store
-        .messages(conversation_id, None, THREAD_LIMIT)
-        .unwrap_or_default();
-    records.retain(|entry| !entry.deleted);
-    let skipped = records.len().saturating_sub(THREAD_LIMIT);
     records
-        .into_iter()
-        .skip(skipped)
-        .map(|entry| ThreadMessage {
-            sender: sender_of(&entry),
-            text: message_text(&entry),
-            time: entry
-                .created_at
-                .with_timezone(&Local)
-                .format(TIME_FORMAT)
-                .to_string(),
+        .iter()
+        .map(|entry| {
+            let message = ThreadMessage {
+                sender: sender_of(entry),
+                // A deleted row can keep its body; nothing of it goes to an agent.
+                text: if entry.deleted {
+                    String::new()
+                } else {
+                    message_text(entry)
+                },
+                time: entry
+                    .created_at
+                    .with_timezone(&Local)
+                    .format(TIME_FORMAT)
+                    .to_string(),
+            };
+            (entry.message_id.clone(), message)
         })
         .collect()
+}
+
+/// What changed in the messages a session was `given`, and the entries of `given` to replace once
+/// the agent has been told. A message counts as deleted only when its stored row says so: one the
+/// store does not have is left out.
+/// When the store cannot be read, `given` stays as it is, so that a change is told later.
+/// With nothing `given` (a restored session) it is not known which messages the session saw, so
+/// the deleted ones among the recent messages are named.
+pub fn changed_messages(
+    state: &AppState,
+    conversation_id: &str,
+    given: &GivenMessages,
+) -> (ChangedMessages, GivenMessages) {
+    let records = if given.is_empty() {
+        let mut live = 0;
+        let mut deleted: Vec<MessageRecord> = recent_records(state, conversation_id)
+            .into_iter()
+            .rev()
+            .take_while(|entry| {
+                live += usize::from(!entry.deleted);
+                live <= THREAD_LIMIT
+            })
+            .filter(|entry| entry.deleted)
+            .take(THREAD_LIMIT)
+            .collect();
+        deleted.reverse();
+        deleted
+    } else {
+        // By id, not from the recent messages: an older one can be edited too.
+        let ids: Vec<String> = given.keys().cloned().collect();
+        let Ok(records) = state.store.messages_by_id(conversation_id, &ids) else {
+            return (ChangedMessages::default(), given.clone());
+        };
+        let mut records: Vec<MessageRecord> = records.into_values().collect();
+        records.sort_by(|a, b| (a.created_at, &a.message_id).cmp(&(b.created_at, &b.message_id)));
+        records
+    };
+    let mut changed = ChangedMessages::default();
+    let mut told = GivenMessages::new();
+    let mut same = Vec::new();
+    for (record, (id, message)) in records.iter().zip(thread_messages(state, &records)) {
+        let now = (!record.deleted).then(|| message.text.clone());
+        if given.get(&id) == Some(&now) {
+            if now.is_some() {
+                same.push(message);
+            }
+            continue;
+        }
+        if now.is_some() {
+            changed.edited.push(message);
+        } else {
+            changed.deleted.push(message);
+        }
+        told.insert(id, now);
+    }
+    let labels: HashSet<(&str, &str)> = changed
+        .edited
+        .iter()
+        .chain(&changed.deleted)
+        .map(|message| (message.sender.as_str(), message.time.as_str()))
+        .collect();
+    same.retain(|message| labels.contains(&(message.sender.as_str(), message.time.as_str())));
+    changed.unchanged = same;
+    (changed, told)
 }
 
 pub fn chat_title(state: &AppState, conversation_id: &str) -> String {
@@ -323,5 +459,116 @@ mod tests {
         assert!(prompt.contains("Chat \"Ops\""));
         assert!(prompt.contains("text m5"));
         assert!(prompt.contains("Question: Summarize this chat"));
+    }
+
+    #[test]
+    fn a_session_is_told_once_what_changed_in_the_messages_it_was_given() {
+        let texts = |messages: &[ThreadMessage]| -> Vec<String> {
+            messages.iter().map(|entry| entry.text.clone()).collect()
+        };
+        let mut friday = message("m1", None, 1, "Ada");
+        friday.body_html = "<p>Friday</p>".to_owned();
+        let mut gone = message("m2", None, 2, "Ben");
+        let beside = message("m3", None, 2, "Ben");
+        let mut late_name = message("m4", None, 3, "");
+        let state = state_with(&[
+            friday.clone(),
+            gone.clone(),
+            beside.clone(),
+            late_name.clone(),
+        ]);
+        let mut given: GivenMessages = recent_thread_with_ids(&state, "19:chat")
+            .into_iter()
+            .map(|(id, message)| (id, Some(message.text)))
+            .collect();
+        // Never stored here (another device removed it, say): not known to be deleted.
+        given.insert("m0".to_owned(), Some("old".to_owned()));
+
+        // A reaction and a name that loads late are no change, nor are messages that push the
+        // given ones out of the recent twenty.
+        friday.reactions_json = r#"[{"key":"like"}]"#.to_owned();
+        late_name.sender_name = Some("Cy".to_owned());
+        let newer: Vec<MessageRecord> = (10..35)
+            .map(|minute| message(&format!("n{minute}"), None, minute, "Ada"))
+            .collect();
+        state.store.upsert_messages(&newer).unwrap();
+        state
+            .store
+            .upsert_messages(&[friday.clone(), late_name])
+            .unwrap();
+        let (changed, told) = changed_messages(&state, "19:chat", &given);
+        assert_eq!(changed, ChangedMessages::default());
+        assert!(told.is_empty());
+
+        // Out of the recent twenty or not, an edit and a deletion are told.
+        friday.body_html = "<p>Monday</p>".to_owned();
+        gone.deleted = true;
+        state
+            .store
+            .upsert_messages(&[friday, gone.clone()])
+            .unwrap();
+        let (changed, told) = changed_messages(&state, "19:chat", &given);
+        assert_eq!(texts(&changed.edited), ["Monday"]);
+        assert_eq!(changed.deleted.len(), 1);
+        assert_eq!(changed.deleted[0].sender, "Ben");
+        assert_eq!(
+            changed.deleted[0].text, "",
+            "what was deleted is not said again"
+        );
+        assert_eq!(texts(&changed.unchanged), ["text m3"]);
+
+        // Told only once the turn reached the agent: until then it is found again.
+        assert_eq!(changed_messages(&state, "19:chat", &given).0, changed);
+        // A session that started afresh instead did not get them.
+        let mut fresh = GivenMessages::new();
+        let told_now = ToldMessages {
+            recent: GivenMessages::from([("m9".to_owned(), None)]),
+            changed: told.clone(),
+            only_new: true,
+        };
+        told_now.add_to(&mut fresh);
+        assert_eq!(fresh.into_keys().collect::<Vec<_>>(), ["m9"]);
+        // An edit that came between the two looks was not told to a session that has the message.
+        for (only_new, expected) in [(true, "A"), (false, "B")] {
+            let text = |text: &str| Some(text.to_owned());
+            let mut held = GivenMessages::from([("m1".to_owned(), text("A"))]);
+            ToldMessages {
+                recent: GivenMessages::from([
+                    ("m1".to_owned(), text("B")),
+                    ("m2".to_owned(), text("C")),
+                ]),
+                only_new,
+                ..Default::default()
+            }
+            .add_to(&mut held);
+            assert_eq!(held["m1"], text(expected));
+            assert_eq!(held["m2"], text("C"));
+        }
+        ToldMessages {
+            changed: told,
+            ..Default::default()
+        }
+        .add_to(&mut given);
+        let (changed, _) = changed_messages(&state, "19:chat", &given);
+        assert_eq!(changed, ChangedMessages::default());
+
+        // A restored session: nobody knows what it saw, so recent deletions are named.
+        let (changed, _) =
+            changed_messages(&state_with(&[gone, beside]), "19:chat", &HashMap::new());
+        assert_eq!(changed.deleted.len(), 1);
+        assert!(changed.edited.is_empty());
+    }
+
+    #[test]
+    fn recent_thread_reaches_past_deleted_newest_messages() {
+        let mut records: Vec<MessageRecord> = (0..25)
+            .map(|minute| message(&format!("m{minute}"), None, minute, "Ada"))
+            .collect();
+        records[24].deleted = true;
+        let state = state_with(&records);
+        let thread = recent_thread(&state, "19:chat");
+        assert_eq!(thread.len(), 20);
+        assert_eq!(thread[0].text, "text m4");
+        assert_eq!(thread[19].text, "text m23");
     }
 }

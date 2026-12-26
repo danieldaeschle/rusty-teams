@@ -1474,6 +1474,9 @@ agents:
     session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
+    rewrite_hint_composer: "Yalnızca yazma kutusunda yeniden yaz. Microsoft Copilot lisans gerektirir."
+    show_agents: "Sohbetlerde Copilot yerine Agent'ları göster"
+    show_agents_detail: "Sohbet başlığından bir Agent'lar paneli açar. Şununla yaz o zaman yalnızca yazma kutusu düğmesini değiştirir."
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent
@@ -1485,6 +1488,7 @@ agents:
     api_key: API anahtarı
     api_key_saved: Bir anahtar kayıtlı. Değiştirmek için yenisini yazın. Ollama boş kalabilir.
     api_key_stored: Yerel uygulama veritabanında saklanır. Ollama boş kalabilir.
+    api_key_other_address: "Anahtarı yeniden girin: anahtar yazıldıktan sonra adres değişti."
     ask_extra: Ek talimat iste
     ask_extra_detail: Her çalıştırmadan önce pencere
     base_url: Temel URL
@@ -1494,18 +1498,22 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    command_hint_acp: "Bir ACP sunucusu başlatan komut. Soru {prompt} yerine session/prompt üzerinden gönderilir."
     answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.
     found: "Bulundu: %{line}"
     host: Bu bilgisayar
+    insecure_http_blocked: "Modeller yüklenmedi: %{url} şifrelenmemiş http:// kullanıyor; bu, API anahtarını ağda görünür kılar. https:// kullanın veya http:// adresini yalnızca bu bilgisayar (localhost) için kullanın."
     installed_models: Yüklü modeller
     installed_models_hint: Uç noktadan yüklendi. Seçim Model alanını doldurur.
     label: Etiket
     loading_models: Modeller yükleniyor...
     mcp_flag: MCP yapılandırma bayrağı
     mcp_flag_hint: Teams MCP uç noktasını agent'a iletir. Boş = yok.
+    teams_tools: "Teams araçları"
+    teams_tools_detail: "Bu agent'ın mesaj eylemleri sohbetlerinizi okuyabilir ve yanıt taslakları hazırlayabilir. İnceleme olmadan sizin adınıza mesaj gönderebilir ve tepki verebilir."
     model: Model
     model_hint: Yüklenen bir modeli seçin veya bir kimlik yazın. Yeniden yüklemek için URL veya anahtar alanından çıkın.
     models_many: "%{count} model"
@@ -1514,6 +1522,7 @@ agents:
     open_session_hint: "Kullanılabilir: {cwd} ve {session_id}."
     output: Çıktı
     output_claude: Claude stream-json - canlı adımlar
+    output_acp: ACP - canlı adımlar ve oturumlar
     output_copilot: Copilot JSON - canlı adımlar
     output_hint: Düz metin yalnızca zamanı ve son satırı gösterir.
     output_text: Düz metin - zaman ve son satır
@@ -1524,6 +1533,7 @@ agents:
     runs_in_hint: Bu bilgisayar veya bir WSL dağıtımı. Aşağıdaki yollar o sistemdedir.
     test: Test et
     testing: Test ediliyor...
+    test_stop_unconfirmed: "Test için başlatılan agent'ın durduğu doğrulanamadı; hâlâ çalışıyor olabilir."
     working_dir_hint: Agent'ın çalıştığı sistemdeki bir yol.
     wsl_default: WSL - varsayılan dağıtım
     wsl_named: WSL - adlandırılmış dağıtım
@@ -1980,6 +1990,49 @@ conversation:
     suggest_open: Açık konular neler?
     suggest_summary: Bu sohbeti özetle
     unavailable: "%{name} için oturum açmış bir hesap gerekir."
+  agents:
+    close: "Agent'ları kapat"
+    choose_agent: "Bir agent seçin"
+    failed: "%{name} yanıt veremedi:"
+    greeting: "Bu sohbet hakkında bir agent'a sorun"
+    mcp_unavailable: "Teams araçları kullanılamıyor, bu nedenle bu yanıt yalnızca sohbet iletilerini kullanır: %{error}"
+    message_to: "Bu sohbet hakkında %{name} ile sor"
+    model_default: "Varsayılan"
+    model_loading: "Yükleniyor..."
+    model_refresh: "Modelleri yenile"
+    no_agents: "Henüz hiçbir agent ayarlanmadı. Ayarlar > Agent'lar bölümünden bir tane ekleyin."
+    note: "Yanıtlar bu panelde kalır. Sohbete hiçbir şey gönderilmez."
+    open: "Agent'ları aç"
+    new_chat: "Yeni sohbet"
+    open_session: "Oturumu terminalde aç (etkileşimli, sohbet iletilerini içerir)"
+    reading: "%{name} sohbeti okuyor ..."
+    stop: "Durdur"
+    stopped: "Durduruldu."
+    suggest_decisions: "Hangi kararlar alındı?"
+    suggest_open: "Açık konular neler?"
+    suggest_summary: "Bu sohbeti özetle"
+    timed_out: "Agent çok uzun sürdü."
+    title: "Agent'lar"
+    handoff_in_progress: "Bu sohbetin agent oturumu terminalde açılıyor. İşlem tamamlandıktan sonra yeniden sorun."
+    reset_in_progress: "Yeni sohbet hala kaydediliyor. Birazdan tekrar deneyin."
+    stop_unconfirmed: "Bu sohbet için agent'ın önceki işleminin durduğu doğrulanamadığından oturum yeniden açılmadı. Yeni bir oturum başlatmak için yeniden sorun."
+    models_stop_unconfirmed: "Modelleri yüklemek için başlatılan agent'ın durduğu doğrulanamadı; hâlâ çalışıyor olabilir."
+    session_busy_elsewhere: "Başka bir pencere şu anda bu agent oturumunda yanıt veriyor. Bitmesini bekleyip tekrar deneyin."
+    session_already_handed_off: "Bu agent oturumu zaten bir terminalde açıldı."
+    in_terminal_note: "Bu oturum bir terminalde açıldı. Yeni bir soru yeni bir oturum başlatır."
+    take_back: "Buradan devam et"
+    take_back_warning: "Önce terminaldeki oturumu kapatın. Aynı oturumu iki programın kullanması oturuma zarar verebilir."
+    take_back_confirm: "Kapatıldı, buradan devam et"
+    session_replaced_elsewhere: "Başka bir pencere bu sohbet için yeni bir ajan oturumu başlattı. Onu açmak için Terminalde aç'a yeniden tıklayın."
+    handoff_save_failed: "Agent sohbet aktarımı kaydedilemedi: %{error}"
+    handoff_rollback_failed: "Aktarım geri alınamadığı için kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın veya Terminalde aç'a tıklayın."
+    handoff_cancel_rollback_failed: "Aktarım iptal edildikten sonra kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın."
+    history_save_failed: "Agent sohbet geçmişi kaydedilemedi: %{error}"
+    codex_profile_unsupported: "Gönderilmedi: Agent'lar paneli %{name} agent'ının Codex profili \"%{profile}\" ayarını uygulayamaz (codex app-server profilleri kabul etmez), bu yüzden soru başka bir modele veya sağlayıcıya gidebilir. Komutunda profil olmayan bir Codex agent'ı kullanın ve modeli panelin model menüsünden seçin."
+    codex_provider_unsupported: "Gönderilmedi: Agent'lar paneli %{name} agent'ının \"%{option}\" ayarını uygulayamaz, bu yüzden soru komutunda belirtilenden başka bir model sağlayıcısına gidebilir. Komutu sağlayıcı seçmeyen bir agent kullanın."
+    recovering: "Gönderilmedi: uygulama kapanırken hâlâ çalışan bir agent durduruluyor. Birazdan yeniden deneyin."
+    chat_unread: "Bu agent ile kaydedilen sohbet okunamadı. Yeniden denemek için tekrar sorun."
+    insecure_http_blocked: "Gönderilmedi: %{name} şifrelenmemiş http:// (%{url}) kullanıyor; bu, API anahtarını ve Teams sohbetini ağda görünür kılar. https:// kullanın veya http:// adresini yalnızca bu bilgisayar (localhost) için kullanın."
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.
     title: Burası sizin alanınız
@@ -3114,9 +3167,18 @@ agent_run:
   interrupted: Yarıda kaldı - çalıştırma sırasında uygulama kapatıldı
   cancelled: Çalıştırma iptal edildi
   could_not_resume: Sürdürülemedi - %{reason}
+  stop_unconfirmed: "Agent işleminin durduğu doğrulanamadı; işlem hâlâ çalışıyor olabilir. Yeniden durdurmak için tekrar deneyin."
+  agent_changed: "Agent bu oturumu başlattıktan sonra değiştirildiği için oturuma devam edemiyor."
+  still_working: "Agent bu oturumda hâlâ çalışıyor. Önce onu durdurun veya bitirmesini bekleyin."
   delivered_to: "%{name} kişisine teslim edildi"
   delivered_text: Yanıt bir Teams taslağı olarak gelir.
   opened_in_terminal: Oturum bir terminalde açıldı - gönderim iptal edildi
+  feedback_in_terminal: "Bu oturum bir terminalde açık, bu yüzden uygulama istenen değişiklikleri göndermedi. Bunları terminaldeki Agent'a söyleyin veya mesajı kendiniz yazın."
+  feedback_outdated: "Taslak artık istenen değişiklikleri beklemiyor, bu yüzden uygulama hiçbir şey göndermedi."
+  wakeup_outdated: "Uyanma bu arada iptal edildi veya değiştirildi, bu yüzden uygulama hiçbir şey göndermedi."
+  run_not_saved: "Gönderilmedi - uygulama bu çalıştırmayı kaydedemediği için agent'ı başlatmadı. Yeniden deneyin."
+  retry_in_terminal: "Bu oturum bir terminalde açık, bu yüzden uygulama çalıştırmayı yeniden denemedi. Terminalde devam edin veya terminali kapatıp oturuma buradan bir ileti gönderin."
+  waiting_not_sent: "Gönderilmedi - bu oturum bir terminalde açık olabilir. Açık olmadığından emin olun, ardından yeniden deneyin."
   resuming: Oturum sona erdi - sürdürülüyor
   resumed: Yeniden başlatmadan sonra sürdürüldü
   action_gone: Bu eylem artık yok
@@ -3126,9 +3188,11 @@ agent_run:
   agent_gone: Bu çalıştırmanın agent'ı artık yok
   could_not_start: "Agent başlatılamadı: %{error}"
   could_not_open: "Oturum açılamadı: %{error}"
+  handoff_not_saved: "Oturum açılamadı: uygulama oturumun terminale aktarımını kaydedemedi - %{error}"
   not_from_app: Bu oturum bu uygulamadan başlatılmadı, terminalinizde açın
   wsl_distro: WSL - %{distro}
   wakes_up: "%{time} saatinde uyanır - %{reason}"
+  wakeup_held: "%{time} uyanması beklemede - oturum bir terminalde açık. Çalıştırmak için terminali kapatın ve oturuma buradan bir ileti gönderin - %{reason}"
   revision_requested: "Değişiklik istendi: %{feedback}"
   woke_up: Uyandı - %{reason}
   age_now: şimdi
@@ -3231,6 +3295,7 @@ errors:
     no_models: uç nokta hiç model listelemedi
     key_empty: Anthropic anahtarı boş
     not_anthropic: Anthropic profili değil
+    address_incomplete: "bu agent için adres eksik: https:// (veya http://) ve bir sunucu adı gerekli"
     choose_model: önce bir model seçin
     empty_answer: model boş bir yanıt döndürdü
     session_no_messages: oturum ileti kabul etmiyor

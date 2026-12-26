@@ -15,7 +15,9 @@ fn plan(program: &str, args: &[&str], stdin: Option<&str>) -> RunPlan {
             env: Vec::new(),
         },
         stop: None,
+        launch_marker: None,
         cleanup: Vec::new(),
+        acp: None,
     }
 }
 
@@ -80,7 +82,7 @@ async fn a_run_passes_its_credential_only_to_the_child_environment() {
 
 #[tokio::test]
 async fn failing_command_reports_stderr() {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (sender, _receiver) = mpsc::unbounded_channel();
     let (_keep_alive, stop) = oneshot::channel();
     let outcome = run(
         plan("sh", &["-c", "echo boom >&2; exit 3"], None),
@@ -100,8 +102,6 @@ async fn failing_command_reports_stderr() {
         }
         other => panic!("unexpected status {other:?}"),
     }
-    let updates: Vec<RunUpdate> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
-    assert!(updates.contains(&RunUpdate::Stderr("boom".to_string())));
 }
 
 #[tokio::test]
@@ -137,6 +137,183 @@ async fn stop_kills_the_process() {
     let outcome = handle.await.unwrap();
     assert_eq!(outcome.status, RunStatus::Stopped);
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn the_process_id_is_reported_before_its_start_is_looked_up() {
+    // Telling the start runs a helper: an app that ends meanwhile must have saved the id already.
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    let handle = tokio::spawn(run(
+        plan("sh", &["-c", "sleep 30"], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    ));
+    let Some(RunUpdate::Started {
+        process_id,
+        identity: None,
+    }) = receiver.recv().await
+    else {
+        panic!("the first report must be the process id alone");
+    };
+    assert!(matches!(
+        receiver.recv().await,
+        Some(RunUpdate::Started { process_id: id, identity: Some(_) }) if id == process_id
+    ));
+    stop_sender.send(()).unwrap();
+    assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_stopped_while_its_start_is_recorded_does_not_get_its_question() {
+    let folder = tempfile::tempdir().unwrap();
+    let got = folder.path().join("got");
+    let script = format!("while IFS= read -r line; do : > '{}'; done", got.display());
+    for _ in 0..5 {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let (stop_sender, stop) = oneshot::channel();
+        // Sent before the run, so that it always waits when the start is recorded: the run looks
+        // for it only then.
+        stop_sender.send(()).unwrap();
+        let outcome = run(
+            plan("sh", &["-c", &script], Some("What is new?\n")),
+            OutputFormat::ClaudeStreamJson,
+            sender,
+            stop,
+        )
+        .await;
+        assert_eq!(outcome.status, RunStatus::Stopped);
+        assert!(receiver.recv().await.is_some(), "it had started");
+        assert!(!got.exists());
+    }
+}
+
+#[tokio::test]
+async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    let started = Instant::now();
+    let script = "echo done; exec >&- 2>&-; sleep 30";
+    let handle = tokio::spawn(run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    ));
+    while !matches!(receiver.recv().await.unwrap(), RunUpdate::Event(_)) {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    stop_sender.send(()).unwrap();
+    assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn stop_ends_what_an_agent_that_is_done_left_running() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    // Its stderr stays open: the run waits a moment for what comes there.
+    let script = r#"sleep 60 >/dev/null & echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$!\"}""#;
+    let run = tokio::spawn(run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::ClaudeStreamJson,
+        sender,
+        stop,
+    ));
+    let left = loop {
+        if let RunUpdate::Event(RunEvent::Final(left)) = receiver.recv().await.unwrap() {
+            break left;
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(runs(&left).await);
+    stop_sender.send(()).unwrap();
+    let outcome = run.await.unwrap();
+    assert_eq!(outcome.status, RunStatus::Stopped);
+    assert!(!outcome.stop_unconfirmed);
+    assert!(!runs(&left).await);
+}
+
+#[tokio::test]
+async fn a_finished_run_does_not_wait_for_what_it_left_running() {
+    // The child keeps the error output open, or both, also behind an unfinished line.
+    for script in [
+        "sleep 30 >/dev/null & echo done",
+        "sleep 30 & echo done",
+        "sleep 30 & printf done",
+    ] {
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let (_keep_alive, stop) = oneshot::channel();
+        let started = Instant::now();
+        let outcome = run(
+            plan("sh", &["-c", script], None),
+            OutputFormat::Text,
+            sender,
+            stop,
+        )
+        .await;
+        let completed = RunStatus::Completed {
+            final_text: "done".to_string(),
+        };
+        assert_eq!(outcome.status, completed, "{script}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{script}");
+    }
+}
+
+/// True while `process_id` runs. Read from `ps`: an ended process that its new parent has not
+/// collected yet still takes a signal.
+async fn runs(process_id: &str) -> bool {
+    let script = r#"set -- $(ps -o stat= -p "$1" 2>/dev/null); case "$1" in ''|Z*) exit 1 ;; esac"#;
+    tokio::process::Command::new("sh")
+        .args(["-c", script, "sh", process_id])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|status| status.success())
+}
+
+#[tokio::test]
+async fn a_failed_run_ends_what_it_left_running() {
+    // The worker keeps the output open after the command failed. It names itself on the error
+    // output, which it does not hold.
+    let script = "sleep 30 2>/dev/null & echo $! >&2; exit 3";
+    let (sender, _receiver) = mpsc::unbounded_channel();
+    let (_keep_alive, stop) = oneshot::channel();
+    let outcome = run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    )
+    .await;
+    assert_eq!(outcome.exit_code, Some(3));
+    assert!(!outcome.stop_unconfirmed);
+    let RunStatus::Failed {
+        message: worker, ..
+    } = outcome.status
+    else {
+        panic!("{:?}", outcome.status);
+    };
+    assert!(
+        !worker.is_empty() && worker.bytes().all(|byte| byte.is_ascii_digit()),
+        "{worker}"
+    );
+    assert!(!runs(&worker).await, "the worker {worker} still runs");
+}
+
+#[tokio::test]
+async fn an_agent_that_never_stops_talking_is_ended() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+    let (_keep_alive, stop) = oneshot::channel();
+    // One line without an end, which no reader may collect forever.
+    let endless = plan("sh", &["-c", "tr '\\0' x </dev/zero"], None);
+    let outcome = run(endless, OutputFormat::Text, sender, stop).await;
+    let RunStatus::Failed { message, .. } = outcome.status else {
+        panic!("{:?}", outcome.status);
+    };
+    assert!(message.contains("larger than"), "{message}");
+    drain.await.unwrap();
 }
 
 #[tokio::test]

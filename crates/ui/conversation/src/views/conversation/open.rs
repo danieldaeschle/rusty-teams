@@ -68,6 +68,7 @@ impl ConversationView {
         self.restore_subject(None, window, cx);
         self.toolbar_hovered = None;
         self.reset_copilot();
+        self.reset_agents_chat(cx);
         crate::inline_video::stop(cx);
         self.toolbar_pinned = None;
         self.toolbar_suppressed = None;
@@ -281,6 +282,7 @@ impl ConversationView {
         if !self.draft_active {
             self.shared.cancel_bulk_delete();
             self.stop_typing(cx);
+            self.reset_agents_chat(cx);
             self.leave_reply_editor(cx);
             self.leave_thread_pane(cx);
             self.draft_active = true;

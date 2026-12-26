@@ -9,6 +9,7 @@ use gpui_kit::{
 use store::Store;
 
 use super::ConversationView;
+use super::agents_chat::AGENTS_CHAT_BUTTON_TAG;
 use super::chat_header_actions::{
     CHAT_HEADER_COPILOT_TAG, CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
 };
@@ -194,6 +195,33 @@ fn the_folded_header_leaves_copilot_out_of_its_menu_too(cx: &mut TestAppContext)
         chat.change(cx, |state| state.copilot_licence = licence);
         assert_eq!(chat.more_menu_has(cx, &label), offered, "{licence:?}");
         assert!(chat.more_menu_has(cx, &find), "{licence:?}");
+    }
+}
+
+/// The button and its place in the folded header's menu.
+#[gpui_kit::test]
+fn the_agents_button_in_place_of_copilot_needs_no_licence(cx: &mut TestAppContext) {
+    let _guard = crate::i18n::locale_test_lock();
+    let (chat, mut cx) = Chat::open(cx);
+    let cx = &mut cx;
+    chat.change(cx, |state| state.copilot_licence = Some(false));
+    for shown in [true, false] {
+        cx.update(|_, cx| {
+            crate::agents::runs_handle(cx)
+                .unwrap()
+                .update(cx, |runs, cx| {
+                    runs.update_settings(
+                        |settings| settings.show_agents_instead_of_copilot = shown,
+                        cx,
+                    )
+                })
+        });
+        chat.resize(cx, WIDE);
+        assert_eq!(cx.debug_bounds(AGENTS_CHAT_BUTTON_TAG).is_some(), shown);
+        assert!(!chat.has_button(cx));
+        let label = chat.view.read_with(cx, |view, cx| view.copilot_label(cx));
+        chat.resize(cx, FOLDED);
+        assert_eq!(chat.more_menu_has(cx, &label), shown);
     }
 }
 

@@ -83,6 +83,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
 | [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
 | [0071](0071-mcp-file-attachments.md) | MCP drafts keep a snapshot of each attached file |
+| [0074](0074-agents-panel-sessions.md) | Protocol-native persistent sessions for the chat Agents panel |
 | [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
 | [0076](0076-turn-off-all-notifications.md) | A switch to turn off all notifications |
 | [0077](0077-prepare-the-meeting-join-in-the-preview.md) | Prepare the meeting join in the preview, connect media with the click |

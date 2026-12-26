@@ -11,10 +11,14 @@ doctest = false
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile.workspace = true

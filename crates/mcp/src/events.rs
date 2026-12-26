@@ -259,7 +259,10 @@ fn meeting_payload() -> Value {
         "properties": {
             "proposal_id": {"type": "string"},
             "outcome": {"type": "string"},
-            "join_url": {"type": ["string", "null"]}
+            "join_url": {
+                "type": ["string", "null"],
+                "description": "Only for the session or connection that proposed the meeting."
+            }
         },
         "required": ["proposal_id", "outcome"]
     })
@@ -461,10 +464,13 @@ fn poll_result(
     }))
 }
 
-pub fn poll_result_for(
+/// `credential` is what the call came with (see [`AgentHub::call_live`]): a call whose run has
+/// ended meanwhile gets nothing, and what it would have got stays unseen for the next run.
+fn poll(
     hub: &AgentHub,
     params: &Value,
     now: DateTime<Utc>,
+    credential: Option<&str>,
     writers: &[String],
 ) -> Result<CustomResult, ErrorData> {
     let params: PollParams = serde_json::from_value(params.clone()).map_err(|error| {
@@ -490,7 +496,10 @@ pub fn poll_result_for(
         ));
     }
     // A poll means the connection is still there, even when the answer is empty.
-    hub.note_poll(writers);
+    let taken_back = || ErrorData::invalid_request(crate::tools::TAKEN_BACK, None);
+    if !hub.note_poll(credential, writers) {
+        return Err(taken_back());
+    }
     let epoch = hub.events_epoch().to_owned();
     let current = hub.events_cursor();
     let cursor = match params.cursor {
@@ -526,7 +535,7 @@ pub fn poll_result_for(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (scanned, mut truncated) = hub.events_since(since, Some(writers));
+    let (scanned, mut truncated) = hub.events_since(credential, since, Some(writers));
     let mut matching = Vec::new();
     let mut next_seq = since;
     let mut first_expired_seq = None;
@@ -621,8 +630,8 @@ pub fn poll_result_for(
             _ => None,
         })
         .collect();
-    if !delivered.is_empty() {
-        hub.poll_delivered(&delivered, writers);
+    if !hub.forget_outcomes_if_live(credential, &delivered, writers) {
+        return Err(taken_back());
     }
     Ok(poll_result(
         matching,
@@ -636,6 +645,7 @@ pub fn handle_custom(
     request: &CustomRequest,
     hub: &AgentHub,
     supported: bool,
+    credential: Option<&str>,
     writers: &[String],
 ) -> Result<CustomResult, ErrorData> {
     if !supported {
@@ -653,7 +663,7 @@ pub fn handle_custom(
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| json!({}));
-            poll_result_for(hub, &params, Utc::now(), writers)
+            poll(hub, &params, Utc::now(), credential, writers)
         }
         other => Err(ErrorData::new(
             ErrorCode::METHOD_NOT_FOUND,
@@ -668,6 +678,16 @@ mod tests {
     use rmcp::model::ErrorCode;
 
     use super::*;
+
+    /// A poll with the user's own token.
+    fn poll_result_for(
+        hub: &AgentHub,
+        params: &Value,
+        now: DateTime<Utc>,
+        writers: &[String],
+    ) -> Result<CustomResult, ErrorData> {
+        poll(hub, params, now, None, writers)
+    }
 
     fn hub() -> std::sync::Arc<AgentHub> {
         let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
@@ -1206,5 +1226,94 @@ mod tests {
         assert!(result["events"].as_array().unwrap().is_empty());
         assert_eq!(result["truncated"], false);
         assert_eq!(result["hasMore"], false);
+    }
+
+    fn polled(
+        hub: &AgentHub,
+        name: &str,
+        credential: Option<&str>,
+        writer: &str,
+    ) -> Result<Vec<Value>, ErrorData> {
+        let params = json!({"name": name, "cursor": cursor_from_seq(hub.events_epoch(), 0)});
+        let result = poll(hub, &params, Utc::now(), credential, &[writer.to_owned()])?;
+        Ok(result.0["events"].as_array().unwrap().clone())
+    }
+
+    #[test]
+    fn a_poll_tells_of_meetings_what_waiting_for_events_does() {
+        let hub = hub();
+        let mut policy = hub.policy();
+        policy.meetings = true;
+        hub.set_policy(policy);
+        let start = Utc::now();
+        let propose = |writer: &str| {
+            let draft = crate::source::MeetingDraft {
+                subject: "Release review".into(),
+                start,
+                end: start,
+                attendees: Vec::new(),
+                description: String::new(),
+            };
+            let meeting = hub
+                .propose_meeting(draft, None, None, Some(writer.to_owned()))
+                .unwrap();
+            let link = Some("https://teams.example/new".to_owned());
+            hub.resolve_meeting(&meeting.id, crate::hub::MeetingOutcome::Created, link);
+            meeting.id
+        };
+        let of_run = propose("session:mine");
+        let of_client = propose("connection:a");
+        let seen = |writer: &str| {
+            let events = polled(&hub, "teams.meeting_resolved", None, writer).unwrap();
+            let seen = events.iter().map(|event| {
+                let data = &event["data"];
+                let id = data["proposal_id"].as_str().unwrap().to_owned();
+                (id, data["join_url"].is_string())
+            });
+            seen.collect::<Vec<_>>()
+        };
+        assert_eq!(seen("session:mine"), [(of_run, true)]);
+        assert!(seen("session:other").is_empty());
+        assert_eq!(seen("connection:a"), [(of_client.clone(), true)]);
+        // A client that connected again learns the decision only.
+        assert_eq!(seen("connection:b"), [(of_client, false)]);
+    }
+
+    #[test]
+    fn a_poll_leaves_requested_changes_to_the_run_whose_prompt_has_them() {
+        let hub = hub();
+        let writer = "session:mine";
+        let credential = hub.session_token("mine");
+        let proposal = hub
+            .add_proposal(crate::hub::NewProposal {
+                conversation_id: "c1".into(),
+                text: "draft".into(),
+                writer: Some(writer.to_owned()),
+                ..crate::hub::NewProposal::default()
+            })
+            .unwrap();
+        hub.request_revision(&proposal.id, "shorter").unwrap();
+        let name = "teams.proposal_resolved";
+        let writers = [writer.to_owned()];
+
+        hub.withhold_carried(1, vec![proposal.id.clone()]);
+        assert!(
+            polled(&hub, name, Some(&credential), writer)
+                .unwrap()
+                .is_empty()
+        );
+        hub.release_carried(1);
+
+        // A call of a run that has ended takes nothing from the session's next run.
+        hub.revoke_session_token("mine");
+        assert!(polled(&hub, name, Some(&credential), writer).is_err());
+        assert!(!hub.revision("c1").unwrap().delivered);
+
+        // The next run asks under the id the session had when its call came in.
+        let next = hub.session_token("mine");
+        hub.rename_session("mine", "named", true);
+        assert_eq!(polled(&hub, name, Some(&next), writer).unwrap().len(), 1);
+        assert!(hub.revision("c1").unwrap().delivered);
+        assert!(hub.take_outcomes(&writers).is_empty());
     }
 }

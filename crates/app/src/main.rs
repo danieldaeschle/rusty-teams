@@ -553,6 +553,7 @@ fn main() {
             app_menu::install(state.clone(), cx);
             if mode.capabilities().mcp_agents {
                 agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
+                agents::remove_stale_mcp_configs();
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }

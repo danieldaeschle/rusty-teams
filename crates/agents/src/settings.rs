@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::action::AgentAction;
-use crate::profile::{AgentBackend, AgentProfile};
+use crate::profile::{AgentBackend, AgentProfile, OutputFormat};
 use crate::template::{is_known_placeholder, placeholders_in};
 
 pub const SETTINGS_KEY: &str = "agents.settings";
@@ -33,9 +33,24 @@ pub struct AgentSettings {
     pub recent_working_dirs: HashMap<String, Vec<String>>,
     /// Empty means Microsoft Copilot. Otherwise the id of a chat profile.
     pub write_with: String,
+    /// Show the Agents panel in the chat header instead of Copilot.
+    pub show_agents_instead_of_copilot: bool,
+    /// Agent selected in the chat Agents panel. Empty picks the first configured agent.
+    pub chat_agent_id: String,
+    /// Model selected in the chat Agents panel, keyed by agent id.
+    /// Missing or empty uses the agent's default model.
+    pub chat_agent_models: HashMap<String, String>,
+    /// Ids of deleted agents. A new agent never takes one, so it cannot inherit the saved panel
+    /// transcripts and native sessions that are still stored under it.
+    pub retired_agent_ids: Vec<String>,
     /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
     /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
     pub session_folders: Vec<String>,
+    /// Agents of [`AgentSettings::saved_without_protocol`] for which the
+    /// [`AgentSettings::acp_agents`] could not be read. They are saved without it again, so that
+    /// the next start asks again.
+    #[serde(skip)]
+    pub unknown_protocol: BTreeSet<String>,
 }
 
 impl Default for AgentSettings {
@@ -56,7 +71,12 @@ impl Default for AgentSettings {
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
+            show_agents_instead_of_copilot: false,
+            chat_agent_id: String::new(),
+            chat_agent_models: HashMap::new(),
+            retired_agent_ids: Vec::new(),
             session_folders: Vec::new(),
+            unknown_protocol: BTreeSet::new(),
         }
     }
 }
@@ -95,6 +115,36 @@ fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<Settings
     }
 }
 
+/// Whether a saved agent speaks ACP: its `output` does not say so (`AgentSettings::to_json`).
+const SPEAKS_ACP: &str = "speaks_acp";
+
+/// See [`AgentSettings::acp_agents`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpAgent {
+    pub command: String,
+    pub teams_tools: Option<bool>,
+}
+
+/// See [`AgentSettings::destinations`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDestination {
+    pub revision: u64,
+    /// `AgentProfile::recipient`.
+    pub recipient: String,
+}
+
+fn saved_agents(
+    settings: &mut serde_json::Value,
+) -> impl Iterator<Item = &mut serde_json::Map<String, serde_json::Value>> {
+    let agents = settings
+        .get_mut("agents")
+        .and_then(|agents| agents.as_array_mut());
+    agents
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| agent.as_object_mut())
+}
+
 impl AgentSettings {
     /// Chat profile chosen under «Write with», or `None` for Microsoft Copilot.
     pub fn write_with_profile(&self) -> Option<&AgentProfile> {
@@ -104,6 +154,33 @@ impl AgentSettings {
         self.agents
             .iter()
             .find(|agent| agent.id == self.write_with && agent.is_chat())
+    }
+
+    /// Agent selected for the chat Agents panel, falling back to the first configured agent.
+    pub fn chat_agent_profile(&self) -> Option<&AgentProfile> {
+        self.agents
+            .iter()
+            .find(|agent| agent.id == self.chat_agent_id)
+            .or_else(|| self.agents.first())
+    }
+
+    /// Selected panel model override for an agent, or `None` when using the agent's default. A
+    /// command that runs once per question gets no model from the panel: a choice made before the
+    /// agent was changed to one is kept, but does not count.
+    pub fn chat_agent_model(&self, agent_id: &str) -> Option<&str> {
+        let agent = self.agents.iter().find(|agent| agent.id == agent_id);
+        let runs_as_written = |agent: &AgentProfile| {
+            agent.is_command()
+                && crate::detect_panel_protocol(agent) == crate::PanelProtocol::CliOneShot
+        };
+        if agent.is_some_and(runs_as_written) {
+            return None;
+        }
+        self.chat_agent_models
+            .get(agent_id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
     }
 
     /// Each action with its agent. An action whose agent was deleted is left out.
@@ -141,14 +218,117 @@ impl AgentSettings {
             .is_some_and(|agent| !agent.open_session_command.trim().is_empty())
     }
 
+    /// An agent that speaks ACP is saved as one with `Text` output, and apart from the settings as
+    /// one of the [`AgentSettings::acp_agents`]: a version of the app from before ACP cannot read
+    /// settings that name an output it does not know, and would save its defaults over all of
+    /// them. What it does not know in them, such as `SPEAKS_ACP`, is gone once it saves them.
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+        let mut json = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
+        for agent in saved_agents(&mut json) {
+            let acp = agent.get("output") == Some(&serde_json::json!(OutputFormat::Acp));
+            if acp {
+                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Text));
+            }
+            let id = agent.get("id").and_then(|id| id.as_str());
+            if acp || !id.is_some_and(|id| self.unknown_protocol.contains(id)) {
+                agent.insert(SPEAKS_ACP.to_owned(), acp.into());
+            }
+        }
+        json.to_string()
+    }
+
+    /// What [`AgentSettings::to_json`] does not save of the agents that speak ACP, by their id.
+    pub fn acp_agents(&self) -> BTreeMap<String, AcpAgent> {
+        let agents = self.agents.iter();
+        agents
+            .filter(|agent| agent.output == OutputFormat::Acp)
+            .map(|agent| {
+                let saved = AcpAgent {
+                    command: agent.command.clone(),
+                    teams_tools: agent.acp_teams_tools,
+                };
+                (agent.id.clone(), saved)
+            })
+            .collect()
+    }
+
+    /// The `destination_revision` of each agent and whom it was for, by the agent's id. An earlier
+    /// version drops the revision from the settings it saves.
+    pub fn destinations(&self) -> BTreeMap<String, SavedDestination> {
+        let agents = self.agents.iter();
+        agents
+            .map(|agent| {
+                let saved = SavedDestination {
+                    revision: agent.destination_revision,
+                    recipient: agent.recipient(),
+                };
+                (agent.id.clone(), saved)
+            })
+            .collect()
+    }
+
+    /// Gives the `agents` an earlier version saved last their revision back. One that is not known
+    /// to talk to whom it did before gets the revision `fresh`, which no agent had yet: what was
+    /// told the one before must not reach another account. True when one did.
+    pub fn restore_destinations(
+        &mut self,
+        agents: &BTreeSet<String>,
+        saved: &BTreeMap<String, SavedDestination>,
+        fresh: u64,
+    ) -> bool {
+        let mut changed = false;
+        for agent in &mut self.agents {
+            if !agents.contains(&agent.id) {
+                continue;
+            }
+            agent.destination_revision = match saved.get(&agent.id) {
+                Some(before) if before.recipient == agent.recipient() => before.revision,
+                _ => {
+                    changed = true;
+                    fresh
+                }
+            };
+        }
+        changed
+    }
+
+    /// The ids of the agents an earlier version saved last: the settings `json` does not say
+    /// whether they speak ACP. Those get it back from [`AgentSettings::restore_acp`].
+    pub fn saved_without_protocol(json: &str) -> BTreeSet<String> {
+        let mut raw = serde_json::from_str(json).unwrap_or_default();
+        saved_agents(&mut raw)
+            .filter(|agent| !agent.contains_key(SPEAKS_ACP))
+            .filter_map(|agent| Some(agent.get("id")?.as_str()?.to_owned()))
+            .collect()
+    }
+
+    /// An agent that got another command or another output in an earlier version is not the one
+    /// that spoke ACP any more.
+    pub fn restore_acp(&mut self, saved: &BTreeMap<String, AcpAgent>) {
+        for agent in &mut self.agents {
+            if let Some(acp) = saved.get(&agent.id)
+                && agent.output == OutputFormat::Text
+                && agent.command == acp.command
+            {
+                agent.output = OutputFormat::Acp;
+                agent.acp_teams_tools = acp.teams_tools;
+            }
+        }
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let mut settings: Self = serde_json::from_str(json)?;
+        let mut raw: serde_json::Value = serde_json::from_str(json)?;
+        for agent in saved_agents(&mut raw) {
+            if agent.get(SPEAKS_ACP) == Some(&true.into()) {
+                agent.insert("output".to_owned(), serde_json::json!(OutputFormat::Acp));
+            }
+        }
+        // Installs that already picked an API chat profile for «Write with» get the Agents
+        // panel with that profile. A missing field marks settings saved before the switch existed.
+        let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
+        let mut settings: Self = serde_json::from_value(raw)?;
         for agent in &mut settings.agents {
-            agent.migrate_open_session_command();
+            agent.migrate_legacy_presets();
             if agent.command == crate::profile::CODEX_COMMAND && agent.mcp_config_flag.is_empty() {
                 agent.mcp_config_flag = "-c".to_string();
             }
@@ -165,6 +345,19 @@ impl AgentSettings {
         }
         for action in &mut settings.actions {
             action.migrate_defaults();
+        }
+        // Not when the panel would refuse that profile: plain `http://` to another computer is
+        // still used by «Write with», and the user keeps what worked.
+        let migrated = settings
+            .write_with_profile()
+            .filter(|profile| {
+                !matches!(&profile.backend, crate::AgentBackend::OpenAi { base_url, .. }
+                    if crate::is_non_loopback_http(base_url))
+            })
+            .map(|profile| profile.id.clone());
+        if !had_switch && let Some(agent_id) = migrated {
+            settings.show_agents_instead_of_copilot = true;
+            settings.chat_agent_id = agent_id;
         }
         Ok(settings)
     }
@@ -230,6 +423,26 @@ impl AgentSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_does_not_count_for_an_agent_that_runs_once_per_question() {
+        let mut settings = AgentSettings {
+            agents: vec![AgentProfile::claude_host()],
+            ..AgentSettings::default()
+        };
+        let id = settings.agents[0].id.clone();
+        settings
+            .chat_agent_models
+            .insert(id.clone(), "opus".to_owned());
+        assert_eq!(settings.chat_agent_model(&id), Some("opus"));
+        let claude = settings.agents[0].clone();
+        settings.agents[0].command = "mine --ask {prompt}".to_owned();
+        settings.agents[0].output = OutputFormat::Text;
+        assert_eq!(settings.chat_agent_model(&id), None);
+        // Changed back, the choice is there again.
+        settings.agents[0] = claude;
+        assert_eq!(settings.chat_agent_model(&id), Some("opus"));
+    }
 
     #[test]
     fn default_round_trips_and_is_valid() {
@@ -575,5 +788,162 @@ mod tests {
         );
         settings.write_with = "claude".to_owned();
         assert!(settings.write_with_profile().is_none());
+    }
+
+    fn with_ollama() -> AgentSettings {
+        let mut settings = AgentSettings::default();
+        settings.agents.push(AgentProfile::ollama());
+        settings.agents.last_mut().unwrap().backend = AgentBackend::OpenAi {
+            base_url: "http://127.0.0.1:11434/v1".to_owned(),
+            model: "qwen3.5:9b".to_owned(),
+            api_key: String::new(),
+        };
+        settings
+    }
+
+    #[test]
+    fn agents_in_chat_switch_defaults_off_and_round_trips() {
+        let settings = AgentSettings::from_json("{}").unwrap();
+        assert!(!settings.show_agents_instead_of_copilot);
+        assert!(settings.chat_agent_id.is_empty());
+
+        let mut chosen = with_ollama();
+        chosen.show_agents_instead_of_copilot = true;
+        chosen.chat_agent_id = "ollama".to_owned();
+        let loaded = AgentSettings::from_json(&chosen.to_json()).unwrap();
+        assert_eq!(loaded, chosen);
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn old_write_with_profile_turns_the_agents_switch_on_once() {
+        let old = r#"{"agents":[{"id":"ollama","name":"Ollama","backend":{"type":"open_ai","base_url":"http://127.0.0.1:11434/v1","model":"qwen3.5:9b","api_key":""}}],"write_with":"ollama"}"#;
+        let loaded = AgentSettings::from_json(old).unwrap();
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+
+        // The panel refuses plain http to another computer, so such a profile is left where it
+        // works.
+        let lan = old.replace("127.0.0.1", "192.168.1.50");
+        assert!(
+            !AgentSettings::from_json(&lan)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+
+        // Once saved, an explicit off stays off.
+        let mut switched_off = loaded.clone();
+        switched_off.show_agents_instead_of_copilot = false;
+        let reloaded = AgentSettings::from_json(&switched_off.to_json()).unwrap();
+        assert!(!reloaded.show_agents_instead_of_copilot);
+        assert_eq!(reloaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn fresh_default_and_cli_write_with_stay_off() {
+        assert!(
+            !AgentSettings::from_json("{}")
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let cli = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"claude"}"#;
+        assert!(
+            !AgentSettings::from_json(cli)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let missing = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"gone"}"#;
+        assert!(
+            !AgentSettings::from_json(missing)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+    }
+
+    #[test]
+    fn chat_agent_profile_falls_back_to_the_first_agent() {
+        let mut settings = with_ollama();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.chat_agent_id = "ollama".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("ollama")
+        );
+        settings.chat_agent_id = "gone".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.agents.clear();
+        assert!(settings.chat_agent_profile().is_none());
+    }
+
+    #[test]
+    fn legacy_agy_preset_stays_text_for_actions_and_unknown_output_falls_back_to_text() {
+        let legacy = r#"{"agents":[{"id":"agy","name":"Antigravity CLI","command":"agy -p {prompt}","output":"Text"},{"id":"custom-agy","name":"Custom","command":"agy -p --custom {prompt}","output":"Text"},{"id":"future","name":"Future","command":"tool","output":"FutureFormat"}]}"#;
+        let loaded = AgentSettings::from_json(legacy).unwrap();
+        // Legacy `agy -p` stays untouched in saved settings so message actions keep their prior
+        // authority and older releases stay compatible; the chat panel upgrades it in-flight to ACP.
+        assert_eq!(loaded.agents[0].command, "agy -p {prompt}");
+        assert_eq!(loaded.agents[0].output, crate::OutputFormat::Text);
+        assert_eq!(
+            crate::detect_panel_protocol(&loaded.agents[0]),
+            crate::PanelProtocol::Acp
+        );
+        // User-customized commands stay untouched.
+        assert_eq!(loaded.agents[1].command, "agy -p --custom {prompt}");
+        assert_eq!(loaded.agents[1].output, crate::OutputFormat::Text);
+        // Unknown future output formats deserialize as Text instead of failing the whole settings file.
+        assert_eq!(loaded.agents[2].output, crate::OutputFormat::Text);
+    }
+
+    #[test]
+    fn an_acp_agent_is_saved_so_that_an_earlier_version_reads_the_settings() {
+        let mut settings = AgentSettings::default();
+        settings.agents[0].output = OutputFormat::Acp;
+        settings.agents[0].acp_teams_tools = Some(false);
+        let others: Vec<_> = settings.agents[1..].iter().map(|it| it.output).collect();
+        let json = settings.to_json();
+        // Before ACP there were these outputs, and any other one failed the whole file.
+        let saved: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for agent in saved["agents"].as_array().unwrap() {
+            let output = agent["output"].as_str().unwrap();
+            assert!(["ClaudeStreamJson", "CopilotJsonl", "Text"].contains(&output));
+        }
+        assert_eq!(AgentSettings::from_json(&json).unwrap(), settings);
+        assert!(AgentSettings::saved_without_protocol(&json).is_empty());
+        // The earlier version saves them without what it does not know.
+        let mut saved = saved;
+        for agent in saved["agents"].as_array_mut().unwrap() {
+            let agent = agent.as_object_mut().unwrap();
+            agent.remove("speaks_acp");
+            agent.remove("acp_teams_tools");
+        }
+        let json = saved.to_string();
+        let ids: BTreeSet<_> = settings.agents.iter().map(|it| it.id.clone()).collect();
+        assert_eq!(AgentSettings::saved_without_protocol(&json), ids);
+        let mut loaded = AgentSettings::from_json(&json).unwrap();
+        assert_eq!(loaded.agents[0].output, OutputFormat::Text);
+        let mut edited = loaded.clone();
+        loaded.restore_acp(&settings.acp_agents());
+        assert_eq!(loaded.agents[0], settings.agents[0]);
+        edited.agents[0].command = "other {prompt}".to_owned();
+        edited.restore_acp(&settings.acp_agents());
+        assert_eq!(edited.agents[0].output, OutputFormat::Text);
+        let loaded_others: Vec<_> = loaded.agents[1..].iter().map(|it| it.output).collect();
+        assert_eq!(loaded_others, others);
+        // Settings saved with the output's own name are still read.
+        let named = AgentSettings::from_json(r#"{"agents":[{"id":"a","output":"Acp"}]}"#).unwrap();
+        assert_eq!(named.agents[0].output, OutputFormat::Acp);
     }
 }

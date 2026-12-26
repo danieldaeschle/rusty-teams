@@ -1474,6 +1474,9 @@ agents:
     session_folder_hint: "La cartella di configurazione dell'agente, ad esempio ~/.claude-work per un profilo Claude avviato con CLAUDE_CONFIG_DIR. ~ e i percorsi relativi partono dalla cartella home dell'agente."
     write_with: Scrivi con
     rewrite_hint: "Riscrivi nella casella di composizione e nell'isola dell'assistente della chat. Microsoft Copilot richiede la licenza."
+    rewrite_hint_composer: "Riscrivi solo nella casella di composizione. Microsoft Copilot richiede la licenza."
+    show_agents: "Mostra Agenti invece di Copilot nelle chat"
+    show_agents_detail: "Apre un pannello Agenti dall'intestazione della chat. Scrivi con modifica quindi solo il pulsante nella casella di composizione."
     answer_with: "Rispondi con %{name}"
     new_action: Nuova azione
     custom_agent: Agente personalizzato
@@ -1485,6 +1488,7 @@ agents:
     api_key: Chiave API
     api_key_saved: È già salvata una chiave. Digitane una nuova per sostituirla. Per Ollama può restare vuota.
     api_key_stored: "Archiviata nel database locale dell'app. Per Ollama può restare vuota."
+    api_key_other_address: "Inserisci di nuovo la chiave: l'indirizzo è cambiato da quando è stata digitata."
     ask_extra: Richiedi istruzioni aggiuntive
     ask_extra_detail: Finestra di dialogo prima di ogni esecuzione
     base_url: URL di base
@@ -1494,18 +1498,22 @@ agents:
     command: Comando
     command_empty: Il comando è vuoto
     command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}."
+    command_hint_acp: "Comando che avvia un server ACP. La domanda viene inviata tramite session/prompt, non con {prompt}."
     answer_without_tool_limit: "Con \"Answer this\" questo agente può usare tutti i tuoi strumenti e server MCP senza chiedere. Un messaggio di un'altra persona potrebbe cercare di indurlo a farlo."
     distro_name: Nome distribuzione
     extra_args: Argomenti aggiuntivi
     extra_args_hint: "Aggiunti dopo il comando dell'agente."
     found: "Trovato: %{line}"
     host: Questo computer
+    insecure_http_blocked: "Modelli non caricati: %{url} usa http:// non crittografato, che esporrebbe in rete la chiave API. Usa https://, oppure http:// solo verso questo computer (localhost)."
     installed_models: Modelli installati
     installed_models_hint: "Caricati dall'endpoint. La scelta compila il campo Modello."
     label: Etichetta
     loading_models: Caricamento dei modelli...
     mcp_flag: Opzione di configurazione MCP
     mcp_flag_hint: "Passa l'endpoint MCP di Teams all'agente. Vuoto = nessuno."
+    teams_tools: "Strumenti Teams"
+    teams_tools_detail: "Le azioni sui messaggi di questo agente possono leggere le tue chat e preparare bozze di risposta. Senza revisione possono anche inviare messaggi e reagire a nome tuo."
     model: Modello
     model_hint: Scegli un modello caricato oppure digita un ID. Esci dal campo URL o chiave per ricaricare.
     models_many: "%{count} modelli"
@@ -1514,6 +1522,7 @@ agents:
     open_session_hint: "Disponibili: {cwd} e {session_id}."
     output: Output
     output_claude: "Claude stream-json - passaggi in tempo reale"
+    output_acp: "ACP - passaggi in tempo reale e sessioni"
     output_copilot: "Copilot JSON - passaggi in tempo reale"
     output_hint: "Il testo semplice mostra solo l'ora e l'ultima riga."
     output_text: "Testo semplice - ora e ultima riga"
@@ -1524,6 +1533,7 @@ agents:
     runs_in_hint: Questo computer o una distribuzione WSL. I percorsi seguenti si trovano in quel sistema.
     test: Testa
     testing: Test in corso...
+    test_stop_unconfirmed: "Non è stato possibile confermare l'arresto dell'agente avviato per il test, che potrebbe essere ancora in esecuzione."
     working_dir_hint: "Un percorso all'interno del sistema in cui viene eseguito l'agente."
     wsl_default: "WSL - distribuzione predefinita"
     wsl_named: "WSL - distribuzione specifica"
@@ -1980,6 +1990,49 @@ conversation:
     suggest_open: "Quali sono i punti in sospeso?"
     suggest_summary: Riepiloga questa chat
     unavailable: "Per usare %{name} devi accedere con un account."
+  agents:
+    close: "Chiudi Agenti"
+    choose_agent: "Scegli un agente"
+    failed: "%{name} non ha potuto rispondere:"
+    greeting: "Chiedi a un agente su questa chat"
+    mcp_unavailable: "Gli strumenti di Teams non sono disponibili, quindi questa risposta usa solo i messaggi della chat: %{error}"
+    message_to: "Chiedi a %{name} su questa chat"
+    model_default: "Predefinito"
+    model_loading: "Caricamento..."
+    model_refresh: "Aggiorna modelli"
+    no_agents: "Nessun agente configurato. Aggiungine uno in Impostazioni > Agenti."
+    note: "Le risposte restano in questo pannello. Nulla viene inviato alla chat."
+    open: "Apri Agenti"
+    new_chat: "Nuova chat"
+    open_session: "Apri sessione nel terminale (interattiva, include i messaggi della chat)"
+    reading: "%{name} sta leggendo la chat..."
+    stop: "Interrompi"
+    stopped: "Interrotto."
+    suggest_decisions: "Quali decisioni sono state prese?"
+    suggest_open: "Quali sono i punti in sospeso?"
+    suggest_summary: "Riepiloga questa chat"
+    timed_out: "L'agente ha impiegato troppo tempo."
+    title: "Agenti"
+    handoff_in_progress: "La sessione agente di questa chat si sta aprendo in un terminale. Chiedi di nuovo al termine dell'operazione."
+    reset_in_progress: "La nuova chat è ancora in fase di salvataggio. Riprova tra un momento."
+    stop_unconfirmed: "Non è stato possibile confermare l'arresto del processo precedente dell'agente per questa chat, quindi la sessione non è stata riaperta. Chiedi di nuovo per avviare una nuova sessione."
+    models_stop_unconfirmed: "Non è stato possibile confermare l'arresto dell'agente avviato per caricare i suoi modelli, che potrebbe essere ancora in esecuzione."
+    session_busy_elsewhere: "Un'altra finestra sta già rispondendo in questa sessione agente. Attendi che termini e riprova."
+    session_already_handed_off: "Questa sessione agente è già stata aperta in un terminale."
+    in_terminal_note: "Questa sessione è stata aperta in un terminale. Una nuova domanda avvia una nuova sessione."
+    take_back: "Continua qui"
+    take_back_warning: "Chiudi prima la sessione nel terminale. Due programmi sulla stessa sessione possono danneggiarla."
+    take_back_confirm: "È chiusa, continua qui"
+    session_replaced_elsewhere: "Un'altra finestra ha avviato una nuova sessione dell'agente per questa chat. Fai di nuovo clic su Apri nel terminale per aprirla."
+    handoff_save_failed: "Impossibile salvare il trasferimento della chat agente: %{error}"
+    handoff_rollback_failed: "La sessione agente salvata rimane scollegata perché il ripristino del trasferimento non è riuscito (%{error}). Riapri la chat o fai clic su Apri sessione nel terminale per riprovare."
+    handoff_cancel_rollback_failed: "La sessione agente salvata rimane scollegata dopo l'annullamento del trasferimento (%{error}). Riapri la chat per riprovare a ripristinarla."
+    history_save_failed: "Impossibile salvare la cronologia della chat agente: %{error}"
+    codex_profile_unsupported: "Non inviato: il pannello Agenti non può applicare il profilo Codex \"%{profile}\" di %{name} (codex app-server non accetta profili), quindi la domanda potrebbe arrivare a un altro modello o fornitore. Usa un agente Codex il cui comando non indica alcun profilo e scegli il modello dal menu dei modelli del pannello."
+    codex_provider_unsupported: "Non inviato: il pannello Agenti non può applicare \"%{option}\" di %{name}, quindi la domanda potrebbe arrivare a un fornitore di modelli diverso da quello indicato nel comando. Usa un agente il cui comando non sceglie alcun fornitore."
+    recovering: "Non inviato: un agente ancora in esecuzione alla chiusura dell'app è in fase di arresto. Riprova tra un momento."
+    chat_unread: "Impossibile leggere la chat salvata con questo agente. Ripeti la domanda per riprovare."
+    insecure_http_blocked: "Non inviato: %{name} usa http:// non crittografato (%{url}), che esporrebbe in rete la chiave API e la chat Teams. Usa https://, oppure http:// solo verso questo computer (localhost)."
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."
     title: Questo è il tuo spazio
@@ -3114,9 +3167,18 @@ agent_run:
   interrupted: "Interrotto - l'app è stata chiusa durante l'esecuzione"
   cancelled: "L'esecuzione è stata annullata"
   could_not_resume: "Impossibile riprendere - %{reason}"
+  stop_unconfirmed: "Non è stato possibile confermare l'arresto del processo dell'agente, che potrebbe essere ancora in esecuzione. Riprova per arrestarlo di nuovo."
+  agent_changed: "L'agente è stato modificato da quando ha avviato questa sessione, quindi non può continuarla."
+  still_working: "L'agente sta ancora lavorando in questa sessione. Arrestalo prima o attendi che abbia finito."
   delivered_to: "Consegnato a %{name}"
   delivered_text: La risposta apparirà come bozza in Teams.
   opened_in_terminal: "Sessione aperta nel terminale - invio annullato"
+  feedback_in_terminal: "Questa sessione è aperta in un terminale, quindi l'app non ha inviato le modifiche richieste. Comunicale all'agente nel terminale, oppure scrivi tu il messaggio."
+  feedback_outdated: "La bozza non attende più le modifiche richieste, quindi l'app non ha inviato nulla."
+  wakeup_outdated: "La riattivazione è stata annullata o sostituita nel frattempo, quindi l'app non ha inviato nulla."
+  run_not_saved: "Non inviato - l'app non è riuscita a salvare questa esecuzione, quindi non ha avviato l'agente. Riprova."
+  retry_in_terminal: "Questa sessione è aperta in un terminale, quindi l'app non ha ripetuto l'esecuzione. Continua nel terminale, oppure chiudilo e invia qui un messaggio alla sessione."
+  waiting_not_sent: "Non inviato - questa sessione potrebbe essere aperta in un terminale. Assicurati che non lo sia, poi riprova."
   resuming: "Sessione terminata - ripresa in corso"
   resumed: Ripreso dopo il riavvio
   action_gone: Questa azione non esiste più
@@ -3126,9 +3188,11 @@ agent_run:
   agent_gone: "L'agente di questa esecuzione non esiste più"
   could_not_start: "Impossibile avviare l'agente: %{error}"
   could_not_open: "Impossibile aprire la sessione: %{error}"
+  handoff_not_saved: "Impossibile aprire la sessione: l'app non è riuscita a salvare il trasferimento al terminale - %{error}"
   not_from_app: "Questa sessione non è stata avviata dall'app; aprila nel terminale"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Si riattiva alle %{time} - %{reason}"
+  wakeup_held: "Riattivazione delle %{time} in sospeso - la sessione è aperta nel terminale. Per eseguirla, chiudi il terminale e invia qui un messaggio alla sessione - %{reason}"
   revision_requested: "Modifiche richieste - %{feedback}"
   woke_up: "Riattivato - %{reason}"
   age_now: ora
@@ -3231,6 +3295,7 @@ errors:
     no_models: "l'endpoint non ha restituito alcun modello"
     key_empty: la chiave Anthropic è vuota
     not_anthropic: non è un profilo Anthropic
+    address_incomplete: "l'indirizzo di questo agente è incompleto: servono https:// (o http://) e un server"
     choose_model: scegli prima un modello
     empty_answer: il modello ha restituito una risposta vuota
     session_no_messages: la sessione non accetta messaggi

@@ -31,6 +31,7 @@ pub use channel_details::{
     CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
     CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
 };
+mod agents_chat;
 pub mod chat_header_actions;
 mod copilot;
 mod deletes;
@@ -416,6 +417,8 @@ pub struct ConversationView {
     pin_index: usize,
     channel_details_open: bool,
     copilot: copilot::CopilotPane,
+    agents_chat: agents_chat::AgentsChatPane,
+    agents_in_chat: bool,
     pinned_posts_expanded: bool,
     details_people_expanded: bool,
     channel_details_scroll: ScrollHandle,
@@ -1020,6 +1023,8 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let store = app.read(cx).store.clone();
+        agents_chat::follow_panel_store(&store, cx);
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let composer = cx.new(|cx| {
             Composer::new(app.clone(), window, cx).with_draft_thread(pinned_thread.clone())
@@ -1042,7 +1047,7 @@ impl ConversationView {
                     this.composer
                         .update(cx, |composer, cx| composer.save_draft_now(cx));
                 }
-                async {}
+                this.quit_agents_chat(cx)
             }),
             cx.observe_keystrokes(|this, event, _, cx| {
                 if event.keystroke.key == "escape" {
@@ -1087,6 +1092,7 @@ impl ConversationView {
             }
         });
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
+        let agents_in_chat = crate::agents::show_agents_instead_of_copilot(cx);
         let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
@@ -1158,6 +1164,8 @@ impl ConversationView {
             pin_index: 0,
             channel_details_open: false,
             copilot: copilot::CopilotPane::default(),
+            agents_chat: agents_chat::AgentsChatPane::default(),
+            agents_in_chat,
             pinned_posts_expanded: false,
             details_people_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
@@ -1333,6 +1341,7 @@ impl ConversationView {
                 match selection {
                     Some(selection) => self.open(selection, window, cx),
                     None => {
+                        self.reset_agents_chat(cx);
                         self.shared.cancel_bulk_delete();
                         self.leave_thread_pane(cx);
                         self.current = None;
@@ -1844,9 +1853,7 @@ impl ConversationView {
         for run in runs.for_conversation(&conversation_id) {
             let mut run = run.clone();
             // The chip shows "Open session" only for a session id; hide it when the agent cannot open one.
-            if run.session_folder_inbox().is_some()
-                || !runs.settings().can_open_session(&run.agent_id)
-            {
+            if !runs.can_open(&run) {
                 run.session_id.clear();
             }
             snapshot.insert(run.message_id.clone(), run);
@@ -1875,8 +1882,19 @@ impl ConversationView {
     fn sync_agent_chips(&mut self, cx: &mut Context<Self>) {
         let (snapshot_changed, changed) = self.refresh_agent_runs(cx);
         let any_running = self.agent_runs.borrow().values().any(AgentRun::is_running);
+        let agents_in_chat = crate::agents::show_agents_instead_of_copilot(cx);
+        let mode_changed = agents_in_chat != self.agents_in_chat;
+        if mode_changed {
+            self.agents_in_chat = agents_in_chat;
+            if agents_in_chat {
+                self.close_copilot();
+            } else {
+                self.reset_agents_chat(cx);
+            }
+        }
+        let panel_changed = agents_in_chat && self.sync_agents_chat_selection(cx);
         self.remeasure_rows_of(&changed, cx);
-        if snapshot_changed || any_running {
+        if snapshot_changed || any_running || mode_changed || panel_changed {
             cx.notify();
         }
     }
@@ -2174,6 +2192,7 @@ const HEADER_DIVIDER_HEIGHT: f32 = 20.;
 
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_agents_placeholder(window, cx);
         let background = theme::surface();
         let mut root = v_flex()
             .when(!self.pinned, |root| {
@@ -2528,7 +2547,11 @@ impl Render for ConversationView {
         };
         let channel_details = self.render_channel_details(cx);
         let thread_pane = self.render_thread_pane(window, cx);
-        let copilot_island = self.render_copilot(cx);
+        let assistant_island = if crate::agents::show_agents_instead_of_copilot(cx) {
+            self.render_agents_chat(cx)
+        } else {
+            self.render_copilot(cx)
+        };
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
         let find_overlays =
             self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
@@ -2673,7 +2696,7 @@ impl Render for ConversationView {
                 }
             }));
         let root = root.child(crate::inline_video::sentinel());
-        let body = match copilot_island {
+        let body = match assistant_island {
             Some(island) => h_flex()
                 .size_full()
                 .min_w_0()

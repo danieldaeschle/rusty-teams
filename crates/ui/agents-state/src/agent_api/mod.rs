@@ -98,6 +98,10 @@ pub fn endpoint_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
+fn agent_endpoint_url(port: u16, path: &str) -> String {
+    format!("http://127.0.0.1:{port}{path}")
+}
+
 fn demo_port(configured: Option<String>) -> u16 {
     configured
         .and_then(|value| value.parse().ok())
@@ -209,9 +213,12 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
             api.end_free_writing_at(conversation_id, grant.until, cx);
         }
         if demo && api.hub.pending_meetings().is_empty() {
-            let _ = api
-                .hub
-                .propose_meeting(demo::meeting_draft(), Some("claude".to_owned()), None);
+            let _ = api.hub.propose_meeting(
+                demo::meeting_draft(),
+                Some("claude".to_owned()),
+                None,
+                None,
+            );
         }
         api.reconcile(cx);
     });
@@ -289,6 +296,77 @@ pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
     Some(endpoint)
 }
 
+/// The read-only endpoint for the Agents panel sessions of `agent_id`, with a token of its own.
+/// `None` unless the running MCP server is backed by `store`: a guest organization uses its own
+/// `Store`, and must not read the chats of the home organization.
+pub fn read_only_mcp_endpoint_for(
+    agent_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    if !Arc::ptr_eq(&api.store, store) {
+        return None;
+    }
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: agent_endpoint_url(port, mcp::READ_ONLY_PATH),
+            token: api.hub.tokens().read_only(agent_id),
+        }),
+        _ => None,
+    }
+}
+
+/// An endpoint with a new token for one run of `agent_id`. Whatever session id the agent sends,
+/// the server treats its calls as those of the app session `session_id`. Give the token back with
+/// [`revoke_token`] when the run ends. Its calls wait for [`prompt_taken`]. `None` when the MCP server is not backed by `store`, as in
+/// [`read_only_mcp_endpoint_for`].
+pub fn run_mcp_endpoint(
+    agent_id: &str,
+    session_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    if !Arc::ptr_eq(&api.store, store) {
+        return None;
+    }
+    match api.status {
+        ServerStatus::Running(port) => {
+            let token = api.hub.run_token(agent_id, session_id);
+            api.hub.tokens().hold(&token);
+            Some(McpEndpoint {
+                url: agent_endpoint_url(port, mcp::RUN_PATH),
+                token,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The run with the token `token` took up its prompt: the server handles its calls from now on.
+pub fn prompt_taken(token: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.prompt_taken(token);
+    }
+}
+
+/// Takes back a run token or a session token.
+pub fn revoke_token(token: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.take_back(&[token.to_owned()]);
+    }
+}
+
+/// Called when an agent is deleted: every token issued to it, its read-only token and those of
+/// its ACP runs, stops working at once. The session token of a command or an API run names no
+/// agent: `AgentRuns::update_settings` takes back those of the agent's runs in progress.
+pub fn revoke_agent_tokens(agent_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.tokens().revoke_agent(agent_id);
+    }
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {
@@ -297,16 +375,112 @@ pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     })
 }
 
-pub fn rename_session_tokens(from: &str, to: &str, cx: &App) {
+pub fn rename_session(from: &str, to: &str, saved: bool, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.rename_session_tokens(from, to);
+        api.read(cx).hub.rename_session(from, to, saved);
     }
+}
+
+pub fn session_in_use(session_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.session_in_use(session_id))
+}
+
+pub fn runs_saved(cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.runs_saved();
+    }
+}
+
+pub fn can_store_sessions(cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.can_store_sessions())
+}
+
+/// False when not all of what the renamed session wrote could be stored under its new id.
+pub fn store_session(session_id: &str, cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.store_session(session_id))
 }
 
 pub fn revoke_session_token(session_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.revoke_session_token(session_id);
     }
+}
+
+/// Takes back `credentials`, the tokens a run's agent was given, at once, and resolves once the
+/// Teams MCP server has handled the calls that may write from these app sessions and that it
+/// counted before; a call that comes later is refused. See [`AgentHub::take_back`]. The bool
+/// tells whether such a call was still being handled then.
+pub fn end_run(
+    credentials: Vec<String>,
+    session_ids: Vec<String>,
+    cx: &App,
+) -> (bool, impl Future<Output = ()> + use<>) {
+    let hub = handle(cx).map(|api| api.read(cx).hub.clone());
+    // Now, not when the wait is first polled: a call the server takes up in between must be
+    // refused or counted.
+    let mark = hub.as_ref().map(|hub| hub.take_back(&credentials));
+    let pending = hub.as_ref().zip(mark).is_some_and(|(hub, mark)| {
+        session_ids
+            .iter()
+            .any(|session_id| hub.writes_pending(session_id, mark))
+    });
+    let settled = async move {
+        let (Some(hub), Some(mark)) = (hub, mark) else {
+            return;
+        };
+        for session_id in session_ids {
+            hub.writes_settled(&session_id, mark).await;
+        }
+    };
+    (pending, settled)
+}
+
+/// A call that may write from `session_id`, as the server counts it while it handles one, made
+/// with the session's token.
+#[cfg(test)]
+pub(crate) fn begin_write(session_id: &str, cx: &App) -> mcp::WriteInFlight {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.begin_write(&hub.session_token(session_id))
+        .expect("a token just handed out")
+}
+
+/// Asks for a wakeup as the tool does in the call `write` counts, which ends with the answer.
+#[cfg(test)]
+pub(crate) fn schedule_wakeup(
+    write: mcp::WriteInFlight,
+    cx: &App,
+) -> tokio::sync::oneshot::Receiver<Result<mcp::Wakeup, String>> {
+    let hub = handle(cx).expect("agent_api::init").read(cx).hub.clone();
+    let delay = std::time::Duration::from_secs(3600);
+    runtime::spawn(async move {
+        hub.schedule_wakeup(&write, delay, "check CI", "PR 31")
+            .await
+    })
+}
+
+/// Hands out endpoints and tokens as if the server ran, on a port nothing serves.
+#[cfg(test)]
+pub(crate) fn pretend_server_runs(cx: &mut App) {
+    handle(cx)
+        .expect("agent_api::init")
+        .update(cx, |api, _| api.status = ServerStatus::Running(43210));
+}
+
+/// Whether the server would let in a call that may write with `token`.
+#[cfg(test)]
+pub(crate) fn lets_writes_in(token: &str, cx: &App) -> bool {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.begin_write(token).is_some()
+}
+
+/// The drafts whose results a Teams tool call from `session_id` brings its agent.
+#[cfg(test)]
+pub(crate) fn call_brings(session_id: &str, cx: &App) -> Vec<String> {
+    let hub = &handle(cx).expect("agent_api::init").read(cx).hub;
+    hub.take_outcomes(&[format!("session:{session_id}")])
+        .into_iter()
+        .map(|outcome| outcome.proposal_id)
+        .collect()
 }
 
 pub fn set_app_sessions(sessions: HashMap<String, mcp::AppSession>, cx: &App) {
@@ -709,6 +883,20 @@ pub fn forget_unseen_outcomes(proposal_ids: &[&str], writers: &[String], cx: &Ap
     }
 }
 
+/// See [`mcp::AgentHub::withhold_carried`].
+pub fn withhold_carried(run: u64, carried: Vec<String>, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.withhold_carried(run, carried);
+    }
+}
+
+/// See [`mcp::AgentHub::release_carried`].
+pub fn release_carried(run: u64, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.release_carried(run);
+    }
+}
+
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
@@ -768,6 +956,11 @@ fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
 }
 
 fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
+    // As its session is called now: it may have got another id since this was sent.
+    let current = hub
+        .revision(&revision.conversation_id)
+        .filter(|now| now.proposal_id == revision.proposal_id);
+    let revision = current.as_ref().unwrap_or(revision);
     let (Some(session_id), Some(runs)) =
         (revision.session_id.clone(), crate::agents::runs_handle(cx))
     else {
@@ -775,6 +968,11 @@ fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<A
     };
     let writer = hub.revision_writer(revision);
     if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
+        return;
+    }
+    // Delivered since it was sent: its agent has it. So is the feedback the server sends again
+    // at a start of the app that a run had answered before (`AgentRuns::end_waiting_runs`).
+    if revision.delivered {
         return;
     }
     let prompt = format!(
@@ -950,9 +1148,10 @@ impl AgentApi {
         if let mcp::UiEvent::AgentListening { conversation_id } = &event {
             self.watch_listening(conversation_id.clone(), cx);
         }
-        if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
+        // The agent waits for the answer; a request dropped here ends that wait with an error.
+        if let mcp::UiEvent::WakeupRequested(request) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
-                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));
+                cx.defer(move |cx| runs.update(cx, |runs, cx| runs.wakeup_requested(request, cx)));
             }
             return;
         }
@@ -1098,12 +1297,13 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use futures_util::FutureExt as _;
     use gpui_kit::{AppContext as _, TestAppContext};
     use mcp::{NewProposal, Proposal, ProposalFile};
     use store::Store;
 
     use super::{
-        ProposalStatus, agent_label, begin_upload, demo_port, handle, init, proposal,
+        ProposalStatus, agent_label, begin_upload, begin_write, demo_port, handle, init, proposal,
         take_for_edit, update_policy, upload_failed, watch,
     };
     use crate::app_state::{AppEvent, AppState, CaptionLine, Mode};
@@ -1191,29 +1391,78 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn read_only_endpoint_is_omitted_for_a_different_organization_store(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let home_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let guest_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            super::init(home_store.clone(), false, cx);
+            if let Some(api) = super::handle(cx) {
+                api.update(cx, |api, _| {
+                    api.status = super::ServerStatus::Running(43210);
+                });
+            }
+            assert!(super::read_only_mcp_endpoint_for("claude", &home_store, cx).is_some());
+            assert!(super::read_only_mcp_endpoint_for("claude", &guest_store, cx).is_none());
+            assert!(super::run_mcp_endpoint("claude", "s1", &home_store, cx).is_some());
+            assert!(super::run_mcp_endpoint("claude", "s1", &guest_store, cx).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn deleting_an_agent_takes_back_its_tokens_and_no_others(cx: &mut gpui_kit::TestAppContext) {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            super::init(store.clone(), false, cx);
+            super::handle(cx).unwrap().update(cx, |api, _| {
+                api.status = super::ServerStatus::Running(43210);
+            });
+            let read_only = |agent: &str, cx: &gpui_kit::App| {
+                super::read_only_mcp_endpoint_for(agent, &store, cx)
+                    .unwrap()
+                    .token
+            };
+            let (claude, codex) = (read_only("claude", cx), read_only("codex", cx));
+            assert_ne!(claude, codex);
+            let run = super::run_mcp_endpoint("claude", "s1", &store, cx).unwrap();
+            assert!(run.url.ends_with("/mcp-run"));
+            assert_ne!(run.token, claude);
+
+            super::revoke_agent_tokens("claude", cx);
+            assert_ne!(read_only("claude", cx), claude);
+            assert_eq!(read_only("codex", cx), codex);
+        });
+    }
+
+    #[gpui_kit::test]
     fn an_edited_command_decides_at_once_whether_its_session_can_be_woken(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let run = crate::agents::fixtures::finished_run(1);
-        crate::agents::store::save_runs(&store, std::slice::from_ref(&run));
+        crate::agents::store::save_runs(&store, std::slice::from_ref(&run), &Default::default());
         start_demo(store.clone(), cx);
         cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, Mode::default()));
             crate::agents::install(app, cx);
         });
-        let schedule_with = |command: &str| {
+        let session_id = &run.session_id;
+        // What the server refuses, or nothing when it asks the app to save the wakeup.
+        let refusal_with = |command: &str| {
             cx.update(|cx| {
                 let runs = crate::agents::runs_handle(cx).unwrap();
                 runs.update(cx, |runs, cx| {
                     runs.update_settings(|settings| settings.agents[0].command = command.into(), cx)
                 });
+                let write = begin_write(session_id, cx);
                 let hub = handle(cx).unwrap().read(cx).hub.clone();
-                hub.schedule_wakeup(&run.session_id, Duration::from_secs(600), "check", "PR")
+                let asked = hub.schedule_wakeup(&write, Duration::from_secs(600), "check", "PR");
+                asked.now_or_never().map(Result::unwrap_err)
             })
         };
-        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
-        let refusal = schedule_with("codex exec {prompt}").unwrap_err();
+        assert_eq!(refusal_with("claude -p --session-id {session_id}"), None);
+        let refusal = refusal_with("codex exec {prompt}").unwrap();
         assert!(refusal.contains("can't be woken"), "{refusal}");
-        assert!(schedule_with("claude -p --session-id {session_id}").is_ok());
+        assert_eq!(refusal_with("claude -p --session-id {session_id}"), None);
     }
 
     #[gpui_kit::test]

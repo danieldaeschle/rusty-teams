@@ -21,6 +21,9 @@ const CHAT_WINDOW_MIN_SIZE: (f32, f32) = (420., 480.);
 #[derive(Default)]
 struct ChatPopOuts {
     windows: HashMap<PopOutTarget, AnyWindowHandle>,
+    /// The conversation each pop-out shows, so closing it can save and stop its agent chat.
+    /// By its window: two can show the same chat once the chat of one gets another id.
+    conversations: Vec<(AnyWindowHandle, WeakEntity<ConversationView>)>,
     opening: Vec<PopOutTarget>,
 }
 
@@ -49,6 +52,9 @@ impl ChatPopOutView {
         let viewer_app = app.clone();
         let conversation =
             cx.new(|cx| ConversationView::popped_out(app, selection, thread_root, window, cx));
+        cx.default_global::<ChatPopOuts>()
+            .conversations
+            .push((handle, conversation.downgrade()));
         // after the viewer closes, focus comes back here so keys keep working
         let focus = cx.focus_handle();
         let viewer_focus = Some(focus.clone());
@@ -77,11 +83,23 @@ impl Render for ChatPopOutView {
     }
 }
 
+/// The pop-out behind `handle` is closing: its agent chat saves what streamed so far and stops
+/// its agent, as the main window does when the panel closes.
 fn forget(handle: AnyWindowHandle, cx: &mut App) {
-    if cx.has_global::<ChatPopOuts>() {
-        cx.global_mut::<ChatPopOuts>()
-            .windows
-            .retain(|_, window| *window != handle);
+    if !cx.has_global::<ChatPopOuts>() {
+        return;
+    }
+    let pop_outs = cx.global_mut::<ChatPopOuts>();
+    pop_outs.windows.retain(|_, window| *window != handle);
+    let conversations: Vec<_> = pop_outs
+        .conversations
+        .extract_if(.., |(window, _)| *window == handle)
+        .map(|(_, conversation)| conversation)
+        .collect();
+    for conversation in conversations {
+        conversation
+            .update(cx, |view, cx| view.dispose_agents_chat(cx))
+            .ok();
     }
 }
 
@@ -167,4 +185,66 @@ pub fn return_to_main_window(
             .ok();
     }
     window.remove_window();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AnyWindowHandle, App, AppContext as _, TestAppContext, WindowOptions};
+
+    use super::{ChatPopOutView, ChatPopOuts, forget, rekey_window};
+    use crate::app_state::{AppState, Mode};
+    use crate::views::app_hooks::PopOutTarget;
+
+    #[gpui_kit::test]
+    fn two_pop_outs_that_end_up_with_the_same_chat_each_close_their_own_conversation(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let whole = |chat_id: &str| PopOutTarget {
+            conversation_id: chat_id.to_owned(),
+            thread_root: None,
+        };
+        let open = |chat_id: &str| {
+            let (app, target) = (app.clone(), whole(chat_id));
+            cx.update(|cx| {
+                let shown = target.clone();
+                let handle = cx
+                    .open_window(WindowOptions::default(), move |window, cx| {
+                        cx.new(|cx| ChatPopOutView::new(app, shown, window, cx))
+                    })
+                    .unwrap()
+                    .into();
+                cx.global_mut::<ChatPopOuts>()
+                    .windows
+                    .insert(target, handle);
+                handle
+            })
+        };
+        let (draft, chat): (AnyWindowHandle, AnyWindowHandle) = (open("draft"), open("chat"));
+        cx.update(|cx| {
+            let shown = |cx: &App| -> Vec<AnyWindowHandle> {
+                let pop_outs = cx.global::<ChatPopOuts>();
+                pop_outs.conversations.iter().map(|it| it.0).collect()
+            };
+            rekey_window("draft", "chat", cx);
+            assert_eq!(
+                cx.global::<ChatPopOuts>().windows.get(&whole("chat")),
+                Some(&chat)
+            );
+            assert_eq!(shown(cx), [draft, chat]);
+            forget(draft, cx);
+            assert_eq!(shown(cx), [chat]);
+            assert_eq!(
+                cx.global::<ChatPopOuts>().windows.get(&whole("chat")),
+                Some(&chat)
+            );
+            forget(chat, cx);
+            assert!(shown(cx).is_empty());
+        });
+    }
 }

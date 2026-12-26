@@ -807,6 +807,7 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+    test_stop_unconfirmed: "Er kon niet worden bevestigd dat de agent die voor de test is gestart, is gestopt; hij draait mogelijk nog."
     actions_moved: "De acties van de verwijderde agent gebruiken nu %{name}."
   toast:
     open_chat: Chat openen
@@ -1015,6 +1016,9 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+conversation:
+  agents:
+    models_stop_unconfirmed: "Er kon niet worden bevestigd dat de agent die is gestart om zijn modellen te laden, is gestopt; hij draait mogelijk nog."
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"

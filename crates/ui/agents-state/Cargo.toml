@@ -14,6 +14,8 @@ doctest = false
 [dev-dependencies]
 app-state = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [dependencies]
 app-base.workspace = true
@@ -33,5 +35,6 @@ store.workspace = true
 teams-core.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
