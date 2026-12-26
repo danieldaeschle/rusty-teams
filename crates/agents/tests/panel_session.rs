@@ -2817,6 +2817,89 @@ async fn an_answer_sent_in_one_piece_is_shown_when_the_turn_fails() {
     }
 }
 
+/// Ends the agent it stands before as soon as its folder has `end-now`.
+const ENDS_ON_REQUEST: &str = r#"
+import os, threading, time
+def end_on_request():
+    marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "end-now")
+    while not os.path.exists(marker):
+        time.sleep(0.02)
+    os.remove(marker)
+    os._exit(1)
+threading.Thread(target=end_on_request, daemon=True).start()
+"#;
+
+#[tokio::test]
+async fn an_agent_that_ended_between_two_questions_goes_on_with_its_session() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    for (name, script, arguments, output) in [
+        (
+            "claude",
+            FAKE_CLAUDE_SCRIPT,
+            "",
+            OutputFormat::ClaudeStreamJson,
+        ),
+        ("codex", FAKE_CODEX_SCRIPT, "", OutputFormat::Text),
+        ("agy", FAKE_ACP_SCRIPT, "acp", OutputFormat::Acp),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!("{ENDS_ON_REQUEST}{script}");
+        let shim = write_shim(dir.path(), name, &python, &script);
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: AgentProfile {
+                id: format!("{name}-ends"),
+                name: name.to_owned(),
+                command: format!("\"{}\" {arguments}", shim.display()),
+                output,
+                ..AgentProfile::default()
+            },
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        let mut sessions = Vec::new();
+        for question in ["first", "second"] {
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(20),
+                session.ask(question.to_owned(), format!("fresh {question}"), tx),
+            )
+            .await
+            .unwrap();
+            let PanelTurnOutcome::Completed {
+                final_text,
+                session_id,
+            } = outcome
+            else {
+                panic!("{name} {question}: {outcome:?}");
+            };
+            assert!(!drained(&mut rx).contains(&PanelSessionEvent::SessionReset));
+            // The fake ACP agent does not repeat the question, but notes a session it loads.
+            let resumed = match name {
+                "agy" => dir.path().join("load.log").exists(),
+                _ => !final_text.contains("fresh"),
+            };
+            assert_eq!(resumed, question == "second", "{name}: {final_text}");
+            sessions.push(session_id.unwrap());
+            if question == "first" {
+                let marker = dir.path().join("end-now");
+                std::fs::write(&marker, b"").unwrap();
+                while marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        assert_eq!(sessions[0], sessions[1], "{name}");
+        session.shutdown();
+    }
+}
+
 #[tokio::test]
 async fn codex_keeps_a_completed_final_answer_when_the_turn_is_stopped() {
     let Some(python) = python_binary() else {

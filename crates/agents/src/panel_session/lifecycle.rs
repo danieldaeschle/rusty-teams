@@ -100,6 +100,12 @@ impl AgentChild {
         self.stop_leftovers(sessions, gone).await
     }
 
+    /// Whether the agent ended by itself since the last question: the next one starts it again in
+    /// the same session.
+    pub(super) fn has_ended(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
     /// The last line the agent wrote to stderr, usually why it ended.
     pub(super) fn last_stderr(&self) -> Option<String> {
         self.stderr_tail

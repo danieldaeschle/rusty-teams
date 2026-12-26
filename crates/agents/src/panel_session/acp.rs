@@ -1470,6 +1470,9 @@ pub(crate) async fn run_actor(
                     continue;
                 }
 
+                if let Some(ended) = process.take_if(|proc| proc.agent.has_ended()) {
+                    ended.discard().await;
+                }
                 if process.is_none() {
                     let saved = resumable_session(&mut active_session_id, &events);
                     match spawn_and_initialize(

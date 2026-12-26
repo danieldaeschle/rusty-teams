@@ -547,6 +547,9 @@ async fn execute_turn(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> (PanelTurnOutcome, bool) {
+    if let Some(ended) = process.take_if(|proc| proc.agent.has_ended()) {
+        ended.shutdown().await;
+    }
     loop {
         if process.is_none() {
             // A session an earlier process may still hold inside WSL is never resumed in a second
