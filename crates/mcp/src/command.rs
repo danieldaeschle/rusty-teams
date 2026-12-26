@@ -26,10 +26,10 @@ use crate::source::{DraftInfo, FolderEdit, ListChange, SourceError, TeamsSource}
 use crate::tools::{
     AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
     GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
-    MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, ReadMessagesParams,
-    RecentMessagesParams, RemoveReactionParams, TeamsTools, WRITE_DISABLED, WriteMessageParams,
-    allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id, mentions_in, message_view,
-    people_of, timestamp,
+    MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT,
+    ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TeamsTools, WRITE_DISABLED,
+    WriteMessageParams, allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id,
+    mentions_in, message_view, people_of, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -209,6 +209,11 @@ async fn answer(
             Ok(asked) => commands.members(asked).await,
             Err(error) => Err(error),
         },
+        ("person", "search") => parse(&body).and_then(|asked| commands.people(asked)),
+        ("presence", "get") => match parse(&body) {
+            Ok(asked) => commands.presence(asked).await,
+            Err(error) => Err(error),
+        },
         ("message", "list") => match parse(&body) {
             Ok(asked) => commands.messages(asked).await,
             Err(error) => Err(error),
@@ -380,6 +385,26 @@ struct MembersAsked {
     presence: bool,
     #[serde(flatten)]
     page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct PeopleAsked {
+    query: String,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct PresenceAsked {
+    #[serde(default)]
+    people: Vec<String>,
+}
+
+/// Somebody in a chat the settings allow.
+struct KnownPerson {
+    name: String,
+    /// The chat of just the two.
+    chat_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1057,6 +1082,114 @@ impl Commands {
             person["activity"] = known.map_or(Value::Null, |it| it["activity"].clone());
         }
         Ok(())
+    }
+
+    /// By id. The directory of the organization is not part of what the settings allow, so these
+    /// are the members of allowed chats only.
+    fn known_people(&self) -> Result<std::collections::BTreeMap<String, KnownPerson>, Failure> {
+        let store = self.store()?;
+        let mut people = std::collections::BTreeMap::new();
+        for chat in allowed_chats(&store, &self.policy()).map_err(Failure::internal)? {
+            let direct = is_one_on_one_chat_id(&chat.id);
+            for member in chat.members {
+                let Some(id) = member.user_id else {
+                    continue;
+                };
+                let person = people.entry(id).or_insert_with(|| KnownPerson {
+                    name: member.display_name.clone(),
+                    chat_id: None,
+                });
+                if person.name.trim().is_empty() {
+                    person.name = member.display_name;
+                }
+                if direct && person.chat_id.is_none() {
+                    person.chat_id = Some(chat.id.clone());
+                }
+            }
+        }
+        Ok(people)
+    }
+
+    fn is_me(&self, id: &str) -> bool {
+        (self.source.me_id()).is_some_and(|me| me.eq_ignore_ascii_case(id))
+    }
+
+    fn people(&self, asked: PeopleAsked) -> Answer {
+        let query = asked.query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return Err(Failure::argument("the search needs a name"));
+        }
+        let mut found: Vec<(String, KnownPerson)> = self
+            .known_people()?
+            .into_iter()
+            .filter(|(_, person)| {
+                let name = person.name.to_lowercase();
+                words.iter().all(|word| name.contains(word))
+            })
+            .collect();
+        found.sort_by_key(|(_, person)| person.name.to_lowercase());
+        let items = found
+            .into_iter()
+            .map(|(id, person)| {
+                let me = self.is_me(&id);
+                json!({
+                    "id": id,
+                    "name": person.name,
+                    "me": me,
+                    // The user is a member of all of them.
+                    "chat_id": person.chat_id.filter(|_| !me),
+                })
+            })
+            .collect();
+        asked.page.cut(items)
+    }
+
+    /// Without people it is the user's own.
+    async fn presence(&self, asked: PresenceAsked) -> Answer {
+        let mut ids = asked.people;
+        if ids.is_empty() {
+            let me = self.source.me_id();
+            ids.push(me.ok_or_else(|| Failure::from_source(SourceError::NotConnected))?);
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()));
+        if ids.len() > MAX_PRESENCE_PEOPLE {
+            return Err(Failure::argument(format!(
+                "ask for at most {MAX_PRESENCE_PEOPLE} people"
+            )));
+        }
+        let names = || {
+            let known = self.known_people()?;
+            ids.iter()
+                .map(|id| match known.get(id) {
+                    Some(person) => Ok(Some(person.name.clone())),
+                    None if self.is_me(id) => Ok(None),
+                    None => Err(Failure::not_found(format!("no person {id}"))),
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        names()?;
+        let found = tokio::time::timeout(REFRESH_TIMEOUT, self.source.presences(&ids))
+            .await
+            .map_err(|_| Failure::new("unavailable", "presence lookup timed out"))?
+            .map_err(Failure::from_source)?;
+        // The user may have changed the settings meanwhile.
+        let items: Vec<Value> = names()?
+            .into_iter()
+            .zip(&ids)
+            .map(|(name, id)| {
+                let known = found.iter().find(|known| known.user_id == *id);
+                json!({
+                    "id": id,
+                    "name": name,
+                    "me": self.is_me(id),
+                    "availability": known.map(|known| &known.availability),
+                    "activity": known.and_then(|known| known.activity.as_ref()),
+                })
+            })
+            .collect();
+        Ok(json!({"items": items, "next_cursor": null}))
     }
 
     async fn messages(&self, asked: MessagesAsked) -> Answer {

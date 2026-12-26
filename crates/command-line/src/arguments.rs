@@ -60,6 +60,16 @@ pub enum Noun {
         #[command(subcommand)]
         verb: MemberVerb,
     },
+    /// People in the chats you allowed.
+    Person {
+        #[command(subcommand)]
+        verb: PersonVerb,
+    },
+    /// Whether somebody is available, busy or away.
+    Presence {
+        #[command(subcommand)]
+        verb: PresenceVerb,
+    },
     /// Messages.
     Message {
         #[command(subcommand)]
@@ -237,6 +247,22 @@ pub enum MemberVerb {
         #[command(flatten)]
         extents: Extents,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PersonVerb {
+    /// By a part of the name.
+    Search {
+        query: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PresenceVerb {
+    /// Of up to 20 people by their id, without one your own.
+    Get { people: Vec<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -573,6 +599,51 @@ pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> 
     .await
 }
 
+fn person_line(item: &Value) -> String {
+    let own = if item["me"] == true { " (me)" } else { "" };
+    let state = match item["availability"].as_str() {
+        Some(availability) => format!("  {availability}"),
+        None => String::new(),
+    };
+    let (name, id) = (text_of(item, "name"), text_of(item, "id"));
+    format!("{name}{own}{state}  {id}")
+}
+
+pub async fn person(verb: PersonVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let PersonVerb::Search { query, extents } = verb;
+    let client = Client::new()?;
+    let asked = asked([("query", json!(query))]);
+    list(
+        &client,
+        ["person", "search"],
+        asked,
+        &extents,
+        printer,
+        person_line,
+    )
+    .await
+}
+
+pub async fn presence(verb: PresenceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let PresenceVerb::Get { people } = verb;
+    let client = Client::new()?;
+    let extents = Extents {
+        limit: 1,
+        cursor: None,
+        all: true,
+    };
+    let asked = asked([("people", json!(people))]);
+    list(
+        &client,
+        ["presence", "get"],
+        asked,
+        &extents,
+        printer,
+        person_line,
+    )
+    .await
+}
+
 pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failure> {
     let MemberVerb::List {
         conversation,
@@ -590,15 +661,7 @@ pub async fn member(verb: MemberVerb, printer: &mut Printer) -> Result<(), Failu
         asked,
         &extents,
         printer,
-        |item| {
-            let own = if item["me"] == true { " (me)" } else { "" };
-            let state = match item["availability"].as_str() {
-                Some(availability) => format!("  {availability}"),
-                None => String::new(),
-            };
-            let (name, id) = (text_of(item, "name"), text_of(item, "id"));
-            format!("{name}{own}{state}  {id}")
-        },
+        person_line,
     )
     .await
 }
@@ -902,6 +965,10 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams person search ada --limit 5"));
+        assert!(!parses("teams person search"));
+        assert!(parses("teams presence get"));
+        assert!(parses("teams presence get 8:orgid:a 8:orgid:b"));
         assert!(parses("teams draft set 19:x hello"));
         assert!(!parses("teams draft set 19:x"));
         assert!(parses("teams message send 19:x hello --at +1d"));

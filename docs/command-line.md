@@ -55,13 +55,18 @@ teams message list --state scheduled
 
 Shows what you scheduled in Teams, of all allowed conversations or of one, the next one first. `time` is when it goes out. `message get`, `edit` and `delete` do not work on these messages yet, so change them in the app.
 
-## Who is available
+## People and who is available
 
 ```bash
+teams person search "ada"
+teams presence get
+teams presence get "PERSON_ID" "PERSON_ID"
 teams member list "19:abc@thread.v2" --presence -o json | jq -r '.items[] | select(.availability == "Available") | .name'
 ```
 
 Works for the members of a chat you allowed, not for channels. `availability` is empty for people whose status Teams does not tell.
+
+`person search` and `presence get` know only the people in chats you allowed, not everybody in your organization. `chat_id` is your chat with that person, when you allowed it. `presence get` without a person is your own status.
 
 ## Exit codes
 

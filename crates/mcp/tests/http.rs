@@ -3039,6 +3039,45 @@ async fn the_command_lists_scheduled_messages_of_allowed_conversations() {
 }
 
 #[tokio::test]
+async fn the_command_finds_only_people_of_allowed_chats() {
+    let harness = Harness::start(false).await;
+    let person = |user_id: &str, name: &str| MemberRecord {
+        user_id: Some(user_id.to_owned()),
+        display_name: name.to_owned(),
+    };
+    let mut hidden = harness.store.chat(HIDDEN_CHAT).unwrap().unwrap();
+    hidden.members = vec![person("user-eve", "Eve Example")];
+    harness.store.upsert_chats(&[hidden]).unwrap();
+
+    let (status, list) = command(&harness, "person/search", json!({"query": "EXAM ada"})).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(
+        list["items"],
+        json!([{"id": "user-ada", "name": "Ada Example", "me": false, "chat_id": null}])
+    );
+    let (_, list) = command(&harness, "person/search", json!({"query": "eve"})).await;
+    assert_eq!(list["items"], json!([]));
+
+    let asked = json!({"people": ["user-ada", "user-bob", "user-ada"]});
+    let (status, list) = command(&harness, "presence/get", asked).await;
+    assert_eq!(status, 200, "{list}");
+    let states: Vec<&Value> = (list["items"].as_array().unwrap().iter())
+        .map(|item| &item["availability"])
+        .collect();
+    assert_eq!(states, [&json!("Busy"), &Value::Null]);
+    let (_, own) = command(&harness, "presence/get", json!({})).await;
+    assert_eq!(own["items"][0]["me"], true);
+
+    for (path, asked, expected) in [
+        ("person/search", json!({"query": " "}), 400),
+        ("presence/get", json!({"people": ["user-eve"]}), 404),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+}
+
+#[tokio::test]
 async fn the_command_shows_who_is_available_in_a_chat() {
     let harness = Harness::start(false).await;
     let asked = json!({"conversation": ALLOWED_CHAT, "presence": true});
