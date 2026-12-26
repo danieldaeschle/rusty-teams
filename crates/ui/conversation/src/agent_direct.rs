@@ -534,6 +534,7 @@ fn send_batch(
         let mut hold_notice: Option<HoldReason> = None;
 
         for (index, text) in messages.iter().enumerate() {
+            // The first one goes at once, like any accepted draft.
             if index > 0 {
                 let can_continue =
                     cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
@@ -557,27 +558,25 @@ fn send_batch(
                     hold_notice = Some(hold);
                     break;
                 }
-            }
 
-            let typing_engine = engine.clone();
-            let typing_conv = conversation_id.clone();
-            let typing_root = thread_root_id.clone();
-            let _ = runtime::spawn(async move {
-                typing_engine
-                    .send_typing(&typing_conv, typing_root.as_deref())
-                    .await
-            })
-            .await;
+                let typing_engine = engine.clone();
+                let typing_conv = conversation_id.clone();
+                let typing_root = thread_root_id.clone();
+                let _ = runtime::spawn(async move {
+                    typing_engine
+                        .send_typing(&typing_conv, typing_root.as_deref())
+                        .await
+                })
+                .await;
 
-            let pause = typing_pause(text);
-            let tick = std::time::Duration::from_millis(200);
-            let mut elapsed = std::time::Duration::ZERO;
-            let mut paused_by_other: Option<HoldReason> = None;
-            while elapsed < pause {
-                let step = tick.min(pause - elapsed);
-                cx.background_executor().timer(step).await;
-                elapsed += step;
-                if index > 0 {
+                let pause = typing_pause(text);
+                let tick = std::time::Duration::from_millis(200);
+                let mut elapsed = std::time::Duration::ZERO;
+                let mut paused_by_other: Option<HoldReason> = None;
+                while elapsed < pause {
+                    let step = tick.min(pause - elapsed);
+                    cx.background_executor().timer(step).await;
+                    elapsed += step;
                     let can_continue =
                         cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
                     if !can_continue {
@@ -598,11 +597,11 @@ fn send_batch(
                         break;
                     }
                 }
-            }
-            if let Some(hold) = paused_by_other {
-                reason = Some(hold.event_reason());
-                hold_notice = Some(hold);
-                break;
+                if let Some(hold) = paused_by_other {
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
             }
 
             let msg_outgoing = Outgoing {
