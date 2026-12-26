@@ -4944,6 +4944,19 @@ mod tests {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
+        let (handle, view) = channel_view_in(cx, &store, channel);
+        (handle, view, store)
+    }
+
+    /// A view of a channel on a store that may hold drafts of an earlier session.
+    fn channel_view_in(
+        cx: &mut TestAppContext,
+        store: &Arc<Store>,
+        channel: &str,
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::Entity<ConversationView>,
+    ) {
         let state_store = store.clone();
         let (handle, view) = cx.update(|cx| {
             let app = cx.new(|_| {
@@ -4962,7 +4975,7 @@ mod tests {
             .unwrap()
         });
         cx.run_until_parked();
-        (handle.into(), view, store)
+        (handle.into(), view)
     }
 
     #[gpui_kit::test]
@@ -5098,6 +5111,111 @@ mod tests {
         let edit = submitted.take().expect("the edit is sent");
         assert_eq!(edit.subject.as_deref(), Some("New title"));
         assert!(edit.edit.is_some_and(|edit| edit.post));
+    }
+
+    fn type_a_titled_post(
+        view: &mut ConversationView,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<ConversationView>,
+    ) {
+        view.sync_chat_subject(cx);
+        view.restore_subject(Some("Release plan"), window, cx);
+        view.set_composer_text("the plan", window, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_post_comes_back_with_its_subject_and_text(cx: &mut TestAppContext) {
+        let (handle, view, _) = channel_view(cx, THREADS_CHANNEL);
+        step(cx, handle, &view, type_a_titled_post);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let mut outgoing = view.composer.read(cx).unsent(cx).unwrap();
+                outgoing.subject = view.take_subject(window, cx);
+                assert_eq!(outgoing.subject.as_deref(), Some("Release plan"));
+                // What a send does: the box is emptied while the post is on its way.
+                view.set_composer_text("", window, cx);
+                assert!(!view.has_subject(cx));
+                assert!(view.composer.read(cx).unsent(cx).is_none());
+                view.restore_unsent("Could not send", &outgoing, None, window, cx);
+                let composer = view.composer.read(cx);
+                assert_eq!(composer.unsent(cx).unwrap().text(), "the plan");
+                assert_eq!(view.subject.read(cx).value().as_ref(), "Release plan");
+                assert!(view.notice.is_some(), "the user is told");
+                assert!(!view.new_post_open, "no card opens for it");
+                assert!(composer.has_chat_subject());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_titled_post_is_there_after_a_restart(cx: &mut TestAppContext) {
+        let (handle, view, store) = channel_view(cx, THREADS_CHANNEL);
+        step(cx, handle, &view, type_a_titled_post);
+        cx.update(|cx| {
+            let composer = view.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| composer.save_draft_now(cx));
+        });
+        let (second, restarted) = channel_view_in(cx, &store, THREADS_CHANNEL);
+        let text = step(cx, second, &restarted, |_, _, _| {});
+        assert_eq!(text, holds("the plan", None));
+        cx.update(|cx| {
+            let view = restarted.read(cx);
+            assert_eq!(view.subject.read(cx).value().as_ref(), "Release plan");
+            assert!(!view.new_post_open);
+        });
+        // A title without any text is a draft as well.
+        step(cx, second, &restarted, |view, window, cx| {
+            view.set_composer_text("", window, cx);
+            view.composer
+                .update(cx, |composer, cx| composer.save_draft_now(cx));
+        });
+        let (third, again) = channel_view_in(cx, &store, THREADS_CHANNEL);
+        step(cx, third, &again, |_, _, _| {});
+        cx.update(|cx| {
+            let view = again.read(cx);
+            assert_eq!(view.subject.read(cx).value().as_ref(), "Release plan");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_subject_does_not_follow_the_user_into_a_chat(cx: &mut TestAppContext) {
+        let (handle, view, _) = channel_view(cx, THREADS_CHANNEL);
+        step(cx, handle, &view, type_a_titled_post);
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(Selection::Chat("demo-chat-1".into()), window, cx)
+        });
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        step(cx, handle, &view, |view, window, cx| {
+            view.set_composer_text("hello", window, cx)
+        });
+        cx.update(|cx| {
+            let composer = view.read(cx).composer.read(cx);
+            assert!(!composer.has_chat_subject());
+            assert_eq!(composer.unsent(cx).unwrap().subject, None);
+        });
+        // The new chat takes the box as well.
+        step(cx, handle, &view, |view, window, cx| {
+            view.enter_draft(window, cx)
+        });
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.update(|cx| assert!(!view.read(cx).composer.read(cx).has_chat_subject()));
+    }
+
+    #[gpui_kit::test]
+    fn starting_a_post_puts_the_cursor_in_the_chat_composer(cx: &mut TestAppContext) {
+        let (handle, view, _) = channel_view(cx, THREADS_CHANNEL);
+        step(cx, handle, &view, |view, window, cx| {
+            view.start_channel_post(window, cx)
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let composer = view.read(cx).composer.clone();
+            assert!(composer.read(cx).has_focus(window, cx));
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
