@@ -143,10 +143,28 @@ pub fn drop_slot(
     step: i64,
 ) -> Option<(NaiveDate, i64)> {
     let step = step.max(1);
-    let steps = (travel / hour_height * 60. / step as f32).round() as i64;
+    let steps = whole_steps(travel, hour_height, step);
     let earliest = -(origin / step);
     let latest = ((MINUTES_PER_DAY - 1 - duration - origin) / step).max(0);
     Some((column?, origin + steps.clamp(earliest, latest) * step))
+}
+
+/// Steps like `drop_slot`; at least one step long and never past midnight.
+pub fn resized_duration(
+    origin: i64,
+    duration: i64,
+    travel: f32,
+    hour_height: f32,
+    step: i64,
+) -> i64 {
+    let step = step.max(1);
+    let earliest = -((duration - step) / step);
+    let latest = ((MINUTES_PER_DAY - 1 - duration - origin) / step).max(0);
+    duration + whole_steps(travel, hour_height, step).clamp(earliest, latest) * step
+}
+
+fn whole_steps(travel: f32, hour_height: f32, step: i64) -> i64 {
+    (travel / hour_height * 60. / step as f32).round() as i64
 }
 
 /// Both grid steps and everything between them, whichever way the pointer moved.
@@ -347,6 +365,27 @@ mod tests {
         for (column, origin, duration, travel, expected) in cases {
             let landed = drop_slot(column, origin, duration, travel, HOUR, 30);
             assert_eq!(landed, expected, "{origin} + {travel}px");
+        }
+    }
+
+    #[test]
+    fn a_dragged_end_stays_between_one_step_and_midnight() {
+        let at = |hours: f32| hours * HOUR;
+        // origin, duration, travel, expected; half-hour steps.
+        let cases = [
+            (600, 60, at(1.), 120),
+            (600, 60, 5., 60),
+            // A meeting off the grid keeps its offset.
+            (600, 45, at(0.5), 75),
+            (600, 60, at(-3.), 30),
+            (600, 45, at(-3.), 45),
+            // Shorter than a step: it can grow, not shrink.
+            (600, 15, at(-1.), 15),
+            (1320, 60, at(3.), 90),
+        ];
+        for (origin, duration, travel, expected) in cases {
+            let length = resized_duration(origin, duration, travel, HOUR, 30);
+            assert_eq!(length, expected, "{origin} + {duration} + {travel}px");
         }
     }
 

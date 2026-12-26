@@ -206,12 +206,13 @@ impl CalendarState {
             && self.calendar_week.events.contains(event)
     }
 
-    /// Shows the meeting at `start` at once, for `series` every loaded occurrence at that time of
-    /// day, and takes it back when Outlook refuses the move.
+    /// Shows the meeting from `start` to `end` at once, and takes it back when Outlook refuses.
+    /// `series` moves every loaded occurrence to `start`'s time of day and keeps its length.
     pub fn move_calendar_event(
         &mut self,
         event: &CalendarEvent,
         start: DateTime<Utc>,
+        end: DateTime<Utc>,
         series: bool,
         cx: &mut Context<Self>,
     ) {
@@ -250,7 +251,7 @@ impl CalendarState {
             .map(|(id, from, to)| {
                 let (from, to) = match master {
                     Some(_) => series_times(zone, (*from, *to), start),
-                    None => (start, start + (*to - *from)),
+                    None => (start, end),
                 };
                 (id.clone(), from, to)
             })
@@ -260,7 +261,7 @@ impl CalendarState {
         }
         let saved = app.update(cx, |app, cx| match master {
             Some(master) => app.move_series(master, event.start, start, cx),
-            None => app.move_meeting(event, start, cx),
+            None => app.move_meeting(event, start, end, cx),
         });
         cx.spawn(async move |this, cx| {
             let outcome = saved.await.unwrap_or_else(|error| Err(error.to_string()));
@@ -451,7 +452,7 @@ mod tests {
         let (_app, calendar) = loaded(&[monday.clone()], Mode::default(), cx);
         calendar.update(cx, |state, cx| {
             let to = monday.start + chrono::Duration::hours(1);
-            state.move_calendar_event(&monday, to, true, cx);
+            state.move_calendar_event(&monday, to, to + (monday.end - monday.start), true, cx);
             state.calendar_week.events = vec![next_week.clone()];
             assert!(!state.can_move_event(&next_week));
         });
@@ -469,7 +470,13 @@ mod tests {
         let hour = chrono::Duration::hours(1);
         let (_app, calendar) = loaded(&events, mode, cx);
         calendar.update(cx, |state, cx| {
-            state.move_calendar_event(&events[0], events[0].start + hour, true, cx)
+            state.move_calendar_event(
+                &events[0],
+                events[0].start + hour,
+                events[0].end + hour,
+                true,
+                cx,
+            )
         });
         // Read before the demo's refresh makes its events again.
         assert_eq!(
@@ -492,7 +499,7 @@ mod tests {
         let (_app, calendar) = loaded(&events, mode, cx);
         let to = events[1].start + hour;
         calendar.update(cx, |state, cx| {
-            state.move_calendar_event(&events[1], to, true, cx)
+            state.move_calendar_event(&events[1], to, to + hour, true, cx)
         });
         let local = |moment: DateTime<Utc>| moment.with_timezone(&Local);
         let moved = starts(&calendar, cx);
@@ -512,7 +519,13 @@ mod tests {
             let (app, calendar) = loaded(&events, Mode::default(), cx);
             let to = events[0].start + chrono::Duration::hours(1);
             calendar.update(cx, |state, cx| {
-                state.move_calendar_event(&events[0], to, series, cx);
+                state.move_calendar_event(
+                    &events[0],
+                    to,
+                    to + chrono::Duration::hours(1),
+                    series,
+                    cx,
+                );
                 assert_eq!(state.calendar_week.events[0].start, to);
                 assert_eq!(state.calendar_week.events[1] != events[1], series);
             });
