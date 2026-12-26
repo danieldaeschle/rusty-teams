@@ -9249,6 +9249,29 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_open_downloads_focused(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "escape");
+        visual.dispatch_action(OpenChatsTab);
+        visual.run_until_parked();
+        open_downloads_popover(&mut visual, &state);
+        let in_popover = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("Popover"))
+            })
+        };
+        assert!(in_popover(&mut visual), "the open list has the keys");
+        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.run_until_parked();
+        assert!(in_popover(&mut visual));
+    }
+
+    #[gpui_kit::test]
     fn opening_the_calendar_leaves_the_search_field_focused(cx: &mut TestAppContext) {
         let (handle, _state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

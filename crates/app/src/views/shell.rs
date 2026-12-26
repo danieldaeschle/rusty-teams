@@ -618,7 +618,8 @@ impl AppShell {
                     this.restored_tab_unseen = false;
                     // A restored calendar gets the keys while the start screen still covers it.
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar
-                        && (this.splash.covers_window() || !this.covers_calendar(window, cx))
+                        && (this.splash.covers_window()
+                            || !(in_open_popover(window) || this.covers_calendar(window, cx)))
                     {
                         this.restore_focus(window, cx);
                     }
@@ -2001,6 +2002,13 @@ impl AppShell {
     }
 }
 
+fn in_open_popover(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("Popover"))
+}
+
 fn in_open_menu(window: &Window) -> bool {
     window
         .context_stack()
@@ -2252,11 +2260,7 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
-                let in_popover = window
-                    .context_stack()
-                    .iter()
-                    .any(|context| context.contains("Popover"));
-                if !in_popover && !this.covers_calendar(window, cx) {
+                if !in_open_popover(window) && !this.covers_calendar(window, cx) {
                     this.calendar
                         .update(cx, |calendar, cx| calendar.focus(window, cx));
                 }
