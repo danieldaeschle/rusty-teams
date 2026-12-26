@@ -13,8 +13,8 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::loaded_accounts::{
-    self, ACCOUNT_RAIL_FLAG, ACCOUNT_TABS_FLAG, AccountSettings, account_rail_forced,
-    account_tabs_forced,
+    self, ACCOUNT_RAIL_FLAG, ACCOUNT_TABS_FLAG, AccountSettings, EXPANDED_TABS_FLAG,
+    account_rail_forced, account_tabs_forced, expanded_tabs_forced,
 };
 use crate::theme;
 use crate::views::app_hooks;
@@ -50,6 +50,7 @@ pub fn render(cx: &App) -> Div {
         .child(caption(tr("settings.caption.experimental")))
         .child(rail_row(cx))
         .child(tabs_row(cx))
+        .child(expanded_row(cx))
 }
 
 /// The account: who is signed in, else its address, with Sign out, or Remove when nobody is
@@ -173,4 +174,31 @@ fn tabs_row(cx: &App) -> Stateful<Div> {
         on,
     )
     .on_click(move |_, _, cx| loaded_accounts::set_account_tabs(!on, cx))
+}
+
+/// The expanded account tabs: the tab grows to double height and shows the account's
+/// per-module unread. Only visible while the account tabs are on at all.
+fn expanded_row(cx: &App) -> Stateful<Div> {
+    if expanded_tabs_forced(cx) {
+        return locked_toggle_row(
+            "settings-expanded-account-tabs",
+            tr("settings.accounts_orgs.expanded"),
+            tr_with(
+                "settings.accounts_orgs.expanded_forced",
+                &[("flag", EXPANDED_TABS_FLAG)],
+            ),
+            theme::text_muted(),
+            true,
+        )
+        .opacity(DISABLED_OPACITY);
+    }
+    let on = loaded_accounts::expanded_tabs_saved(cx);
+    toggle_row(
+        "settings-expanded-account-tabs",
+        tr("settings.accounts_orgs.expanded"),
+        tr("settings.accounts_orgs.expanded_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| loaded_accounts::set_expanded_tabs(!on, cx))
 }

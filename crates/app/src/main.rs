@@ -101,6 +101,8 @@ struct Arguments {
     account_rail: bool,
     /// The experimental account tab bar in the title bar, off unless asked for.
     account_tabs: bool,
+    /// The expanded account tabs with their per-module counts, off unless asked for.
+    expanded_tabs: bool,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -135,6 +137,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             "--channels-tab" => arguments.channels_tab = true,
             views::rail::ACCOUNT_RAIL_FLAG => arguments.account_rail = true,
             views::ACCOUNT_TABS_FLAG => arguments.account_tabs = true,
+            views::EXPANDED_TABS_FLAG => arguments.expanded_tabs = true,
             autostart::AUTOSTART_FLAG => arguments.autostart = true,
             "--demo-sync" => {
                 arguments.demo_sync = input
@@ -244,7 +247,7 @@ fn data_path(name: &str) -> PathBuf {
 
 fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
     let min_size = size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT));
-    let mut options = views::title_bar::window_options();
+    let mut options = views::title_bar::window_options(views::title_bar::title_bar_height(cx));
     window_placement::apply_main_window_placement(
         &mut options,
         store,
@@ -501,6 +504,9 @@ fn main() {
             }
             if arguments.account_tabs {
                 views::enable_account_tabs(cx);
+            }
+            if arguments.expanded_tabs {
+                views::enable_expanded_tabs(cx);
             }
             let accounts = loaded_accounts::install(loaded_on_exit.clone(), cx);
             let channels_tab = arguments.channels_tab;
@@ -763,5 +769,12 @@ mod tests {
         assert!(!parse(&["--demo"]).expect("parsed").account_tabs);
         let arguments = parse(&["--demo", crate::views::ACCOUNT_TABS_FLAG]).expect("parsed");
         assert!(arguments.account_tabs);
+    }
+
+    #[test]
+    fn the_expanded_tabs_are_off_unless_asked_for() {
+        assert!(!parse(&["--demo"]).expect("parsed").expanded_tabs);
+        let arguments = parse(&["--demo", crate::views::EXPANDED_TABS_FLAG]).expect("parsed");
+        assert!(arguments.expanded_tabs);
     }
 }

@@ -22,6 +22,9 @@ pub struct Accounts {
     /// The experimental account tab bar in the title bar, for every account.
     #[serde(default)]
     pub account_tabs: bool,
+    /// The expanded account tabs with their per-module counts, for every account.
+    #[serde(default)]
+    pub expanded_tabs: bool,
     /// Orgs turned off in Settings > Accounts and orgs, by account.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inactive_orgs: Vec<InactiveOrgs>,
@@ -49,6 +52,7 @@ impl Accounts {
             shown: saved.shown,
             account_rail: saved.account_rail,
             account_tabs: saved.account_tabs,
+            expanded_tabs: saved.expanded_tabs,
             inactive_orgs: saved.inactive_orgs,
         };
         for slot in saved.slots {
@@ -228,6 +232,7 @@ mod tests {
             shown: named("work"),
             account_rail: true,
             account_tabs: true,
+            expanded_tabs: true,
             inactive_orgs: vec![InactiveOrgs {
                 slot: named("work"),
                 orgs: vec!["tenant-b".to_owned()],
@@ -351,6 +356,7 @@ mod tests {
         let accounts = Accounts::load(&path).unwrap();
         assert!(!accounts.account_rail);
         assert!(!accounts.account_tabs);
+        assert!(!accounts.expanded_tabs);
         assert!(accounts.inactive_orgs.is_empty());
     }
 

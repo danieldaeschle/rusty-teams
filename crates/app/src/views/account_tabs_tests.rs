@@ -34,6 +34,25 @@ fn tab_selector(index: usize) -> &'static str {
     Box::leak(format!("shell/title-bar/account-tabs/tab-{index}").into_boxed_str())
 }
 
+/// Leaks `text`, so `debug_bounds` can hold it for the rest of the run.
+fn leaked(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+/// The debug selector of the module icon of `module` on the tab at `index`.
+fn module_selector(index: usize, module: &str) -> &'static str {
+    leaked(format!(
+        "shell/title-bar/account-tabs/tab-{index}/module-{module}"
+    ))
+}
+
+/// The debug selector of the unread count of `module` on the tab at `index`.
+fn module_count_selector(index: usize, module: &str) -> &'static str {
+    leaked(format!(
+        "shell/title-bar/account-tabs/tab-{index}/module-{module}/count"
+    ))
+}
+
 /// The rendered account tabs, counted by their debug selectors.
 fn tab_count(visual: &mut VisualTestContext) -> usize {
     (0..)
@@ -474,5 +493,135 @@ fn an_account_with_a_single_org_shows_no_dropdown(cx: &mut TestAppContext) {
     assert!(
         visual.debug_bounds("popup-menu").is_none(),
         "a single-org account has no dropdown"
+    );
+}
+
+#[gpui_kit::test]
+fn the_expanded_tabs_show_the_module_icons_of_every_account(cx: &mut TestAppContext) {
+    let (_accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| {
+        loaded_accounts::set_account_tabs(true, cx);
+        loaded_accounts::set_expanded_tabs(true, cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(tab_count(&mut visual), 2);
+    for index in 0..2 {
+        assert!(
+            visual
+                .debug_bounds(module_selector(index, "chat"))
+                .is_some(),
+            "the expanded tab shows the module icon row"
+        );
+    }
+    assert!(
+        visual
+            .debug_bounds(module_count_selector(1, "chat"))
+            .is_some(),
+        "the waiting account's unread chats count beside its chat icon"
+    );
+    for index in 0..2 {
+        assert!(
+            visual
+                .debug_bounds(module_count_selector(index, "teams"))
+                .is_none(),
+            "teams has no count of its own: its unread is inside the chat count"
+        );
+    }
+    let tab = tab_bounds(&mut visual, 0);
+    assert!(
+        (f32::from(tab.size.height) - 80.).abs() < 0.5,
+        "the expanded tab is double height: {}",
+        tab.size.height
+    );
+    let bar = visual
+        .debug_bounds("shell/title-bar")
+        .expect("the title bar is rendered");
+    assert!(
+        (f32::from(bar.size.height) - 96.).abs() < 0.5,
+        "the expanded tabs grow the chrome: {}",
+        bar.size.height
+    );
+    assert!(
+        f32::from(tab.top()) >= f32::from(bar.top())
+            && f32::from(tab.bottom()) <= f32::from(bar.bottom()),
+        "the taller tab stays inside the taller chrome"
+    );
+}
+
+#[gpui_kit::test]
+fn the_expanded_tabs_keep_the_controls_inside_the_window(cx: &mut TestAppContext) {
+    let (_accounts, homes) = tests::demo_accounts("account-tabs-demo", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| {
+        loaded_accounts::set_account_tabs(true, cx);
+        loaded_accounts::set_expanded_tabs(true, cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(tab_count(&mut visual), 4, "one tab per demo account");
+    let width = visual.update(|window, _| f32::from(window.viewport_size().width));
+    let mut trailing = None;
+    for _ in 0..3 {
+        visual.update(|window, cx| window.render_frame(cx));
+        for index in 0..4 {
+            let tab = tab_bounds(&mut visual, index);
+            assert!(
+                f32::from(tab.size.width) <= 240. + 0.5,
+                "the expanded tab {index} passes its cap: {tab:?}"
+            );
+        }
+        trailing = visual.debug_bounds("shell/title-bar/trailing");
+    }
+    let trailing = trailing.expect("the controls stay visible beside the tabs");
+    assert!(
+        f32::from(trailing.right()) <= width,
+        "the controls leave the window: {trailing:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_expanded_setting_switches_the_height_and_slim_mode_stays_as_it_was(cx: &mut TestAppContext) {
+    let (_accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    let bar_height = |visual: &mut VisualTestContext| {
+        f32::from(
+            visual
+                .debug_bounds("shell/title-bar")
+                .expect("the title bar is rendered")
+                .size
+                .height,
+        )
+    };
+    assert!(
+        (bar_height(&mut visual) - 48.).abs() < 0.5,
+        "slim keeps the 48 px chrome"
+    );
+    assert!(
+        (f32::from(tab_bounds(&mut visual, 0).size.height) - 28.).abs() < 0.5,
+        "slim keeps the slim tab"
+    );
+    assert!(
+        visual.debug_bounds(module_selector(0, "chat")).is_none(),
+        "slim shows no module icons"
+    );
+
+    cx.update(|cx| loaded_accounts::set_expanded_tabs(true, cx));
+    visual.run_until_parked();
+    assert!(
+        (bar_height(&mut visual) - 96.).abs() < 0.5,
+        "expanded grows the chrome"
+    );
+
+    cx.update(|cx| loaded_accounts::set_expanded_tabs(false, cx));
+    visual.run_until_parked();
+    assert!(
+        (bar_height(&mut visual) - 48.).abs() < 0.5,
+        "off again, the chrome is back to 48"
+    );
+    assert!(
+        visual.debug_bounds(module_selector(0, "chat")).is_none(),
+        "no module icons are left behind"
     );
 }

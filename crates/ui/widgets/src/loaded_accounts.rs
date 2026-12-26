@@ -91,6 +91,8 @@ pub struct AccountHooks {
     pub set_account_rail: fn(bool, &mut App),
     pub account_tabs_saved: fn(&App) -> bool,
     pub set_account_tabs: fn(bool, &mut App),
+    pub expanded_tabs_saved: fn(&App) -> bool,
+    pub set_expanded_tabs: fn(bool, &mut App),
     pub observe: fn(Box<dyn Fn(&mut App)>, &mut App) -> Option<Subscription>,
 }
 
@@ -279,5 +281,42 @@ pub fn account_tabs_on(cx: &App) -> bool {
 pub fn set_account_tabs(on: bool, cx: &mut App) {
     if let Some(hooks) = hooks(cx) {
         (hooks.set_account_tabs)(on, cx);
+    }
+}
+
+/// Turns on the expanded account tabs, with their per-module counts and the taller chrome, for
+/// one run; Settings > Accounts and orgs turns them on for good. Not a Teams feature, like the
+/// tabs themselves.
+pub const EXPANDED_TABS_FLAG: &str = "--expanded-account-tabs";
+
+/// Present when the app started with [`EXPANDED_TABS_FLAG`].
+struct ExpandedTabs;
+
+impl Global for ExpandedTabs {}
+
+pub fn enable_expanded_tabs(cx: &mut App) {
+    cx.set_global(ExpandedTabs);
+}
+
+/// Whether the start flag turns the expanded tabs on for this run, whatever the setting says.
+pub fn expanded_tabs_forced(cx: &App) -> bool {
+    cx.has_global::<ExpandedTabs>()
+}
+
+/// Whether the expanded tabs are on, as saved for the whole app.
+pub fn expanded_tabs_saved(cx: &App) -> bool {
+    hooks(cx).is_some_and(|hooks| (hooks.expanded_tabs_saved)(cx))
+}
+
+/// Whether the account tabs show expanded, with their per-module counts: the start flag, else
+/// Settings > Accounts and orgs. Only meaningful while the account tabs show.
+pub fn expanded_tabs_on(cx: &App) -> bool {
+    expanded_tabs_forced(cx) || expanded_tabs_saved(cx)
+}
+
+/// Saves whether the account tabs show expanded. Deferred.
+pub fn set_expanded_tabs(on: bool, cx: &mut App) {
+    if let Some(hooks) = hooks(cx) {
+        (hooks.set_expanded_tabs)(on, cx);
     }
 }

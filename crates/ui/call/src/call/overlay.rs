@@ -404,7 +404,8 @@ impl CallWindows {
     }
 
     fn stage_options(title: String, cx: &App) -> WindowOptions {
-        let mut options = crate::views::title_bar::window_options();
+        let mut options =
+            crate::views::title_bar::window_options(crate::views::title_bar::TITLE_BAR_HEIGHT);
         options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(px(CALL_WINDOW_SIZE.0), px(CALL_WINDOW_SIZE.1)),

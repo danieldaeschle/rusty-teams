@@ -55,6 +55,9 @@ settings:
     tabs: "Account tabs (experimental)"
     tabs_detail: "A tab for each account in the title bar. Select one to switch to it."
     tabs_forced: "On for this run: the app started with %{flag}."
+    expanded: "Expanded account tabs"
+    expanded_detail: "Each tab grows and shows the unread of every module of its account."
+    expanded_forced: "On for this run: the app started with %{flag}."
     remove: "Remove"
   search:
     no_results: No settings found
@@ -470,6 +473,8 @@ rail:
   shortcut_calendar: Open Calendar
   shortcut_calls: Show Calls
   shortcut_agents: Open Agents
+account_tabs:
+  teams_in_chat: "Team and channel unread is included in Chat"
 app_menu:
   about: "About %{app}"
   settings: Settings…

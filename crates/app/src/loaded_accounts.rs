@@ -142,6 +142,8 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         set_account_rail,
         account_tabs_saved,
         set_account_tabs,
+        expanded_tabs_saved,
+        set_expanded_tabs,
         observe: |changed, cx| {
             let accounts = handle(cx)?;
             Some(cx.observe(&accounts, move |_, cx| changed(cx)))
@@ -271,6 +273,27 @@ pub fn set_account_tabs(on: bool, cx: &mut App) {
         accounts.update(cx, |accounts, cx| {
             if accounts.list.account_tabs != on {
                 accounts.list.account_tabs = on;
+                accounts.save_list();
+                cx.notify();
+            }
+        })
+    });
+}
+
+/// Whether the account tabs show expanded, as saved for the whole app.
+pub fn expanded_tabs_saved(cx: &App) -> bool {
+    handle(cx).is_some_and(|accounts| accounts.read(cx).list.expanded_tabs)
+}
+
+/// Saves whether the account tabs show expanded. Deferred like [`set_account_tabs`].
+pub fn set_expanded_tabs(on: bool, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            if accounts.list.expanded_tabs != on {
+                accounts.list.expanded_tabs = on;
                 accounts.save_list();
                 cx.notify();
             }

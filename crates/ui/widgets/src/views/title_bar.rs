@@ -10,10 +10,24 @@ use super::widgets::icon;
 use crate::app_state::Mode;
 use crate::appearance::AppIcon;
 use crate::i18n::tr;
+use crate::loaded_accounts::{account_tabs_on, expanded_tabs_on};
 use crate::theme;
 use crate::updater::UpdateStatus;
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
+/// The chrome with the expanded account tabs: the slim 48 px row and the module icon row under
+/// the account names.
+pub const EXPANDED_TITLE_BAR_HEIGHT: f32 = 96.;
+
+/// The height of the main window's top chrome: the double height while the expanded account
+/// tabs show, else the Teams 48 px. Every other window keeps [`TITLE_BAR_HEIGHT`].
+pub fn title_bar_height(cx: &App) -> f32 {
+    if expanded_tabs_on(cx) && account_tabs_on(cx) {
+        EXPANDED_TITLE_BAR_HEIGHT
+    } else {
+        TITLE_BAR_HEIGHT
+    }
+}
 const SEARCH_WIDTH: f32 = 470.;
 const SEARCH_MIN_WIDTH: f32 = 240.;
 const SEARCH_MIN_VISIBLE_WIDTH: f32 = 36.;
@@ -29,13 +43,15 @@ const TRAFFIC_LIGHT_LEFT: f32 = 9.;
 /// The same 80 px the title bar keeps free on macOS (`TITLE_BAR_LEFT_PADDING` in gpui-component).
 pub const TRAFFIC_LIGHTS_INSET: f32 = 80.;
 
-/// Base options for a window that renders a [`TitleBar`] of [`TITLE_BAR_HEIGHT`], with the macOS traffic lights centered in it.
-pub fn window_options() -> WindowOptions {
+/// Base options for a window that renders a [`TitleBar`] of `height`, with the macOS traffic
+/// lights centered in it. The main window passes [`title_bar_height`], every other window
+/// [`TITLE_BAR_HEIGHT`].
+pub fn window_options(height: f32) -> WindowOptions {
     let mut options = TitleBar::window_options();
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.traffic_light_position = Some(point(
             px(TRAFFIC_LIGHT_LEFT),
-            px((TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_SIZE) / 2.),
+            px((height - TRAFFIC_LIGHT_SIZE) / 2.),
         ));
     }
     // GPUI asks for server decorations by default. GNOME has none and falls back to the
@@ -196,6 +212,7 @@ fn outside_caption(control: AnyElement) -> Div {
 
 fn search_box(
     span: SearchSpan,
+    bar_height: f32,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     h_flex()
@@ -203,7 +220,7 @@ fn search_box(
         .debug_selector(|| "shell/title-bar/search".into())
         .occlude()
         .absolute()
-        .top(px((TITLE_BAR_HEIGHT - SEARCH_HEIGHT) / 2.))
+        .top(px((bar_height - SEARCH_HEIGHT) / 2.))
         .left(px(span.left))
         .w(px(span.width))
         .h(px(SEARCH_HEIGHT))
@@ -316,9 +333,12 @@ impl RenderOnce for TitleBarRow {
                 });
             });
         let on_close = self.on_close;
+        // The expanded account tabs grow the chrome; the search and the controls stay centered
+        // in it.
+        let bar_height = title_bar_height(cx);
         let bar = TitleBar::new()
             .on_close_window(move |event, window, cx| on_close(event, window, cx))
-            .h(px(TITLE_BAR_HEIGHT))
+            .h(px(bar_height))
             .border_b_0()
             .bg(theme::background())
             .child(row);
@@ -329,7 +349,7 @@ impl RenderOnce for TitleBarRow {
             .flex_none()
             .w_full()
             .child(bar)
-            .children(span.map(|span| search_box(span, on_search)))
+            .children(span.map(|span| search_box(span, bar_height, on_search)))
     }
 }
 

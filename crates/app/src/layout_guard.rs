@@ -1292,6 +1292,62 @@ pub(crate) mod frames {
         check_account_rail(cx, handle, 1., &[(1280., 800., false), (640., 480., false)]);
     }
 
+    /// The expanded account tabs grow the drawn chrome to 96 px and shrink it back, with the
+    /// search field and the taller tabs still inside it.
+    #[gpui_kit::test]
+    fn the_expanded_account_tabs_double_the_chrome_height(cx: &mut TestAppContext) {
+        let names = ["layout-guard-tabs-one", "layout-guard-tabs-two"];
+        let handle = mount_accounts_with(cx, &names, true, (0, 0), false);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let bar_height = |visual: &mut VisualTestContext| {
+            f32::from(
+                visual
+                    .debug_bounds("shell/title-bar")
+                    .expect("title bar rendered")
+                    .size
+                    .height,
+            )
+        };
+        cx.update(|cx| {
+            loaded_accounts::set_account_tabs(true, cx);
+            loaded_accounts::set_expanded_tabs(true, cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            (bar_height(&mut visual) - 96.).abs() <= TOLERANCE,
+            "the expanded tabs grow the chrome"
+        );
+        let bar = visual
+            .debug_bounds("shell/title-bar")
+            .expect("title bar rendered");
+        let search = visual.debug_bounds(TITLE_SEARCH).expect("search rendered");
+        assert!(
+            contains(bar, search),
+            "the search {} leaves the taller chrome {}",
+            describe(search),
+            describe(bar)
+        );
+        let tab = visual
+            .debug_bounds("shell/title-bar/account-tabs/tab-0")
+            .expect("the expanded tab rendered");
+        assert!(
+            contains(bar, tab),
+            "the expanded tab {} leaves the chrome {}",
+            describe(tab),
+            describe(bar)
+        );
+
+        cx.update(|cx| loaded_accounts::set_expanded_tabs(false, cx));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            (bar_height(&mut visual) - 48.).abs() <= TOLERANCE,
+            "off again, the chrome is back to 48 px"
+        );
+    }
+
     #[gpui_kit::test]
     fn many_accounts_and_orgs_go_behind_more_and_keep_the_shown_org(cx: &mut TestAppContext) {
         let names = [
