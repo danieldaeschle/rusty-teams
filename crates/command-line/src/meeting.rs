@@ -48,7 +48,8 @@ pub enum MeetingVerb {
         review: Review,
     },
     /// Changes a meeting you organize, of a series only this one. Everybody invited hears of it.
-    /// You confirm it in the app.
+    /// You confirm it in the app. Categories are only yours, so they work for every meeting and
+    /// at once.
     #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
     Set {
         /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
@@ -68,6 +69,9 @@ pub enum MeetingVerb {
         /// Replaces the text of the invitation, or - to read it from the input.
         #[arg(long, value_name = "TEXT", group = "change")]
         description: Option<String>,
+        /// Exactly these categories. "" takes them all away.
+        #[arg(long, value_name = "NAME", num_args = 1.., group = "change")]
+        category: Option<Vec<String>>,
         #[command(flatten)]
         review: Review,
     },
@@ -275,11 +279,13 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             invite,
             location,
             description,
+            category,
             review,
         } => {
             let description = description
                 .map(|text| write::text(Some(text)))
                 .transpose()?;
+            let private = category.is_some();
             let asked = json!({
                 "meeting": meeting,
                 "title": title,
@@ -288,7 +294,12 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
                 "invite": invite,
                 "location": location,
                 "description": description,
+                "categories": category,
             });
+            if private {
+                let done = client.ask("meeting", "set", &asked).await?;
+                return printer.single(&done, fields);
+            }
             write::run(&client, ["meeting", "set"], &asked, &review, printer).await
         }
         MeetingVerb::Forward {

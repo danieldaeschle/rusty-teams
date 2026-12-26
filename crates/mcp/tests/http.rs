@@ -240,6 +240,14 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(calls) })
     }
 
+    fn set_categories<'a>(
+        &'a self,
+        _meeting_id: &'a str,
+        _names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn calendars(&self) -> Result<Vec<mcp::CalendarInfo>, SourceError> {
         Ok(vec![mcp::CalendarInfo {
             id: "team".to_owned(),
@@ -3607,6 +3615,12 @@ async fn changing_a_meeting_waits_for_the_user_and_keeps_its_length() {
     for (asked, expected) in [
         (json!({"meeting": "own"}), 400),
         (json!({"meeting": "own", "title": " "}), 400),
+        (
+            json!({"meeting": "own", "title": "Plan", "categories": ["Blue"]}),
+            400,
+        ),
+        (json!({"meeting": "unknown", "categories": ["Blue"]}), 404),
+        (json!({"meeting": "invited", "categories": ["Blue"]}), 200),
         (json!({"meeting": "invited", "title": "Plan"}), 400),
         (json!({"meeting": "cancelled", "title": "Plan"}), 400),
         (
@@ -3621,7 +3635,9 @@ async fn changing_a_meeting_waits_for_the_user_and_keeps_its_length() {
         let (status, body) = command(&harness, "meeting/set", asked.clone()).await;
         assert_eq!(status, expected, "{asked}: {body}");
     }
-    let change = harness.hub.pending_changes().pop().unwrap().change;
+    let pending = harness.hub.pending_changes();
+    assert_eq!(pending.len(), 1, "categories need no answer: {pending:?}");
+    let change = pending[0].change.clone();
     assert!(harness.hub.policy().can_change(&change, ""));
     let mcp::ReviewedChange::EditMeeting(edit) = change else {
         panic!("{change:?}");

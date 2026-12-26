@@ -633,6 +633,15 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("calendars")) })
     }
 
+    /// The colors of a meeting in the user's own calendar. Nobody else sees them.
+    fn set_categories<'a>(
+        &'a self,
+        _meeting_id: &'a str,
+        _names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("categories")) })
+    }
+
     /// The same meeting with its details, as `calendar` gives it.
     fn meeting<'a>(&'a self, _meeting_id: &'a str) -> SourceFuture<'a, Option<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })

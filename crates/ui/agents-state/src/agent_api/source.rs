@@ -813,6 +813,20 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn set_categories<'a>(
+        &'a self,
+        meeting_id: &'a str,
+        names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let change = chatsvc::EventChange::Categories(names);
+            (self.calendar_api()?)
+                .change_event(meeting_id, None, &change)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
     fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
         let calendars = store::load_calendar_accounts(&self.store).outlook_calendars;
         Ok((calendars.into_iter())

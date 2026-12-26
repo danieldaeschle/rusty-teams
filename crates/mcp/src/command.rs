@@ -611,6 +611,8 @@ struct EditMeetingAsked {
     invite: Vec<String>,
     location: Option<String>,
     description: Option<String>,
+    /// Empty takes them all away.
+    categories: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -866,6 +868,7 @@ fn kind_word(kind: ConversationKind) -> &'static str {
 }
 
 const MAX_LOCATION: usize = 255;
+const MAX_CATEGORIES: usize = 25;
 const MAX_PIN_PREVIEW: usize = 200;
 
 fn chat_title(title: &str) -> Result<String, Failure> {
@@ -2805,6 +2808,25 @@ impl Commands {
         self.propose(String::new(), change)
     }
 
+    async fn set_categories(&self, meeting: &str, names: Vec<String>) -> Answer {
+        let names: Vec<String> = (names.iter())
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let too_long = |name: &String| name.chars().count() > MAX_LOCATION;
+        if names.len() > MAX_CATEGORIES || names.iter().any(too_long) {
+            return Err(Failure::argument(format!(
+                "at most {MAX_CATEGORIES} categories of {MAX_LOCATION} characters"
+            )));
+        }
+        self.invitation(meeting).await?;
+        self.source
+            .set_categories(meeting, names.clone())
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": meeting, "categories": names}))
+    }
+
     async fn edit_meeting(&self, asked: EditMeetingAsked) -> Answer {
         self.may_organize_meetings()?;
         let title = (asked.title.as_deref().map(clean_subject))
@@ -2824,8 +2846,20 @@ impl Commands {
             )));
         }
         let moves = asked.start.is_some() || asked.end.is_some();
-        let changes = title.is_some() || moves || location.is_some() || description.is_some();
-        if !changes && invite.is_empty() {
+        let changes = title.is_some()
+            || moves
+            || location.is_some()
+            || description.is_some()
+            || !invite.is_empty();
+        if let Some(categories) = asked.categories {
+            if changes {
+                return Err(Failure::argument(
+                    "--category is only for you and done at once, so change the rest in another command",
+                ));
+            }
+            return self.set_categories(&asked.meeting, categories).await;
+        }
+        if !changes {
             return Err(Failure::argument("nothing to change"));
         }
         let found = self.invitation(&asked.meeting).await?;
