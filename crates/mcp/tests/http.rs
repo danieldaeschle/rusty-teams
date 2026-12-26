@@ -276,6 +276,7 @@ impl TeamsSource for FakeSource {
             end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
             all_day: false,
             meeting: true,
+            online: true,
             cancelled: meeting_id == "cancelled",
         });
         Box::pin(async { Ok(invitation) })
@@ -651,6 +652,7 @@ impl TeamsSource for FakeSource {
             location: None,
             description: None,
             attendees: Vec::new(),
+            options: Default::default(),
         };
         let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
         let meeting_between = |day: u32, title: &str, from: (u32, u32), to: (u32, u32)| Meeting {
@@ -3648,6 +3650,56 @@ async fn changing_a_meeting_waits_for_the_user_and_keeps_its_length() {
         (edit.location.as_deref(), edit.description),
         (Some(""), None)
     );
+}
+
+#[tokio::test]
+async fn meeting_options_are_checked_and_wait_for_the_user() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        ..policy
+    });
+    for (asked, expected) in [
+        (json!({"meeting": "own", "options": {"door": "on"}}), 400),
+        (json!({"meeting": "own", "options": {"lobby": "on"}}), 400),
+        (
+            json!({"meeting": "own", "title": "Plan", "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "own", "categories": ["Blue"], "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "invited", "options": {"mic": "off"}}),
+            400,
+        ),
+        (
+            json!({"meeting": "unknown", "options": {"mic": "off"}}),
+            404,
+        ),
+        (
+            json!({"meeting": "own", "options": {"lobby": "me", "mic": "off"}}),
+            200,
+        ),
+    ] {
+        let (status, body) = command(&harness, "meeting/set", asked.clone()).await;
+        assert_eq!(status, expected, "{asked}: {body}");
+    }
+    let pending = harness.hub.pending_changes();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    let mcp::ReviewedChange::SetMeetingOptions { options, .. } = &pending[0].change else {
+        panic!("{pending:?}");
+    };
+    assert_eq!(options["lobby"], "me");
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        meetings: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -23,8 +23,10 @@ use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInp
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
+use super::meeting_options;
 use crate::activity::{Kind, server::feed_of};
 use crate::backend::Engine;
+use state::call::schedule::options_target;
 use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
 
@@ -101,6 +103,27 @@ impl AppSource {
             SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
         })?;
         (calendar.update_event(&graph_id, patch).await).map_err(failed)
+    }
+
+    async fn set_meeting_options(
+        &self,
+        meeting_id: &str,
+        changes: &BTreeMap<String, String>,
+    ) -> Result<(), SourceError> {
+        let failed = |error: calling::Error| SourceError::Failed(error.to_string());
+        let event = self.chosen_event(meeting_id).await?;
+        let target = event.as_ref().and_then(options_target).ok_or_else(|| {
+            SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
+        })?;
+        let session = self.engine()?.remote().session();
+        let before = calling::meeting_options::fetch(session, &target)
+            .await
+            .map_err(failed)?;
+        let writes = before.changes(&meeting_options::edited(before.clone(), changes));
+        calling::meeting_options::save(session, &target, &writes)
+            .await
+            .map(drop)
+            .map_err(failed)
     }
 
     /// The event with this id, of yesterday or the next two months.
@@ -882,7 +905,23 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             apply_event_details(&mut event, &details);
-            Ok(Some(meeting_from_event(event, true)))
+            let options = match options_target(&event) {
+                Some(target) => {
+                    let session = self.engine()?.remote().session();
+                    match calling::meeting_options::fetch(session, &target).await {
+                        Ok(options) => meeting_options::named(&options),
+                        Err(error) => {
+                            log::warn!("meeting options not read: {error}");
+                            BTreeMap::new()
+                        }
+                    }
+                }
+                None => BTreeMap::new(),
+            };
+            Ok(Some(Meeting {
+                options,
+                ..meeting_from_event(event, true)
+            }))
         })
     }
 
@@ -892,6 +931,7 @@ impl TeamsSource for AppSource {
             Ok(event.map(|event| Invitation {
                 own: event.response == ResponseType::Organizer,
                 meeting: event.is_meeting(),
+                online: event.online,
                 cancelled: event.cancelled,
                 title: event.subject,
                 start: event.start,
@@ -998,6 +1038,9 @@ impl TeamsSource for AppSource {
                     channel_id, files, ..
                 } => add_files(engine.as_ref(), &channel_id, files).await,
                 ReviewedChange::EditMeeting(edit) => return self.edit_meeting(&edit).await,
+                ReviewedChange::SetMeetingOptions { meeting, options } => {
+                    return self.set_meeting_options(&meeting.id, &options).await;
+                }
                 ReviewedChange::ForwardMeeting(forward) => {
                     let people = (forward.to.iter()).map(|address| chatsvc::Attendee {
                         name: address.clone(),
@@ -1444,6 +1487,7 @@ fn meeting_from_event(event: CalendarEvent, include_details: bool) -> Meeting {
         location: include_details.then_some(event.location).flatten(),
         description,
         attendees,
+        options: BTreeMap::new(),
     }
 }
 

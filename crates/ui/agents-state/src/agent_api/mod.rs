@@ -6,6 +6,7 @@ mod demo;
 pub mod extras;
 pub mod files;
 pub mod image_scale;
+mod meeting_options;
 pub mod meetings;
 mod new_chat;
 pub mod pending;

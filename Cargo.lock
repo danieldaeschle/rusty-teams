@@ -346,6 +346,7 @@ dependencies = [
  "app-base",
  "app-state",
  "app-ui-kit",
+ "calling",
  "chatsvc",
  "chrono",
  "futures-util",

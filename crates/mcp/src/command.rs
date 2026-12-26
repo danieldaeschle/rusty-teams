@@ -2,6 +2,7 @@
 //! settings allow, as agents do, and answers from the same functions. Fields that an MCP tool also
 //! returns have the same name here.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -29,7 +30,8 @@ use crate::meetings::{
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{
-    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, SourceError, TeamsSource,
+    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, MEETING_OPTIONS, SourceError,
+    TeamsSource,
 };
 use crate::tools::{
     AddReactionParams, CALENDAR_DISABLED, DEFAULT_MEETING_DAYS, DeleteMessageParams,
@@ -618,6 +620,8 @@ struct EditMeetingAsked {
     description: Option<String>,
     /// Empty takes them all away.
     categories: Option<Vec<String>>,
+    #[serde(default)]
+    options: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1595,9 +1599,9 @@ impl Commands {
 
     /// By id. The directory of the organization is not part of what the settings allow, so these
     /// are the members of allowed chats only.
-    fn known_people(&self) -> Result<std::collections::BTreeMap<String, KnownPerson>, Failure> {
+    fn known_people(&self) -> Result<BTreeMap<String, KnownPerson>, Failure> {
         let store = self.store()?;
-        let mut people = std::collections::BTreeMap::new();
+        let mut people = BTreeMap::new();
         for chat in allowed_chats(&store, &self.policy()).map_err(Failure::internal)? {
             let direct = is_one_on_one_chat_id(&chat.id);
             for member in chat.members {
@@ -2836,6 +2840,45 @@ impl Commands {
         Ok(json!({"id": meeting, "categories": names}))
     }
 
+    async fn set_options(&self, meeting: String, options: BTreeMap<String, String>) -> Answer {
+        for (name, value) in &options {
+            let known = MEETING_OPTIONS.iter().find(|(known, _)| known == name);
+            let Some((_, values)) = known else {
+                let names = MEETING_OPTIONS.map(|(name, _)| name).join(", ");
+                return Err(Failure::argument(format!(
+                    "no option {name:?}, there are {names}"
+                )));
+            };
+            if !values.contains(&value.as_str()) {
+                let values = values.join(", ");
+                return Err(Failure::argument(format!("{name} takes {values}")));
+            }
+        }
+        let found = self.own_meeting(&meeting).await?;
+        if !found.online {
+            return Err(Failure::argument(
+                "this meeting has no Teams link, so it has no options",
+            ));
+        }
+        let meeting = chosen(meeting, found);
+        self.propose(
+            String::new(),
+            ReviewedChange::SetMeetingOptions { meeting, options },
+        )
+    }
+
+    /// A meeting the user may change: an own one that is not cancelled.
+    async fn own_meeting(&self, meeting: &str) -> Result<Invitation, Failure> {
+        let found = self.invitation(meeting).await?;
+        if found.cancelled {
+            return Err(Failure::argument("this meeting is cancelled"));
+        }
+        if !found.own {
+            return Err(Failure::argument("somebody else organizes this meeting"));
+        }
+        Ok(found)
+    }
+
     async fn edit_meeting(&self, asked: EditMeetingAsked) -> Answer {
         self.may_organize_meetings()?;
         let title = (asked.title.as_deref().map(clean_subject))
@@ -2861,23 +2904,25 @@ impl Commands {
             || description.is_some()
             || !invite.is_empty();
         if let Some(categories) = asked.categories {
-            if changes {
+            if changes || !asked.options.is_empty() {
                 return Err(Failure::argument(
                     "--category is only for you and done at once, so change the rest in another command",
                 ));
             }
             return self.set_categories(&asked.meeting, categories).await;
         }
+        if !asked.options.is_empty() {
+            if changes {
+                return Err(Failure::argument(
+                    "--option is saved on its own, so change the rest in another command",
+                ));
+            }
+            return self.set_options(asked.meeting, asked.options).await;
+        }
         if !changes {
             return Err(Failure::argument("nothing to change"));
         }
-        let found = self.invitation(&asked.meeting).await?;
-        if found.cancelled {
-            return Err(Failure::argument("this meeting is cancelled"));
-        }
-        if !found.own {
-            return Err(Failure::argument("somebody else organizes this meeting"));
-        }
+        let found = self.own_meeting(&asked.meeting).await?;
         let time = if moves {
             if found.all_day {
                 return Err(Failure::argument(

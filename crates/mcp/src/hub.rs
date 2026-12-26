@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -466,6 +466,11 @@ pub enum ReviewedChange {
     },
     ForwardMeeting(MeetingForward),
     EditMeeting(MeetingEdit),
+    /// Names and values of [`crate::MEETING_OPTIONS`]. They hold for a whole series.
+    SetMeetingOptions {
+        meeting: ChosenMeeting,
+        options: BTreeMap<String, String>,
+    },
     /// Into the files of a channel. A channel shows no card, so this is among the personal ones.
     AddFiles {
         channel_id: String,

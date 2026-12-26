@@ -19,6 +19,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 app-base.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
+calling.workspace = true
 chatsvc.workspace = true
 agents.workspace = true
 chrono.workspace = true

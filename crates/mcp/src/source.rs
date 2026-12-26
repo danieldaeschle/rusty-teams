@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -98,7 +99,32 @@ pub struct Meeting {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attendees: Vec<MeetingAttendee>,
+    /// The Teams options of a meeting the user organizes, by the names in [`MEETING_OPTIONS`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
+
+const ON_OFF: &[&str] = &["on", "off"];
+/// What `meeting set --option` can change, with the values each one takes.
+pub const MEETING_OPTIONS: [(&str, &[&str]); 7] = [
+    (
+        "lobby",
+        &[
+            "everyone",
+            "trusted",
+            "org",
+            "org-no-guests",
+            "invited",
+            "me",
+        ],
+    ),
+    ("present", &["everyone", "org", "me"]),
+    ("chat", &["on", "meeting", "off"]),
+    ("mic", ON_OFF),
+    ("camera", ON_OFF),
+    ("reactions", ON_OFF),
+    ("record", ON_OFF),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MeetingAttendee {
@@ -333,6 +359,8 @@ pub struct Invitation {
     /// The user organizes it, so there is nobody to answer.
     pub own: bool,
     pub cancelled: bool,
+    /// It has a Teams link, so it has options.
+    pub online: bool,
     /// Not an appointment of the user alone: deleting it as the organizer cancels it for others.
     pub meeting: bool,
 }

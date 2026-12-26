@@ -1507,6 +1507,8 @@ mod tests {
         ));
         assert!(!parses("teams meeting set ID"));
         assert!(parses("teams meeting set ID --category Blue Green"));
+        assert!(parses("teams meeting set ID --option lobby=me mic=off"));
+        assert!(!parses("teams meeting set ID --option lobby"));
         assert!(parses(
             "teams conversation set 19:x --title Release --no-wait"
         ));
