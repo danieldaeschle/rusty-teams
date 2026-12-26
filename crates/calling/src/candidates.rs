@@ -41,9 +41,11 @@ pub fn teams_candidate(browser: &str) -> Option<String> {
     }
     let transport = match (transport.to_ascii_lowercase().as_str(), tcp_type) {
         ("udp", _) => "UDP",
-        ("tcp", Some("active")) => "TCP-ACT",
-        ("tcp", Some("passive")) => "TCP-PASS",
-        ("tcp", Some("so")) => "TCP-SO",
+        ("tcp" | "ssltcp", Some("active")) => "TCP-ACT",
+        ("tcp" | "ssltcp", Some("passive")) => "TCP-PASS",
+        ("tcp" | "ssltcp", Some("so")) => "TCP-SO",
+        // TURN TCP/TLS relay candidates may omit `tcptype` or report `ssltcp`.
+        ("tcp" | "ssltcp", None) if kind.eq_ignore_ascii_case("relay") => "TCP-PASS",
         _ => return None,
     };
     let mut text =
@@ -327,6 +329,28 @@ mod tests {
             teams_candidate(
                 "candidate:2 1 udp 2122260223 abcd-1234.local 50000 typ host generation 0"
             ),
+            None
+        );
+        assert_eq!(
+            teams_candidate(
+                "candidate:3 1 tcp 41885439 203.0.113.7 443 typ relay raddr 10.0.0.2 rport 50001"
+            )
+            .as_deref(),
+            Some("3 1 TCP-PASS 41885439 203.0.113.7 443 typ relay raddr 10.0.0.2 rport 50001")
+        );
+        assert_eq!(
+            teams_candidate(
+                "candidate:4 1 ssltcp 41885439 203.0.113.7 443 typ relay raddr 10.0.0.2 rport 50002"
+            )
+            .as_deref(),
+            Some("4 1 TCP-PASS 41885439 203.0.113.7 443 typ relay raddr 10.0.0.2 rport 50002")
+        );
+        assert_eq!(
+            teams_candidate("candidate:5 1 tcp 1518280447 10.0.0.2 9 typ host generation 0"),
+            None
+        );
+        assert_eq!(
+            teams_candidate("candidate:6 1 ssltcp 1518280447 10.0.0.2 443 typ srflx generation 0"),
             None
         );
     }
