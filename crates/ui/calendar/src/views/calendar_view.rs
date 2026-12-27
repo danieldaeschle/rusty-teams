@@ -19,7 +19,7 @@ use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
 };
-use super::calendar_event_dialog::{known_details, open_calendar_event};
+use super::calendar_event_dialog::{event_tooltip, known_details, open_calendar_event};
 use super::calendar_filter::{self, CalendarFilter};
 use super::calendar_month::month_grid;
 use super::calendar_picker;
@@ -1193,6 +1193,12 @@ impl CalendarView {
                                         let event = events.get(bar.event_index)?.clone();
                                         let color = *colors.get(bar.event_index)?;
                                         let look = event_look(&event);
+                                        let subject_tag =
+                                            format!("calendar-event/{}", event.subject);
+                                        let tooltip = self
+                                            .event_drag
+                                            .is_none()
+                                            .then(|| event_tooltip(&event));
                                         let open_state = self.calendar.clone();
                                         let (menu_state, menu_event) =
                                             (self.calendar.clone(), event.clone());
@@ -1214,6 +1220,7 @@ impl CalendarView {
                                                 .child(
                                                     div()
                                                         .id(id)
+                                                        .debug_selector(move || subject_tag)
                                                         .h(px(chip_height))
                                                         .flex()
                                                         .items_center()
@@ -1238,6 +1245,9 @@ impl CalendarView {
                                                                 .truncate()
                                                                 .child(event_title(&event)),
                                                         )
+                                                        .when_some(tooltip, |chip, tooltip| {
+                                                            chip.tooltip(tooltip)
+                                                        })
                                                         .on_click(move |_, window, cx| {
                                                             open_calendar_event(
                                                                 open_state.clone(),
@@ -1308,6 +1318,7 @@ impl CalendarView {
         };
         // Day-qualified id: overnight / multi-day spans reuse object_id per column.
         let subject_tag = format!("calendar-event/{}", event.subject);
+        let tooltip = self.event_drag.is_none().then(|| event_tooltip(event));
         div()
             .id(SharedString::from(format!(
                 "calendar-event-{}-{}",
@@ -1398,6 +1409,7 @@ impl CalendarView {
                         )
                     }),
             )
+            .when_some(tooltip, |block, tooltip| block.tooltip(tooltip))
             .on_click(move |_, window, cx| {
                 if view.read_with(cx, |view, _| view.dragged).unwrap_or(false) {
                     return;
@@ -2739,6 +2751,7 @@ impl Render for CalendarView {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use super::{
         CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
@@ -2746,6 +2759,8 @@ mod tests {
         header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::call::week_grid::CalendarSpan;
+    use crate::views::calendar_event_dialog::EVENT_TOOLTIP_TAG;
     use crate::views::new_meeting_dialog::NEW_MEETING_SEND_TAG;
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
@@ -2983,6 +2998,95 @@ mod tests {
                 asks
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn hovering_a_meeting_shows_its_tooltip_but_not_while_dragging(cx: &mut TestAppContext) {
+        const EVENT: &str = "calendar-event/Release review";
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.follow_now.note_manual_scroll();
+            view.scroll
+                .set_offset(point(px(0.), px(-9. * view.hour_height)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let settle = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let block = visual.debug_bounds(EVENT).unwrap();
+        let grab = point(block.left() + px(20.), block.top() + px(4.));
+
+        visual.simulate_mouse_move(grab, None, Modifiers::default());
+        settle(&mut visual);
+        assert!(visual.debug_bounds(EVENT_TOOLTIP_TAG).is_some(), "hover");
+
+        visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+        // Another day, where the dragged block is a new element that has seen no press.
+        let other_day = view.read_with(&visual, |view, _| {
+            let columns = view.day_columns.borrow();
+            let other = columns.iter().find(|(_, column)| !column.contains(&grab));
+            other.unwrap().1.left() + px(20.)
+        });
+        let to = point(other_day, grab.y);
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        settle(&mut visual);
+        visual.simulate_mouse_move(
+            to + point(px(1.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        settle(&mut visual);
+        assert!(view.read_with(&visual, |view, _| view.event_drag.is_some()));
+        assert!(visual.debug_bounds(EVENT_TOOLTIP_TAG).is_none(), "drag");
+    }
+
+    #[gpui_kit::test]
+    fn hovering_an_all_day_bar_or_a_month_chip_shows_its_tooltip(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let tags = |all_day: bool, cx: &mut TestAppContext| {
+            calendar.read_with(cx, |state, _| {
+                let events = state.calendar_week.events.iter();
+                events
+                    .filter(|event| event.all_day == all_day)
+                    .map(|event| &*format!("calendar-event/{}", event.subject).leak())
+                    .collect::<Vec<&'static str>>()
+            })
+        };
+        let hover = |tags: Vec<&'static str>, cx: &mut TestAppContext| {
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let settle = |visual: &mut VisualTestContext| {
+                visual.executor().advance_clock(Duration::from_secs(1));
+                visual.run_until_parked();
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+            };
+            visual.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+            settle(&mut visual);
+            assert!(visual.debug_bounds(EVENT_TOOLTIP_TAG).is_none());
+            let drawn = tags.into_iter().find_map(|tag| visual.debug_bounds(tag));
+            visual.simulate_mouse_move(drawn.unwrap().center(), None, Modifiers::default());
+            settle(&mut visual);
+            visual.debug_bounds(EVENT_TOOLTIP_TAG).is_some()
+        };
+
+        let bars = tags(true, cx);
+        assert!(hover(bars, cx), "all-day bar");
+
+        calendar.update(cx, |state, cx| {
+            state.set_calendar_span(CalendarSpan::Month, cx)
+        });
+        cx.run_until_parked();
+        let chips = tags(false, cx);
+        assert!(hover(chips, cx), "month chip");
     }
 
     #[gpui_kit::test]

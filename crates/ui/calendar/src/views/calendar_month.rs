@@ -7,7 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::calendar_event_dialog::open_calendar_event;
+use super::calendar_event_dialog::{event_tooltip, open_calendar_event};
 use super::calendar_view::event_menu;
 use crate::CalendarState;
 use crate::call::week_grid::{
@@ -72,8 +72,10 @@ fn event_chip(
         }
     };
     let time = start.map(|start| clock_label(&start));
+    let subject_tag = format!("calendar-event/{}", event.subject);
     h_flex()
         .id(id)
+        .debug_selector(move || subject_tag)
         .h(px(CHIP_HEIGHT))
         .flex_none()
         .w_full()
@@ -94,6 +96,7 @@ fn event_chip(
                 format!("{} · {label}", event.subject)
             }
         }))
+        .tooltip(event_tooltip(event))
         // The chip opens its meeting; the rest of the cell opens the day.
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
