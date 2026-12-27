@@ -80,6 +80,7 @@ const SECTION_GAP: f32 = 4.;
 /// Teams draws it a little over half as tall as the avatars of the rows.
 const SECTION_ICON_SIZE: f32 = 20.;
 const QUICK_VIEWS_SECTION_ID: &str = "quick-views";
+const TEAMS_CHANNELS_SECTION_ID: &str = "teams-channels";
 const QUICK_ROW_HEIGHT: f32 = 32.;
 const QUICK_ICON_SIZE: f32 = 18.;
 const QUICK_VIEWS: [(QuickView, &str); 4] = [
@@ -1076,6 +1077,16 @@ impl SidebarView {
         {
             save_collapsed_teams(&self.state.read(cx).store, &self.collapsed_teams);
         }
+        if self
+            .state
+            .read(cx)
+            .collapsed
+            .contains(TEAMS_CHANNELS_SECTION_ID)
+        {
+            self.state.update(cx, |state, cx| {
+                state.toggle_collapsed(TEAMS_CHANNELS_SECTION_ID, cx);
+            });
+        }
     }
 
     fn new_chat_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1170,7 +1181,10 @@ impl SidebarView {
     /// Collapses every section and team of the open list.
     pub fn collapse_list(&mut self, cx: &mut Context<Self>) {
         if self.tab == SidebarTab::Chats {
-            let section_ids = self.section_ids.borrow().clone();
+            let mut section_ids = self.section_ids.borrow().clone();
+            if lists_channels(self.tab, self.state.read(cx)) {
+                section_ids.push(TEAMS_CHANNELS_SECTION_ID.to_owned());
+            }
             self.state
                 .update(cx, |state, cx| state.collapse_sections(&section_ids, cx));
         }
@@ -2184,6 +2198,58 @@ impl SidebarView {
             .when(live, |row| row.child(live_camera()))
     }
 
+    fn teams_channels_header(
+        &self,
+        collapsed: bool,
+        unread_channels: u32,
+        live: bool,
+        view: &Entity<Self>,
+    ) -> impl IntoElement {
+        let toggle_view = view.clone();
+        h_flex()
+            .id(TEAMS_CHANNELS_SECTION_ID)
+            .debug_selector(|| section_header_selector(TEAMS_CHANNELS_SECTION_ID))
+            .h(px(SECTION_HEIGHT))
+            .mt(px(SECTION_GAP))
+            .mx(px(6.))
+            .px(px(10.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|header| header.bg(theme::row_hover()))
+            .child(icon(
+                if collapsed {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                },
+                12.,
+                theme::text_muted(),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_soft())
+                    .child(tr("settings.notifications.teams_channels")),
+            )
+            .when(collapsed && unread_channels > 0, |header| {
+                header.child(count_badge(unread_channels, false))
+            })
+            .when(live, |header| header.child(live_camera()))
+            .on_click(move |_, _, cx| {
+                toggle_view.update(cx, |this, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.toggle_collapsed(TEAMS_CHANNELS_SECTION_ID, cx);
+                    });
+                });
+            })
+    }
+
     fn team_block(
         &self,
         band: &mut ChannelWindow,
@@ -2614,60 +2680,75 @@ impl SidebarView {
                     }
                 }
             }
+            let section_collapsed =
+                !filtering && state.collapsed.contains(TEAMS_CHANNELS_SECTION_ID);
             band.place_with(SECTION_GAP + SECTION_HEIGHT, || {
-                let live = teams
-                    .iter()
-                    .flat_map(|team| &team.channels)
-                    .any(|channel| state.running_meeting(&channel.id).is_some());
-                self.plain_header(tr("settings.notifications.teams_channels"), live)
+                let live = section_collapsed
+                    && teams
+                        .iter()
+                        .flat_map(|team| &team.channels)
+                        .any(|channel| state.running_meeting(&channel.id).is_some());
+                let unread_channels = if section_collapsed {
+                    teams
+                        .iter()
+                        .flat_map(|team| &team.channels)
+                        .filter(|channel| channel.unread)
+                        .count() as u32
+                } else {
+                    0
+                };
+                self.teams_channels_header(section_collapsed, unread_channels, live, &view)
             });
-            let hidden_teams: Vec<&SidebarTeam> =
-                teams.iter().filter(|entry| entry.hidden).collect();
-            for entry in teams
-                .iter()
-                .filter(|entry| !entry.hidden || team_hoisted(entry))
-            {
-                self.team_block(
-                    band,
-                    entry,
-                    entry.hidden,
-                    filtering,
-                    selected,
-                    state,
-                    &mut team_keys,
-                    &view,
-                );
-            }
-            if !hidden_teams.is_empty() {
-                let holds_selection = hidden_teams.iter().any(|entry| team_holds(entry, selected));
-                let open = self.hidden_teams_open || holds_selection;
-                band.place_with(REVEAL_ROW_HEIGHT, || {
-                    let toggle_view = view.clone();
-                    self.reveal_row(
-                        "hidden-teams".into(),
-                        format!("{} ({})", tr("sidebar.hidden_teams"), hidden_teams.len()),
-                        open,
-                        10.,
-                        move |_, _, cx| {
-                            toggle_view.update(cx, |this, cx| {
-                                this.hidden_teams_open = !this.hidden_teams_open;
-                                cx.notify();
-                            });
-                        },
-                    )
-                });
-                if open {
-                    for entry in hidden_teams {
-                        self.team_block(
-                            band,
-                            entry,
-                            false,
-                            filtering,
-                            selected,
-                            state,
-                            &mut team_keys,
-                            &view,
-                        );
+            if !section_collapsed {
+                let hidden_teams: Vec<&SidebarTeam> =
+                    teams.iter().filter(|entry| entry.hidden).collect();
+                for entry in teams
+                    .iter()
+                    .filter(|entry| !entry.hidden || team_hoisted(entry))
+                {
+                    self.team_block(
+                        band,
+                        entry,
+                        entry.hidden,
+                        filtering,
+                        selected,
+                        state,
+                        &mut team_keys,
+                        &view,
+                    );
+                }
+                if !hidden_teams.is_empty() {
+                    let holds_selection =
+                        hidden_teams.iter().any(|entry| team_holds(entry, selected));
+                    let open = self.hidden_teams_open || holds_selection;
+                    band.place_with(REVEAL_ROW_HEIGHT, || {
+                        let toggle_view = view.clone();
+                        self.reveal_row(
+                            "hidden-teams".into(),
+                            format!("{} ({})", tr("sidebar.hidden_teams"), hidden_teams.len()),
+                            open,
+                            10.,
+                            move |_, _, cx| {
+                                toggle_view.update(cx, |this, cx| {
+                                    this.hidden_teams_open = !this.hidden_teams_open;
+                                    cx.notify();
+                                });
+                            },
+                        )
+                    });
+                    if open {
+                        for entry in hidden_teams {
+                            self.team_block(
+                                band,
+                                entry,
+                                false,
+                                filtering,
+                                selected,
+                                state,
+                                &mut team_keys,
+                                &view,
+                            );
+                        }
                     }
                 }
             }

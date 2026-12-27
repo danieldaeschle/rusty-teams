@@ -330,3 +330,22 @@ fn a_read_only_app_marks_nothing_as_read(cx: &mut TestAppContext) {
     press(&mut visual, MARK_ALL_READ);
     assert_eq!(unread_chats(&visual, &app), before);
 }
+
+#[gpui_kit::test]
+fn teams_and_channels_section_collapses_on_click_and_collapse_all(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    app.update(&mut visual, |state, cx| {
+        state.set_chat_section(ChatSection::CombinedView, true, cx);
+    });
+    collect(&mut visual, None);
+    let header: &'static str = Box::leak(
+        crate::views::sidebar::section_header_selector("teams-channels").into_boxed_str(),
+    );
+    assert!(!visual.read(|cx| app.read(cx).collapsed.contains("teams-channels")));
+    press(&mut visual, COLLAPSE_ALL);
+    assert!(visual.read(|cx| app.read(cx).collapsed.contains("teams-channels")));
+    click(&mut visual, header);
+    assert!(!visual.read(|cx| app.read(cx).collapsed.contains("teams-channels")));
+    click(&mut visual, header);
+    assert!(visual.read(|cx| app.read(cx).collapsed.contains("teams-channels")));
+}
