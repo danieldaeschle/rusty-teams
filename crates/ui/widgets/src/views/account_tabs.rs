@@ -13,6 +13,7 @@ use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::title_bar::{BarMetrics, ROW_GAP as BAR_ROW_GAP};
 use super::widgets::{RAIL_BADGE, badge_pill, icon};
 use crate::app_state::AppState;
 use crate::format;
@@ -43,6 +44,15 @@ const CHEVRON_SIZE: f32 = 10.;
 const ROW_GAP: f32 = 8.;
 /// The dropdown stays readable when every org name is short.
 const MENU_MIN_WIDTH: f32 = 200.;
+/// An icon tab: the avatar alone, for when the full tabs do not fit the title bar.
+const ICON_TAB_WIDTH: f32 = AVATAR_SIZE + 2. * TAB_INSET;
+/// The "More accounts" entry takes an icon tab's room.
+const OVERFLOW_WIDTH: f32 = ICON_TAB_WIDTH;
+/// The ellipsis of the "More accounts" entry.
+const OVERFLOW_ICON_SIZE: f32 = 14.;
+/// The badge on an icon tab rides the avatar's corner, like the rail's icons.
+const ICON_BADGE_TOP: f32 = -4.;
+const ICON_BADGE_RIGHT: f32 = -5.;
 
 /// One loaded account as a tab shows it.
 struct AccountTab {
@@ -121,6 +131,171 @@ struct OrgSections {
     off: Vec<OrgEntry>,
 }
 
+/// How far the bar has degraded to fit the title bar: every tab at its natural width (the
+/// expanded tabs first, the slim ones under them), every tab an icon, or the icons that fit
+/// with the rest behind the "More accounts" entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level {
+    ExpandedFull,
+    SlimFull,
+    Icons,
+    Overflow,
+}
+
+/// The degradation ladder's state: the level that shows, the tabs' natural widths as the last
+/// paint measured them at each full level, and the width the bar itself took then. The widths
+/// decide when a wider level fits again, so they are kept per level and reset when the
+/// accounts change.
+struct Fold {
+    level: Level,
+    slim: Vec<f32>,
+    expanded: Vec<f32>,
+    /// How far into the window the bar's last paint started: the fixed leading chrome before
+    /// it, which does not move when the tabs overflow.
+    fixed_leading: f32,
+    /// The stored widths belong to these accounts: their labels and unread.
+    signature: Vec<(String, usize)>,
+}
+
+impl Fold {
+    fn new(tabs: &[AccountTab], expanded: bool) -> Self {
+        Self {
+            level: if expanded {
+                Level::ExpandedFull
+            } else {
+                Level::SlimFull
+            },
+            slim: Vec::new(),
+            expanded: Vec::new(),
+            fixed_leading: 0.,
+            signature: signature(tabs),
+        }
+    }
+
+    /// Steps the level to the widest one that fits: down while the level does not fit, up
+    /// while a wider one does. An unmeasured level counts as fitting, so the bar renders it
+    /// once to have its widths measured.
+    fn settle(&mut self, expanded: bool, tab_count: usize, budget: f32) {
+        if self.level == Level::ExpandedFull && !expanded {
+            self.level = Level::SlimFull;
+        }
+        loop {
+            match self.level {
+                Level::Overflow
+                    if row_width(&icon_widths(tab_count)) + OVERFLOW_WIDTH + TAB_GAP <= budget =>
+                {
+                    self.level = Level::Icons;
+                }
+                Level::Icons | Level::SlimFull
+                    if expanded && fits_measured(&self.expanded, budget) =>
+                {
+                    self.level = Level::ExpandedFull;
+                }
+                Level::Icons if fits_measured(&self.slim, budget) => self.level = Level::SlimFull,
+                _ => break,
+            }
+        }
+        loop {
+            match self.level {
+                Level::ExpandedFull if !fits_unmeasured(&self.expanded, budget) => {
+                    self.level = Level::SlimFull;
+                }
+                Level::SlimFull if !fits_unmeasured(&self.slim, budget) => {
+                    self.level = Level::Icons;
+                }
+                Level::Icons if row_width(&icon_widths(tab_count)) > budget => {
+                    self.level = Level::Overflow;
+                }
+                _ => break,
+            }
+        }
+    }
+
+    /// The widths the last paint measured at `level`, when the paint measured the full tabs.
+    fn measured_at(&mut self, level: Level) -> Option<&mut Vec<f32>> {
+        match level {
+            Level::ExpandedFull => Some(&mut self.expanded),
+            Level::SlimFull => Some(&mut self.slim),
+            Level::Icons | Level::Overflow => None,
+        }
+    }
+}
+
+/// What the accounts' tabs would measure, so the stored widths are dropped when they no
+/// longer belong: a changed label or unread changes a tab's width.
+fn signature(tabs: &[AccountTab]) -> Vec<(String, usize)> {
+    tabs.iter()
+        .map(|tab| (tab.row.label.clone(), tab.row.unread))
+        .collect()
+}
+
+/// One icon width per tab.
+fn icon_widths(count: usize) -> Vec<f32> {
+    vec![ICON_TAB_WIDTH; count]
+}
+
+/// The width a row of `widths` takes with the gaps between them.
+fn row_width(widths: &[f32]) -> f32 {
+    widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * TAB_GAP
+}
+
+/// Whether the measured widths fit `budget`.
+fn fits_measured(widths: &[f32], budget: f32) -> bool {
+    !widths.is_empty() && row_width(widths) <= budget
+}
+
+/// Whether the widths fit, assuming widths that were never measured do: the bar renders that
+/// level once to measure it.
+fn fits_unmeasured(widths: &[f32], budget: f32) -> bool {
+    widths.is_empty() || row_width(widths) <= budget
+}
+
+/// The tabs the overflow level keeps as icons and the ones behind the entry: the first ones
+/// that fit, the shown account always kept. The entry's room is reserved first.
+fn overflow_plan(count: usize, shown: usize, budget: f32) -> (Vec<usize>, Vec<usize>) {
+    let room = budget - OVERFLOW_WIDTH - TAB_GAP;
+    let mut kept = Vec::new();
+    let mut hidden = Vec::new();
+    let mut used = 0.;
+    for index in 0..count {
+        let width = ICON_TAB_WIDTH + f32::from(!kept.is_empty()) * TAB_GAP;
+        if used + width <= room || index == shown {
+            if used + width > room {
+                // The shown tab takes the last place, like the rail's window org: an earlier
+                // icon makes room for it.
+                if let Some(position) = kept.iter().rposition(|&kept| kept != shown) {
+                    used -= ICON_TAB_WIDTH + TAB_GAP;
+                    hidden.push(kept.remove(position));
+                }
+            }
+            used += width;
+            kept.push(index);
+        } else {
+            hidden.push(index);
+        }
+    }
+    (kept, hidden)
+}
+
+/// The chrome the budget assumes before the title bar's first healthy measurement arrived:
+/// the fixed leading controls, the trailing ones and the row's gaps, generously rounded. A
+/// finite guess keeps the ladder walking down — an unbounded room would keep the full tabs
+/// rendering, and an overflowing row never delivers the measurement that would end it.
+const UNMEASURED_CHROME: f32 = 400.;
+
+/// The room the title bar leaves the tab row: from the bar's own start — the fixed leading
+/// chrome ends where the bar begins, overflow or not — to the trailing controls, with the
+/// row's two gaps cleared. The chrome's bounds are the last paint's measurement, one frame
+/// behind like the search's span; before the first measurement the room is guessed, and the
+/// ladder settles once the measurement arrives.
+fn budget(window: &mut Window, metrics: &BarMetrics, fixed_leading: f32) -> f32 {
+    let window_width = f32::from(window.viewport_size().width);
+    let Some(reserved) = metrics.get() else {
+        return (window_width - UNMEASURED_CHROME).max(0.);
+    };
+    (window_width - reserved.trailing_from_right - fixed_leading - 2. * BAR_ROW_GAP).max(0.)
+}
+
 /// The tabs the bar shows, in the account menu's order. None when the setting is off or a
 /// single account is loaded, matching the rail's account group.
 fn snapshot(cx: &App) -> Vec<AccountTab> {
@@ -186,16 +361,22 @@ pub struct AccountTabsBar {
     watched_homes: Vec<Entity<AppState>>,
     _home_observations: Vec<Subscription>,
     _observations: Vec<Subscription>,
+    /// Where the title bar's paint measured its chrome, which decides the room the tabs get.
+    metrics: BarMetrics,
+    /// The degradation ladder: which of the tabs fit, as the last paints measured.
+    fold: Fold,
 }
 
 impl AccountTabsBar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(metrics: BarMetrics, cx: &mut Context<Self>) -> Self {
         // The loaded accounts change: rows come and go, unread counts move, and the setting
         // turns on and off.
         Self {
             watched_homes: Vec::new(),
             _home_observations: Vec::new(),
             _observations: observe(cx).into_iter().collect(),
+            metrics,
+            fold: Fold::new(&[], false),
         }
     }
 
@@ -212,24 +393,94 @@ impl AccountTabsBar {
             .collect();
         self.watched_homes = homes;
     }
+
+    /// What the bar's last paint measured: the full tabs' natural widths at that level, and
+    /// the width the bar took. Re-renders while something moved, so the ladder settles like
+    /// the search's span does.
+    fn painted(&mut self, level: Level, children: &[Bounds<Pixels>], cx: &mut Context<Self>) {
+        let Some((first, last)) = children.first().zip(children.last()) else {
+            return;
+        };
+        let fixed_leading = f32::from(first.left());
+        let mut moved = (self.fold.fixed_leading - fixed_leading).abs() > 0.5;
+        self.fold.fixed_leading = fixed_leading;
+        if let Some(widths) = self.fold.measured_at(level) {
+            let measured: Vec<f32> = children
+                .iter()
+                .map(|bounds| f32::from(bounds.size.width))
+                .collect();
+            let unchanged = widths.len() == measured.len()
+                && widths
+                    .iter()
+                    .zip(&measured)
+                    .all(|(width, new)| (width - new).abs() <= 0.5);
+            if !unchanged {
+                *widths = measured;
+                moved = true;
+            }
+        }
+        if moved {
+            cx.notify();
+        }
+    }
 }
 
 impl Render for AccountTabsBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.watch_homes(cx);
         let tabs = snapshot(cx);
         let expanded = expanded_tabs_on(cx);
+        if self.fold.signature != signature(&tabs) {
+            self.fold = Fold::new(&tabs, expanded);
+        }
+        let room = budget(window, &self.metrics, self.fold.fixed_leading);
+        self.fold.settle(expanded, tabs.len(), room);
+        let level = self.fold.level;
+        let children: Vec<AnyElement> = match level {
+            Level::ExpandedFull => tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| tab_element(tab, index, true))
+                .collect(),
+            Level::SlimFull => tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| tab_element(tab, index, false))
+                .collect(),
+            Level::Icons => tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| icon_tab(tab, index))
+                .collect(),
+            Level::Overflow => {
+                let shown = tabs.iter().position(|tab| tab.row.shown).unwrap_or(0);
+                let (kept, hidden) = overflow_plan(tabs.len(), shown, room);
+                let kept = kept
+                    .into_iter()
+                    .map(|index| icon_tab(&tabs[index], index))
+                    .collect::<Vec<_>>();
+                let unread: usize = hidden.iter().map(|&index| tabs[index].row.unread).sum();
+                let slots: Vec<Slot> = hidden
+                    .iter()
+                    .map(|&index| tabs[index].row.slot.clone())
+                    .collect();
+                kept.into_iter()
+                    .chain(std::iter::once(overflow_entry(slots, unread)))
+                    .collect()
+            }
+        };
+        let this = cx.entity().downgrade();
         h_flex()
             .debug_selector(|| "shell/title-bar/account-tabs".into())
             .flex_none()
             .h_full()
             .gap(px(TAB_GAP))
             .items_center()
-            .children(
-                tabs.iter()
-                    .enumerate()
-                    .map(|(index, tab)| tab_element(tab, index, expanded)),
-            )
+            .children(children)
+            .on_children_prepainted(move |children: Vec<Bounds<Pixels>>, _, cx| {
+                this.update(cx, |bar, cx| bar.painted(level, &children, cx))
+                    .ok();
+            })
     }
 }
 
@@ -305,6 +556,170 @@ fn tab_element(tab: &AccountTab, index: usize, expanded: bool) -> AnyElement {
         // are being updated.
         .on_click(move |_, _, cx| show_account(slot.clone(), cx))
         .into_any_element()
+}
+
+/// The icon tab: the avatar alone with its unread riding the corner, for when the full tabs
+/// do not fit the title bar. The shown account keeps its org dropdown; a click still targets
+/// the account through the deferred hook.
+fn icon_tab(tab: &AccountTab, index: usize) -> AnyElement {
+    let active = tab.row.shown;
+    let name = tab
+        .me
+        .as_ref()
+        .map(|(_, name)| name.as_str())
+        .unwrap_or(&tab.row.label);
+    let slot = tab.row.slot.clone();
+    let menu_slot = tab.row.slot.clone();
+    let dropdown = tab.org_menu;
+    let label = tab.row.label.clone();
+    let avatar = h_flex()
+        .items_center()
+        .justify_center()
+        .child(avatar_disc(tab.row.index, name));
+    div()
+        .id(SharedString::from(format!("account-tab-{index}")))
+        .debug_selector(move || format!("shell/title-bar/account-tabs/tab-{index}").into())
+        .relative()
+        .flex_none()
+        .w(px(ICON_TAB_WIDTH))
+        .h(px(TAB_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(TAB_RADIUS))
+        .cursor_pointer()
+        // The rail's active styling: raised while shown, a hover shade otherwise.
+        .when(active, |tab| tab.bg(theme::surface_raised()))
+        .when(!active, |tab| tab.hover(|tab| tab.bg(theme::row_hover())))
+        .child(if dropdown {
+            Button::new(SharedString::from(format!("account-tab-menu-{index}")))
+                .ghost()
+                .p_0()
+                .w_full()
+                .h_full()
+                .child(avatar)
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |popup, _, cx| {
+                    org_dropdown(popup, &menu_slot, cx)
+                })
+                .into_any_element()
+        } else {
+            avatar.into_any_element()
+        })
+        // The badge rides the avatar's corner, like the rail's icons: the tab keeps its size.
+        .children((!active && tab.row.unread > 0).then(|| {
+            let unread = tab.row.unread.min(u32::MAX as usize) as u32;
+            div()
+                .absolute()
+                .top(px(ICON_BADGE_TOP))
+                .right(px(ICON_BADGE_RIGHT))
+                .child(
+                    badge_pill(unread, RAIL_BADGE, theme::accent(), theme::on_accent())
+                        .debug_selector(move || {
+                            format!("shell/title-bar/account-tabs/badge-{index}").into()
+                        }),
+                )
+        }))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        // Deferred inside, like the full tab: a click may land while the loaded accounts are
+        // being updated.
+        .on_click(move |_, _, cx| show_account(slot.clone(), cx))
+        .into_any_element()
+}
+
+/// The "More accounts" entry that stands for the tabs that did not fit. Its menu lists them
+/// like the account tabs would show them, read when it opens, so the rows match the accounts
+/// as they are.
+fn overflow_entry(slots: Vec<Slot>, unread: usize) -> AnyElement {
+    div()
+        .id("account-tabs-overflow")
+        .debug_selector(|| "shell/title-bar/account-tabs/overflow".into())
+        .relative()
+        .flex_none()
+        .w(px(OVERFLOW_WIDTH))
+        .h(px(TAB_HEIGHT))
+        .child(
+            Button::new("account-tabs-overflow-button")
+                .ghost()
+                .p_0()
+                .w(px(OVERFLOW_WIDTH))
+                .h(px(TAB_HEIGHT))
+                .rounded(px(TAB_RADIUS))
+                .tooltip(tr("account_tabs.accounts_more"))
+                .child(icon(
+                    IconName::Ellipsis,
+                    OVERFLOW_ICON_SIZE,
+                    theme::text_muted(),
+                ))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |popup, _, cx| {
+                    overflow_menu(popup, &slots, cx)
+                }),
+        )
+        // The accounts behind the entry sum their unread onto it, like the rail's more icon.
+        .children((unread > 0).then(|| {
+            let unread = unread.min(u32::MAX as usize) as u32;
+            div()
+                .absolute()
+                .top(px(ICON_BADGE_TOP))
+                .right(px(ICON_BADGE_RIGHT))
+                .child(
+                    badge_pill(unread, RAIL_BADGE, theme::accent(), theme::on_accent())
+                        .debug_selector(|| "shell/title-bar/account-tabs/overflow/unread".into()),
+                )
+        }))
+        .into_any_element()
+}
+
+/// The overflow menu: one row per account behind the entry, in the tabs' order, with the
+/// account's unread on it. The rows read the loaded accounts when the menu opens; an account
+/// that went away in the meantime takes no row.
+fn overflow_menu(mut popup: PopupMenu, slots: &[Slot], cx: &App) -> PopupMenu {
+    let hidden: Vec<AccountRow> = rows(cx)
+        .into_iter()
+        .filter(|row| slots.contains(&row.slot))
+        .collect();
+    popup = popup.min_w(px(MENU_MIN_WIDTH));
+    for (position, row) in hidden.iter().enumerate() {
+        popup = popup.item(overflow_row(row, position));
+    }
+    popup
+}
+
+/// One account of the overflow menu. A click shows the account through the deferred hook,
+/// like its tab's click does.
+fn overflow_row(row: &AccountRow, position: usize) -> PopupMenuItem {
+    let label = row.label.clone();
+    let slot = row.slot.clone();
+    let unread = row.unread;
+    let aria = label.clone();
+    PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .w_full()
+            .gap(px(ROW_GAP))
+            .items_center()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_color(theme::text())
+                    .child(label.clone()),
+            )
+            .when(unread > 0, |row| {
+                row.child(
+                    badge_pill(
+                        unread.min(u32::MAX as usize) as u32,
+                        RAIL_BADGE,
+                        theme::accent(),
+                        theme::on_accent(),
+                    )
+                    .debug_selector(move || {
+                        format!("account-tabs/overflow-unread/{position}").into()
+                    }),
+                )
+            })
+    })
+    .aria_label(aria)
+    .on_click(move |_, _, cx| show_account(slot.clone(), cx))
 }
 
 /// The slim tab's row: avatar, name, and the dropdown chevron on the shown account's tab.

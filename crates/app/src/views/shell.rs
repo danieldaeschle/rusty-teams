@@ -45,7 +45,7 @@ use super::splash::{self, Phase, Splash, StartupFacts};
 use super::status_menu::{own_status_button, settings_more_button};
 use super::status_message_dialog::{StatusMessageDialog, StatusMessageDialogEvent};
 use super::switcher::{Switcher, SwitcherEvent, candidates_from};
-use super::title_bar::{mode_label, render_title_bar, update_button};
+use super::title_bar::{BarMetrics, mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
@@ -282,6 +282,9 @@ pub struct AppShell {
     rail: Entity<RailView>,
     /// The experimental account tabs in the title bar; it shows nothing while they are off.
     account_tabs: Entity<AccountTabsBar>,
+    /// Where the title bar's paint measured its chrome, shared between the title bar and the
+    /// account tab bar, which folds its tabs within the room the chrome leaves.
+    bar_metrics: BarMetrics,
     /// The rail opened from the menu button while a narrow window has folded it away.
     rail_flyout: bool,
     /// Whether the flyout was open when the menu button was pressed, so the click closes it
@@ -561,7 +564,8 @@ impl AppShell {
         .detach();
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
         let rail_subscription = Self::close_rail_flyout_on_pick(&rail, cx);
-        let account_tabs = cx.new(|cx| AccountTabsBar::new(cx));
+        let bar_metrics: BarMetrics = Default::default();
+        let account_tabs = cx.new(|cx| AccountTabsBar::new(bar_metrics.clone(), cx));
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
@@ -671,6 +675,7 @@ impl AppShell {
             state,
             rail,
             account_tabs,
+            bar_metrics,
             rail_flyout: false,
             rail_flyout_at_press: false,
             sidebar,
@@ -1719,6 +1724,7 @@ impl Render for AppShell {
             crate::active_appearance::current(cx).app_icon,
             mode_label(state.mode),
             Some(self.account_tabs.clone().into_any_element()),
+            self.bar_metrics.clone(),
             [
                 update_button(
                     &self.update,

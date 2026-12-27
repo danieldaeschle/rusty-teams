@@ -66,6 +66,55 @@ fn tab_bounds(visual: &mut VisualTestContext, index: usize) -> gpui_kit::Bounds<
         .expect("the tab is rendered")
 }
 
+/// The debug selector of the "More accounts" entry that stands for the tabs that did not fit.
+const OVERFLOW_TAG: &str = "shell/title-bar/account-tabs/overflow";
+/// The debug selector of the summed unread badge on the overflow entry.
+const OVERFLOW_BADGE_TAG: &str = "shell/title-bar/account-tabs/overflow/unread";
+
+/// The debug selector of the unread badge on the overflow menu's row at `position`.
+fn overflow_menu_badge(position: usize) -> &'static str {
+    leaked(format!("account-tabs/overflow-unread/{position}"))
+}
+
+/// Which demo accounts carry unread chats, by tab index: whether the tab shows its badge at a
+/// width where every tab is full. The shown tab hides its badge.
+fn tab_unread(visual: &mut VisualTestContext) -> [bool; 4] {
+    core::array::from_fn(|index| {
+        visual
+            .debug_bounds(leaked(format!(
+                "shell/title-bar/account-tabs/badge-{index}"
+            )))
+            .is_some()
+    })
+}
+
+/// Renders `frames` frames, so measured layouts settle.
+fn settle(visual: &mut VisualTestContext, frames: usize) {
+    for _ in 0..frames {
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+}
+
+/// Opens the overflow menu of the "More accounts" entry, waiting for it to paint.
+fn open_overflow_menu(visual: &mut VisualTestContext) {
+    let bounds = visual
+        .debug_bounds(OVERFLOW_TAG)
+        .expect("the overflow entry is rendered");
+    visual.simulate_click(bounds.center(), Default::default());
+    let mut frames = 0;
+    while visual.debug_bounds("popup-menu").is_none() {
+        assert!(frames < 100, "the overflow menu did not open");
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        frames += 1;
+    }
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 /// The debug selector of the unread badge on the menu row of the Fabrikam demo org, as the
 /// widget builds it: `account-tabs/menu-unread/{org id}`. The tests pin the demo ids, so a
 /// change there fails here instead of passing silently.
@@ -657,4 +706,145 @@ fn the_expanded_setting_switches_the_height_and_slim_mode_stays_as_it_was(cx: &m
         visual.debug_bounds(module_selector(0, "chat")).is_none(),
         "no module icons are left behind"
     );
+}
+
+#[gpui_kit::test]
+fn crowded_account_tabs_shrink_to_icons_before_an_overflow_entry_appears(cx: &mut TestAppContext) {
+    let (_accounts, homes) = tests::demo_accounts("account-tabs-crowded", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    settle(&mut visual, 4);
+    assert_eq!(tab_count(&mut visual), 4, "one tab per demo account");
+    for index in 0..4 {
+        let width = f32::from(tab_bounds(&mut visual, index).size.width);
+        assert!(width > 100., "the tab {index} is full at 1280: {width}");
+    }
+
+    // Narrow: the full tabs would run into the controls, so every tab shrinks to an icon —
+    // before any overflow entry appears.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    assert_eq!(
+        tab_count(&mut visual),
+        4,
+        "every account keeps its tab as an icon"
+    );
+    for index in 0..4 {
+        let width = f32::from(tab_bounds(&mut visual, index).size.width);
+        assert!(width < 60., "the tab {index} shrank to an icon: {width}");
+    }
+    assert!(
+        visual.debug_bounds(OVERFLOW_TAG).is_none(),
+        "no overflow entry while the icons fit"
+    );
+}
+
+#[gpui_kit::test]
+fn the_overflow_menu_lists_the_accounts_that_did_not_fit_with_their_unread(
+    cx: &mut TestAppContext,
+) {
+    let (_accounts, homes) = tests::demo_accounts("account-tabs-behind", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    settle(&mut visual, 4);
+    let unread = tab_unread(&mut visual);
+
+    // Narrower still: the icons no longer fit either, so the last ones go behind a
+    // "More accounts" entry. The shown account's tab stays.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(360.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    let kept = tab_count(&mut visual);
+    assert!(
+        kept >= 1 && kept < 4,
+        "the narrow width keeps some tabs and hides the rest: {kept}"
+    );
+    let entry = visual
+        .debug_bounds(OVERFLOW_TAG)
+        .expect("the overflow entry shows");
+    assert!(
+        f32::from(entry.size.width) < 60.,
+        "the entry is icon-sized: {entry:?}"
+    );
+    assert!(
+        visual.debug_bounds(tab_selector(0)).is_some(),
+        "the shown account's tab stays visible"
+    );
+
+    open_overflow_menu(&mut visual);
+    let hidden = 4 - kept;
+    // The labels the tabs carry, in tab order: the signed-in addresses, read from the state
+    // so the mirror accounts' suffixed addresses come along.
+    let labels: Vec<String> = cx.update(|cx| {
+        loaded_accounts::rows(cx)
+            .into_iter()
+            .map(|row| row.label)
+            .collect()
+    });
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert!(
+            menu.try_find(hidden).is_none(),
+            "the menu lists exactly the accounts that did not fit"
+        );
+        for position in 0..hidden {
+            let account = kept + position;
+            assert_eq!(
+                menu.find(position).label(),
+                Some(labels[account].as_str()),
+                "the menu's row {position} is the account behind the entry"
+            );
+        }
+    });
+    for position in 0..hidden {
+        let account = kept + position;
+        assert_eq!(
+            visual.debug_bounds(overflow_menu_badge(position)).is_some(),
+            unread[account],
+            "the menu badges the account at {account} like its tab would"
+        );
+    }
+    assert!(
+        visual.debug_bounds(OVERFLOW_BADGE_TAG).is_some() == unread[kept..].iter().any(|&u| u),
+        "the entry sums the unread of the accounts behind it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_pick_in_the_overflow_menu_shows_its_account(cx: &mut TestAppContext) {
+    let (accounts, homes) = tests::demo_accounts("tabs-overflow-pick", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(360.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    let kept = tab_count(&mut visual);
+    assert!(
+        kept < 4,
+        "the narrow width hides accounts behind the entry: {kept}"
+    );
+    let target = homes[kept].clone();
+
+    open_overflow_menu(&mut visual);
+    let row = visual
+        .debug_bounds(leaked(gpui_kit::component::menu::selectors::item_selector(
+            0,
+        )))
+        .expect("the overflow menu's first row");
+    visual.simulate_click(row.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            accounts.read(cx).shown(cx),
+            Some(target.clone()),
+            "the pick switches to the account behind the entry"
+        );
+        assert!(target.read(cx).shown, "the picked account is shown");
+    });
 }

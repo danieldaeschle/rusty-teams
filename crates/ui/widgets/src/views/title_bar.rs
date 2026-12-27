@@ -179,11 +179,21 @@ fn search_span(window_width: f32, leading_end: f32, trailing_start: f32) -> Opti
     Some(SearchSpan { left, width })
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Reserved {
-    leading_end: f32,
-    trailing_from_right: f32,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reserved {
+    /// Where the leading row ends, the account tabs included.
+    pub leading_end: f32,
+    /// How far the trailing controls start from the window's right edge.
+    pub trailing_from_right: f32,
 }
+
+/// The title bar's chrome bounds as the last paint measured them, shared with the account
+/// tab bar: it folds its tabs within the room the fixed chrome leaves.
+pub type BarMetrics = std::rc::Rc<std::cell::Cell<Option<Reserved>>>;
+
+/// The gap between the leading row, the spacer and the trailing controls. When the spacer is
+/// gone the two gaps are all that is left between them.
+pub const ROW_GAP: f32 = 12.;
 
 #[derive(IntoElement)]
 struct TitleBarRow {
@@ -192,6 +202,8 @@ struct TitleBarRow {
     mode_label: Option<String>,
     /// The experimental account tabs, mounted even while they show nothing.
     tabs: Option<AnyElement>,
+    /// Where the paint measured the chrome, shared with the account tab bar.
+    metrics: BarMetrics,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
@@ -206,6 +218,7 @@ pub fn render_title_bar(
     app_icon: AppIcon,
     mode_label: Option<String>,
     tabs: Option<AnyElement>,
+    metrics: BarMetrics,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -215,6 +228,7 @@ pub fn render_title_bar(
         app_icon,
         mode_label,
         tabs,
+        metrics,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
         on_close: Rc::new(on_close),
@@ -278,6 +292,7 @@ fn search_box(
 
 impl RenderOnce for TitleBarRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let metrics = self.metrics.clone();
         let reserved = window.use_keyed_state("title-bar-reserved", cx, |_, _| None::<Reserved>);
         let window_width = f32::from(window.viewport_size().width);
         let span = (*reserved.read(cx)).and_then(|reserved| {
@@ -323,7 +338,7 @@ impl RenderOnce for TitleBarRow {
         let row = h_flex()
             .flex_1()
             .h_full()
-            .gap(px(12.))
+            .gap(px(ROW_GAP))
             .items_center()
             .child(leading)
             .child(div().flex_1())
@@ -336,6 +351,12 @@ impl RenderOnce for TitleBarRow {
                     leading_end: f32::from(leading.right()),
                     trailing_from_right: f32::from(window.viewport_size().width - trailing.left()),
                 };
+                // Shares the measurement only while the row is healthy: when the tabs run the
+                // row over, the spacer is gone and the trailing controls are pushed out of the
+                // window, so the measurement would tell the tab bar the row still fits.
+                if measured.trailing_from_right >= 0. {
+                    metrics.set(Some(measured));
+                }
                 reserved.update(cx, |current, cx| {
                     let unchanged = current.is_some_and(|current| {
                         (current.leading_end - measured.leading_end).abs() < 0.5
@@ -422,6 +443,7 @@ mod tests {
                     AppIcon::ALL[0],
                     Some(tr("title_bar.demo")),
                     None,
+                    Default::default(),
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
                             restarts.set(restarts.get() + 1)

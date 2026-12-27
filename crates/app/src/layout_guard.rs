@@ -1385,6 +1385,58 @@ pub(crate) mod frames {
         );
     }
 
+    /// At the folded rail's size the crowded account tabs degrade: the row must stay clear of
+    /// the flyout trigger that leads it and of the search field that follows it.
+    #[gpui_kit::test]
+    fn the_account_tab_row_stays_clear_of_the_flyout_trigger_and_the_search(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::shell::rail_flyout::SHOW_APPS_TAG;
+        let names = [
+            "layout-guard-tabs-fold-a",
+            "layout-guard-tabs-fold-b",
+            "layout-guard-tabs-fold-c",
+            "layout-guard-tabs-fold-d",
+        ];
+        let handle = mount_accounts_with(cx, &names, true, (0, 0), false);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(700.), px(800.)));
+        cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+        visual.run_until_parked();
+        collect(&mut visual, Some("shell/title-bar/account-tabs/tab-0"));
+        // The degradation settles over a few painted frames, like the search's span.
+        for _ in 0..6 {
+            visual.update(|window, cx| window.render_frame(cx));
+        }
+        let tabs = visual
+            .debug_bounds("shell/title-bar/account-tabs")
+            .expect("the tab row renders");
+        let window_width = visual.update(|window, _| f32::from(window.viewport_size().width));
+        assert!(
+            f32::from(tabs.right()) <= window_width + TOLERANCE,
+            "the tab row {} leaves the {} px window",
+            describe(tabs),
+            window_width
+        );
+        let trigger = visual
+            .debug_bounds(SHOW_APPS_TAG)
+            .expect("the folded rail shows the flyout trigger");
+        assert!(
+            f32::from(tabs.left()) >= f32::from(trigger.right()) - TOLERANCE,
+            "the tab row {} overlaps the flyout trigger {}",
+            describe(tabs),
+            describe(trigger)
+        );
+        if let Some(search) = visual.debug_bounds(TITLE_SEARCH) {
+            assert!(
+                f32::from(tabs.right()) <= f32::from(search.left()) + TOLERANCE,
+                "the tab row {} overlaps the search {}",
+                describe(tabs),
+                describe(search)
+            );
+        }
+    }
+
     #[gpui_kit::test]
     fn many_accounts_and_orgs_go_behind_more_and_keep_the_shown_org(cx: &mut TestAppContext) {
         let names = [

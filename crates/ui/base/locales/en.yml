@@ -474,6 +474,7 @@ rail:
   shortcut_calls: Show Calls
   shortcut_agents: Open Agents
 account_tabs:
+  accounts_more: More accounts
   teams_in_chat: "Team and channel unread is included in Chat"
 app_menu:
   about: "About %{app}"
