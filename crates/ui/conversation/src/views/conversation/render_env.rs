@@ -687,11 +687,25 @@ impl RenderEnv {
             || message_key.starts_with(SCHEDULED_KEY_PREFIX);
         // A reply that was also sent to the channel is a post here, and its thread is its root's.
         let root_key = thread_key(&post.root);
-        let open_thread = Some(
-            self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
-                this.open_thread(root_key, window, cx)
-            }),
-        );
+        let open_thread = match post.root.reply_root {
+            // The line of a reply that is also a post of the channel: the thread opens on that reply.
+            Some(_) => {
+                let (view, root_key, reply_key) =
+                    (self.view.clone(), root_key.clone(), message_key.clone());
+                let jump: PostAction = Box::new(move |_, cx| {
+                    view.update(cx, |this, cx| {
+                        this.jump_into_pane(root_key.clone(), reply_key.clone(), false, cx)
+                    })
+                    .ok();
+                });
+                Some(jump)
+            }
+            None => Some(
+                self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                }),
+            ),
+        };
         let open_reply = (!is_local).then(|| {
             self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                 this.open_reply_editor(root_key, None, window, cx)

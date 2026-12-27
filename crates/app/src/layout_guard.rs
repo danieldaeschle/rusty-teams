@@ -224,6 +224,7 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
+    use crate::views::jump_highlight::JUMP_TINT_TAG;
     use crate::views::message_actions::{
         MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_REPLY_TAG, TOOLBAR_THREAD_TAG,
     };
@@ -6729,6 +6730,16 @@ pub(crate) mod frames {
                 .unwrap()
         });
         assert_eq!(open.as_deref(), Some("i3"));
+        // The reply is shown in the pane the way a jump to it shows it.
+        collect(&mut visual, Some(JUMP_TINT_TAG));
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).unwrap();
+        let tint = visual
+            .debug_bounds(JUMP_TINT_TAG)
+            .expect("the reply is highlighted");
+        assert!(
+            tint.left() >= pane.left(),
+            "the highlight {tint:?} is in the pane {pane:?}, not on the post in the channel"
+        );
     }
 
     #[gpui_kit::test]
