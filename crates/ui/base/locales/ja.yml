@@ -329,6 +329,8 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の一部の値が無効だったため、既定値に戻しました。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ

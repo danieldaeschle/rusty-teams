@@ -387,6 +387,8 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
+    settings_file_invalid: "Einige Werte in %{path} waren ungültig und wurden auf die Standardwerte zurückgesetzt."
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"

@@ -387,6 +387,8 @@ settings:
   appearance:
     app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
     app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
+    settings_file_read_only: "ملف الإعدادات %{path} للقراءة فقط؛ التغييرات هنا تستمر حتى إعادة التشغيل."
+    settings_file_invalid: "بعض القيم في %{path} كانت غير صالحة وعادت إلى الإعدادات الافتراضية."
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"

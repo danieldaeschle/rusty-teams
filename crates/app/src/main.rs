@@ -514,8 +514,17 @@ fn main() {
             })
             .detach();
             theme::load_fonts(cx);
-            active_appearance::install(&store, cx);
+            let use_settings_file = !mode.demo && arguments.database.is_none();
+            active_appearance::install_with_options(
+                &store,
+                (!mode.demo).then_some(account.as_str()),
+                use_settings_file,
+                cx,
+            );
             active_appearance::watch_theme_files(cx);
+            if use_settings_file {
+                active_appearance::watch_settings_file(cx);
+            }
             #[cfg(target_os = "linux")]
             if !mode.demo {
                 active_appearance::show_app_icon_on_desktop(cx);

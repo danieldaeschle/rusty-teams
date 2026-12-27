@@ -387,6 +387,8 @@ settings:
   appearance:
     app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
     app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
+    settings_file_read_only: "Ayar dosyası %{path} salt okunur; buradaki değişiklikler yeniden başlatılana kadar geçerlidir."
+    settings_file_invalid: "%{path} dosyasındaki bazı değerler geçersizdi ve varsayılanlara döndürüldü."
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
