@@ -305,7 +305,8 @@ pub(crate) mod frames {
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
-        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, OTHER_PEOPLE_GROUP_TAG, PEOPLE_FAILED_TAG,
+        PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -6046,6 +6047,32 @@ pub(crate) mod frames {
         collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
         assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
         assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// Somebody Outlook lists under "Other calendars" has that heading, which goes with the last one.
+    #[gpui_kit::test]
+    fn people_in_other_calendars_have_their_own_heading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(1000.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, Some(OTHER_PEOPLE_GROUP_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let people = visual.debug_bounds(PEOPLE_GROUP_TAG).expect("people");
+        let other = visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).expect("other");
+        assert!(people.bottom() <= other.top(), "{people:?} over {other:?}");
+        assert!(other.left() >= pane.left() && other.right() <= pane.right());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.remove_person_calendar("demo-sofia", cx)
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_GROUP_TAG));
+        assert!(visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).is_none());
     }
 
     /// A colleague whose entries are still on their way is marked in every layout: an empty

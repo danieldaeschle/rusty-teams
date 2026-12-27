@@ -108,7 +108,7 @@ pub struct PersonCalendar {
     pub order: String,
 }
 
-/// "People's calendars" or a group the user made.
+/// "People's calendars", "Other calendars" or a group the user made.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PeopleGroup {
     pub id: String,
@@ -117,7 +117,8 @@ pub struct PeopleGroup {
     pub name: String,
     /// Made by the user, so it can be renamed.
     pub custom: bool,
-    /// Outlook's "Other calendars". Nothing is added or moved there.
+    /// Outlook's "Other calendars". The app adds and moves nobody there, and leaves the group out
+    /// when nobody is in it.
     #[serde(default)]
     pub outlook_other: bool,
     /// Calendars in the group which are not a person's, and which this list leaves out.
@@ -213,8 +214,26 @@ impl PeopleList {
         };
         let mut person = self.people.remove(index);
         guid.clone_into(&mut person.group);
+        self.add_person(person);
+        self.drop_empty_other();
+    }
+
+    /// Puts a person at the end of their group.
+    pub fn add_person(&mut self, person: PersonCalendar) {
         self.people.push(person);
         self.sort_by_group();
+    }
+
+    pub fn remove_person(&mut self, id: &str) {
+        self.people.retain(|person| person.id != id);
+        self.drop_empty_other();
+    }
+
+    fn drop_empty_other(&mut self) {
+        let people = &self.people;
+        self.groups.retain(|group| {
+            !group.outlook_other || people.iter().any(|person| person.group == group.guid)
+        });
     }
 
     pub fn arrange_by_name(&mut self, guid: &str) {
@@ -275,8 +294,8 @@ fn moves(now: &[String], wanted: &[String]) -> Vec<Move> {
 }
 
 /// "People's calendars", the user's own groups and "Other calendars" with their people, in the
-/// list's order. An entry whose owner no longer exists is left out. So is "Other calendars" when
-/// nobody is in it: its remaining calendars come from Graph, which does not list these people.
+/// list's order. An entry whose owner no longer exists is left out. The calendars in "Other
+/// calendars" that are not a person's are read through Graph, with the user's own.
 pub fn parse_people(body: &Value) -> Option<PeopleList> {
     let mut list = PeopleList::default();
     for group in body.get("CalendarGroups")?.as_array()? {
@@ -291,10 +310,6 @@ pub fn parse_people(body: &Value) -> Option<PeopleList> {
             .iter()
             .filter_map(|entry| parse_person(entry, &guid))
             .collect();
-        let outlook_other = kind == Some(OTHER_GROUP);
-        if outlook_other && people.is_empty() {
-            continue;
-        }
         list.groups.push(PeopleGroup {
             id: group
                 .pointer("/ItemId/Id")
@@ -303,13 +318,14 @@ pub fn parse_people(body: &Value) -> Option<PeopleList> {
                 .to_owned(),
             name: text(group, "GroupName").unwrap_or_default(),
             custom: kind == Some(CUSTOM_GROUP),
-            outlook_other,
+            outlook_other: kind == Some(OTHER_GROUP),
             others: entries.len() - people.len(),
             order: text(group, "DisplayOrder").unwrap_or_default(),
             guid,
         });
         list.people.extend(people);
     }
+    list.drop_empty_other();
     list.groups
         .sort_by(|left, right| left.order.cmp(&right.order));
     list.people
@@ -896,10 +912,17 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
     failed.map_or(Ok(()), Err)
 }
 
+/// Somebody can be in "Other calendars" too: the entry elsewhere wins.
 fn entry_of(list: &PeopleList, email: &str) -> Option<String> {
-    let mut people = list.people.iter();
-    let person = people.find(|person| person.email.eq_ignore_ascii_case(email))?;
-    Some(person.id.clone())
+    let in_other = |person: &&PersonCalendar| {
+        let mut groups = list.groups.iter();
+        groups.any(|group| group.outlook_other && group.guid == person.group)
+    };
+    let people = list.people.iter();
+    people
+        .filter(|person| person.email.eq_ignore_ascii_case(email))
+        .min_by_key(in_other)
+        .map(|person| person.id.clone())
 }
 
 /// Takes a person off the list. Only the user's own list changes, not the person's calendar.
@@ -1019,7 +1042,13 @@ mod tests {
             "a new person never goes to Other calendars"
         );
 
-        // Graph lists what is left, so the heading would stand there empty.
+        // The heading would stand there empty.
+        let mut emptied = list;
+        emptied.move_person("sofia", "people");
+        assert_eq!(
+            (emptied.groups.len(), ids(&emptied)),
+            (1, vec!["mara", "sofia"])
+        );
         body["CalendarGroups"][1]["Calendars"]
             .as_array_mut()
             .unwrap()
@@ -1175,6 +1204,17 @@ mod tests {
         let list = two_groups();
         assert_eq!(entry_of(&list, "Mara@Example.com").as_deref(), Some("mara"));
         assert_eq!(entry_of(&list, "nobody@example.com"), None);
+
+        let body = json!({"CalendarGroups": [
+            {"GroupType": 1, "GroupId": "other", "DisplayOrder": "7F", "Calendars": [entry("mara", "7F", 0)]},
+            {"GroupType": 2, "GroupId": "people", "DisplayOrder": "BF", "Calendars": [entry("again", "7F", 0)]},
+        ]});
+        let mut list = parse_people(&body).unwrap();
+        list.people[1].email = "mara@example.com".to_owned();
+        assert_eq!(
+            entry_of(&list, "mara@example.com").as_deref(),
+            Some("again")
+        );
     }
 
     #[test]

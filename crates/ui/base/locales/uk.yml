@@ -1396,6 +1396,7 @@ calendar:
     my_calendars: Мої календарі
     outlook_groups: Групи
     people_calendars: "Календарі людей"
+    other_calendars: "Інші календарі"
     show_this_only: "Показати лише цей"
     hide_calendar: "Приховати цей календар"
     people_not_saved: "Зміну не збережено у вашому обліковому записі."

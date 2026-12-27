@@ -1396,6 +1396,7 @@ calendar:
     my_calendars: "내 일정"
     outlook_groups: "그룹"
     people_calendars: "사람들의 일정"
+    other_calendars: "기타 일정"
     show_this_only: "이 일정만 표시"
     hide_calendar: "이 일정 숨기기"
     people_not_saved: "변경 내용이 계정에 저장되지 않았습니다."

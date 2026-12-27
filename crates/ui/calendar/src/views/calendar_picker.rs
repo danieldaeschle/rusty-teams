@@ -371,8 +371,6 @@ fn people_groups(
     let rows: Vec<_> = list.people.iter().zip(colors).collect();
     list.groups
         .iter()
-        // The last one in "Other calendars" can be gone before the list is read again.
-        .filter(|group| !group.outlook_other || list.members(&group.guid).next().is_some())
         .map(|people| {
             let members = rows
                 .iter()
@@ -466,7 +464,7 @@ fn group_name(group: &PeopleGroup) -> String {
     if group.custom {
         group.name.clone()
     } else if group.outlook_other {
-        tr("calendar.view.add_other_calendar")
+        tr("calendar.view.other_calendars")
     } else {
         tr("calendar.view.people_calendars")
     }
@@ -667,7 +665,7 @@ fn person_menu(
     )
 }
 
-/// The groups "Move to" offers. "Other calendars" is not among them, as in Teams.
+/// The groups "Move to" offers. As in Teams, "Other calendars" is not among them (ROADMAP.md).
 fn move_targets(list: &PeopleList, person: &PersonCalendar) -> Vec<PeopleGroup> {
     list.groups
         .iter()

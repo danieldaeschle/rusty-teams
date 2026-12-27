@@ -1396,6 +1396,7 @@ calendar:
     my_calendars: My calendars
     outlook_groups: Groups
     people_calendars: "People's calendars"
+    other_calendars: "Other calendars"
     show_this_only: "Show this only"
     hide_calendar: "Hide this calendar"
     people_not_saved: "The change was not saved to your account."

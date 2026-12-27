@@ -1396,6 +1396,7 @@ calendar:
     my_calendars: 我的日历
     outlook_groups: 组
     people_calendars: "人员日历"
+    other_calendars: "其他日历"
     show_this_only: "仅显示此日历"
     hide_calendar: "隐藏此日历"
     people_not_saved: "更改未保存到你的帐户。"

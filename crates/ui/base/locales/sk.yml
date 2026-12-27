@@ -1396,6 +1396,7 @@ calendar:
     my_calendars: Moje kalendáre
     outlook_groups: Skupiny
     people_calendars: "Kalendáre ľudí"
+    other_calendars: "Iné kalendáre"
     show_this_only: "Zobraziť iba tento"
     hide_calendar: "Skryť tento kalendár"
     people_not_saved: "Zmena sa neuložila do vášho konta."

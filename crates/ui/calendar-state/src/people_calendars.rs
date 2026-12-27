@@ -213,7 +213,7 @@ impl PeopleCalendars {
                 person.selected = true;
                 continue;
             }
-            self.list.people.push(PersonCalendar {
+            self.list.add_person(PersonCalendar {
                 id: format!("demo-{}", new.user_id),
                 name: new.name.clone(),
                 email: new.mail.clone().unwrap_or_default(),
@@ -654,10 +654,7 @@ impl CalendarState {
         if !self.can_change_people(cx) {
             return;
         }
-        self.people_calendars
-            .list
-            .people
-            .retain(|person| person.id != id);
+        self.people_calendars.list.remove_person(id);
         self.people_calendars.weeks.remove(id);
         self.people_calendars.changes += 1;
         cx.notify();
