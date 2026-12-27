@@ -374,13 +374,13 @@ fn library_row_menu(
         IconName::Link,
         SharedCommand::CopyLink(index, generation),
     ));
-    let popup = popup.item(item(
-        tr("shared_tab.copy_to"),
-        IconName::Copy,
-        SharedCommand::Copy(index, generation),
-    ));
     if let Some(generation) = mutation_generation {
         popup
+            .item(item(
+                tr("shared_tab.copy_to"),
+                IconName::Copy,
+                SharedCommand::Copy(index, generation),
+            ))
             .item(item(
                 tr("shared_tab.move_to"),
                 IconName::ArrowRight,
@@ -1462,7 +1462,7 @@ mod tests {
     fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down enter",
+            "down down down down down enter",
             SharedCommand::Rename(0, 42),
             false,
         );
@@ -1472,11 +1472,28 @@ mod tests {
     fn library_more_actions_delete_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down enter",
+            "down down down down down down enter",
             SharedCommand::Delete(0, 42),
             false,
         );
     }
+
+    #[gpui_kit::test]
+    fn library_more_actions_copy_and_move_are_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down down enter",
+            SharedCommand::Copy(0, 42),
+            false,
+        );
+        keyboard_menu_command(
+            cx,
+            "down down down down enter",
+            SharedCommand::Move(0, 42),
+            false,
+        );
+    }
+
     #[gpui_kit::test]
     fn library_more_actions_folder_zip_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(

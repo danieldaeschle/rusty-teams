@@ -255,7 +255,7 @@ impl Render for TransferPicker {
                 .p(px(12.))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("common.loading"))
+                .child(tr("calendar.view.loading"))
                 .into_any_element()
         } else if let Some(error) = &self.error {
             div()
