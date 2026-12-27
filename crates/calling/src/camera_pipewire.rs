@@ -512,6 +512,27 @@ mod tests {
     }
 
     #[test]
+    fn a_v4l2_camera_is_found_by_path_alone_and_by_uvc_name_alone() {
+        let by_path = unique_pipewire_devices(
+            &[v4l2_cam("/dev/video48", "Desk Camera")],
+            vec![pw_cam(
+                1,
+                "a",
+                "Other Name",
+                None,
+                Some("v4l2:/dev/video48"),
+            )],
+        );
+        assert_eq!(by_path[0].friendly_name, "Other Name (PipeWire)");
+
+        let by_name = unique_pipewire_devices(
+            &[v4l2_cam("/dev/video48", "UGREEN Camera 4K: UGREEN Camera")],
+            vec![pw_cam(2, "b", "UGREEN Camera 4K", None, None)],
+        );
+        assert_eq!(by_name[0].friendly_name, "UGREEN Camera 4K (PipeWire)");
+    }
+
+    #[test]
     fn strip_v4l2_suffix_and_paths_handle_utf8_and_edge_cases() {
         // Multi-byte UTF-8 characters straddling len - 6 must never panic.
         assert_eq!(strip_v4l2_suffix("USB – Cam"), "USB – Cam");
