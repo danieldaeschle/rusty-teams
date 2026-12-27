@@ -1555,14 +1555,15 @@ fn messages_back_to_counts_the_page_that_reaches_a_message() {
 
     for record in &all {
         let count = store
-            .messages_back_to("chat-1", &record.message_id)
+            .messages_back_to("chat-1", &record.message_id, 5)
             .unwrap();
         let page = store.messages("chat-1", None, count).unwrap();
         assert_eq!(page[0].message_id, record.message_id);
     }
-    assert_eq!(store.messages_back_to("chat-1", "m1").unwrap(), 5);
-    assert_eq!(store.messages_back_to("chat-1", "other").unwrap(), 0);
-    assert_eq!(store.messages_back_to("chat-1", "missing").unwrap(), 0);
+    assert_eq!(store.messages_back_to("chat-1", "m1", 5).unwrap(), 5);
+    assert_eq!(store.messages_back_to("chat-1", "m1", 4).unwrap(), 0);
+    assert_eq!(store.messages_back_to("chat-1", "other", 5).unwrap(), 0);
+    assert_eq!(store.messages_back_to("chat-1", "missing", 5).unwrap(), 0);
 }
 
 #[test]

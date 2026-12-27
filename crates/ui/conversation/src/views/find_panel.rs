@@ -169,6 +169,8 @@ impl FindPanel {
 
     fn schedule_search(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        // Hits of the text before would come back while the new search waits.
+        self.local_search = None;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
@@ -811,6 +813,19 @@ mod tests {
             cx.run_until_parked();
             panel.update(cx, |panel, _| assert_eq!(found(panel), ["old"], "{query}"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_search_drops_the_one_before(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.query = "release".into();
+            panel.run_search(cx);
+            panel.query = "releases of".into();
+            panel.schedule_search(cx);
+        });
+        cx.run_until_parked();
+        panel.update(cx, |panel, _| assert!(panel.hits.is_empty()));
     }
 
     #[gpui_kit::test]
