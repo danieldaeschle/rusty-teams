@@ -222,6 +222,8 @@ pub struct ColdStartAccountChange {
 pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
+    /// Nobody sits in front of this start: no window, no calls, no status of its own.
+    pub no_window: bool,
     pub demo_sync: Option<std::time::Duration>,
     /// Active Teams product path (ADR 0031). Default is work.
     pub context: crate::account_context::TeamsContext,
@@ -2199,7 +2201,7 @@ impl AppState {
     }
 
     fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
-        if self.call_launcher.is_some() || self.mode.read_only {
+        if self.call_launcher.is_some() || self.mode.read_only || self.mode.no_window {
             return;
         }
         let Some(session) = self.personal_session.clone() else {

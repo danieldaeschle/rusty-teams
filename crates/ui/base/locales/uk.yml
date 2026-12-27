@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} на: %{excerpt}"
   not_in_contacts: "%{name} (немає у ваших контактах)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams працює на цьому комп'ютері без вікна. Спершу завершіть його (teams app quit), а потім запустіть знову."
   gifs_disabled: "GIF вимкнено організацією"
   core:
     cannot_write: "не вдалося записати файл: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "не вдалося доставити: %{error}"
     exited_with_code: "завершено з кодом %{code}"
   browser:
+    no_window: "цей запуск не відкриває вікно для входу. Запустіть Rusty Teams один раз із вікном"
     no_browser: "немає браузера на %{endpoint}"
     chrome_not_found: "chrome не знайдено: %{error}"
     environment: "не вдалося прочитати середовище Windows: %{error}"

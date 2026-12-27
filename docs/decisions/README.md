@@ -111,6 +111,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0100](0100-week-numbers.md) | The first day of the week picks how weeks are numbered |
 | [0101](0101-second-time-zone.md) | One strip shows a second time zone for the whole week |
 | [0102](0102-linux-pipewire-cameras-via-portal.md) | Linux PipeWire cameras via the XDG Camera portal |
+| [0103](0103-headless-mode.md) | A start without a window for a computer that is always on |
 | [0104](0104-reverse-proxy-host.md) | One extra host for the user's own proxy in front of MCP |
 | [0105](0105-the-command-reads-while-the-app-is-closed.md) | The `teams` command reads what the app stored while it is closed |
 | [0106](0106-appearance-settings-toml.md) | Appearance settings in one `settings.toml` for all accounts |

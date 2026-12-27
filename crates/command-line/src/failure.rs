@@ -33,7 +33,7 @@ impl Failure {
     pub fn exit_code(&self) -> i32 {
         match self.code.as_str() {
             "invalid_argument" | "file_exists" => WRONG_ARGUMENTS,
-            "app_closed" | "access_off" | "app_too_old" => 3,
+            "app_closed" | "access_off" | "app_too_old" | "no_window" | "signed_out" => 3,
             "not_found" => 4,
             "unavailable" => 5,
             "not_done" => 6,

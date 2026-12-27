@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} về: %{excerpt}"
   not_in_contacts: "%{name} (không có trong danh bạ của bạn)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams đang chạy không có cửa sổ trên máy tính này. Hãy thoát trước (teams app quit) rồi khởi động lại."
   gifs_disabled: "GIF đã bị tổ chức tắt"
   core:
     cannot_write: "không ghi được tệp: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "chuyển không thành công: %{error}"
     exited_with_code: "đã thoát với mã %{code}"
   browser:
+    no_window: "lần khởi động này không mở cửa sổ đăng nhập. Hãy khởi động Rusty Teams một lần có cửa sổ"
     no_browser: "không có trình duyệt trên %{endpoint}"
     chrome_not_found: "không tìm thấy chrome: %{error}"
     environment: "không đọc được môi trường Windows: %{error}"

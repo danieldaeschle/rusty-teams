@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams beží na tomto počítači bez okna. Najprv ho ukončite (teams app quit) a potom znova spustite."
   gifs_disabled: "GIF-y sú organizáciou zakázané"
   core:
     cannot_write: "nemožno zapísať súbor: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "doručenie zlyhalo: %{error}"
     exited_with_code: "ukončené s kódom %{code}"
   browser:
+    no_window: "toto spustenie neotvára okno na prihlásenie. Spustite Rusty Teams raz s oknom"
     no_browser: "na adrese %{endpoint} nie je dostupný prehliadač"
     chrome_not_found: "Chrome sa nenašiel: %{error}"
     environment: "nemožno načítať prostredie Windows: %{error}"

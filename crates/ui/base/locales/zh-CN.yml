@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "用 %{glyph} 回应：%{excerpt}"
   not_in_contacts: "%{name}（不在你的联系人中）"
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此计算机上无窗口运行。请先退出（teams app quit），然后重新启动。"
   gifs_disabled: "组织已禁用 GIF"
   core:
     cannot_write: "无法写入文件：%{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "送达失败：%{error}"
     exited_with_code: "已退出，退出代码为 %{code}"
   browser:
+    no_window: "此次启动不会打开登录窗口。请先以有窗口的方式启动一次 Rusty Teams"
     no_browser: "在 %{endpoint} 上找不到浏览器"
     chrome_not_found: "未找到 Chrome：%{error}"
     environment: "无法读取 Windows 环境：%{error}"

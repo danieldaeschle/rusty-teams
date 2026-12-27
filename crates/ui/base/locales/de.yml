@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} auf: %{excerpt}"
   not_in_contacts: "%{name} (nicht in Ihren Kontakten)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams läuft auf diesem Computer ohne Fenster. Beenden Sie es zuerst (teams app quit) und starten Sie es dann neu."
   gifs_disabled: "GIFs sind von der Organisation deaktiviert"
   core:
     cannot_write: "Die Datei kann nicht geschrieben werden: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "Zustellung fehlgeschlagen: %{error}"
     exited_with_code: "mit Code %{code} beendet"
   browser:
+    no_window: "dieser Start öffnet kein Fenster für die Anmeldung. Starten Sie Rusty Teams einmal mit Fenster"
     no_browser: "kein Browser auf %{endpoint}"
     chrome_not_found: "Chrome nicht gefunden: %{error}"
     environment: "Die Windows-Umgebung kann nicht gelesen werden: %{error}"

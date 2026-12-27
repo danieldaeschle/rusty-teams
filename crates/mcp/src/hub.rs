@@ -1001,6 +1001,9 @@ struct Delivery {
 pub type DeliveryResult = Result<Option<String>, String>;
 
 const DELIVERIES_KEPT: usize = 100;
+/// For everything a person would have to confirm or look at.
+pub const NO_WINDOW: &str =
+    "Rusty Teams runs without a window, so nobody can confirm or see this there";
 
 pub struct AgentHub {
     state: Mutex<HubState>,
@@ -1010,6 +1013,8 @@ pub struct AgentHub {
     older_loads: Arc<tokio::sync::Mutex<()>>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    headless: std::sync::atomic::AtomicBool,
+    sign_in_needed: std::sync::atomic::AtomicBool,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
     epoch: String,
 }
@@ -1026,8 +1031,29 @@ impl AgentHub {
             older_loads: Arc::default(),
             store,
             ui,
+            headless: std::sync::atomic::AtomicBool::new(false),
+            sign_in_needed: std::sync::atomic::AtomicBool::new(false),
             epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
+    }
+
+    pub fn set_headless(&self, headless: bool) {
+        self.headless
+            .store(headless, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_sign_in_needed(&self, needed: bool) {
+        self.sign_in_needed
+            .store(needed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn sign_in_needed(&self) -> bool {
+        self.sign_in_needed
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Keeps what a search found, so a message can name one of them by its address.
@@ -1429,6 +1455,9 @@ impl AgentHub {
             && new.files.iter().all(|file| file.path.is_none())
             && new.images.iter().all(|image| image.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -2063,6 +2092,9 @@ impl AgentHub {
         new: NewReactionProposal,
     ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -2511,6 +2543,9 @@ impl AgentHub {
         agent: Option<String>,
         session_id: Option<String>,
     ) -> Result<MeetingProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
@@ -2539,6 +2574,9 @@ impl AgentHub {
         &self,
         mut draft: NewChatDraft,
     ) -> Option<(String, oneshot::Receiver<Result<(), String>>)> {
+        if self.is_headless() {
+            return None;
+        }
         draft.id = uuid::Uuid::new_v4().simple().to_string();
         let (sender, receiver) = oneshot::channel();
         let id = draft.id.clone();
@@ -2598,6 +2636,9 @@ impl AgentHub {
         change: ReviewedChange,
         agent: Option<String>,
     ) -> Result<ChangeProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_changes.len() >= MAX_PENDING_CHANGES {
             return Err(format!(
@@ -5055,5 +5096,32 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(next, events[0].seq);
         assert!(start.elapsed() < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn headless_refuses_reviewed_proposals_even_when_review_is_off() {
+        let mut policy = open_policy();
+        policy.review = false;
+        let (hub, _events, _store) = hub_with(policy);
+        hub.set_headless(true);
+
+        let err = hub
+            .propose_change(
+                "19:chat@thread.v2".to_owned(),
+                ReviewedChange::Leave,
+                Some("claude".to_owned()),
+            )
+            .unwrap_err();
+        assert_eq!(err, NO_WINDOW);
+
+        let direct = hub
+            .add_proposal(NewProposal {
+                conversation_id: "19:chat@thread.v2".to_owned(),
+                text: "hello".to_owned(),
+                direct: true,
+                ..NewProposal::default()
+            })
+            .expect("direct message without review works headless");
+        assert!(direct.direct);
     }
 }

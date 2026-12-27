@@ -103,6 +103,10 @@ teams absence clear
 
 These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
 
+## Without a window
+
+`teams --no-window` starts the app for a computer that is always on, also one without a screen. Sign in once with a window before. The commands and MCP work as usual, but whatever needs your confirmation or a window is refused with exit code 3. Nothing rings there, and your status is not touched. `teams app quit` ends it.
+
 ## While the app is closed
 
 These commands then read what the app stored last: `conversation list` and `get`, `message list`, `get` and `search`, `team list`, `member list`, `folder list`, `tab list`, `file list`, `person search` and `recording list`. The choice of chats and channels in the settings holds as always.
@@ -118,7 +122,7 @@ These commands then read what the app stored last: `conversation list` and `get`
 | 0 | Done | |
 | 1 | Unexpected error | Report it |
 | 2 | Wrong arguments, or the target file exists | Fix the command |
-| 3 | App closed (for commands that need it), local access off, or an older version still runs | `teams app status` |
+| 3 | App closed (for commands that need it), local access off, not signed in, no window there, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
 | 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |

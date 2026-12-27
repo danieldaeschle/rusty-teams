@@ -804,7 +804,13 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
                 Err(failure) => Err(failure),
             };
             match status {
-                Ok(status) => printer.single(&status, status_text),
+                Ok(status) => {
+                    printer.single(&status, status_text)?;
+                    if status["signed_in"] == false {
+                        return Err(Failure::new("signed_out", "not signed in to Teams"));
+                    }
+                    Ok(())
+                }
                 Err(failure) => {
                     // A script reads the state here too, not only from the exit code.
                     let state = json!({"running": false, "reason": failure.code});
@@ -823,6 +829,7 @@ fn status_text(status: &Value) -> String {
         "running": status["running"],
         "version": status["version"],
         "connected": status["connected"],
+        "signed_in": status["signed_in"],
     });
     let allowed = fields(&status["allowed"]).replace('\n', "\n  ");
     format!("{}\nallowed:\n  {allowed}", fields(&own))

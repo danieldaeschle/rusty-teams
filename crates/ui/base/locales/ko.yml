@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} 반응: %{excerpt}"
   not_in_contacts: "%{name}(내 연락처에 없음)"
 errors:
+  app:
+    runs_without_window: "이 컴퓨터에서 Rusty Teams가 창 없이 실행 중입니다. 먼저 종료(teams app quit)한 다음 다시 시작하세요."
   gifs_disabled: "조직에서 GIF를 사용하지 않도록 설정했습니다"
   core:
     cannot_write: "파일을 쓸 수 없습니다: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "전달하지 못했습니다: %{error}"
     exited_with_code: "종료되었습니다(코드 %{code})"
   browser:
+    no_window: "이 실행에서는 로그인 창을 열지 않습니다. Rusty Teams를 창과 함께 한 번 시작하세요"
     no_browser: "%{endpoint}에 브라우저가 없습니다"
     chrome_not_found: "Chrome을 찾을 수 없습니다: %{error}"
     environment: "Windows 환경을 읽을 수 없습니다: %{error}"
