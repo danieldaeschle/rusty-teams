@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Удалить столбец"
     delete_table: "Удалить таблицу"
   code_plain_text: "Обычный текст"
+  code_auto_detect_language: "Автоопределение языка"
 fun_picker:
   popular: Популярные
   recent: Недавно использованные

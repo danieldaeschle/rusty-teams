@@ -2354,6 +2354,7 @@ composer:
     delete_column: "열 삭제"
     delete_table: "표 삭제"
   code_plain_text: "일반 텍스트"
+  code_auto_detect_language: "언어 자동 감지"
 fun_picker:
   popular: "인기 항목"
   recent: "최근 사용"
