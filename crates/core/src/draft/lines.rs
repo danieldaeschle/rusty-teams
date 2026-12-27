@@ -471,6 +471,14 @@ impl Draft {
                 .count();
         Some(start..end)
     }
+    /// The plain code text of the code block at `cursor`, without header marks.
+    pub fn code_block_text(&self, cursor: usize) -> Option<String> {
+        let block = self.code_block_at(cursor)?;
+        let ranges = self.line_ranges();
+        let start = ranges[block.start].start;
+        let end = ranges[block.end - 1].end;
+        Some(self.text[start..end].replace(CODE_HEADER_MARK, ""))
+    }
     /// Only the header marks change: a block that now matches the next one merges with it.
     pub fn set_code_language(&mut self, cursor: usize, language: Option<String>) {
         if let Some(block) = self.code_block_at(cursor) {

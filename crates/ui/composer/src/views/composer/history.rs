@@ -95,6 +95,7 @@ impl Composer {
                 .collect(),
             selection: state.selected_range(),
             cell: self.active_cell.clone(),
+            manual_code_headers: self.manual_code_headers.clone(),
             kind,
         };
         let at_end = self.history_index + 1 == self.history.len();
@@ -137,6 +138,7 @@ impl Composer {
         self.pending_shortcode = None;
         self.paste_step = None;
         let step = &self.history[target];
+        self.manual_code_headers = step.manual_code_headers.clone();
         let (draft, tokens) = (step.draft.clone(), step.tokens.clone());
         let state = self.input.read(cx);
         let current = state.value();

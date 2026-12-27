@@ -48,6 +48,8 @@ impl JumpHighlight {
     }
 }
 
+const JUMP_HIGHLIGHT_FPS: f32 = 30.;
+
 /// `shape` is the empty box to tint. With reduced motion the tint is just there.
 pub fn jump_tint(shape: Div, highlight: JumpHighlight, cx: &App) -> AnyElement {
     let tint = shape.absolute().inset_0().bg(theme::accent().opacity(TINT));
@@ -55,7 +57,9 @@ pub fn jump_tint(shape: Div, highlight: JumpHighlight, cx: &App) -> AnyElement {
         return tint.into_any_element();
     }
     // Only asks for frames: one that ends would leave a second jump without them.
-    let frames = Animation::new(JUMP_HIGHLIGHT_PERIOD).repeat();
+    let frames = Animation::new(JUMP_HIGHLIGHT_PERIOD)
+        .repeat()
+        .with_max_fps(JUMP_HIGHLIGHT_FPS);
     tint.with_animation("jump-highlight", frames, move |tint, _| {
         tint.opacity(highlight.opacity(Instant::now()))
     })
