@@ -650,13 +650,7 @@ impl ConversationView {
             return;
         };
         let messages_from_target = store
-            .messages(conversation_id, None, JUMP_SCAN_LIMIT)
-            .ok()
-            .and_then(|all| {
-                all.iter()
-                    .position(|candidate| candidate.message_id == message_id)
-                    .map(|position| all.len() - position)
-            })
+            .messages_back_to(conversation_id, message_id, JUMP_SCAN_LIMIT)
             .unwrap_or_default();
         let shows = |key: &str| self.rows.borrow().iter().any(|row| row.key() == key);
         // A reply that was sent to the chat as well stands there itself.
