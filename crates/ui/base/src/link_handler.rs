@@ -4,6 +4,9 @@
 use std::io;
 use std::path::Path;
 
+#[cfg(windows)]
+use crate::registry;
+
 /// Another app started this one with a link. The link is the last argument.
 pub const HANDLED_LINK_FLAG: &str = "--handled-link";
 const SCHEMES: [&str; 2] = ["msteams", "web+msteams"];
@@ -114,91 +117,6 @@ pub fn offer(on: bool) -> io::Result<()> {
 pub fn offer(_on: bool) -> io::Result<()> {
     let _ = (own_names, entries);
     Ok(())
-}
-
-#[cfg(windows)]
-mod registry {
-    use std::io;
-
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
-    use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
-        RegSetKeyValueW,
-    };
-    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
-    use windows::core::HSTRING;
-
-    fn outcome(status: WIN32_ERROR) -> io::Result<()> {
-        status
-            .ok()
-            .map_err(|error| io::Error::other(error.message()))
-    }
-
-    fn removed(status: WIN32_ERROR) -> io::Result<()> {
-        if status == ERROR_FILE_NOT_FOUND {
-            return Ok(());
-        }
-        outcome(status)
-    }
-
-    pub fn exists(key: &str, name: &str) -> bool {
-        unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key),
-                &HSTRING::from(name),
-                RRF_RT_REG_SZ,
-                None,
-                None,
-                None,
-            )
-            .is_ok()
-        }
-    }
-
-    pub fn write(key: &str, name: &str, text: &str) -> io::Result<()> {
-        let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        outcome(unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key),
-                &HSTRING::from(name),
-                REG_SZ.0,
-                Some(text.as_ptr().cast()),
-                (text.len() * size_of::<u16>()) as u32,
-            )
-        })
-    }
-
-    pub fn remove_value(key: &str, name: &str) -> io::Result<()> {
-        removed(unsafe {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name))
-        })
-    }
-
-    pub fn remove_tree(key: &str) -> io::Result<()> {
-        removed(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) })
-    }
-
-    pub fn tell_windows() {
-        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    }
-
-    #[test]
-    fn a_key_is_written_found_and_removed() {
-        let key = format!("Software\\RustyTeamsTest-{}", std::process::id());
-        let below = format!("{key}\\shell");
-        assert!(!exists(&below, "name"));
-        write(&below, "name", "text").unwrap();
-        write(&key, "other", "").unwrap();
-        assert!(exists(&below, "name") && exists(&key, "other"));
-        remove_value(&key, "other").unwrap();
-        remove_value(&key, "other").unwrap();
-        assert!(!exists(&key, "other"));
-        remove_tree(&key).unwrap();
-        remove_tree(&key).unwrap();
-        assert!(!exists(&below, "name"));
-    }
 }
 
 #[cfg(test)]

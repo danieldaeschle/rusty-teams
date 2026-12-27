@@ -377,6 +377,11 @@ impl PlaneJob<'_> {
                 let picture = &picture[row * width..][..width];
                 let (soft_row, wide_row) = (soft.row(row), wide_alpha.row(row));
                 for (column, (value, &alpha)) in line.iter_mut().zip(alphas).enumerate() {
+                    // Outside the mask, copy the background pixel directly.
+                    if alpha == 0 {
+                        *value = picture[column];
+                        continue;
+                    }
                     let wrap = WRAP_STRENGTH * (1. - wide_alpha.at(wide_row, column));
                     if alpha == u8::MAX && wrap < 1e-3 {
                         continue;
@@ -546,6 +551,36 @@ mod tests {
     fn luma(buffer: &I420Buffer, column: usize) -> u8 {
         let stride = buffer.strides().0 as usize;
         buffer.data().0[HEIGHT / 2 * stride + column]
+    }
+
+    #[test]
+    fn where_nobody_is_the_picture_shows_unchanged() {
+        let mut buffer = frame(250, 60);
+        let soft_edges = matte(|column| match column {
+            LEFT..RIGHT => 255,
+            _ if column + 8 >= LEFT && column < RIGHT + 8 => 90,
+            _ => 0,
+        });
+        let rgb: Vec<u8> = (0..WIDTH * HEIGHT * 3)
+            .map(|index| (index * 7 + index / 251) as u8)
+            .collect();
+        let picture = PicturePlanes::new(&rgb, WIDTH, HEIGHT);
+        composite(&mut buffer, &soft_edges, Backdrop::Picture(&picture));
+        let stride = buffer.strides().0 as usize;
+        let (drawn, _, _) = buffer.data();
+        for (index, _) in soft_edges
+            .alpha
+            .iter()
+            .enumerate()
+            .filter(|(_, alpha)| **alpha == 0)
+        {
+            let (column, row) = (index % WIDTH, index / WIDTH);
+            assert_eq!(
+                drawn[row * stride + column],
+                picture.planes[0][index],
+                "{column} {row}"
+            );
+        }
     }
 
     #[test]

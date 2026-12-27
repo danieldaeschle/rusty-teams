@@ -4,7 +4,7 @@ date: 2026-12-27
 superseded-by:
 ---
 
-# ADR 0111: Options of a new meeting are set right after it is created
+# ADR 0112: Options of a new meeting are set right after it is created
 
 ## Context
 
