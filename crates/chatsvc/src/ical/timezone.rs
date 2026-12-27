@@ -219,15 +219,6 @@ pub fn computer_zone_short_name(moment: chrono::DateTime<Utc>) -> String {
     }
 }
 
-/// Hour and minute in `zone` corresponding to `moment`.
-pub fn hour_minute_in_zone(zone: Tz, moment: chrono::DateTime<Utc>) -> (u32, u32) {
-    let zoned = moment.with_timezone(&zone);
-    (
-        chrono::Timelike::hour(&zoned),
-        chrono::Timelike::minute(&zoned),
-    )
-}
-
 /// Seconds east of UTC without daylight saving time.
 fn standard_offset(zone: Tz) -> i32 {
     [1, 7]
@@ -334,15 +325,11 @@ mod tests {
     }
 
     #[test]
-    fn short_name_and_hour_minute_reflect_zone_and_dst() {
+    fn the_short_name_follows_daylight_saving_time() {
         let winter = Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap();
         let summer = Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap();
         assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, winter), "CET");
         assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, summer), "CEST");
         assert_eq!(zone_short_name(chrono_tz::Asia::Tokyo, winter), "JST");
-        assert_eq!(
-            hour_minute_in_zone(chrono_tz::Asia::Kolkata, winter),
-            (17, 30)
-        );
     }
 }

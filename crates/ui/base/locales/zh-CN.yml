@@ -260,11 +260,13 @@ settings:
     weekend_detail: 在非工作日的“工作周”视图中选择“今天”时，显示哪一周
     weekend_next: 显示下周
     weekend_this: 显示本周
-    secondary_time_zone: 其他时区
-    secondary_time_zone_detail: 在日视图和周视图的本地时间旁显示第二个时间列
-    secondary_time_zone_none: 无
-    show_secondary_time_zone: 在日历中显示
-    show_secondary_time_zone_detail: 在日历时间栏中显示第二个时区
+    secondary_time_zone: "其他时区"
+    secondary_time_zone_detail: "在日视图和周视图中，在本地时间旁显示第二列时间"
+    secondary_time_zone_none: "无"
+    show_secondary_time_zone: "在日历中显示"
+    show_secondary_time_zone_detail: "在日历的时间旁显示第二个时区"
+    show_week_numbers: 显示周数
+    show_week_numbers_detail: 在月视图和日期选择器中显示，保存在此设备上
     open_expanded: 以完整视图打开会议详细信息
     open_expanded_detail: 单击会议时跳过小卡片
     work_hours_not_saved: 未能将工作时间保存到你的邮箱。
@@ -538,7 +540,7 @@ settings:
     runs: "智能体运行"
     runs_detail: "\"teams\" 命令可以列出您的智能体及其在允许的聊天中的运行、读取运行的回答并停止运行。它无法启动运行"
     app_settings: "应用设置"
-    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的通知、声音、托盘、主题和语言设置。它还可以退出应用和安装更新。它无法更改此处允许的内容"
+    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的设置，例如通知、主题、语言、区域和拼写检查。它还可以退出应用和安装更新。它无法更改此处允许的内容"
     review: "发送前审核"
     review_off: "已关闭，智能体会直接以你的身份发送消息和表情回应"
     review_on: "撰写框上方会显示卡片，消息下方会显示提示。由你决定是否发送"

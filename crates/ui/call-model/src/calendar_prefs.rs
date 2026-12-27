@@ -147,6 +147,8 @@ pub struct CalendarPrefs {
     pub secondary_time_zone: Option<String>,
     /// Whether the second time zone column is shown in the day/week time strip.
     pub show_secondary_time_zone: bool,
+    /// Show week numbers in the month view and date picker. Off by default, saved locally.
+    pub show_week_numbers: bool,
 }
 
 impl CalendarPrefs {
@@ -220,6 +222,17 @@ mod tests {
         assert_eq!(prefs.work_hours.minute_range(), (8 * 60, 17 * 60));
         assert!(!prefs.work_hours.is_work_day(Weekday::Sat));
         assert!(!prefs.open_expanded);
+        assert!(!prefs.show_week_numbers);
+    }
+
+    #[test]
+    fn showing_week_numbers_is_kept_and_old_records_leave_it_off() {
+        let prefs = CalendarPrefs {
+            show_week_numbers: true,
+            ..CalendarPrefs::default()
+        };
+        assert!(CalendarPrefs::from_json(&prefs.to_json()).show_week_numbers);
+        assert!(!CalendarPrefs::from_json(r#"{"time_scale":"min15"}"#).show_week_numbers);
     }
 
     #[test]

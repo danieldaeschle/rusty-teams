@@ -29,7 +29,7 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 8] = [
+const CALENDAR_VIEW_TERMS: [&str; 9] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
@@ -37,6 +37,7 @@ const CALENDAR_VIEW_TERMS: [&str; 8] = [
     "settings.calendar.weekend",
     "settings.calendar.secondary_time_zone",
     "settings.calendar.show_secondary_time_zone",
+    "settings.calendar.show_week_numbers",
     "settings.calendar.open_expanded",
 ];
 

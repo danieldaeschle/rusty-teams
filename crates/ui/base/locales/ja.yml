@@ -247,11 +247,6 @@ settings:
     weekend_detail: 今日が勤務日でないときに、稼働日ビューの [今日] で表示する週
     weekend_next: 来週を表示
     weekend_this: 今週を表示
-    secondary_time_zone: 別のタイムゾーン
-    secondary_time_zone_detail: 日・週表示で現地時間の横に2つ目の時間列を表示する
-    secondary_time_zone_none: なし
-    show_secondary_time_zone: カレンダーに表示
-    show_secondary_time_zone_detail: カレンダーの時間帯に2つ目のタイムゾーンを表示する
     open_expanded: 会議の詳細を全画面ビューで開く
     open_expanded_detail: 会議をクリックすると小さなカードを表示せずに開きます
     work_hours_not_saved: 勤務時間をメールボックスに保存できませんでした。
@@ -462,7 +457,7 @@ settings:
     runs: "エージェントの実行"
     runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
     app_settings: "アプリの設定"
-    app_settings_detail: "\"teams\" コマンドで、このデバイスの通知、サウンド、トレイ、テーマ、言語の設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
