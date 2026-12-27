@@ -24,7 +24,7 @@ impl<R: Remote> SyncEngine<R> {
         {
             Ok(found) => found,
             Err(error) => {
-                log::debug!("replies shared to {channel_id} not read: {error}");
+                log::debug!("replies shared to a channel not read: {error}");
                 return;
             }
         };
