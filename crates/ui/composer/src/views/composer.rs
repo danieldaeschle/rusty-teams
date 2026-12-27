@@ -338,6 +338,8 @@ pub struct Composer {
     code_options_menu: Option<usize>,
     /// Code block header token IDs whose language was chosen by the user.
     manual_code_headers: HashSet<String>,
+    /// The next headers are of a loaded draft, which does not say who chose the language.
+    code_headers_loaded: bool,
     format_popup: Option<FormatPopup>,
     format_overflow: bool,
     format_bar: HashSet<String>,
@@ -506,6 +508,7 @@ impl Composer {
             code_language_menu: None,
             code_options_menu: None,
             manual_code_headers: HashSet::new(),
+            code_headers_loaded: false,
             format_popup: None,
             format_overflow: false,
             format_bar: HashSet::new(),
@@ -884,7 +887,9 @@ impl Composer {
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
+        self.code_options_menu = None;
         self.manual_code_headers.clear();
+        self.code_headers_loaded = true;
         self.pending_style = None;
         self.conversion = None;
         self.pasted_markdown = None;

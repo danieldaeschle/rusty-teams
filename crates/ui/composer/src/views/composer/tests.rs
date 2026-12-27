@@ -6755,6 +6755,64 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_loaded_draft_keeps_a_chosen_language_and_detects_the_rest(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        for (language, manual) in [(Some("rust"), false), (Some("python"), true), (None, true)] {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    let fence = language.unwrap_or_default();
+                    let text = format!("```{fence}\nfn main() {{ println!(\"hi\"); }}\n```");
+                    composer.set_text(&text, window, cx);
+                    assert_eq!(
+                        composer.manual_code_headers.len(),
+                        usize::from(manual),
+                        "{language:?}"
+                    );
+                });
+            });
+            assert_eq!(
+                typist.draft().lines(),
+                [teams_core::LineKind::Code(language.map(str::to_owned))]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let handle = typist.handle;
+        let mut visual = VisualTestContext::from_window(handle, typist.cx);
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let options = visual
+            .debug_bounds(super::super::code_language::CODE_OPTIONS_TAG)
+            .expect("the '...' button on the code block header");
+        visual.simulate_click(options.center(), Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let toggle = visual
+            .debug_bounds(super::super::code_language::CODE_AUTO_DETECT_TAG)
+            .expect("the Auto-detect language row");
+        visual.simulate_click(toggle.center(), Default::default());
+        visual.run_until_parked();
+        assert!(!composer.read_with(&visual, |composer, cx| {
+            composer.auto_detect_code_language(cx)
+        }));
+
+        // Rust code typed while it is off stays Plain Text.
+        drop(visual);
+        typist.type_text("fn main() { println!(\"hi\"); }");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
+
+    #[gpui_kit::test]
     fn an_explicit_plaintext_fence_stays_plain_text(cx: &mut TestAppContext) {
         let mut plain = markdown_typist(cx);
         plain.type_text("```plaintext");
@@ -6949,64 +7007,5 @@ mod accessibility {
             })
             .unwrap();
         assert_eq!(role, "MultilineTextInput");
-    }
-
-    #[gpui_kit::test]
-    fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
-        use gpui_kit::VisualTestContext;
-
-        let mut typist = crate::views::composer::tests::keys::typist(cx);
-        typist.type_text("```");
-        typist.type_text("a");
-        let composer = typist.composer.clone();
-        let handle = typist.handle;
-        let mut visual = VisualTestContext::from_window(handle, typist.cx);
-        visual.update(|window, cx| window.render_frame(cx));
-
-        let options = visual
-            .debug_bounds(super::super::code_language::CODE_OPTIONS_TAG)
-            .expect("the '...' button on the code block header");
-        visual.simulate_click(options.center(), Default::default());
-        visual.run_until_parked();
-        visual.update(|window, cx| window.render_frame(cx));
-
-        let toggle = visual
-            .debug_bounds(super::super::code_language::CODE_AUTO_DETECT_TAG)
-            .expect("the Auto-detect language row");
-        visual.simulate_click(toggle.center(), Default::default());
-        visual.run_until_parked();
-        assert!(!composer.read_with(&visual, |composer, cx| {
-            composer.auto_detect_code_language(cx)
-        }));
-
-        // Typing Rust code while auto-detect is off leaves language unset.
-        visual.update(|window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.input.update(cx, |state, cx| {
-                    let text = state.value().to_string();
-                    state.replace_range(
-                        text.len()..text.len(),
-                        "\nfn main() {\n    println!(\"hi\");\n}",
-                        window,
-                        cx,
-                    );
-                });
-            });
-        });
-        visual.run_until_parked();
-        assert_eq!(
-            composer.read_with(&visual, |composer, _| {
-                composer
-                    .draft
-                    .lines()
-                    .iter()
-                    .find_map(|line| match line {
-                        teams_core::LineKind::Code(lang) => Some(lang.clone()),
-                        _ => None,
-                    })
-                    .flatten()
-            }),
-            None
-        );
     }
 }

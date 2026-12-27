@@ -28,11 +28,7 @@ pub fn detect_code_language(raw: &str) -> Option<&'static CodeLanguage> {
         let score: u32 = rules
             .iter()
             .filter(|&&(needle, case_sensitive, _)| {
-                if case_sensitive {
-                    sample.contains(needle)
-                } else {
-                    lower.contains(needle)
-                }
+                has_word(if case_sensitive { sample } else { &lower }, needle)
             })
             .map(|&(_, _, weight)| weight)
             .sum();
@@ -49,6 +45,20 @@ pub fn detect_code_language(raw: &str) -> Option<&'static CodeLanguage> {
     );
 
     best.and_then(|(id, _)| code_language(id))
+}
+
+/// A needle that starts with a letter counts only at the start of a word, one with `^` only at
+/// the start of a line: "outputs " is no `puts `, and prose has "interface" inside a sentence.
+fn has_word(code: &str, needle: &str) -> bool {
+    if let Some(needle) = needle.strip_prefix('^') {
+        return code
+            .lines()
+            .any(|line| line.trim_start().starts_with(needle));
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let starts_word = needle.starts_with(word);
+    code.match_indices(needle)
+        .any(|(at, _)| !starts_word || !code[..at].ends_with(word))
 }
 
 fn sample_prefix(text: &str, max_bytes: usize) -> &str {
@@ -122,10 +132,20 @@ fn detect_structural(trimmed: &str, lower: &str) -> Option<&'static str> {
         || (trimmed.starts_with('[') && trimmed.ends_with(']')))
         && (trimmed.contains(':') || trimmed.contains(','))
         && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+        || looks_like_long_json(trimmed)
     {
         return Some("json");
     }
     None
+}
+
+/// The sample of a long block ends in the middle, so it cannot be parsed.
+fn looks_like_long_json(trimmed: &str) -> bool {
+    let inner = trimmed.trim_start_matches(|c: char| c == '{' || c == '[' || c.is_whitespace());
+    trimmed.len() + 8 > MAX_SCAN_BYTES
+        && inner.len() < trimmed.len()
+        && inner.starts_with('"')
+        && trimmed.contains("\":")
 }
 
 fn looks_like_http(trimmed: &str) -> bool {
@@ -183,8 +203,9 @@ fn score_yaml(trimmed: &str) -> Option<u32> {
         }
         if l.starts_with("- ") {
             list_lines += 1;
-        } else if let Some((key, _)) = l.split_once(':')
+        } else if let Some((key, value)) = l.split_once(':')
             && !key.is_empty()
+            && (value.is_empty() || value.starts_with(' '))
             && !key.contains(' ')
             && key
                 .chars()
@@ -238,7 +259,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
             ("pub struct ", true, 4),
             ("pub enum ", true, 4),
             ("let mut ", true, 3),
-            ("impl ", true, 3),
+            ("^impl ", true, 3),
             ("println!(", true, 4),
             ("eprintln!(", true, 4),
             ("vec![", true, 4),
@@ -272,12 +293,12 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "typescript",
         &[
-            ("interface ", true, 4),
+            ("^interface ", true, 3),
             (": string", true, 3),
             (": number", true, 3),
             (": boolean", true, 3),
             (": Promise<", true, 4),
-            ("readonly ", true, 3),
+            ("readonly ", true, 2),
             ("as const", true, 4),
             ("export type ", true, 4),
             ("export interface ", true, 5),
@@ -304,9 +325,9 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
             ("export default ", true, 3),
             ("export function ", true, 3),
             ("async function ", true, 3),
-            ("function ", true, 2),
-            ("const ", true, 2),
-            ("let ", true, 2),
+            ("^function ", true, 3),
+            ("^const ", true, 2),
+            ("^let ", true, 2),
             ("=>", true, 2),
             ("===", true, 2),
             ("document.", true, 2),
@@ -342,7 +363,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
         &[
             ("using System;", true, 5),
             ("Console.Write", true, 5),
-            ("namespace ", true, 3),
+            ("^namespace ", true, 3),
             ("public async Task", true, 5),
             ("{ get; set; }", true, 5),
             ("var ", true, 1),
@@ -375,10 +396,11 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "sql",
         &[
-            ("select ", false, 2),
+            ("^select ", false, 2),
+            ("SELECT ", true, 1),
             (" from ", false, 1),
-            ("insert into ", false, 5),
-            ("update ", false, 1),
+            ("^insert into ", false, 5),
+            ("^update ", false, 1),
             (" set ", false, 1),
             ("delete from ", false, 5),
             ("create table ", false, 5),
@@ -393,8 +415,8 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "bash",
         &[
-            ("echo ", true, 2),
-            ("export ", true, 2),
+            ("^echo ", true, 2),
+            ("^export ", true, 2),
             ("[[ ", true, 3),
             (" ]]", true, 3),
             ("\nfi", true, 3),
@@ -402,6 +424,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
             ("mkdir -p", true, 3),
             ("chmod ", true, 3),
             ("grep ", true, 2),
+            ("^sudo ", true, 4),
             ("curl ", true, 2),
         ],
     ),
@@ -437,8 +460,8 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
             ("data class ", true, 5),
             ("sealed class ", true, 5),
             ("companion object", true, 5),
-            ("fun ", true, 3),
-            ("val ", true, 2),
+            ("^fun ", true, 3),
+            ("^val ", true, 2),
             ("println(", true, 2),
         ],
     ),
@@ -449,7 +472,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
             ("import SwiftUI", true, 5),
             ("guard let ", true, 5),
             ("if let ", true, 3),
-            ("struct ", true, 2),
+            ("^struct ", true, 2),
             ("func ", true, 2),
             ("-> ", true, 2),
         ],
@@ -457,7 +480,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "ruby",
         &[
-            ("puts ", true, 3),
+            ("^puts ", true, 3),
             ("attr_accessor", true, 5),
             ("elsif ", true, 4),
             ("def ", true, 2),
@@ -478,9 +501,9 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "graphql",
         &[
-            ("query ", true, 3),
-            ("mutation ", true, 4),
-            ("fragment ", true, 4),
+            ("^query ", true, 3),
+            ("^mutation ", true, 3),
+            ("^fragment ", true, 3),
             ("ID!", true, 4),
             ("String!", true, 4),
         ],
@@ -564,8 +587,22 @@ mod tests {
         assert_eq!(detected_id("hello world, just a note"), None);
         assert_eq!(detected_id("x = 1"), None);
         assert_eq!(detected_id("Please select an item from the list"), None);
+        for prose in [
+            "The interface is down, readonly mode is on",
+            "let me check the function first",
+            "It outputs def values and the query fragment is a mutation of it",
+            "https://example.com/a\nhttps://example.com/b",
+            "Meeting 12:30\nLunch 13:15",
+            "export the data and echo it back to me",
+        ] {
+            assert_eq!(detected_id(prose), None, "{prose}");
+        }
         assert_eq!(detected_id("True or False"), None);
         assert_eq!(detected_id("你好世界"), None);
+
+        let rows = "  {\"id\": 1, \"name\": \"Ann\"},\n".repeat(300);
+        let sample: String = format!("[\n{rows}]").chars().take(4100).collect();
+        assert_eq!(detected_id(&sample), Some("json"));
 
         let large_rust = format!(
             "fn main() {{\n    println!(\"hi\");\n}}\n{}",

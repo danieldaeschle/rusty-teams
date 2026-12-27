@@ -42,6 +42,7 @@ impl Composer {
             return;
         }
         self.insert_missing_code_headers(window, cx);
+        self.code_headers_loaded = false;
         self.detect_code_languages(window, cx);
     }
 
@@ -66,10 +67,19 @@ impl Composer {
             .filter(|mark| !tokens.contains(mark))
             .collect();
         for mark in marks {
-            let has_explicit_language = matches!(
-                self.draft.lines().get(self.draft.line_at(mark.start)),
-                Some(LineKind::Code(Some(_)))
-            );
+            let language = match self.draft.lines().get(self.draft.line_at(mark.start)) {
+                Some(LineKind::Code(language)) => language.clone(),
+                _ => None,
+            };
+            // In a loaded draft the detection itself set a language that it finds again, and
+            // somebody chose any other one, Plain Text too.
+            let chosen = if self.code_headers_loaded {
+                let code = self.draft.code_block_text(mark.start).unwrap_or_default();
+                let detected = teams_core::detect_code_language(&code);
+                detected.map(|found| found.id) != language.as_deref()
+            } else {
+                language.is_some()
+            };
             self.table_counter += 1;
             let token_id = format!("{TOKEN_PREFIX}{}", self.table_counter);
             let token = InlineToken::new(token_id.clone(), CODE_HEADER_MARK.to_string()).header();
@@ -85,7 +95,7 @@ impl Composer {
                     false
                 }
             });
-            if replaced && has_explicit_language {
+            if replaced && chosen {
                 self.manual_code_headers.insert(token_id);
             }
         }
