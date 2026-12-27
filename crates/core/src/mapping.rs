@@ -35,6 +35,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         .members
         .iter()
         .filter(|member| member.user_id.as_deref() != Some(my_user_id) && !is_bot(member))
+        .chain(chat.named_partner_bots())
         .collect();
     let record_member = |member: &graph::Member| MemberRecord {
         user_id: member.user_id.clone(),
@@ -458,6 +459,8 @@ mod tests {
         assert!(record.bots.is_empty());
         assert_eq!(record.members.len(), 2);
         assert!(record.members[1].is_bot());
+        assert_eq!(record.title, "Helper");
+        assert_eq!(record.member_summary, "Helper");
     }
 
     #[test]

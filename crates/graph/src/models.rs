@@ -239,6 +239,7 @@ impl Chat {
                         .as_deref()
                         .is_some_and(|id| id.starts_with("28:"))
             })
+            .chain(self.named_partner_bots())
             .map(Member::name)
             .collect();
         if names.is_empty() {
@@ -248,6 +249,16 @@ impl Chat {
         } else {
             names.join(", ")
         }
+    }
+
+    /// The bot a 1:1 chat is with, when only `bots` lists it and its name is known.
+    pub fn named_partner_bots(&self) -> impl Iterator<Item = &Member> {
+        let one_on_one = self.chat_type.eq_ignore_ascii_case("oneOnOne");
+        self.bots.iter().filter(move |bot| {
+            one_on_one
+                && (bot.display_name.as_deref()).is_some_and(|name| !name.trim().is_empty())
+                && !(self.members.iter()).any(|member| member.user_id == bot.user_id)
+        })
     }
 
     /// The other side of a 1:1 chat that Graph lists without a member, such as a bot, read from the `19:{a}_{b}@unq.gbl.spaces` id.

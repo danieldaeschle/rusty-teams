@@ -2100,7 +2100,7 @@ fn name_hints_from_updates(updates: &Value) -> HashMap<String, String> {
                 .get("mri")
                 .or_else(|| user.get("id"))
                 .and_then(Value::as_str)
-                .map(mri_user_id)
+                .map(member_id)
                 .filter(|id| !id.is_empty())
             else {
                 continue;
@@ -2121,7 +2121,7 @@ fn name_hints_from_updates(updates: &Value) -> HashMap<String, String> {
             let Some(from) = chat
                 .pointer("/lastMessage/from")
                 .and_then(Value::as_str)
-                .map(mri_user_id)
+                .map(member_id)
                 .filter(|id| !id.is_empty())
             else {
                 continue;
@@ -2140,6 +2140,16 @@ fn name_hints_from_updates(updates: &Value) -> HashMap<String, String> {
     names
 }
 
+/// The id a member of a chat has: a bot keeps its `28:`.
+fn member_id(mri_or_url: &str) -> String {
+    let mri = mri_or_url.rsplit('/').next().unwrap_or(mri_or_url);
+    if store::is_bot_id(mri) {
+        mri.to_owned()
+    } else {
+        mri_user_id(mri)
+    }
+}
+
 fn mri_user_id(mri_or_url: &str) -> String {
     let mri = mri_or_url.rsplit('/').next().unwrap_or(mri_or_url);
     chatsvc::graph_events::user_id(mri).to_owned()
@@ -2154,9 +2164,9 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
     let mut wanted: Vec<String> = chats
         .iter()
         .flat_map(|chat| {
-            chat.members
-                .iter()
-                .filter_map(|member| member.user_id.clone())
+            (chat.members.iter().chain(&chat.bots))
+                .filter_map(|member| member.user_id.as_deref())
+                .flat_map(|id| [id.to_owned(), mri_user_id(id)])
         })
         .collect();
     wanted.sort();
@@ -2165,14 +2175,14 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
     let mut updated = Vec::new();
     for mut chat in chats {
         let mut members_changed = false;
-        for member in &mut chat.members {
+        for member in chat.members.iter_mut().chain(&mut chat.bots) {
             let Some(id) = member.user_id.as_deref() else {
                 continue;
             };
             if !is_placeholder_name(&member.display_name) {
                 continue;
             }
-            if let Some(name) = names.get(id) {
+            if let Some(name) = names.get(id).or_else(|| names.get(&mri_user_id(id))) {
                 member.display_name = name.clone();
                 members_changed = true;
             }
@@ -3134,6 +3144,19 @@ mod tests {
         assert_eq!(members[2].user_id, "28:bot-id");
         assert!(members[2].is_bot());
         assert_eq!(members[2].name.as_deref(), Some("Helper"));
+    }
+
+    #[test]
+    fn a_bot_gets_its_name_from_the_latest_message() {
+        let hints = name_hints_from_updates(&json!({
+            "users": [{"mri": "8:live:ann", "displayName": "Ann"}],
+            "chats": [{"lastMessage": {
+                "from": "https://x.example/v1/users/ME/contacts/28:helper",
+                "imDisplayName": "Helper",
+            }}],
+        }));
+        assert_eq!(hints.get("28:helper").map(String::as_str), Some("Helper"));
+        assert!(hints.values().any(|name| name == "Ann"));
     }
 
     #[test]
