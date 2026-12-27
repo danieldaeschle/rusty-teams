@@ -48,7 +48,7 @@ Feature parity with the Microsoft Teams desktop client.
 
 | Feature | State | Note |
 |---|---|---|
-| Chats and channels in one list | Done |  |
+| Chats and channels in one list | Done | "Teams and channels" closes like the other sections, also with Collapse all sections. Kept on this computer; Teams web forgets it when you leave Chat |
 | Pinned chats, synced with Teams | Done |  |
 | Chat folders (custom sections), move by menu or drag | Done |  |
 | Hidden teams | Done |  |
