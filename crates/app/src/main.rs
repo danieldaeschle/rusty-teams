@@ -407,7 +407,14 @@ fn main() {
             return;
         }
         if arguments.no_window {
-            let _ = std::fs::write(&marker, std::process::id().to_string());
+            // The first start of an account has no folder yet.
+            let written = marker
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&marker, std::process::id().to_string()));
+            if let Err(error) = written {
+                log::warn!("no note about running without a window: {error}");
+            }
         } else {
             let _ = std::fs::remove_file(&marker);
         }
