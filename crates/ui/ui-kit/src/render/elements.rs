@@ -745,12 +745,43 @@ fn render_list(
 
 /// `image` draws an image of a cell and gives its width; cells without a drawn image show only
 /// their text. `in_full` marks a table that goes on beside its view.
+/// Precomputed column measurements for a `Block::Table`, allowing bubble-width sizing and table
+/// rendering in the same pass to share one text-measurement pass instead of measuring twice.
+#[derive(Debug, Clone)]
+pub struct TableLayout {
+    widths: Vec<ColumnWidth>,
+    preferred: f32,
+}
+
+impl TableLayout {
+    pub fn preferred_width(&self) -> f32 {
+        self.preferred
+    }
+}
+
 pub fn render_table(
     header: bool,
     rows: &[Vec<TableCell>],
     id: &str,
     own: bool,
     in_full: bool,
+    cx: &App,
+    image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
+) -> AnyElement {
+    render_table_with_layout(header, rows, id, own, in_full, None, cx, image)
+}
+
+/// Like [`render_table`], reusing `precomputed` column widths from [`measure_table`] when
+/// present. Callers passing `Some(layout)` must measure with the same cell image widths that
+/// `image` returns for the same rows.
+#[allow(clippy::too_many_arguments)]
+pub fn render_table_with_layout(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    id: &str,
+    own: bool,
+    in_full: bool,
+    precomputed: Option<&TableLayout>,
     cx: &App,
     image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
 ) -> AnyElement {
@@ -763,16 +794,23 @@ pub fn render_table(
                 .collect()
         })
         .collect();
-    let image_widths: Vec<Vec<f32>> = images
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|cell| cell.iter().map(|(_, width)| *width).fold(0., f32::max))
-                .collect()
-        })
-        .collect();
-    let widths = table_column_widths(header, rows, columns, &image_widths, cx);
-    let shrink = shrink_factors(&widths);
+    let computed_widths;
+    let widths: &[ColumnWidth] = match precomputed.filter(|layout| layout.widths.len() == columns) {
+        Some(layout) => &layout.widths,
+        None => {
+            let image_widths: Vec<Vec<f32>> = images
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| cell.iter().map(|(_, width)| *width).fold(0., f32::max))
+                        .collect()
+                })
+                .collect();
+            computed_widths = table_column_widths(header, rows, columns, &image_widths, cx);
+            &computed_widths
+        }
+    };
+    let shrink = shrink_factors(widths);
     // The table asks for the width of every column's longest line, so the message grows with it
     // up to its widest; a narrower message shrinks the columns as `ColumnWidth::shrink_weight` says.
     // Below every column's floor it stops shrinking and scrolls sideways, as in a browser.
@@ -782,7 +820,7 @@ pub fn render_table(
         .sum::<f32>()
         + 1.;
     let table = v_flex()
-        .w(px(table_width(&widths)))
+        .w(px(table_width(widths)))
         .max_w_full()
         .min_w(px(min_width))
         .border_t_1()
@@ -916,13 +954,14 @@ impl RenderOnce for TableScroll {
     }
 }
 
-/// The width a table asks for: every column at its longest line, plus the borders.
-pub fn table_preferred_width(
+/// Measures a table's columns once so callers can size the containing bubble and reuse the
+/// column widths in [`render_table_with_layout`].
+pub fn measure_table(
     header: bool,
     rows: &[Vec<TableCell>],
     cx: &App,
     image_width: &dyn Fn(&str) -> Option<f32>,
-) -> f32 {
+) -> TableLayout {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let image_widths: Vec<Vec<f32>> = rows
         .iter()
@@ -937,13 +976,19 @@ pub fn table_preferred_width(
                 .collect()
         })
         .collect();
-    table_width(&table_column_widths(
-        header,
-        rows,
-        columns,
-        &image_widths,
-        cx,
-    ))
+    let widths = table_column_widths(header, rows, columns, &image_widths, cx);
+    let preferred = table_width(&widths);
+    TableLayout { widths, preferred }
+}
+
+/// The width a table asks for: every column at its longest line, plus the borders.
+pub fn table_preferred_width(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    cx: &App,
+    image_width: &dyn Fn(&str) -> Option<f32>,
+) -> f32 {
+    measure_table(header, rows, cx, image_width).preferred_width()
 }
 
 fn table_width(widths: &[ColumnWidth]) -> f32 {
