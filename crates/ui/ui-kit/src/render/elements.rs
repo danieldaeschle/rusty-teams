@@ -743,8 +743,6 @@ fn render_list(
         .into_any_element()
 }
 
-/// `image` draws an image of a cell and gives its width; cells without a drawn image show only
-/// their text. `in_full` marks a table that goes on beside its view.
 /// Precomputed column measurements for a `Block::Table`, allowing bubble-width sizing and table
 /// rendering in the same pass to share one text-measurement pass instead of measuring twice.
 #[derive(Debug, Clone)]
@@ -759,6 +757,8 @@ impl TableLayout {
     }
 }
 
+/// `image` draws an image of a cell and gives its width; cells without a drawn image show only
+/// their text. `in_full` marks a table that goes on beside its view.
 pub fn render_table(
     header: bool,
     rows: &[Vec<TableCell>],
