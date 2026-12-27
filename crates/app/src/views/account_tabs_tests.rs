@@ -1001,10 +1001,6 @@ fn the_tabs_fold_to_icons_right_at_the_slim_budget_boundary(cx: &mut TestAppCont
         visual.debug_bounds(OVERFLOW_TAG).is_none(),
         "the icons fit without an entry"
     );
-    assert!(
-        visual.debug_bounds(OVERFLOW_TAG).is_none(),
-        "no entry while the slim tabs fit"
-    );
 
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(800.)));
     settle(&mut visual, 8);

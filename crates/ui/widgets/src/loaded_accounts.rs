@@ -55,7 +55,7 @@ pub struct AccountModuleCounts {
     pub chat: usize,     // == AccountRow::unread
     pub teams: usize,    // channel/team unread beyond chats, when the state exposes one
     pub calendar: usize, // pending reminders/reminders-awaiting-response
-    pub calls: usize,    // missed calls / active call indicator, when present
+    pub calls: usize,    // an active call on the account, when its state holds one
     pub agents: usize,   // pending agent proposals (first account only, per PR limit)
 }
 
