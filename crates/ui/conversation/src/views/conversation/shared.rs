@@ -2066,7 +2066,11 @@ impl ConversationView {
         };
         let source_folder = path.current().clone();
         self.close_new_folder(cx);
-        open_transfer_picker(cx.entity(), kind, source_folder, path, entries, window, cx);
+        // The dialog reads this view, which is being changed until this returns.
+        let view = cx.entity();
+        window.defer(cx, move |window, cx| {
+            open_transfer_picker(view, kind, source_folder, path, entries, window, cx);
+        });
     }
 
     pub(super) fn start_library_transfer(
@@ -3095,6 +3099,63 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_is_copied_into_a_folder_picked_in_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ChannelPane, ConversationView, TransferKind};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (root, folder, file) = visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                view.load_library(cx);
+                let root = (view.demo_library.root("demo-channel-1-1", "General")).folder();
+                let entries = view.demo_library.children(&root.item_id);
+                let folder = entries.iter().find(|entry| entry.is_folder());
+                let file = entries.iter().find(|entry| !entry.is_folder());
+                let (folder, file) = (folder.unwrap().clone(), file.unwrap().clone());
+                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+                (root, folder, file)
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            window.render_frame(cx);
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let entries = vec![file.clone()];
+                view.start_library_transfer(TransferKind::Copy, root, entries, folder.folder(), cx);
+                assert!((view.demo_library.find_item(&folder.id, &file.name)).is_some());
+            });
+        });
     }
 
     #[gpui_kit::test]
