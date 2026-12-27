@@ -73,6 +73,34 @@ mod tests {
     }
 
     #[test]
+    fn an_older_version_of_an_edited_reply_still_tells_that_it_is_shared() {
+        let store = Store::open_in_memory().unwrap();
+        let older = MessageRecord {
+            conversation_id: "19:a".to_owned(),
+            message_id: "r1".to_owned(),
+            reply_to_id: Some("m1".to_owned()),
+            body_html: "<p>first</p>".to_owned(),
+            shared_in_main: true,
+            ..Default::default()
+        };
+        let edited = MessageRecord {
+            body_html: "<p>edited</p>".to_owned(),
+            edited_at: Some(older.created_at + chrono::Duration::minutes(1)),
+            shared_in_main: false,
+            ..older.clone()
+        };
+        store.upsert_messages(&[edited]).unwrap();
+        let changes = store.upsert_message_changes(&[older], true).unwrap();
+        assert!(store.shared_reply_ids("19:a").unwrap().contains("r1"));
+        let told: Vec<&str> = changes
+            .updated
+            .iter()
+            .map(|r| r.body_html.as_str())
+            .collect();
+        assert_eq!(told, ["<p>edited</p>"], "the newer text stays");
+    }
+
+    #[test]
     fn marked_replies_are_read_back_per_conversation_and_marking_twice_changes_nothing() {
         let store = Store::open_in_memory().unwrap();
         let ids = vec!["r1".to_owned(), "r2".to_owned()];

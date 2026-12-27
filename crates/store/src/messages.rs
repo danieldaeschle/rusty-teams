@@ -764,6 +764,9 @@ fn upsert_messages_in_tx<'a>(
          RETURNING {MESSAGE_COLUMNS}"
     ))?;
     let mut mark_shared = transaction.prepare_cached(MARK_SHARED_REPLY)?;
+    let mut current = transaction.prepare_cached(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
+    ))?;
     for (message, body) in messages.iter().zip(plain_bodies) {
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(
@@ -771,12 +774,27 @@ fn upsert_messages_in_tx<'a>(
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
+        // Also from an older version: the mark is only ever added.
+        let newly_shared = message.shared_in_main
+            && message.reply_to_id.is_some()
+            && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
+        let key = (
+            message.conversation_id.as_str(),
+            message.message_id.as_str(),
+        );
         if keep_newer
             && stored
                 .as_ref()
                 .is_some_and(|(deleted, edited_at, _, _)| newer_than(*deleted, *edited_at, message))
         {
             kept.insert(message.message_id.clone());
+            if newly_shared {
+                let record = current.query_row(
+                    params![message.conversation_id, message.message_id],
+                    message_from_row,
+                )?;
+                written.entry(key).or_insert((false, record));
+            }
             continue;
         }
         let search_unchanged =
@@ -813,14 +831,7 @@ fn upsert_messages_in_tx<'a>(
                 message_from_row,
             )
             .optional()?;
-        let newly_shared = message.shared_in_main
-            && message.reply_to_id.is_some()
-            && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
         if let Some(record) = committed.or_else(|| newly_shared.then(|| message.clone())) {
-            let key = (
-                message.conversation_id.as_str(),
-                message.message_id.as_str(),
-            );
             match written.entry(key) {
                 Entry::Occupied(mut entry) => entry.get_mut().1 = record,
                 Entry::Vacant(entry) => {

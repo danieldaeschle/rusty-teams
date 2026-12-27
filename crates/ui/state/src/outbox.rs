@@ -256,6 +256,11 @@ async fn personal_already_sent(
     is_duplicate(&recent, &me, record.created_at, &outgoing.text())
 }
 
+/// The same text in the thread alone is not the reply that was to stand in the chat too.
+fn keep_shared(recent: &mut Vec<MessageRecord>, shared: &HashSet<String>) {
+    recent.retain(|message| shared.contains(&message.message_id));
+}
+
 async fn already_sent(
     engine: &Engine,
     record: &mut OutboxRecord,
@@ -271,9 +276,14 @@ async fn already_sent(
     let Some(me) = engine.me() else {
         return Ok(false);
     };
-    let recent = engine
-        .store()
-        .messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    let store = engine.store();
+    let mut recent = store.messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    if outgoing.share_in_main {
+        keep_shared(
+            &mut recent,
+            &store.shared_reply_ids(&record.conversation_id)?,
+        );
+    }
     if !outgoing.files.is_empty() {
         let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
         return Ok(recent.iter().any(|message| {
@@ -922,6 +932,22 @@ mod tests {
 
     fn sent_at(second: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 6, 9, 0, second).unwrap()
+    }
+
+    #[test]
+    fn a_reply_in_the_thread_alone_is_not_the_one_for_the_chat_too() {
+        let reply = |id: &str| MessageRecord {
+            message_id: id.to_owned(),
+            ..message("me", 25, "<p>Yes</p>")
+        };
+        let mut recent = vec![reply("thread-only")];
+        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        let shared = HashSet::from(["both".to_owned()]);
+        keep_shared(&mut recent, &shared);
+        assert!(!is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        recent = vec![reply("thread-only"), reply("both")];
+        keep_shared(&mut recent, &shared);
+        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
     }
 
     fn sending(id: &str, conversation_id: &str, second: u32) -> OutboxRecord {

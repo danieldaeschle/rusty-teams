@@ -660,12 +660,13 @@ impl ConversationView {
             .unwrap_or_default();
         let shows = |key: &str| self.rows.borrow().iter().any(|row| row.key() == key);
         // A reply that was sent to the chat as well stands there itself.
-        // It may be further up than the rows that are loaded now.
+        // It may be further up than the rows that are loaded now. A deleted one is in the thread only.
         let stands_in_chat = self.in_chat()
             && (shows(message_id)
-                || store
-                    .shared_reply_ids(conversation_id)
-                    .is_ok_and(|shared| shared.contains(message_id)));
+                || !record.deleted
+                    && store
+                        .shared_reply_ids(conversation_id)
+                        .is_ok_and(|shared| shared.contains(message_id)));
         let row_key = record
             .reply_to_id
             .clone()
