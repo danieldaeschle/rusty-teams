@@ -42,9 +42,7 @@ fn render_yuv_image(yuv: YuvPicture) -> Option<Arc<RenderImage>> {
         v_plane: yuv.v,
         flip_horizontal: yuv.flip_horizontal,
     });
-    image
-        .is_valid()
-        .then(|| Arc::new(RenderImage::from_yuv(image)))
+    RenderImage::from_yuv(image).map(Arc::new)
 }
 
 fn render_surface(surface: VideoSurface) -> Option<Arc<RenderImage>> {
@@ -122,9 +120,10 @@ impl CallPictures {
 mod tests {
     use std::sync::Arc;
 
-    use super::{render_surface, render_yuv_image};
+    use super::{render_image, render_surface, render_yuv_image};
     use calling::video_frame::{
-        VideoPixelFormat, VideoSurface, YuvPicture, picture_from_i420, surface_from_i420,
+        VideoPicture, VideoPixelFormat, VideoSurface, YuvPicture, gpu_video_enabled,
+        picture_from_i420, surface_from_i420,
     };
     use calling::video_pattern::{PatternKind, pattern_frame};
     use gpui_kit::{AtlasKey, PlatformAtlas, RenderImageParams};
@@ -257,6 +256,9 @@ mod tests {
 
     #[test]
     fn gpu_yuv_atlas_nv12_scaled_and_flipped_matches_libyuv() {
+        if !gpu_video_enabled() {
+            return;
+        }
         let Some((device, queue, _)) = gpu_device_and_queue() else {
             return;
         };
@@ -289,6 +291,9 @@ mod tests {
 
     #[test]
     fn gpu_yuv_atlas_batches_gallery_tiles_and_resizes_without_bleed() {
+        if !gpu_video_enabled() {
+            return;
+        }
         let Some((device, queue, _)) = gpu_device_and_queue() else {
             return;
         };
@@ -424,5 +429,69 @@ mod tests {
             flip_horizontal: false,
         };
         assert!(render_surface(VideoSurface::Yuv(invalid)).is_none());
+
+        // Alternating dark/bright columns shrunk 2:1 must average via bilinear filtering
+        // instead of nearest-neighbor aliasing to all-dark or all-bright.
+        let mut striped_y = vec![0u8; 16 * 8];
+        for row in 0..8 {
+            for col in 0..16 {
+                striped_y[row * 16 + col] = if col % 2 == 0 { 16 } else { 235 };
+            }
+        }
+        let striped = YuvPicture {
+            format: VideoPixelFormat::I420,
+            src_width: 16,
+            src_height: 8,
+            width: 8,
+            height: 4,
+            y_stride: 16,
+            uv_stride: 8,
+            v_stride: 8,
+            y: striped_y,
+            u_or_uv: vec![128; 8 * 4],
+            v: vec![128; 8 * 4],
+            flip_horizontal: false,
+        };
+        let striped_img = render_yuv_image(striped).expect("valid striped image");
+        let bytes = striped_img.as_bytes(0).expect("filtered fallback bytes");
+        assert_eq!(bytes.len(), 8 * 4 * 4);
+        // Averaged Y=(16+235)/2=125.5 -> ~128 neutral gray on every pixel (not 0 or 255).
+        for px in bytes.chunks_exact(4) {
+            assert!(
+                (115..=140).contains(&px[0])
+                    && (115..=140).contains(&px[1])
+                    && (115..=140).contains(&px[2]),
+                "expected mid-gray bilinear average, got {px:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn render_image_new_and_from_yuv_share_unique_image_ids() {
+        let bgra_a = render_image(VideoPicture::solid(4, 4, 10, 20, 30)).expect("bgra a");
+        let yuv = YuvPicture {
+            format: VideoPixelFormat::I420,
+            src_width: 4,
+            src_height: 4,
+            width: 4,
+            height: 4,
+            y_stride: 4,
+            uv_stride: 2,
+            v_stride: 2,
+            y: vec![128; 16],
+            u_or_uv: vec![128; 4],
+            v: vec![128; 4],
+            flip_horizontal: false,
+        };
+        let yuv_a = render_yuv_image(yuv.clone()).expect("yuv a");
+        let bgra_b = render_image(VideoPicture::solid(4, 4, 40, 50, 60)).expect("bgra b");
+        let yuv_b = render_yuv_image(yuv).expect("yuv b");
+
+        let ids = [bgra_a.id, yuv_a.id, bgra_b.id, yuv_b.id];
+        for i in 0..ids.len() {
+            for j in (i + 1)..ids.len() {
+                assert_ne!(ids[i], ids[j], "image IDs must never collide: {ids:?}");
+            }
+        }
     }
 }
