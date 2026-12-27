@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
+    card_outdated: "The call or the people in it have changed. Nothing was done."
     not_connected: Not connected to Teams yet
     already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"

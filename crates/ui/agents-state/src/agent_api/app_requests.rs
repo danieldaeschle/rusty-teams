@@ -3,7 +3,7 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::CallSummary;
+use state::call::summary::{CallParticipantsSnapshot, CallSummary};
 use state::notify::settings as device_settings;
 use store::Store;
 
@@ -117,6 +117,11 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
+        AppRequest::CallParticipants => {
+            let snapshot = app.read(cx).call_participants_snapshot();
+            return serde_json::to_value(snapshot.map(participants_json))
+                .map_err(|error| error.to_string());
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -136,6 +141,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
+            AppRequest::CallParticipants => None,
             AppRequest::Leave => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -229,6 +235,37 @@ fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
         })
     });
     items.collect()
+}
+
+fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
+    let participants: Vec<Value> = snapshot
+        .participants
+        .into_iter()
+        .map(|person| {
+            json!({
+                "id": person.id,
+                "user_id": person.user_id,
+                "name": person.name,
+                "state": person.state,
+                "role": person.role,
+                "muted": person.muted,
+                "hand_raised": person.hand_raised,
+                "spotlighted": person.spotlighted,
+                "self": person.is_self,
+            })
+        })
+        .collect();
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_invite": snapshot.can_invite,
+        "direct": snapshot.direct,
+        "can_manage": snapshot.can_manage,
+        "can_lower_hands": snapshot.can_lower_hands,
+        "can_admit": snapshot.can_admit,
+        "can_change_roles": snapshot.can_change_roles,
+        "participants": participants,
+    })
 }
 
 fn call_now(call: CallSummary) -> CallNow {

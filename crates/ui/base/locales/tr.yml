@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows, masaüstü uygulamaları için kamerayı engelliyor. Windows Ayarları'nda Gizlilik ve güvenlik > Kamera altında izin verin."
   notice:
+    card_outdated: "Arama veya içindeki kişiler değişti. Hiçbir şey yapılmadı."
     not_connected: Henüz Teams'e bağlanılmadı
     already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız

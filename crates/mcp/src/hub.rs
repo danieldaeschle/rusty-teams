@@ -348,6 +348,8 @@ pub enum AppRequest {
     Report,
     /// The running call, or null.
     Get,
+    /// The participants of the running call, or null.
+    CallParticipants,
     Leave,
     TurnOff {
         microphone: bool,
@@ -527,6 +529,45 @@ pub enum ReviewedChange {
     Call {
         video: bool,
     },
+    /// Changes to the active call's participants; outdated if the call or people change.
+    CallParticipants {
+        call_id: u64,
+        call_title: String,
+        action: CallParticipantAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallParticipantRole {
+    Presenter,
+    Attendee,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallParticipantAction {
+    Add {
+        people: Vec<ProposalMention>,
+    },
+    Remove {
+        people: Vec<ProposalMention>,
+    },
+    Set {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+        muted: Option<bool>,
+        hand: Option<bool>,
+        spotlight: Option<bool>,
+        role: Option<CallParticipantRole>,
+    },
+    Admit {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+    },
+    Deny {
+        people: Vec<ProposalMention>,
+    },
 }
 
 impl ReviewedChange {
@@ -562,6 +603,7 @@ pub enum ChangeOutcome {
     Done,
     Discarded,
     Failed,
+    Stale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2630,7 +2672,7 @@ impl AgentHub {
         }
     }
 
-    pub(crate) fn propose_change(
+    pub fn propose_change(
         &self,
         conversation_id: String,
         change: ReviewedChange,
@@ -2691,6 +2733,42 @@ impl AgentHub {
             },
         );
         self.wake.notify_waiters();
+    }
+
+    /// Marks any pending call-participant cards whose `call_id` no longer matches `active_call_id`
+    /// as stale so they cannot act on another call.
+    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
+        let mut expired = Vec::new();
+        {
+            let mut state = self.lock();
+            let mut i = 0;
+            while i < state.pending_changes.len() {
+                let stale = matches!(
+                    &state.pending_changes[i].change,
+                    ReviewedChange::CallParticipants { call_id, .. }
+                        if Some(*call_id) != active_call_id
+                );
+                if stale {
+                    expired.push(state.pending_changes.remove(i).id);
+                } else {
+                    i += 1;
+                }
+            }
+            for proposal_id in &expired {
+                push_event(
+                    &mut state,
+                    EventKind::ChangeResolved {
+                        proposal_id: proposal_id.clone(),
+                        outcome: ChangeOutcome::Stale,
+                        feedback: Some("the call ended or changed".to_owned()),
+                    },
+                );
+            }
+        }
+        if !expired.is_empty() {
+            let _ = self.ui.send(UiEvent::ChangeProposalsChanged);
+            self.wake.notify_waiters();
+        }
     }
 
     pub fn pending_meetings(&self) -> Vec<MeetingProposal> {

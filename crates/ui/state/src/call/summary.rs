@@ -1,9 +1,38 @@
 //! The running call in plain words, for the `teams` command.
 
-use calling::{CallCommand, CallState, HoldState, MuteCommand};
+use calling::{CallCommand, CallState, HoldState, MeetingRole, MuteCommand};
 use gpui_kit::Context;
 
+use super::model::TileState;
 use crate::app_state::AppState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantSummary {
+    pub id: String,
+    pub user_id: Option<String>,
+    pub name: String,
+    /// "in_call", "in_lobby", or "invited".
+    pub state: &'static str,
+    pub role: Option<&'static str>,
+    pub muted: bool,
+    pub hand_raised: bool,
+    pub spotlighted: bool,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantsSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_invite: bool,
+    /// A call of two, which becomes a group call with the first person added.
+    pub direct: bool,
+    pub can_manage: bool,
+    pub can_lower_hands: bool,
+    pub can_admit: bool,
+    pub can_change_roles: bool,
+    pub participants: Vec<CallParticipantSummary>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
@@ -17,6 +46,14 @@ pub struct CallSummary {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+}
+
+fn role_word(role: MeetingRole) -> &'static str {
+    match role {
+        MeetingRole::Organizer => "organizer",
+        MeetingRole::Presenter => "presenter",
+        MeetingRole::Attendee => "attendee",
+    }
 }
 
 impl AppState {
@@ -39,6 +76,67 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+        })
+    }
+
+    pub fn active_call_id(&self) -> Option<u64> {
+        let call = self.call.as_ref()?;
+        (!matches!(call.model.state, CallState::Ended { .. })).then_some(call.id)
+    }
+
+    pub fn call_participants_snapshot(&self) -> Option<CallParticipantsSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        let model = &call.model;
+        // The model keeps the own entry apart from the tiles of the others.
+        let own = CallParticipantSummary {
+            id: model.own_mri.clone().unwrap_or_default(),
+            user_id: self.directory.me.as_ref().map(|me| me.user_id.clone()),
+            name: (self.directory.me.as_ref())
+                .map(|me| me.display_name.clone())
+                .unwrap_or_default(),
+            state: "in_call",
+            role: model.own_role.map(role_word),
+            muted: model.muted,
+            hand_raised: model.own_hand.is_some(),
+            spotlighted: model.own_spotlight.is_some(),
+            is_self: true,
+        };
+        let others = model
+            .tiles
+            .iter()
+            .filter(|tile| {
+                tile.state != TileState::Left && Some(&tile.mri) != model.own_mri.as_ref()
+            })
+            .map(|tile| CallParticipantSummary {
+                id: tile.mri.clone(),
+                user_id: tile.user_id.clone(),
+                name: tile.name.clone(),
+                state: match tile.state {
+                    TileState::Present => "in_call",
+                    TileState::InLobby => "in_lobby",
+                    TileState::Invited => "invited",
+                    TileState::Left => "left",
+                },
+                role: tile.role.map(role_word),
+                muted: tile.muted,
+                hand_raised: tile.hand.is_some(),
+                spotlighted: tile.spotlight.is_some(),
+                is_self: false,
+            });
+        let participants = std::iter::once(own).chain(others).collect();
+        Some(CallParticipantsSnapshot {
+            call_id: call.id,
+            title: model.title.clone(),
+            can_invite: model.can_invite(),
+            direct: call.model.kind == super::model::CallKind::Direct,
+            can_manage: model.can_manage(),
+            can_lower_hands: model.can_lower_hands(),
+            can_admit: model.can_admit(),
+            can_change_roles: model.organizes_meeting(),
+            participants,
         })
     }
 
