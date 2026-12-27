@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "Zapisywanie..."
   save_failed: "Nie udało się zapisać ustawień nieobecności"
   conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."
+voice_note:
+  play: "Odtwórz wiadomość głosową"
+  pause: "Wstrzymaj"
+  loading: "Ładowanie wiadomości głosowej"
+  retry: "Spróbuj ponownie"
+  failed: "Nie można odtworzyć wiadomości głosowej"
+  position: "Pozycja w wiadomości głosowej"

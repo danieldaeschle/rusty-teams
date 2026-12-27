@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "Saving..."
   save_failed: "Couldn't save out of office settings"
   conflict: "Out of office settings changed in Outlook. Reloaded the latest settings."
+voice_note:
+  play: "Play voice message"
+  pause: "Pause"
+  loading: "Loading voice message"
+  retry: "Try again"
+  failed: "The voice message can't be played"
+  position: "Position in the voice message"

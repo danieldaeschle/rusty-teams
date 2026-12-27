@@ -148,6 +148,7 @@ pub struct RowActions {
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
     pub open_image: Option<ImageActions>,
+    pub voice: Vec<AnyElement>,
     pub highlight: Option<JumpHighlight>,
     pub saved: bool,
     /// When a local reminder is set: the tooltip of its clock mark.
@@ -421,7 +422,7 @@ fn bubble(
     own: bool,
     directory: &Directory,
     table_layouts: &[Option<TableLayout>],
-    extras: BubbleExtras,
+    mut extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
     let right_aligned = is_right_aligned(own, extras.compact);
@@ -523,6 +524,7 @@ fn bubble(
         cx,
     );
     let trailing_content = attachments.is_some()
+        || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
         || !cards.is_empty();
@@ -553,6 +555,7 @@ fn bubble(
         ));
     }
     content = content.children(attachments);
+    content = content.children(std::mem::take(&mut extras.voice));
     content = content.children(
         row.meeting_link
             .clone()
@@ -665,6 +668,7 @@ struct BubbleExtras {
     controls: Option<ReactionControls>,
     files: Option<FileActions>,
     open_image: Option<ImageActions>,
+    voice: Vec<AnyElement>,
     saved: bool,
     reminder: Option<SharedString>,
     translation: Option<TranslationActions>,
@@ -1192,6 +1196,7 @@ pub fn render_message_row(
         add_reaction: _,
         files,
         open_image,
+        voice,
         highlight,
         saved,
         reminder,
@@ -1215,6 +1220,7 @@ pub fn render_message_row(
         controls: reaction_controls,
         files,
         open_image,
+        voice,
         saved,
         reminder,
         translation,
@@ -1409,6 +1415,7 @@ mod density_tests {
             local_images: Vec::new(),
             sent_previews: Vec::new(),
             files: Vec::new(),
+            voice_notes: Vec::new(),
             link_preview: None,
             meeting_link: None,
             adaptive_cards: Vec::new(),

@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "Ukladá sa..."
   save_failed: "Nastavenia neprítomnosti sa nepodarilo uložiť"
   conflict: "Nastavenia neprítomnosti sa zmenili v Outlooku. Načítali sa najnovšie nastavenia."
+voice_note:
+  play: "Prehrať hlasovú správu"
+  pause: "Pozastaviť"
+  loading: "Načítava sa hlasová správa"
+  retry: "Skúsiť znova"
+  failed: "Hlasovú správu sa nedá prehrať"
+  position: "Pozícia v hlasovej správe"

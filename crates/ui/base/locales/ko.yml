@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "저장 중..."
   save_failed: "부재 중 설정을 저장하지 못했습니다"
   conflict: "Outlook에서 부재 중 설정이 변경되었습니다. 최신 설정을 다시 불러왔습니다."
+voice_note:
+  play: "음성 메시지 재생"
+  pause: "일시 중지"
+  loading: "음성 메시지를 불러오는 중"
+  retry: "다시 시도"
+  failed: "음성 메시지를 재생할 수 없습니다"
+  position: "음성 메시지 위치"

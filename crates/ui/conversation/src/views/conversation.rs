@@ -1050,6 +1050,8 @@ impl ConversationView {
                 }
             }),
         ];
+        let voice = super::voice_note::voice_player(cx);
+        subscriptions.push(cx.observe(&voice, |_, _, cx| cx.notify()));
         if let Some(runs) = crate::agents::runs_handle(cx) {
             subscriptions.push(cx.observe(&runs, |this, _, cx| {
                 this.sync_agent_chips(cx);

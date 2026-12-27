@@ -3368,3 +3368,10 @@ out_of_office:
   saving: "Wird gespeichert..."
   save_failed: "Abwesenheitseinstellungen konnten nicht gespeichert werden"
   conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Die aktuellen Einstellungen wurden neu geladen."
+voice_note:
+  play: "Sprachnachricht abspielen"
+  pause: "Anhalten"
+  loading: "Sprachnachricht wird geladen"
+  retry: "Erneut versuchen"
+  failed: "Die Sprachnachricht lässt sich nicht abspielen"
+  position: "Stelle in der Sprachnachricht"

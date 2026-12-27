@@ -88,6 +88,7 @@ mod time_zone;
 mod translate_sync;
 mod translation;
 mod user_writes;
+mod voice_notes;
 mod youtube;
 
 pub use actions::{OpenedPost, RecoveredChat, SentMessage};
@@ -261,3 +262,4 @@ pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,
 };
+pub use voice_notes::{VoiceNote, voice_notes};

@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "Kaydediliyor..."
   save_failed: "Ofis dışında ayarları kaydedilemedi"
   conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."
+voice_note:
+  play: "Sesli mesajı oynat"
+  pause: "Duraklat"
+  loading: "Sesli mesaj yükleniyor"
+  retry: "Yeniden dene"
+  failed: "Sesli mesaj oynatılamıyor"
+  position: "Sesli mesajdaki konum"

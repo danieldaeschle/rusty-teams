@@ -188,9 +188,10 @@ const MAX_CACHED_AVATARS: usize = 256;
 /// A photo asked for this recently stays, or a message with more people than fit would load the
 /// dropped ones again and again.
 const AVATAR_KEPT_FOR: Duration = Duration::from_secs(5 * 60);
-/// Maximum contacts kept in the periodic background presence-refresh set (followed contacts
-/// are tracked separately).
-const MAX_TRACKED_PRESENCE: usize = 256;
+/// Maximum contacts kept in the periodic background presence-refresh set, as many as one request
+/// takes (followed contacts are tracked separately). Somebody who is still on screen must not drop
+/// out: pushed changes are read for this set only.
+const MAX_TRACKED_PRESENCE: usize = chatsvc::presence::MAX_PRESENCE_IDS;
 /// An address nobody had, or whose lookup failed, is asked for again after this long.
 const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
@@ -2044,11 +2045,13 @@ mod tests {
     #[test]
     fn a_large_batch_of_contacts_is_trimmed_once_it_is_read() {
         let mut directory = Directory::default();
-        let people: Vec<String> = (0..300).map(|index| format!("user-{index}")).collect();
+        let people: Vec<String> = (0..MAX_TRACKED_PRESENCE + 50)
+            .map(|index| format!("user-{index}"))
+            .collect();
         directory.mark_presence_pending(&people);
         directory.mark_presence_requested(&people, Instant::now());
         directory.trim_requested_presence();
-        assert_eq!(directory.presence_requested.len(), 300);
+        assert_eq!(directory.presence_requested.len(), people.len());
         directory.settle_presence(&people);
         directory.trim_requested_presence();
         assert_eq!(directory.presence_requested.len(), MAX_TRACKED_PRESENCE);

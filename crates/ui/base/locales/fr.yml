@@ -3368,3 +3368,10 @@ out_of_office:
   saving: "Enregistrement…"
   save_failed: "Impossible d'enregistrer les paramètres d'absence"
   conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."
+voice_note:
+  play: "Lire le message vocal"
+  pause: "Pause"
+  loading: "Chargement du message vocal"
+  retry: "Réessayer"
+  failed: "Impossible de lire le message vocal"
+  position: "Position dans le message vocal"

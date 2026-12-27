@@ -3367,3 +3367,10 @@ out_of_office:
   saving: "正在儲存..."
   save_failed: "無法儲存不在辦公室設定"
   conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"
+voice_note:
+  play: "播放語音訊息"
+  pause: "暫停"
+  loading: "正在載入語音訊息"
+  retry: "再試一次"
+  failed: "無法播放語音訊息"
+  position: "語音訊息中的位置"
