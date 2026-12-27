@@ -2591,6 +2591,7 @@ members:
   agents_count: "エージェント (%{count})"
   agent: "エージェント"
   remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
+  remove_agent_detail: "エージェントのアプリがこのチャットから削除されます。"
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
@@ -2866,6 +2867,7 @@ errors:
     picture_too_big_to_shrink: "画像を十分に小さくできません"
     posted_without_banner: "バナーなしで投稿しました"
     stale_older_link: "古いチャット履歴のリンクは使用できなくなりました"
+    no_agent_entitlement: "このエージェントには、チャットから削除できるアプリがありません"
   chatsvc:
     unexpected_answer: "サービスから予期しない応答がありました: %{error}"
     stale_link: "古いページのリンクは使用できなくなりました: %{error}"

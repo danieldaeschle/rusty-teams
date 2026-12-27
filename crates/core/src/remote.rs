@@ -642,6 +642,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an agent"))
+    }
+
     async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("team apps"))
     }
@@ -1878,6 +1882,12 @@ impl Remote for Graph {
 
     async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
+    }
+
+    async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_bot_app(chat_id, bot_id)
+            .await?)
     }
 
     async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {

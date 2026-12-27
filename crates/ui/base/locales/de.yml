@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agents (%{count})"
   agent: "Agent"
   remove_detail: "Die Person hat weiterhin Zugriff auf den Chatverlauf."
+  remove_agent_detail: "Die App des Agents wird aus diesem Chat entfernt."
   remove_from_chat: "Aus dem Chat entfernen"
   remove_title: "%{name} aus der Unterhaltung entfernen?"
   view_and_add: "Teilnehmende anzeigen und hinzufügen"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "das Bild kann nicht ausreichend verkleinert werden"
     posted_without_banner: "ohne Banner veröffentlicht"
     stale_older_link: "der Link zum älteren Chatverlauf ist nicht mehr verwendbar"
+    no_agent_entitlement: "dieser Agent hat keine App im Chat, die entfernt werden könnte"
   chatsvc:
     unexpected_answer: "unerwartete Antwort des Dienstes: %{error}"
     stale_link: "Link zur älteren Seite nicht mehr verwendbar: %{error}"

@@ -1053,3 +1053,7 @@ members:
   participants_count: "Participantes (%{count})"
   agents_count: "Agentes (%{count})"
   agent: "Agente"
+  remove_agent_detail: "La aplicación del agente se elimina de este chat."
+errors:
+  core:
+    no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"

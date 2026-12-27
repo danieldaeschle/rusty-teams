@@ -9474,7 +9474,13 @@ pub(crate) mod frames {
         let grid = visual
             .debug_bounds("shell/islands/calendar/panels")
             .expect("week grid");
-        click_at(&mut visual, grid.center());
+        // In the free strip at the right of a day: elsewhere a meeting can lie, depending on the time
+        // of day the grid is scrolled to, and a click would open it.
+        let day = grid.size.width / 7.;
+        click_at(
+            &mut visual,
+            point(grid.right() - day - px(2.), grid.center().y),
+        );
         calendar_keys(&mut visual, "alt-shift-4");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
         calendar_keys(&mut visual, "alt-shift-1");

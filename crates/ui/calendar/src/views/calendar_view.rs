@@ -29,7 +29,8 @@ use super::forward_meeting_dialog::open_forward_meeting;
 use super::join_dialog::open_join_with_id;
 use super::meeting_proposal_card::meeting_proposal_cards;
 use super::new_meeting_dialog::{
-    open_meeting_copy, open_new_meeting, open_new_meeting_at, show_as_label,
+    open_meeting_copy, open_new_all_day_meeting, open_new_meeting, open_new_meeting_at,
+    show_as_label,
 };
 use super::rsvp_menu::rsvp_menu;
 use super::scroll_edge::scroll_offset;
@@ -67,6 +68,10 @@ const HEADER_HEIGHT: f32 = 52.;
 const DAY_HEADER_HEIGHT: f32 = 56.;
 const ALL_DAY_HEIGHT: f32 = 26.;
 const BLOCK_GAP: f32 = 2.;
+/// Right of the meetings of a day, so that another one can start at the same time, as in Teams.
+const FREE_STRIP: f32 = 14.;
+/// Opens a meeting without a time of its own, once all day is turned off in the form.
+const MORNING_HOUR: i64 = 9;
 const MINOR_LINE_OPACITY: f32 = 0.45;
 const OFF_HOURS_OPACITY: f32 = 0.85;
 const NOW_ELSEWHERE_OPACITY: f32 = 0.4;
@@ -1221,7 +1226,7 @@ impl CalendarView {
         -f32::from(scroll_offset(&self.panel_scroll).x)
     }
 
-    fn all_day_row(&self, panels: &[Panel], send_response: bool, gutter: f32) -> Option<Div> {
+    fn all_day_row(&self, panels: &[Panel], send_response: bool, gutter: f32) -> Div {
         // Each all-day event, and each timed one of a day or longer, is one bar over the days it
         // covers. As in Teams, the bar shows no start time here; the month view's bar does.
         let bars: Vec<_> = panels
@@ -1232,132 +1237,149 @@ impl CalendarView {
             .iter()
             .map(|bars| all_day_lanes(bars))
             .max()
-            .unwrap_or(0);
-        if lanes == 0 {
-            return None;
-        }
+            .unwrap_or(0)
+            // An empty row stays, to double-click in.
+            .max(1);
         let chip_height = ALL_DAY_HEIGHT - 2. * BLOCK_GAP;
         let pitch = chip_height + BLOCK_GAP;
         let height = BLOCK_GAP + lanes as f32 * pitch;
-        Some(
-            h_flex()
-                .relative()
-                .flex_none()
-                .border_b_1()
-                .border_color(theme::border())
-                .child(div().w(px(gutter)).flex_none())
-                .children(
-                    panels
-                        .iter()
-                        .zip(&bars)
-                        .enumerate()
-                        .map(|(index, (panel, bars))| {
-                            let Panel {
-                                days,
-                                events,
-                                colors,
-                                ..
-                            } = panel;
-                            let columns = days.len() as f32;
-                            panel_box(index).child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(height))
-                                    .child(h_flex().size_full().children(days.iter().map(|_| {
+        h_flex()
+            .relative()
+            .flex_none()
+            .border_b_1()
+            .border_color(theme::border())
+            .child(div().w(px(gutter)).flex_none())
+            .children(
+                panels
+                    .iter()
+                    .zip(&bars)
+                    .enumerate()
+                    .map(|(index, (panel, bars))| {
+                        let Panel {
+                            days,
+                            events,
+                            colors,
+                            ..
+                        } = panel;
+                        let columns = days.len() as f32;
+                        let own = panel.person.is_none();
+                        panel_box(index).child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(height))
+                                .child(h_flex().size_full().children(days.iter().map(|day| {
+                                    let (state, date) = (self.state.clone(), day.date);
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "calendar-all-day-slot-{index}-{date}"
+                                        )))
+                                        .debug_selector(move || {
+                                            format!("calendar-all-day-slot/{index}/{date}")
+                                        })
+                                        // New meetings go into the user's own calendar.
+                                        .when(own, |slot| {
+                                            slot.on_mouse_down(
+                                                MouseButton::Left,
+                                                move |event, window, cx| {
+                                                    if event.click_count == 2 {
+                                                        open_all_day(
+                                                            state.clone(),
+                                                            date,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                },
+                                            )
+                                        })
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .border_l_1()
+                                        .border_color(theme::border())
+                                })))
+                                .children(bars.iter().filter_map(|bar| {
+                                    let event = events.get(bar.event_index)?.clone();
+                                    let color = *colors.get(bar.event_index)?;
+                                    let look = event_look(&event);
+                                    let subject_tag = format!("calendar-event/{}", event.subject);
+                                    let tooltip =
+                                        self.event_drag.is_none().then(|| event_tooltip(&event));
+                                    let open_state = self.calendar.clone();
+                                    let (menu_state, menu_event) =
+                                        (self.calendar.clone(), event.clone());
+                                    // Day-qualified id: a multi-day event has one bar per week.
+                                    let id = SharedString::from(format!(
+                                        "calendar-all-day-{}-{}",
+                                        event.object_id,
+                                        days.get(bar.first)?.date
+                                    ));
+                                    Some(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h_full()
-                                            .border_l_1()
-                                            .border_color(theme::border())
-                                    })))
-                                    .children(bars.iter().filter_map(|bar| {
-                                        let event = events.get(bar.event_index)?.clone();
-                                        let color = *colors.get(bar.event_index)?;
-                                        let look = event_look(&event);
-                                        let subject_tag =
-                                            format!("calendar-event/{}", event.subject);
-                                        let tooltip = self
-                                            .event_drag
-                                            .is_none()
-                                            .then(|| event_tooltip(&event));
-                                        let open_state = self.calendar.clone();
-                                        let (menu_state, menu_event) =
-                                            (self.calendar.clone(), event.clone());
-                                        // Day-qualified id: a multi-day event has one bar per week.
-                                        let id = SharedString::from(format!(
-                                            "calendar-all-day-{}-{}",
-                                            event.object_id,
-                                            days.get(bar.first)?.date
-                                        ));
-                                        Some(
-                                            div()
-                                                .absolute()
-                                                .top(px(BLOCK_GAP + bar.lane as f32 * pitch))
-                                                .left(relative(bar.first as f32 / columns))
-                                                .w(relative(
-                                                    (bar.last - bar.first + 1) as f32 / columns,
-                                                ))
-                                                .px(px(BLOCK_GAP))
-                                                .child(
-                                                    div()
-                                                        .id(id)
-                                                        .debug_selector(move || subject_tag)
-                                                        .h(px(chip_height))
-                                                        .flex()
-                                                        .items_center()
-                                                        .overflow_hidden()
-                                                        .rounded(px(6.))
-                                                        .bg(event_fill(look, color))
-                                                        .cursor_pointer()
-                                                        .when(
-                                                            look == EventLook::OutOfOffice,
-                                                            |chip| {
-                                                                chip.child(hatched_bar(
-                                                                    theme::out_of_office(),
-                                                                ))
-                                                            },
+                                            .absolute()
+                                            .top(px(BLOCK_GAP + bar.lane as f32 * pitch))
+                                            .left(relative(bar.first as f32 / columns))
+                                            .w(relative(
+                                                (bar.last - bar.first + 1) as f32 / columns,
+                                            ))
+                                            .pl(px(BLOCK_GAP))
+                                            .pr(px(if own { FREE_STRIP } else { BLOCK_GAP }))
+                                            .child(
+                                                div()
+                                                    .id(id)
+                                                    .block_mouse_except_scroll()
+                                                    .debug_selector(move || subject_tag)
+                                                    .h(px(chip_height))
+                                                    .flex()
+                                                    .items_center()
+                                                    .overflow_hidden()
+                                                    .rounded(px(6.))
+                                                    .bg(event_fill(look, color))
+                                                    .cursor_pointer()
+                                                    .when(look == EventLook::OutOfOffice, |chip| {
+                                                        chip.child(hatched_bar(
+                                                            theme::out_of_office(),
+                                                        ))
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .px(px(6.))
+                                                            .text_size(theme::text_small())
+                                                            .truncate()
+                                                            .child(event_title(&event)),
+                                                    )
+                                                    .when_some(tooltip, |chip, tooltip| {
+                                                        chip.tooltip(tooltip)
+                                                    })
+                                                    .on_click(move |_, window, cx| {
+                                                        open_calendar_event(
+                                                            open_state.clone(),
+                                                            event.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .context_menu(move |menu, window, cx| {
+                                                        event_menu(
+                                                            menu,
+                                                            &menu_state,
+                                                            &menu_event,
+                                                            send_response,
+                                                            window,
+                                                            cx,
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .px(px(6.))
-                                                                .text_size(theme::text_small())
-                                                                .truncate()
-                                                                .child(event_title(&event)),
-                                                        )
-                                                        .when_some(tooltip, |chip, tooltip| {
-                                                            chip.tooltip(tooltip)
-                                                        })
-                                                        .on_click(move |_, window, cx| {
-                                                            open_calendar_event(
-                                                                open_state.clone(),
-                                                                event.clone(),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        })
-                                                        .context_menu(move |menu, window, cx| {
-                                                            event_menu(
-                                                                menu,
-                                                                &menu_state,
-                                                                &menu_event,
-                                                                send_response,
-                                                                window,
-                                                                cx,
-                                                            )
-                                                        }),
-                                                ),
-                                        )
-                                    })),
-                            )
-                        }),
-                )
-                .child(self.pinned_gutter(gutter)),
-        )
+                                                    }),
+                                            ),
+                                    )
+                                })),
+                        )
+                    }),
+            )
+            .child(self.pinned_gutter(gutter))
     }
 
     fn event_block(
@@ -1658,54 +1680,64 @@ impl CalendarView {
                                                 self.selection_block(&selection, gutter)
                                             }),
                                     )
-                                    .children(
-                                        day.blocks
-                                            .iter()
-                                            // The dragged meeting is drawn under the pointer.
-                                            .filter(|block| {
-                                                !(own
-                                                    && drag.is_some_and(|drag| {
-                                                        drag.event
-                                                            == panel.events[block.event_index]
-                                                    }))
-                                            })
-                                            .map(|block| {
-                                                self.event_block(
-                                                    block,
-                                                    &panel.events[block.event_index],
-                                                    panel.colors[block.event_index],
-                                                    day.date,
-                                                    send_response,
-                                                    own,
-                                                    cx,
-                                                )
-                                            }),
-                                    )
-                                    .children(
-                                        drag.filter(|drag| {
-                                            // Outside the columns the meeting waits where it was.
-                                            own && drag.target.unwrap_or(drag.origin()).0
-                                                == day.date
-                                        })
-                                        .map(|drag| {
-                                            let minute = drag.target.unwrap_or(drag.origin()).1;
-                                            let block = WeekBlock {
-                                                event_index: 0,
-                                                start_minute: minute,
-                                                end_minute: minute + drag.minutes,
-                                                lane: 0,
-                                                lanes: 1,
-                                            };
-                                            self.event_block(
-                                                &block,
-                                                &drag.event,
-                                                drag.color,
-                                                day.date,
-                                                send_response,
-                                                own,
-                                                cx,
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left_0()
+                                            .right(px(if own { FREE_STRIP } else { 0. }))
+                                            .children(
+                                                day.blocks
+                                                    .iter()
+                                                    // The dragged meeting is drawn under the pointer.
+                                                    .filter(|block| {
+                                                        !(own
+                                                            && drag.is_some_and(|drag| {
+                                                                drag.event
+                                                                    == panel.events
+                                                                        [block.event_index]
+                                                            }))
+                                                    })
+                                                    .map(|block| {
+                                                        self.event_block(
+                                                            block,
+                                                            &panel.events[block.event_index],
+                                                            panel.colors[block.event_index],
+                                                            day.date,
+                                                            send_response,
+                                                            own,
+                                                            cx,
+                                                        )
+                                                    }),
                                             )
-                                        }),
+                                            .children(
+                                                drag.filter(|drag| {
+                                                    // Outside the columns the meeting waits where it was.
+                                                    own && drag.target.unwrap_or(drag.origin()).0
+                                                        == day.date
+                                                })
+                                                .map(|drag| {
+                                                    let minute =
+                                                        drag.target.unwrap_or(drag.origin()).1;
+                                                    let block = WeekBlock {
+                                                        event_index: 0,
+                                                        start_minute: minute,
+                                                        end_minute: minute + drag.minutes,
+                                                        lane: 0,
+                                                        lanes: 1,
+                                                    };
+                                                    self.event_block(
+                                                        &block,
+                                                        &drag.event,
+                                                        drag.color,
+                                                        day.date,
+                                                        send_response,
+                                                        own,
+                                                        cx,
+                                                    )
+                                                }),
+                                            ),
                                     )
                                     .when(today_shown && day.date != today, |column| {
                                         column.child(
@@ -1959,6 +1991,14 @@ fn open_new_meeting_with_selection(
         Some(picked) => open_meeting_for(state, picked, window, cx),
         None => open_new_meeting(state, window, cx),
     }
+}
+
+/// New meeting over the whole of a day picked in the all-day row.
+fn open_all_day(state: Entity<AppState>, date: NaiveDate, window: &mut Window, cx: &mut App) {
+    let start = SlotSelection::starting_at(date, MORNING_HOUR * 60, DEFAULT_LENGTH_MINUTES);
+    let shorten = calendar(&state, cx).read(cx).shorten_events;
+    let form = shortened_form(start, shorten, Local);
+    open_new_all_day_meeting(state, form.date, (form.start, form.end), window, cx);
 }
 
 /// New meeting for a block picked on the grid.
@@ -2901,7 +2941,7 @@ impl Render for CalendarView {
                                         .child(self.panel_titles(&panels, compact, gutter))
                                 })
                                 .child(self.day_headers(&panels, today, gutter, zone_labels))
-                                .children(self.all_day_row(&panels, send_response, gutter))
+                                .child(self.all_day_row(&panels, send_response, gutter))
                                 .child(self.grid(
                                     &panels,
                                     &layout,
@@ -2940,7 +2980,7 @@ mod tests {
 
     use super::{
         CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
-        CalendarView, FILTER_LABEL_WIDTH, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
+        CalendarView, FILTER_LABEL_WIDTH, FREE_STRIP, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
         header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
@@ -3385,6 +3425,43 @@ mod tests {
         cx.run_until_parked();
         let chips = tags(false, cx);
         assert!(hover(chips, cx), "month chip");
+    }
+
+    #[gpui_kit::test]
+    fn a_strip_beside_the_meetings_stays_free_for_another_one(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let tags = calendar.read_with(cx, |state, _| {
+            let events = state.calendar_week.events.iter();
+            events
+                .map(|event| &*format!("calendar-event/{}", event.subject).leak())
+                .collect::<Vec<&'static str>>()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let ends = view.read_with(&visual, |view, _| {
+            let columns = view.day_columns.borrow();
+            columns
+                .iter()
+                .map(|(_, column)| column.right())
+                .collect::<Vec<_>>()
+        });
+        let drawn: Vec<_> = tags
+            .into_iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .collect();
+        assert!(!drawn.is_empty() && !ends.is_empty());
+        for meeting in drawn {
+            assert!(
+                ends.iter().all(|end| {
+                    let free = f32::from(*end - meeting.right());
+                    !(-1. ..FREE_STRIP - 1.).contains(&free)
+                }),
+                "{meeting:?} {ends:?}"
+            );
+        }
     }
 
     #[gpui_kit::test]
