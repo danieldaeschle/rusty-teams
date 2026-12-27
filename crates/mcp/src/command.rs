@@ -202,12 +202,35 @@ pub(crate) fn router(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Router
         .with_state(Commands { hub, source, tools })
 }
 
+/// Runs one command directly without HTTP, for offline cache reads (#1236 step 11).
+pub async fn dispatch(
+    hub: Arc<AgentHub>,
+    source: Arc<dyn TeamsSource>,
+    noun: &str,
+    verb: &str,
+    body: &str,
+) -> Result<Value, (&'static str, String)> {
+    let tools = TeamsTools::new(hub.clone(), source.clone());
+    let commands = Commands { hub, source, tools };
+    run_command(&commands, noun, verb, body)
+        .await
+        .map_err(|failure| (failure.code, failure.message))
+}
+
 async fn answer(
     State(commands): State<Commands>,
     Path((noun, verb)): Path<(String, String)>,
     body: String,
 ) -> Response {
-    let result = match (noun.as_str(), verb.as_str()) {
+    let result = run_command(&commands, &noun, &verb, &body).await;
+    match result {
+        Ok(value) => as_json(StatusCode::OK, &value),
+        Err(failure) => failure.into_response(),
+    }
+}
+
+async fn run_command(commands: &Commands, noun: &str, verb: &str, body: &str) -> Answer {
+    match (noun, verb) {
         ("app", "status") => commands.status(),
         ("app", "quit") => commands.control_app(AppRequest::Quit).await,
         ("app", "update") => commands.control_app(AppRequest::Update).await,
@@ -430,10 +453,6 @@ async fn answer(
             "unknown_command",
             format!("this Rusty Teams does not know `{noun} {verb}`"),
         )),
-    };
-    match result {
-        Ok(value) => as_json(StatusCode::OK, &value),
-        Err(failure) => failure.into_response(),
     }
 }
 

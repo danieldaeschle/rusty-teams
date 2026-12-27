@@ -18,6 +18,7 @@ pub struct Client {
     http: reqwest::Client,
     endpoint: String,
     token: String,
+    offline: bool,
 }
 
 /// How much of a list to get, from `--limit`, `--cursor` and `--all`.
@@ -31,10 +32,17 @@ pub struct Extent {
 impl Client {
     /// The running app of the selected account.
     pub fn new() -> Result<Client, Failure> {
-        let (endpoint, token) = match (std::env::var(ENDPOINT_ENV), std::env::var(TOKEN_ENV)) {
-            (Ok(endpoint), Ok(token)) => (endpoint, token),
-            _ => local_server()?,
-        };
+        let (endpoint, token, offline) =
+            match (std::env::var(ENDPOINT_ENV), std::env::var(TOKEN_ENV)) {
+                (Ok(endpoint), Ok(token)) => (endpoint, token, false),
+                _ => match local_server() {
+                    Ok((endpoint, token)) => (endpoint, token, false),
+                    Err(failure) if failure.code == "app_closed" => {
+                        (String::new(), String::new(), true)
+                    }
+                    Err(failure) => return Err(failure),
+                },
+            };
         let http = reqwest::Client::builder()
             // The token must not reach a proxy.
             .no_proxy()
@@ -46,11 +54,15 @@ impl Client {
             http,
             endpoint: endpoint.trim_end_matches('/').to_owned(),
             token,
+            offline,
         })
     }
 
     pub async fn ask(&self, noun: &str, verb: &str, asked: &Value) -> Result<Value, Failure> {
-        let response = self
+        if self.offline {
+            return crate::offline::ask(noun, verb, asked).await;
+        }
+        let sent = self
             .http
             .post(format!(
                 "{}{}/{noun}/{verb}",
@@ -60,14 +72,14 @@ impl Client {
             .bearer_auth(&self.token)
             .body(asked.to_string())
             .send()
-            .await
-            .map_err(|error| {
-                if error.is_connect() {
-                    app_closed()
-                } else {
-                    Failure::internal(error.without_url())
-                }
-            })?;
+            .await;
+        let response = match sent {
+            Ok(response) => response,
+            Err(error) if error.is_connect() => {
+                return crate::offline::ask(noun, verb, asked).await;
+            }
+            Err(error) => return Err(Failure::internal(error.without_url())),
+        };
         let status = response.status();
         let answer = response.json::<Value>().await;
         if status.is_success() {

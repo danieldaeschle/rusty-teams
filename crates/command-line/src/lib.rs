@@ -6,6 +6,7 @@ mod client;
 mod event;
 mod failure;
 mod meeting;
+mod offline;
 mod output;
 mod run;
 mod save;
