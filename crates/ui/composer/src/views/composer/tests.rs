@@ -6955,7 +6955,7 @@ mod accessibility {
     fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
         use gpui_kit::VisualTestContext;
 
-        let mut typist = keys::typist(cx);
+        let mut typist = crate::views::composer::tests::keys::typist(cx);
         typist.type_text("```");
         typist.type_text("a");
         let composer = typist.composer.clone();
