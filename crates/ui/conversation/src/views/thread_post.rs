@@ -136,6 +136,8 @@ fn replied_in(
         .id(ElementId::Name(format!("thread-replied-in-{index}").into()))
         .debug_selector(|| THREAD_REPLIED_IN_TAG.into())
         .min_w_0()
+        // A long preview ends in "…" at the edge of the column instead of running past it.
+        .max_w_full()
         .gap(px(6.))
         .py(px(FOOTER_PADDING_Y))
         .items_center()

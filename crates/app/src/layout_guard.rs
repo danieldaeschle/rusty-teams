@@ -6700,6 +6700,27 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_line_of_a_shared_reply_ends_in_a_dots_inside_a_narrow_timeline(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(900.), px(820.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_REPLIED_IN_TAG));
+        let line = visual
+            .debug_bounds(THREAD_REPLIED_IN_TAG)
+            .expect("the line of the shared reply");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            line.right() <= timeline.right(),
+            "the line {line:?} must not run past the timeline {timeline:?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_line_of_a_shared_reply_opens_the_thread_it_belongs_to(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
