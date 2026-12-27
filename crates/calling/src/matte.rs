@@ -186,13 +186,13 @@ fn edge_support(input: &[f32], width: usize, height: usize, radius: usize) -> Ve
 }
 
 #[derive(Default)]
-struct BoxScratch {
+pub(crate) struct BoxScratch {
     across: Vec<f32>,
     prefix: Vec<f32>,
     sums: Vec<f32>,
 }
 
-fn box_filter_into(
+pub(crate) fn box_filter_into(
     input: &[f32],
     output: &mut [f32],
     scratch: &mut BoxScratch,
@@ -252,7 +252,8 @@ fn box_filter_into(
     }
 }
 
-pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+#[cfg(test)]
+fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     let mut output = vec![0f32; input.len()];
     let mut scratch = BoxScratch::default();
     box_filter_into(input, &mut output, &mut scratch, width, height, radius);

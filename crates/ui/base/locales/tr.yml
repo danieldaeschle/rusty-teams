@@ -2354,6 +2354,7 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  code_auto_detect_language: "Dili otomatik algıla"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar
@@ -2923,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: Kişi ekle
   people_count: Kişiler (%{count})
+  participants: "Katılımcılar"
+  participants_count: "Katılımcılar (%{count})"
+  agents_count: "Agent'lar (%{count})"
+  agent: "Agent"
   remove_detail: Sohbet geçmişine erişimleri devam eder.
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
@@ -3067,6 +3072,11 @@ shared_tab:
   refresh: "Klasörü yenile"
   sort_ascending: "Artan"
   sort_descending: "Azalan"
+  upload_conflict_title: "%{name} zaten var"
+  upload_conflict_body: "Bu klasörde bu ada sahip bir dosya zaten var. Mevcut dosya değiştirilsin mi, yoksa bir kopya mı yüklensin?"
+  upload_conflict_folder_body: "Bu klasörde \"%{name}\" adlı bir klasör zaten var. Başka bir adla kopya yüklensin mi?"
+  replace: "Değiştir"
+  upload_a_copy: "Kopya yükle"
   change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
   rename: "Yeniden adlandır"
   delete_title: "“%{name}” silinsin mi?"

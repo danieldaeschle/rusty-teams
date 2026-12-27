@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Видалити стовпець"
     delete_table: "Видалити таблицю"
   code_plain_text: "Звичайний текст"
+  code_auto_detect_language: "Автоматично визначати мову"
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані
@@ -2923,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "Додати користувачів"
   people_count: "Користувачі (%{count})"
+  participants: "Учасники"
+  participants_count: "Учасники (%{count})"
+  agents_count: "Агенти (%{count})"
+  agent: "Агент"
   remove_detail: "Доступ до історії чату збережеться."
   remove_from_chat: "Вилучити з чату"
   remove_title: "Вилучити %{name} з розмови?"
@@ -3067,6 +3072,11 @@ shared_tab:
   refresh: "Оновити папку"
   sort_ascending: "За зростанням"
   sort_descending: "За спаданням"
+  upload_conflict_title: "%{name} уже існує"
+  upload_conflict_body: "У цій папці вже є файл із такою назвою. Замінити його чи передати копію?"
+  upload_conflict_folder_body: "У цій папці вже є папка з назвою \"%{name}\". Передати копію під іншою назвою?"
+  replace: "Замінити"
+  upload_a_copy: "Передати копію"
   change_running: "Інша зміна ще триває, спробуйте за мить"
   rename: "Перейменувати"
   delete_title: "Видалити «%{name}»?"

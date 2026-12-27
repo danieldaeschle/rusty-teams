@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Delete column"
     delete_table: "Delete table"
   code_plain_text: "Plain Text"
+  code_auto_detect_language: "Auto-detect language"
 fun_picker:
   popular: Popular
   recent: Recently used
@@ -2923,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "Add people"
   people_count: "People (%{count})"
+  participants: "Participants"
+  participants_count: "Participants (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
   remove_detail: "They'll still have access to the chat history."
   remove_from_chat: "Remove from chat"
   remove_title: "Remove %{name} from the conversation?"
@@ -3067,6 +3072,11 @@ shared_tab:
   refresh: "Refresh folder"
   sort_ascending: "Ascending"
   sort_descending: "Descending"
+  upload_conflict_title: "%{name} already exists"
+  upload_conflict_body: "A file with this name already exists in this folder. Replace the existing file or upload a copy?"
+  upload_conflict_folder_body: "A folder named \"%{name}\" already exists in this folder. Upload a copy with a different name?"
+  replace: "Replace"
+  upload_a_copy: "Upload a copy"
   change_running: "Another change is still running, try again in a moment"
   rename: "Rename"
   delete_title: "Delete \"%{name}\"?"

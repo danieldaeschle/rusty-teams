@@ -2354,6 +2354,7 @@ composer:
     delete_column: "刪除欄"
     delete_table: "刪除表格"
   code_plain_text: "純文字"
+  code_auto_detect_language: "自動偵測語言"
 fun_picker:
   popular: 熱門
   recent: 最近使用
@@ -2923,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "新增人員"
   people_count: "人員 (%{count})"
+  participants: "參與者"
+  participants_count: "參與者 (%{count})"
+  agents_count: "代理程式 (%{count})"
+  agent: "代理程式"
   remove_detail: "對方仍可存取先前的聊天記錄。"
   remove_from_chat: "從聊天中移除"
   remove_title: "要將 %{name} 從對話中移除嗎？"
@@ -3067,6 +3072,11 @@ shared_tab:
   refresh: "重新整理資料夾"
   sort_ascending: "遞增"
   sort_descending: "遞減"
+  upload_conflict_title: "%{name} 已存在"
+  upload_conflict_body: "此資料夾中已有同名檔案。要取代現有檔案還是上傳複本？"
+  upload_conflict_folder_body: "此資料夾中已有名為「%{name}」的資料夾。要使用其他名稱上傳複本嗎？"
+  replace: "取代"
+  upload_a_copy: "上傳複本"
   change_running: "仍有另一項變更進行中，請稍後再試"
   rename: "重新命名"
   delete_title: "刪除「%{name}」？"

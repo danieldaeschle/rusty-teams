@@ -980,6 +980,7 @@ impl Render for Composer {
                     || this.table_menu.take().is_some()
                     || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
+                    || this.code_options_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
                     cx.notify();
@@ -1044,6 +1045,7 @@ impl Render for Composer {
                     .children(self.render_emoji_popup(window, cx))
                     .children(self.render_toolbar(focused, cx))
                     .children(self.render_code_language_menu(cx))
+                    .children(self.render_code_options_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))
                     .children(self.render_plus_menu(cx))

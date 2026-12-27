@@ -131,7 +131,9 @@ impl Store {
                     chat.keeps_stored_time,
                 ])?;
                 clear_members.execute([&chat.id])?;
-                for (position, member) in chat.members.iter().enumerate() {
+                // People and bots share the table; loading splits them again by
+                // the bot id prefix, so no migration is needed.
+                for (position, member) in chat.members.iter().chain(&chat.bots).enumerate() {
                     insert_member.execute(params![
                         chat.id,
                         position as i64,
@@ -459,6 +461,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_read_at: optional_from_millis(row.get(5)?),
         unread: row.get(6)?,
         members: Vec::new(),
+        bots: Vec::new(),
         last_message_preview: row.get(7)?,
         last_message_sender_id: row.get(8)?,
         last_message_sender_name: row.get(9)?,
@@ -483,7 +486,7 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
         let mut statement = connection.prepare_cached(
             "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
         )?;
-        chats[0].members = statement
+        let rows = statement
             .query_map([&chats[0].id], |row| {
                 Ok(MemberRecord {
                     user_id: row.get(0)?,
@@ -491,6 +494,7 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        split_bots(&mut chats[0], rows);
         return Ok(());
     }
     let ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
@@ -516,8 +520,20 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
     }
     for chat in chats {
         if let Some(members) = by_chat.remove(&chat.id) {
-            chat.members = members;
+            split_bots(chat, members);
         }
     }
     Ok(())
+}
+
+/// Bots stored beside the people go back to their own list. A 1:1 bot chat
+/// keeps its bot among the members, as it was stored before the split.
+fn split_bots(chat: &mut ChatRecord, rows: Vec<MemberRecord>) {
+    if chat.kind.eq_ignore_ascii_case("oneOnOne") {
+        chat.members = rows;
+        return;
+    }
+    let (bots, people): (Vec<_>, Vec<_>) = rows.into_iter().partition(|member| member.is_bot());
+    chat.members = people;
+    chat.bots = bots;
 }

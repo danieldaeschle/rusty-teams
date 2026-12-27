@@ -174,6 +174,7 @@ const SLOW_AFTER: Duration = Duration::from_secs(8);
 const PROGRESS_MIN_VISIBLE: Duration = Duration::from_millis(500);
 const PROGRESS_BAR_PERIOD: Duration = Duration::from_millis(1400);
 const PROGRESS_BAR_WIDTH: f32 = 0.35;
+const PROGRESS_BAR_FPS: f32 = 20.;
 const TYPING_BUBBLE_HEIGHT: f32 = 28.;
 const TYPING_BUBBLE_PADDING: f32 = 12.;
 const TYPING_SIDE_INSET: f32 = 20.;
@@ -2099,7 +2100,7 @@ impl ConversationView {
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                 let paths = dropped.paths().to_vec();
                 if this.shared_active() {
-                    this.upload_paths(paths, cx);
+                    this.upload_paths(paths, window, cx);
                     return;
                 }
                 this.composer
@@ -2967,7 +2968,9 @@ fn progress_bar() -> impl IntoElement {
                 .bg(theme::own_read())
                 .with_animation(
                     "sync-progress",
-                    Animation::new(PROGRESS_BAR_PERIOD).repeat(),
+                    Animation::new(PROGRESS_BAR_PERIOD)
+                        .repeat()
+                        .with_max_fps(PROGRESS_BAR_FPS),
                     |bar, delta| {
                         let travel = 1. + PROGRESS_BAR_WIDTH;
                         // The 0.3 phase keeps the bar on screen in the static reduce-motion frame (delta 0).
