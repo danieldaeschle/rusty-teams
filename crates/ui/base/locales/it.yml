@@ -3127,6 +3127,19 @@ shared_tab:
   open_sharepoint: Apri in SharePoint ↗
   saved: Salvato
   size: Dimensioni
+  move_to: "Sposta in"
+  copy_to: "Copia in"
+  move_title: "Sposta %{name} in"
+  copy_title: "Copia %{name} in"
+  move_here: "Sposta qui"
+  copy_here: "Copia qui"
+  move_same_library: "Lo spostamento è possibile solo nella stessa raccolta. Copia invece i file."
+  transfer_empty: "Nessuna sottocartella"
+  other_channels: "Altri canali"
+  moved_count: "Spostati: %{count}"
+  copied_count: "Copiati: %{count}"
+  transfer_partial: "Completati: %{succeeded}, non riusciti: %{failed}. %{reason}"
+  transfer_items: "%{count} elementi"
 switcher:
   created_by: "Creato da %{author}"
   find_in_this_channel: "Trova nel canale"
@@ -3388,3 +3401,10 @@ out_of_office:
   saving: "Salvataggio..."
   save_failed: "Impossibile salvare le impostazioni di fuori sede"
   conflict: "Le impostazioni di fuori sede sono cambiate in Outlook. Sono state ricaricate le impostazioni più recenti."
+voice_note:
+  play: "Riproduci messaggio vocale"
+  pause: "Pausa"
+  loading: "Caricamento del messaggio vocale"
+  retry: "Riprova"
+  failed: "Impossibile riprodurre il messaggio vocale"
+  position: "Posizione nel messaggio vocale"

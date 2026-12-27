@@ -25,6 +25,7 @@ tempfile.workspace = true
 app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
+app-desktop.workspace = true
 app-cards.workspace = true
 app-composer.workspace = true
 app-demo.workspace = true
@@ -48,5 +49,4 @@ tokio.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-app-desktop.workspace = true
 webview.workspace = true

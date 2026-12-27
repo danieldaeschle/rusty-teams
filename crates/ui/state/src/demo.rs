@@ -2265,6 +2265,19 @@ fn standup_messages() -> Vec<MessageRecord> {
         with_attachments(
             message(
                 "demo-chat-meeting-standup",
+                "su1v",
+                None,
+                priya,
+                at(0, 9, 32),
+                "",
+                "[]",
+                false,
+            ),
+            r#"[{"content_type":"application/vnd.microsoft.card.audio","name":null,"url":null,"text":null,"content":"{\"duration\":\"PT6S\",\"media\":[{\"url\":\"https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio\"}]}"}]"#,
+        ),
+        with_attachments(
+            message(
+                "demo-chat-meeting-standup",
                 "su2",
                 None,
                 jonas,

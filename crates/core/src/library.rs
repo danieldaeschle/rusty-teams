@@ -163,6 +163,25 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.change_library_item(parent, entry, name).await
     }
 
+    pub async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote
+            .move_library_item(parent, entry, destination)
+            .await
+    }
+
+    pub async fn copy_library_item(
+        &self,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote.copy_library_item(entry, destination).await
+    }
+
     pub async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,

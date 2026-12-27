@@ -186,13 +186,13 @@ fn edge_support(input: &[f32], width: usize, height: usize, radius: usize) -> Ve
 }
 
 #[derive(Default)]
-struct BoxScratch {
+pub(crate) struct BoxScratch {
     across: Vec<f32>,
     prefix: Vec<f32>,
     sums: Vec<f32>,
 }
 
-fn box_filter_into(
+pub(crate) fn box_filter_into(
     input: &[f32],
     output: &mut [f32],
     scratch: &mut BoxScratch,
@@ -252,7 +252,8 @@ fn box_filter_into(
     }
 }
 
-pub(crate) fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+#[cfg(test)]
+fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     let mut output = vec![0f32; input.len()];
     let mut scratch = BoxScratch::default();
     box_filter_into(input, &mut output, &mut scratch, width, height, radius);
@@ -744,6 +745,23 @@ mod tests {
                 .zip(original.values)
                 .all(|(&a, b)| a <= b)
         );
+    }
+
+    /// The camera of Windows delivers 448 cells across. Our filter closed the gap, because the
+    /// arm and the wall have the same brightness.
+    #[test]
+    fn a_finished_mask_keeps_a_narrow_gap_beside_an_arm() {
+        let gap = 600..612;
+        let mask = Mask::from_fn(448, 256, |x, _| {
+            f32::from(!gap.contains(&((x * WIDTH as f32) as usize)))
+        });
+        let alpha = |mask: &Mask| {
+            let matte = refine(mask, Planes::of(&frame(WIDTH, HEIGHT, |_, _| 100)));
+            matte.alpha[HEIGHT / 2 * WIDTH + 606]
+        };
+        assert!(alpha(&mask) > 200, "{}", alpha(&mask));
+        let finished = mask.into_matte();
+        assert!(alpha(&finished) < 60, "{}", alpha(&finished));
     }
 
     #[test]

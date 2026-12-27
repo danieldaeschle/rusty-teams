@@ -22,6 +22,7 @@ use teams_core::{
 };
 
 use super::ConversationView;
+use super::transfer_picker::{TransferKind, open_transfer_picker};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::backend::Engine;
@@ -485,6 +486,41 @@ impl SharedState {
         Some(files)
     }
 
+    fn selected_mutable_entries(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let mut identities = HashSet::new();
+        let mut entries = Vec::with_capacity(self.selected.len());
+        for index in &self.selected {
+            let entry = self.mutable_entry(*index, generation)?;
+            if !identities.insert((entry.drive_id.clone(), entry.id.clone())) {
+                return None;
+            }
+            entries.push(entry);
+        }
+        Some(entries)
+    }
+
+    fn selected_copyable_entries(&self, generation: u64) -> Option<Vec<DriveEntry>> {
+        if self.selected.is_empty() || self.selected.len() > MAX_BULK_DOWNLOAD_FILES {
+            return None;
+        }
+        let mut identities = HashSet::new();
+        let mut entries = Vec::with_capacity(self.selected.len());
+        for index in &self.selected {
+            let entry = self.listed_entry(*index, generation)?;
+            if entry.drive_id.is_empty()
+                || entry.id.is_empty()
+                || !identities.insert((entry.drive_id.clone(), entry.id.clone()))
+            {
+                return None;
+            }
+            entries.push(entry.clone());
+        }
+        Some(entries)
+    }
+
     fn selected_links(&self) -> Option<String> {
         let Listing::Ready(entries) = &self.listing else {
             return None;
@@ -814,6 +850,16 @@ impl ConversationView {
                             .bulk_delete_cancel
                             .as_ref()
                             .and(self.shared.mutation_running),
+                        can_move_selected: self.library_mutation_allowed(cx)
+                            && self
+                                .shared
+                                .selected_mutable_entries(self.shared.generation)
+                                .is_some(),
+                        can_copy_selected: self.library_mutation_allowed(cx)
+                            && self
+                                .shared
+                                .selected_copyable_entries(self.shared.generation)
+                                .is_some(),
                         can_delete_selected: self.library_mutation_allowed(cx)
                             && self
                                 .shared
@@ -957,6 +1003,20 @@ impl ConversationView {
             SharedCommand::DownloadSelected(generation) => {
                 self.download_selected(generation, cx);
             }
+            SharedCommand::MoveSelected(generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entries) = self.shared.selected_mutable_entries(generation)
+                {
+                    self.open_transfer_dialog(TransferKind::Move, entries, window, cx);
+                }
+            }
+            SharedCommand::CopySelected(generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entries) = self.shared.selected_copyable_entries(generation)
+                {
+                    self.open_transfer_dialog(TransferKind::Copy, entries, window, cx);
+                }
+            }
             SharedCommand::DeleteSelected(generation) => {
                 if let Some(plan) = self.bulk_delete_plan(generation, cx) {
                     self.close_new_folder(cx);
@@ -1029,6 +1089,22 @@ impl ConversationView {
                     && let Some(entry) = self.shared.mutable_entry(index, generation)
                 {
                     self.open_name_input(Some(entry), window, cx);
+                }
+            }
+            SharedCommand::Move(index, generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                {
+                    self.open_transfer_dialog(TransferKind::Move, vec![entry], window, cx);
+                }
+            }
+            SharedCommand::Copy(index, generation) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.library_entry(index, generation)
+                    && !entry.drive_id.is_empty()
+                    && !entry.id.is_empty()
+                {
+                    self.open_transfer_dialog(TransferKind::Copy, vec![entry], window, cx);
                 }
             }
             SharedCommand::Delete(index, generation) => {
@@ -1975,7 +2051,8 @@ impl ConversationView {
     }
 
     fn library_mutation_allowed(&self, cx: &App) -> bool {
-        self.pane == ChannelPane::Shared
+        !self.access_overview_active(cx)
+            && self.pane == ChannelPane::Shared
             && self.shared.scope == SharedScope::Library
             && self.channel_id().is_some()
             && !self.app.read(cx).mode.read_only
@@ -2205,6 +2282,167 @@ impl ConversationView {
                     // The user may be in Messages (or another pane) while a
                     // submitted DELETE settles. Refresh the cached library
                     // without changing the current pane or Messages filter.
+                    this.load_library(cx);
+                } else {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_transfer_dialog(
+        &mut self,
+        kind: TransferKind,
+        entries: Vec<DriveEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.shared.path.clone() else {
+            return;
+        };
+        let source_folder = path.current().clone();
+        self.close_new_folder(cx);
+        // The dialog reads this view, which is being changed until this returns.
+        let view = cx.entity();
+        window.defer(cx, move |window, cx| {
+            if !view.read(cx).access_overview_active(cx) {
+                open_transfer_picker(view, kind, source_folder, path, entries, window, cx);
+            }
+        });
+    }
+
+    pub(super) fn start_library_transfer(
+        &mut self,
+        kind: TransferKind,
+        source_folder: DriveFolder,
+        entries: Vec<DriveEntry>,
+        destination: DriveFolder,
+        cx: &mut Context<Self>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        if !self.library_mutation_allowed(cx) {
+            return;
+        }
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            let mut succeeded = 0usize;
+            let mut failed = 0usize;
+            for entry in &entries {
+                let ok = match kind {
+                    TransferKind::Move => self.demo_library.move_item(
+                        &source_folder.item_id,
+                        &entry.id,
+                        &destination.item_id,
+                    ),
+                    TransferKind::Copy => self.demo_library.copy_item(
+                        &source_folder.item_id,
+                        &entry.id,
+                        &destination.item_id,
+                    ),
+                };
+                if ok {
+                    succeeded += 1;
+                } else {
+                    failed += 1;
+                }
+            }
+            let notice = if failed == 0 {
+                let key = match kind {
+                    TransferKind::Move => "shared_tab.moved_count",
+                    TransferKind::Copy => "shared_tab.copied_count",
+                };
+                tr_with(key, &[("count", &succeeded.to_string())])
+            } else if succeeded == 0 {
+                tr("shared_tab.name_conflict")
+            } else {
+                tr_with(
+                    "shared_tab.transfer_partial",
+                    &[
+                        ("succeeded", &succeeded.to_string()),
+                        ("failed", &failed.to_string()),
+                        ("reason", &tr("shared_tab.name_conflict")),
+                    ],
+                )
+            };
+            self.app
+                .update(cx, |state, cx| state.raise_notice(notice, None, cx));
+            self.load_library(cx);
+            return;
+        }
+        let Some(engine) = state.engine.clone() else {
+            self.notice = Some(tr("conversation.notice.not_connected"));
+            cx.notify();
+            return;
+        };
+        if kind == TransferKind::Move {
+            self.shared.invalidate_library_generation();
+        }
+        let operation = self.shared.generation;
+        self.shared.mutation_running = Some(operation);
+        self.shared.clear_edit();
+        cx.notify();
+        let receiver = runtime::spawn(async move {
+            let mut succeeded = 0usize;
+            let mut failed = 0usize;
+            let mut first_error = None;
+            for entry in entries {
+                let result = match kind {
+                    TransferKind::Move => {
+                        engine
+                            .move_library_item(&source_folder, &entry, &destination)
+                            .await
+                    }
+                    TransferKind::Copy => engine.copy_library_item(&entry, &destination).await,
+                };
+                match result {
+                    Ok(()) => succeeded += 1,
+                    Err(error) => {
+                        failed += 1;
+                        if first_error.is_none() {
+                            first_error = Some(library_mutation_error(&error));
+                        }
+                    }
+                }
+            }
+            (succeeded, failed, first_error)
+        });
+        cx.spawn(async move |this, cx| {
+            let (succeeded, failed, first_error) = match receiver.await {
+                Ok(result) => result,
+                Err(_) => (0, 1, Some(tr("shared_tab.change_unconfirmed"))),
+            };
+            this.update(cx, |this, cx| {
+                let notice = if failed == 0 {
+                    let key = match kind {
+                        TransferKind::Move => "shared_tab.moved_count",
+                        TransferKind::Copy => "shared_tab.copied_count",
+                    };
+                    tr_with(key, &[("count", &succeeded.to_string())])
+                } else if succeeded == 0 {
+                    first_error.unwrap_or_else(|| tr("shared_tab.change_failed"))
+                } else {
+                    tr_with(
+                        "shared_tab.transfer_partial",
+                        &[
+                            ("succeeded", &succeeded.to_string()),
+                            ("failed", &failed.to_string()),
+                            (
+                                "reason",
+                                &first_error.unwrap_or_else(|| tr("shared_tab.change_failed")),
+                            ),
+                        ],
+                    )
+                };
+                this.app
+                    .update(cx, |state, cx| state.raise_notice(notice, None, cx));
+                if this.shared.mutation_running == Some(operation) {
+                    this.shared.mutation_running = None;
+                }
+                if kind == TransferKind::Move && this.channel_id().is_some() {
                     this.load_library(cx);
                 } else {
                     cx.notify();
@@ -2906,7 +3144,7 @@ fn is_item_changed_error(error: &teams_core::Error) -> bool {
     )
 }
 
-fn library_mutation_error(error: &teams_core::Error) -> String {
+pub(super) fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
 }
 
@@ -2933,6 +3171,7 @@ fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
             }
         }
         teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        teams_core::Error::Graph(graph::Error::LibraryNameTaken) => "shared_tab.name_conflict",
         teams_core::Error::Graph(graph::Error::LibraryMutationUnconfirmed) => {
             "shared_tab.change_unconfirmed"
         }
@@ -3172,6 +3411,102 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_is_copied_into_a_folder_picked_in_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ChannelPane, ConversationView, TransferKind};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (root, folder, file) = visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                view.load_library(cx);
+                let root = (view.demo_library.root("demo-channel-1-1", "General")).folder();
+                let entries = view.demo_library.children(&root.item_id);
+                let folder = entries.iter().find(|entry| entry.is_folder());
+                let file = entries.iter().find(|entry| !entry.is_folder());
+                let (folder, file) = (folder.unwrap().clone(), file.unwrap().clone());
+                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
+                let generation = view.shared.generation;
+                view.open_access_overview(index, generation, cx);
+                assert!(view.access_overview_active(cx));
+                (root, folder, file)
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            view.update(cx, |view, cx| {
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            window.render_frame(cx);
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
+                let generation = view.shared.generation;
+                view.open_access_overview(index, generation, cx);
+                assert!(view.access_overview_active(cx));
+                for kind in [TransferKind::Copy, TransferKind::Move] {
+                    view.start_library_transfer(
+                        kind,
+                        root.clone(),
+                        vec![file.clone()],
+                        folder.folder(),
+                        cx,
+                    );
+                    assert!(
+                        view.demo_library.find_item(&folder.id, &file.name).is_none()
+                    );
+                    assert!(
+                        view.demo_library.find_item(&root.item_id, &file.name).is_some()
+                    );
+                }
+                assert!(view.access_overview_active(cx));
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                let entries = vec![file.clone()];
+                view.start_library_transfer(TransferKind::Copy, root, entries, folder.folder(), cx);
+                assert!((view.demo_library.find_item(&folder.id, &file.name)).is_some());
+            });
+        });
     }
 
     #[gpui_kit::test]

@@ -9,11 +9,11 @@ use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
     AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span,
+    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span, VoiceNote,
     adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
     files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
     link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
+    quotes, reactions, readable_text, rename_quoted_senders, translated_spans, voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -229,6 +229,7 @@ pub struct MessageRow {
     pub local_images: Vec<LocalImage>,
     pub sent_previews: Vec<LocalImage>,
     pub files: Vec<FileCard>,
+    pub voice_notes: Vec<VoiceNote>,
     pub link_preview: Option<LinkPreview>,
     pub meeting_link: Option<String>,
     pub adaptive_cards: Vec<AdaptiveCard>,
@@ -970,6 +971,7 @@ fn event_row(
         local_images: Vec::new(),
         sent_previews: Vec::new(),
         files: Vec::new(),
+        voice_notes: Vec::new(),
         link_preview: None,
         meeting_link: None,
         adaptive_cards: Vec::new(),
@@ -1145,6 +1147,7 @@ fn message_row_with(
         local_images: Vec::new(),
         sent_previews: Vec::new(),
         files: files_from_attachments(&parsed_attachments),
+        voice_notes: voice_notes(&parsed_attachments),
         link_preview: link_preview_with_attachments(record, &parsed_attachments),
         meeting_link: (!record.deleted)
             .then(|| meeting_link_in_html(&record.body_html))

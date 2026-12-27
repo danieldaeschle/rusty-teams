@@ -183,6 +183,93 @@ impl DemoLibrary {
         true
     }
 
+    pub fn move_item(&mut self, parent_id: &str, item_id: &str, destination_id: &str) -> bool {
+        if parent_id == destination_id || item_id == destination_id {
+            return false;
+        }
+        if self.is_descendant(item_id, destination_id) {
+            return false;
+        }
+        let Some(source_name) = self
+            .children
+            .get(parent_id)
+            .and_then(|entries| entries.iter().find(|e| e.id == item_id))
+            .map(|e| e.name.clone())
+        else {
+            return false;
+        };
+        if self.find_item(destination_id, &source_name).is_some() {
+            return false;
+        }
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        let Some(index) = entries.iter().position(|entry| entry.id == item_id) else {
+            return false;
+        };
+        let mut entry = entries.remove(index);
+        entry.parent_item_id = Some(destination_id.to_owned());
+        entry.modified_at = Some(Utc::now());
+        self.children
+            .entry(destination_id.to_owned())
+            .or_default()
+            .push(entry);
+        true
+    }
+
+    pub fn copy_item(&mut self, parent_id: &str, item_id: &str, destination_id: &str) -> bool {
+        if item_id == destination_id || self.is_descendant(item_id, destination_id) {
+            return false;
+        }
+        let Some(source) = self
+            .children
+            .get(parent_id)
+            .and_then(|entries| entries.iter().find(|e| e.id == item_id))
+            .cloned()
+        else {
+            return false;
+        };
+        if self.find_item(destination_id, &source.name).is_some() {
+            return false;
+        }
+        let copied = self.clone_subtree(&source, destination_id);
+        self.children
+            .entry(destination_id.to_owned())
+            .or_default()
+            .push(copied);
+        true
+    }
+
+    fn is_descendant(&self, ancestor_id: &str, target_id: &str) -> bool {
+        let Some(entries) = self.children.get(ancestor_id) else {
+            return false;
+        };
+        entries.iter().any(|entry| {
+            entry.id == target_id || (entry.is_folder() && self.is_descendant(&entry.id, target_id))
+        })
+    }
+
+    fn clone_subtree(&mut self, source: &DriveEntry, destination_id: &str) -> DriveEntry {
+        let new_id = self.new_id(destination_id);
+        let mut cloned = DriveEntry {
+            id: new_id.clone(),
+            web_url: format!("{DEMO_SITE}/{new_id}/{}", source.name),
+            parent_item_id: Some(destination_id.to_owned()),
+            modified_at: Some(Utc::now()),
+            ..source.clone()
+        };
+        if source.is_folder() {
+            let children = self.children.get(&source.id).cloned().unwrap_or_default();
+            let cloned_children: Vec<DriveEntry> = children
+                .iter()
+                .map(|child| self.clone_subtree(child, &new_id))
+                .collect();
+            cloned.child_count = Some(cloned_children.len() as u64);
+            self.children.insert(new_id, cloned_children);
+        }
+        cloned
+    }
+
     fn remove_subtree(&mut self, id: &str) {
         if let Some(children) = self.children.remove(id) {
             for entry in children.into_iter().filter(DriveEntry::is_folder) {
@@ -320,5 +407,41 @@ mod tests {
         let listed = library.children(&root.id);
         let created = listed.iter().find(|entry| entry.id == first.id).unwrap();
         assert_eq!(created.child_count, Some(1));
+    }
+
+    #[test]
+    fn move_and_copy_items_between_folders_respect_conflicts_and_cycles() {
+        let mut library = DemoLibrary::default();
+        let root = library.root("demo-channel-1-1", "General");
+        let entries = library.children(&root.id);
+        let specs = entries.iter().find(|e| e.name == "Specs").unwrap().clone();
+        let notes = entries
+            .iter()
+            .find(|e| e.name == "Meeting notes")
+            .unwrap()
+            .clone();
+        let file = entries.iter().find(|e| !e.is_folder()).unwrap().clone();
+
+        // Copy file into Specs
+        assert!(library.copy_item(&root.id, &file.id, &specs.id));
+        assert!(library.find_item(&root.id, &file.name).is_some());
+        assert!(library.find_item(&specs.id, &file.name).is_some());
+
+        // Copy same file again into Specs fails with conflict
+        assert!(!library.copy_item(&root.id, &file.id, &specs.id));
+
+        // Move file into Meeting notes
+        assert!(library.move_item(&root.id, &file.id, &notes.id));
+        assert!(library.find_item(&root.id, &file.name).is_none());
+        assert!(library.find_item(&notes.id, &file.name).is_some());
+
+        // Cannot move a folder into itself or its descendant
+        let year = library
+            .children(&specs.id)
+            .into_iter()
+            .find(|e| e.name == "2026")
+            .unwrap();
+        assert!(!library.move_item(&root.id, &specs.id, &specs.id));
+        assert!(!library.move_item(&root.id, &specs.id, &year.id));
     }
 }

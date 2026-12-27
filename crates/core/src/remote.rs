@@ -281,6 +281,23 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn move_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("moving a library item"))
+    }
+
+    async fn copy_library_item(
+        &self,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("copying a library item"))
+    }
+
     async fn delete_library_file_guarded(
         &self,
         _parent: &DriveFolder,
@@ -1401,6 +1418,19 @@ impl Remote for Graph {
         name: Option<&str>,
     ) -> Result<()> {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        Ok(Graph::move_library_item(self, parent, entry, destination).await?)
+    }
+
+    async fn copy_library_item(&self, entry: &DriveEntry, destination: &DriveFolder) -> Result<()> {
+        Ok(Graph::copy_library_item(self, entry, destination).await?)
     }
 
     async fn delete_library_file_guarded(

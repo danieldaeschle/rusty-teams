@@ -68,6 +68,7 @@ mod scheduled;
 mod send;
 mod shared;
 mod thread_pane;
+mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
 mod unsent;
@@ -1050,6 +1051,8 @@ impl ConversationView {
                 }
             }),
         ];
+        let voice = super::voice_note::voice_player(cx);
+        subscriptions.push(cx.observe(&voice, |_, _, cx| cx.notify()));
         if let Some(runs) = crate::agents::runs_handle(cx) {
             subscriptions.push(cx.observe(&runs, |this, _, cx| {
                 this.sync_agent_chips(cx);
