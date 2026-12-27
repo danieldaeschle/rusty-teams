@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local, Utc};
-use teams_core::{Draft, ScheduledDraft, html_to_spans};
+use teams_core::{Draft, FileKind, FileReference, ScheduledDraft, html_to_spans};
 
-use crate::outgoing::Outgoing;
+use crate::outgoing::{Outgoing, OutgoingFile, ReplyPreview};
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, MessageRow, ScheduledState};
 use crate::schedule_time::describe;
@@ -26,7 +26,41 @@ pub fn draft_id_of(key: &str) -> Option<&str> {
 }
 
 pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
-    let (draft, mentions) = teams_core::scheduled_draft_record(draft)
+    let record = teams_core::scheduled_draft_record(draft);
+    let replies = record
+        .as_ref()
+        .map(teams_core::quotes)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|quote| ReplyPreview {
+            message_id: quote.message_id,
+            author: quote.sender_name.unwrap_or_default(),
+            excerpt: quote.preview,
+        })
+        .collect();
+    let files = record
+        .as_ref()
+        .map(teams_core::attachments)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|attachment| {
+            let content_url = attachment.url?;
+            let name = attachment.name?;
+            let attachment_id = attachment.id.filter(|id| !id.is_empty())?;
+            Some(OutgoingFile {
+                kind: FileKind::from_name(&name),
+                size: attachment.size.unwrap_or(0),
+                name: name.clone(),
+                reference: FileReference {
+                    attachment_id,
+                    content_url,
+                    name,
+                },
+                uploaded: None,
+            })
+        })
+        .collect();
+    let (draft, mentions) = record
         .map(|record| crate::rows::message_draft_with_mentions(&record))
         .unwrap_or_else(|| {
             (
@@ -39,10 +73,10 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
         draft,
         subject: None,
         mentions,
-        replies: Vec::new(),
+        replies,
         edit: None,
         images: Vec::new(),
-        files: Vec::new(),
+        files,
         link_preview: None,
         importance: Default::default(),
     }
@@ -126,6 +160,14 @@ fn rows_where(
                 "state.scheduled.row_time",
                 &[("when", &scheduled_label(draft.send_at, now))],
             );
+            if let Some(record) = teams_core::scheduled_draft_record(draft) {
+                row.images = teams_core::images(&record);
+                if !row.images.is_empty() {
+                    let spans = teams_core::html_to_spans(&record.body_html);
+                    row.blocks = crate::render::layout_message_blocks(&spans);
+                    row.jumbo = None;
+                }
+            }
             row.reply_root = thread_root_of(&draft.inner_thread_id).map(str::to_owned);
             row
         })
@@ -266,5 +308,47 @@ mod tests {
             shown[0].blocks.first().and_then(|block| block.first_line()),
             Some("hi @Ada".to_owned())
         );
+    }
+
+    #[test]
+    fn a_draft_with_files_restores_files_on_edit() {
+        let mut item = draft("f", "chat", 30, false);
+        item.html = "<p>see attached</p>".to_owned();
+        item.properties = serde_json::json!({
+            "files": r#"[{"@type":"http://schema.skype.com/File","version":2,"id":"f1","itemid":"f1","fileName":"plan.docx","fileType":"docx","fileInfo":{"fileUrl":"https://contoso.sharepoint.com/plan.docx"}}]"#
+        });
+        let outgoing = scheduled_outgoing(&item);
+        assert_eq!(outgoing.text(), "see attached");
+        assert_eq!(outgoing.files.len(), 1);
+        assert_eq!(outgoing.files[0].name, "plan.docx");
+        assert_eq!(outgoing.files[0].reference.attachment_id, "f1");
+        assert_eq!(
+            outgoing.files[0].reference.content_url,
+            "https://contoso.sharepoint.com/plan.docx"
+        );
+    }
+
+    #[test]
+    fn a_scheduled_message_shows_its_picture() {
+        let mut item = draft("p", "chat", 30, false);
+        item.html = r#"<p>look</p><p><img itemtype="http://schema.skype.com/AMSImage" src="https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/imgpsh_fullsize" itemid="0-a" alt="image"></p>"#.to_owned();
+        let rows = scheduled_rows(&[item], "chat", "chat", Some("me"), now(), None);
+        assert_eq!(rows[0].images.len(), 1);
+        assert!(rows[0].images[0].url.contains("0-a"));
+    }
+
+    #[test]
+    fn a_draft_with_a_quoted_reply_restores_replies_on_edit() {
+        let mut item = draft("q", "chat", 30, false);
+        item.html = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="m0001"><strong itemprop="mri" itemid="8:orgid:ada">Ada</strong><p itemprop="preview">original text</p></blockquote><p>my reply</p>"#.to_owned();
+        item.properties = serde_json::json!({
+            "qtdMsgs": r#"[{"messageId":"m0001","sender":"8:orgid:ada","time":1700000000000}]"#
+        });
+        let outgoing = scheduled_outgoing(&item);
+        assert_eq!(outgoing.text(), "my reply");
+        assert_eq!(outgoing.replies.len(), 1);
+        assert_eq!(outgoing.replies[0].message_id, "m0001");
+        assert_eq!(outgoing.replies[0].author, "Ada");
+        assert_eq!(outgoing.replies[0].excerpt, "original text");
     }
 }

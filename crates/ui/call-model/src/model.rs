@@ -24,8 +24,10 @@ use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
 use super::report::SharedRecorder;
 use super::share_view::ShareStage;
+use super::speaker_level::SpeakerLevel;
 use super::stage_layout::{
-    FILMSTRIP_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size, split_overflow,
+    FILMSTRIP_MAX, GALLERY_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size,
+    split_overflow,
 };
 use super::transcript::{Transcript, TranscriptEntry};
 use super::view_settings::{CallLayout, ViewSettings};
@@ -41,6 +43,8 @@ pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
         .map(str::to_owned)
 }
 const BOT_PREFIX: &str = "28:";
+/// Teams numbers the raised hands on the tiles up to here.
+const LAST_NUMBERED_HAND: usize = 20;
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
 const MAX_AVATAR: f32 = 96.;
@@ -88,6 +92,7 @@ pub struct ActiveCall {
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
+    pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
     pub timer_draft_ms: u64,
@@ -95,6 +100,9 @@ pub struct ActiveCall {
     pub timer_setup_open: bool,
     /// The timer seen counting down here: only then its end plays the chime.
     pub timer_counting: Option<u64>,
+    pub alone_watch: crate::alone::AloneWatch,
+    /// Everybody else left and the user is asked whether to stay: the minutes left to answer.
+    pub alone_minutes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -196,10 +204,13 @@ impl ActiveCall {
             pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
+            speaker: SpeakerLevel::default(),
             report: None,
             timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
             timer_setup_open: false,
             timer_counting: None,
+            alone_watch: Default::default(),
+            alone_minutes: None,
         }
     }
 
@@ -407,6 +418,8 @@ pub struct CallModel {
     pub meeting_chat_post: Option<(String, String)>,
     pub view: ViewSettings,
     pub gallery_page: usize,
+    /// How many people a gallery page holds, fewer in a small window.
+    pub gallery_cells: usize,
     rotation: VisibleRotation,
     stage_speaker: Option<String>,
     recent_speakers: Vec<String>,
@@ -486,6 +499,7 @@ impl CallModel {
             meeting_chat_post: None,
             view: ViewSettings::default(),
             gallery_page: 0,
+            gallery_cells: GALLERY_MAX,
             rotation: VisibleRotation::default(),
             stage_speaker: None,
             recent_speakers: Vec::new(),
@@ -828,6 +842,13 @@ impl CallModel {
             .filter_map(|tile| tile.hand)
             .chain(self.own_hand);
         1 + raised.filter(|other| *other < rank).count()
+    }
+
+    /// The number on the tile of a raised hand. `u64::MAX` stands for a rank Teams has not sent.
+    pub fn hand_number(&self, rank: u64) -> Option<usize> {
+        (rank != u64::MAX)
+            .then(|| self.hand_position(rank))
+            .filter(|position| *position <= LAST_NUMBERED_HAND)
     }
 
     pub fn can_manage(&self) -> bool {
@@ -1231,7 +1252,7 @@ impl CallModel {
             _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
-                return first_page_size(others, self.own_cells());
+                return first_page_size(others, self.own_cells(), self.gallery_cells);
             }
         };
         split_overflow(others, self.own_cells(), cells).shown
@@ -2235,7 +2256,7 @@ mod tests {
     #[test]
     fn a_pinned_person_outside_the_grid_moves_into_it() {
         let mut model = crowd(12);
-        let grid = first_page_size(12, 1);
+        let grid = first_page_size(12, 1, GALLERY_MAX);
         assert_eq!(grid, 8);
         assert!(!shown_mris(&model)[..grid].contains(&"8:orgid:p11".to_owned()));
         model.toggle_pin("8:orgid:p11");
@@ -2249,7 +2270,7 @@ mod tests {
         assert_eq!(model.own_cells(), 1);
         model.view.hide_me = true;
         assert_eq!(model.own_cells(), 0);
-        assert_eq!(first_page_size(12, model.own_cells()), 9);
+        assert_eq!(first_page_size(12, model.own_cells(), GALLERY_MAX), 9);
     }
 
     #[test]
@@ -2344,6 +2365,36 @@ mod tests {
             .map(|tile| tile.name.as_str())
             .collect();
         assert_eq!(strip, vec!["Cy", "Bo", "Ana"]);
+    }
+
+    #[test]
+    fn raised_hands_are_numbered_up_to_twenty() {
+        let mut model = meeting_with_me();
+        model.tiles = (1..=22)
+            .map(|rank| Tile {
+                hand: Some(rank * 10),
+                ..Tile::invited(&format!("8:orgid:p{rank}"), "Guest")
+            })
+            .collect();
+        let numbers = [10, 200, 210, 220].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(20), None, None]);
+        model.own_hand = Some(15);
+        let numbers = [10, 15, 190, 200].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(2), Some(20), None]);
+    }
+
+    #[test]
+    fn the_own_hand_gets_its_number_when_teams_sends_the_rank() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![raised("8:orgid:b", "Bo", 9)]));
+        model.own_hand = Some(u64::MAX);
+        assert_eq!(model.hand_number(u64::MAX), None);
+        assert_eq!(model.hand_number(9), Some(1));
+        model.apply(CallUpdate::OwnHand(Some(12)));
+        assert_eq!(
+            model.own_hand.and_then(|rank| model.hand_number(rank)),
+            Some(2)
+        );
     }
 
     #[test]

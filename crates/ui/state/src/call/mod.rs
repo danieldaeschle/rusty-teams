@@ -5,6 +5,7 @@ pub mod consult;
 pub mod device_name;
 pub mod end_actions;
 pub mod features;
+pub mod headset_buttons;
 pub mod history;
 pub mod join;
 pub mod launcher;
@@ -24,13 +25,14 @@ pub mod scheduler;
 pub mod second_ringer;
 pub mod share_actions;
 pub mod speed_dial;
+pub mod summary;
 pub mod system_mic;
 pub mod target;
 pub mod view_actions;
 
 pub use app_call_model::{
-    agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,
-    end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
+    agenda, alone, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style,
+    demo, end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
     preview, record_rights, recording_menu, report, ring, share_view, side_panel, slot_select,
     stage_layout, stage_split, transcript, view_settings, week_grid,
 };
@@ -40,6 +42,7 @@ pub use actions::{
     load_share_sound, load_video_quality,
 };
 pub use agenda::{AgendaRow, fetch_window, join_available, response_label};
+pub use app_call_model::speaker_level::SpeakerLevel;
 pub use background::{
     BackgroundLibrary, BackgroundPick, default_cache_directory, demo_library, load_background,
     load_custom_backgrounds,
@@ -74,8 +77,8 @@ pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
 pub use rooms::{RoomList, RoomStatus, RoomStatuses, filter_prejoin_rooms, suggested_rooms};
 pub use schedule::{
-    FormValues, Invitee, all_day_window, can_forward, default_window, draft_from_form, form_window,
-    only_optional, utc_of,
+    FormValues, Invitee, all_day_window, can_forward, default_window, draft_from_form,
+    form_moments, form_window, only_optional, utc_of,
 };
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
@@ -84,7 +87,7 @@ pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{
     GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, beside_content,
     drawn_scale, gallery_page, gallery_page_grid, measured_stage, own_on_top_width, speaker_split,
-    strip_split, video_wants,
+    stage_gallery_cells, strip_split, video_wants,
 };
 pub use target::{has_group_room, is_echo_chat, plan_for_chat};
 pub use transcript::clock_label;

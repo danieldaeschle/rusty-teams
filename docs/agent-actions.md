@@ -51,14 +51,14 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | Custom | Windows | Plain text | empty |
 
 DeepSeek Harness and Hermes Agent take no MCP config file flag. To let them reply inside
-Teams, add the app's `teams` MCP server (Streamable HTTP; URL and token in Settings > MCP)
+Teams, add the app's `teams` MCP server (Streamable HTTP; URL and token in Settings > MCP and CLI)
 to the CLI's own configuration: Hermes Agent's MCP server settings, or an
 `@deepseek-ai/dsh-mcp-client` row with `serverName: teams`, transport `streamable-http` and
 the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the command uses.
 
 ## Message permissions
 
-In **Settings > MCP**, choose which chats and channels agents can read. This includes attached files: `get_file` saves one in the app's data folder (`agent-files`) and removes it after a week. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
+In **Settings > MCP and CLI**, choose which chats and channels agents can read. This includes attached files: `get_file` saves one in the app's data folder (`agent-files`) and removes it after a week. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
 
 **Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access, except that a message attaching an image or file by local path always waits for your review.
 

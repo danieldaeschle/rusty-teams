@@ -21,8 +21,8 @@ pub use app_ui_kit::{settings_controls, spinner};
 use gpui_kit::*;
 
 pub use runs::{
-    AgentRun, AgentRuns, AgentRunsEvent, AgentRunsHandle, HeldRevision, RunState, StartOptions,
-    StartRequest, needs_dialog,
+    AgentRun, AgentRuns, AgentRunsEvent, AgentRunsHandle, HeldRevision, PendingFollowUp, RunState,
+    StartOptions, StartRequest, needs_dialog,
 };
 
 use crate::app_state::{AppHandle, AppState};

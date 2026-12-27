@@ -746,6 +746,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Claude Code (WSL)", AgentProfile::claude_wsl),
             ("Claude Code (Windows)", AgentProfile::claude_host),
             ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     } else {
         vec![
@@ -754,6 +755,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Codex CLI", AgentProfile::codex_host),
             ("DeepSeek Harness", AgentProfile::dsh_host),
             ("Hermes Agent", AgentProfile::hermes_host),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     };
     presets.extend([

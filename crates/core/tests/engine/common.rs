@@ -1013,11 +1013,8 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
-        self.record(format!(
-            "typing {} {active}",
-            conversation.conversation_id()
-        ));
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
+        self.record(format!("typing {}", conversation.conversation_id()));
         Ok(())
     }
 
@@ -1493,6 +1490,32 @@ impl Remote for Handle {
             html: html.to_owned(),
             properties: properties.clone(),
             delivery_state: None,
+        })
+    }
+
+    async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
+        self.record(format!("cancel scheduled {draft_id}"));
+        Ok(())
+    }
+
+    async fn update_scheduled(
+        &self,
+        draft: &chatsvc::ScheduledDraft,
+        html: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+    ) -> Result<chatsvc::ScheduledDraft> {
+        self.scheduled.lock().unwrap().push((
+            draft.inner_thread_id.clone(),
+            html.to_owned(),
+            properties.clone(),
+            draft.send_at,
+            display_name.to_owned(),
+        ));
+        Ok(chatsvc::ScheduledDraft {
+            html: html.to_owned(),
+            properties: properties.clone(),
+            ..draft.clone()
         })
     }
 

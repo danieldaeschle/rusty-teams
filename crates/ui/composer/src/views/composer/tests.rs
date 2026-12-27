@@ -1813,7 +1813,7 @@ mod keys {
         let open = |typist: &mut Typist<'_>, chat: &str| {
             typist.act(|window, cx| {
                 composer.update(cx, |composer, cx| {
-                    composer.leave_conversation(chat, cx);
+                    composer.leave_conversation(chat, None, cx);
                     composer.set_conversation(chat, window, cx);
                 });
             });
@@ -3381,6 +3381,61 @@ two https://c.d"
         assert!(open, "a group offers to add them");
         assert_eq!(typist.value(), before, "the typed text stays");
         assert!(typist.outgoing().mentions.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn sharing_contact_info_names_people_without_mentioning_them(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-mara".into());
+                composer.app.update(cx, |state, _| {
+                    crate::demo::seed(&state.store);
+                    state.directory.me = crate::data::me(&state.store);
+                })
+            })
+        });
+        typist.type_text("ask @zzz");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let popup = composer.popup.as_mut().expect("an open picker");
+                assert_eq!(popup.actions(), [super::super::MentionAction::ShareContact]);
+                assert_eq!(popup.highlighted, None, "Enter still sends");
+                popup.highlighted = Some(popup.candidates.len());
+                composer.accept_mention(window, cx);
+            });
+            assert!(window.has_active_dialog(cx));
+            window.close_dialog(cx);
+            composer.update(cx, |composer, cx| {
+                let pick = |id: &str, name: &str| crate::views::new_chat::Pick {
+                    user_id: id.into(),
+                    name: name.into(),
+                    mail: None,
+                    aliases: Vec::new(),
+                    organization: None,
+                };
+                let picks = [pick("ada", "Ada Example"), pick("bo", "Bo Sample")];
+                composer.insert_contacts(4..8, &picks, window, cx);
+            });
+        });
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.text(), "ask @Ada Example @Bo Sample");
+        let targets: Vec<_> = outgoing.mentions.iter().map(|it| &it.target).collect();
+        let contact = |id: &str| teams_core::MentionTarget::Contact { user_id: id.into() };
+        assert_eq!(targets, [&contact("ada"), &contact("bo")]);
+        let content =
+            teams_core::compose_content(&outgoing.html(), &outgoing.mentions, Default::default())
+                .unwrap();
+        assert!(!content.html.contains('@'), "{}", content.html);
+        assert!(
+            content.properties["mentions"]
+                .as_str()
+                .unwrap()
+                .contains("share-contact")
+        );
     }
 
     #[gpui_kit::test]
@@ -5220,6 +5275,82 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_quote_removed_while_scheduling_keeps_the_message(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("later", window, cx);
+                let quote = crate::outgoing::ReplyPreview {
+                    message_id: "1".into(),
+                    author: "Ada".into(),
+                    excerpt: "question".into(),
+                };
+                composer.add_reply(quote, cx);
+                let content = super::super::schedule::scheduled_content(&composer.compose(cx));
+                composer.scheduling = Some(content.clone());
+                composer.retain_replies(|_| false, cx);
+                composer.finish_schedule("chat", None, window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "later");
+
+                composer.scheduling = Some((content.0, Vec::new(), Vec::new()));
+                composer.finish_schedule("chat", None, window, cx);
+                assert!(composer.current_draft(cx).is_blank());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_scheduled_message_with_files_needs_no_text(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let file = teams_core::FileReference {
+            attachment_id: "f1".into(),
+            content_url: "https://contoso.sharepoint.com/plan.docx".into(),
+            name: "plan.docx".into(),
+        };
+        for (files, sendable) in [(vec![file], true), (Vec::new(), false)] {
+            let content = teams_core::compose_content_with_files(
+                "<p>see attached</p>",
+                &[],
+                Default::default(),
+                &files,
+            )
+            .unwrap();
+            let send_at = chrono::Utc::now() + chrono::Duration::hours(1);
+            let draft = teams_core::ScheduledDraft {
+                id: "later".into(),
+                client_message_id: "client".into(),
+                inner_thread_id: "chat".into(),
+                send_at,
+                html: content.html,
+                properties: content.properties,
+                delivery_state: None,
+            };
+            cx.update_window(handle, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    let mut outgoing = crate::scheduled_rows::scheduled_outgoing(&draft);
+                    outgoing.edit = Some(super::super::EditPreview {
+                        message_id: draft.id.clone(),
+                        excerpt: String::new(),
+                        scheduled: Some(send_at),
+                        post: false,
+                    });
+                    composer
+                        .app
+                        .update(cx, |state, _| state.scheduled = vec![draft]);
+                    composer.begin_edit(outgoing, window, cx);
+                    composer.set_text("", window, cx);
+                    assert_eq!(composer.can_send(cx), sendable);
+                    composer.cancel_edit(window, cx);
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
     fn scheduling_clears_the_rekeyed_message_but_keeps_the_target_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
@@ -5228,7 +5359,9 @@ two https://c.d"
                 composer.set_text("keep this", window, cx);
                 composer.set_conversation("old", window, cx);
                 composer.set_text("later", window, cx);
-                composer.scheduling = Some(composer.compose(cx).html());
+                composer.scheduling = Some(super::super::schedule::scheduled_content(
+                    &composer.compose(cx),
+                ));
                 composer.scheduling_for = Some("old".into());
                 let store = composer.app.read(cx).store.clone();
                 let recovered = teams_core::RecoveredChat {
@@ -5247,6 +5380,153 @@ two https://c.d"
                     store.draft("new").unwrap().unwrap().preview,
                     "keep this and more"
                 );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation("channel", window, cx);
+                composer.set_text("new post", window, cx);
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("same words", window, cx);
+                begin_scheduling(composer, cx);
+                // A stored draft leaves the files of the message out.
+                composer.scheduling.as_mut().unwrap().2 = vec!["f1".into()];
+                composer.set_conversation_thread("channel", Some("b"), window, cx);
+                composer.set_text("same words", window, cx);
+
+                composer.finish_schedule("channel", None, window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "same words");
+                assert!(store.draft("channel;messageid=a").unwrap().is_none());
+                assert_eq!(store.draft("channel").unwrap().unwrap().preview, "new post");
+            });
+        })
+        .unwrap();
+    }
+
+    fn begin_scheduling(composer: &mut Composer, cx: &gpui_kit::App) {
+        composer.scheduling = Some(super::super::schedule::scheduled_content(
+            &composer.compose(cx),
+        ));
+        composer.scheduling_for = composer.conversation_id.clone();
+        composer.scheduling_thread = composer.draft_thread.clone();
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_after_scheduling_survives_a_move_to_another_thread(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("later", window, cx);
+                begin_scheduling(composer, cx);
+                composer.set_text("later and more", window, cx);
+                composer.set_conversation_thread("channel", Some("b"), window, cx);
+                composer.finish_schedule("channel", None, window, cx);
+                let kept = store.draft("channel;messageid=a").unwrap().unwrap();
+                assert_eq!(kept.preview, "later and more");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_subject_added_after_scheduling_keeps_the_post_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let subject = cx.new(|cx| super::super::InputState::new(window, cx));
+                composer.set_post_layout(Some(subject.clone()), cx);
+                composer.set_conversation("channel", window, cx);
+                composer.set_text("later", window, cx);
+                begin_scheduling(composer, cx);
+                subject.update(cx, |input, cx| input.set_value("Plan", window, cx));
+                composer.leave_conversation("other", None, cx);
+                composer.set_conversation("other", window, cx);
+                composer.finish_schedule("channel", None, window, cx);
+                assert!(store.draft("channel").unwrap().is_some());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_box_without_changes_leaves_the_draft_of_another_window(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let key = "channel;messageid=a";
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("typed in the call pane", window, cx);
+                composer.save_draft_now(cx);
+                let written = store.draft(key).unwrap().unwrap();
+                store.delete_draft(key).unwrap();
+                composer.set_conversation("channel", window, cx);
+                let other_window_writes = || {
+                    store
+                        .save_draft(&store::DraftRecord {
+                            updated_at: chrono::Utc::now(),
+                            ..written.clone()
+                        })
+                        .unwrap()
+                };
+                let preview = || store.draft(key).unwrap().map(|draft| draft.preview);
+                let theirs = Some("typed in the call pane".to_owned());
+
+                // Never touched.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                other_window_writes();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), theirs);
+
+                // Emptied, and that is stored already.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("mine", window, cx);
+                composer.save_draft_now(cx);
+                composer.set_text("", window, cx);
+                composer.save_draft_now(cx);
+                assert_eq!(preview(), None);
+                other_window_writes();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), theirs);
+
+                // Loaded with text that the other window sends meanwhile.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("mine", window, cx);
+                composer.set_conversation("channel", window, cx);
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "mine");
+                store.delete_draft(key).unwrap();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), None);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_cleared_just_before_a_rekey_stays_cleared(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation("old", window, cx);
+                composer.set_text("saved", window, cx);
+                composer.save_draft_now(cx);
+                composer.set_text("", window, cx);
+                composer.schedule_draft_save(cx);
+                let kept = store.rekey_chat("old", "new").unwrap();
+                composer.rekey_conversation("old", "new", kept, cx);
+                assert!(store.draft("new").unwrap().is_none());
             });
         })
         .unwrap();
@@ -5353,7 +5633,7 @@ two https://c.d"
                 composer.toggle_announcement(window, cx);
                 let headline = composer.announcement.as_ref().unwrap().headline.clone();
                 headline.update(cx, |input, cx| input.set_value("Release 43", window, cx));
-                composer.leave_conversation("channel-b", cx);
+                composer.leave_conversation("channel-b", None, cx);
                 composer.set_post_layout(None, cx);
                 composer.set_conversation("channel-b", window, cx);
                 composer.set_conversation("channel-a", window, cx);
@@ -6345,6 +6625,72 @@ two https://c.d"
             let style = composer.pending_style.as_ref().expect("bold still on");
             assert_eq!(style.at, composer.input.read(cx).cursor());
         });
+    }
+
+    #[gpui_kit::test]
+    fn down_in_a_wrapped_code_line_goes_through_its_rows_first(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text(&"word ".repeat(80));
+        let caret = |typist: &mut Typist| {
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (composer.selection(cx).start, composer.draft.lines().len())
+            })
+        };
+        let (end, _) = caret(&mut typist);
+        typist.press("up");
+        typist.press("up");
+        let (above, _) = caret(&mut typist);
+        assert!(above < end);
+        typist.press("down");
+        let (between, lines) = caret(&mut typist);
+        assert!(above < between && between < end);
+        assert_eq!(lines, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 2);
+    }
+
+    #[gpui_kit::test]
+    fn down_on_the_last_line_of_a_code_block_opens_a_line_below(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("first");
+        typist.press("shift-enter");
+        typist.type_text("second");
+        typist.press("up");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None)
+                ]
+            );
+        });
+        typist.press("left");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Text
+                ]
+            );
+        });
+        typist.type_text("after");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>first<br>second</code></pre><p>after</p>"),
+            "{html:?}"
+        );
     }
 }
 

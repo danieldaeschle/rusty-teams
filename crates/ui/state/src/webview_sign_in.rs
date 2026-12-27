@@ -1,6 +1,6 @@
 //! Windows sign-in through the session's WebView2 host (ADR 0003).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::browser_control::BrowserControl;
@@ -111,15 +111,28 @@ pub struct WebViewSignIn {
 }
 
 impl WebViewSignIn {
-    pub fn new(transport: Arc<webview::WebViewTransport>) -> Self {
+    fn new(transport: Arc<webview::WebViewTransport>) -> Self {
         Self {
             transport,
             guest: Mutex::new(GuestSignInTracker::default()),
         }
     }
 
+    /// The one control of this host. All orgs share its window, so they also share who opened it:
+    /// the home org must not close a sign-in that a guest org is waiting for.
     pub fn control(transport: Arc<webview::WebViewTransport>) -> Arc<dyn BrowserControl> {
-        Arc::new(Self::new(transport))
+        static CONTROLS: Mutex<Vec<Weak<WebViewSignIn>>> = Mutex::new(Vec::new());
+        let mut controls = CONTROLS.lock().expect("sign-in controls lock");
+        controls.retain(|control| control.strong_count() > 0);
+        let known = controls
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|control| Arc::ptr_eq(&control.transport, &transport));
+        known.unwrap_or_else(|| {
+            let control = Arc::new(Self::new(transport));
+            controls.push(Arc::downgrade(&control));
+            control
+        })
     }
 }
 

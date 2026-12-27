@@ -770,7 +770,7 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Camera(on));
                 }
                 Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
-                Some(CallCommand::SetMicSettings(_)) => {}
+                Some(CallCommand::SetMicSettings(_) | CallCommand::SetSpeakerVolume(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
                     if sharer.take().is_some() && std::mem::take(&mut sharing) {
                         control.send(CallUpdate::ScreenShare(None));

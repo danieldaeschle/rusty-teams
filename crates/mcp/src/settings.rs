@@ -30,6 +30,28 @@ pub fn load(store: &Store) -> AgentPolicy {
     policy
 }
 
+/// Where the running app listens, for the `teams` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalServer {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Reads the app's data without writing to it. None when local access is off.
+pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalServer>> {
+    let read = |key| store::read_meta(database, key);
+    let (Some(settings), Some(token)) = (read(SETTINGS_KEY)?, read(TOKEN_KEY)?) else {
+        return Ok(None);
+    };
+    let policy = parse(&settings);
+    Ok(
+        (policy.enabled && !token.is_empty()).then_some(LocalServer {
+            port: policy.port,
+            token,
+        }),
+    )
+}
+
 pub fn save(store: &Store, policy: &AgentPolicy) {
     let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
 }
@@ -91,6 +113,16 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
         ("meetings", policy.meetings.to_string()),
+        ("organize", policy.organize.to_string()),
+        ("manage", policy.manage.to_string()),
+        ("status", policy.status.to_string()),
+        ("calls", policy.calls.to_string()),
+        ("runs", policy.runs.to_string()),
+        ("settings", policy.settings.to_string()),
+        (
+            "allowed_host",
+            policy.allowed_host.clone().unwrap_or_default(),
+        ),
     ]
     .iter()
     .map(|(key, value)| format!("{key}={value}"))
@@ -116,6 +148,13 @@ fn parse(text: &str) -> AgentPolicy {
             "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
             "meetings" => policy.meetings = flag,
+            "organize" => policy.organize = flag,
+            "manage" => policy.manage = flag,
+            "status" => policy.status = flag,
+            "calls" => policy.calls = flag,
+            "runs" => policy.runs = flag,
+            "settings" => policy.settings = flag,
+            "allowed_host" => policy.allowed_host = crate::policy::normalize_allowed_host(value),
             _ => {}
         }
     }
@@ -147,6 +186,13 @@ mod tests {
             calendar_details: true,
             transcripts: true,
             meetings: true,
+            organize: true,
+            manage: true,
+            status: true,
+            calls: true,
+            runs: true,
+            settings: true,
+            allowed_host: Some("teams.example.com".to_owned()),
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
@@ -217,6 +263,22 @@ mod tests {
             .unwrap();
         assert_eq!(load(&store), AgentPolicy::default());
         assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn a_server_without_a_token_is_not_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let store = Store::open(&path).unwrap();
+        let policy = AgentPolicy {
+            enabled: true,
+            ..AgentPolicy::default()
+        };
+        save(&store, &policy);
+        store.set_meta(TOKEN_KEY, "").unwrap();
+        assert!(local_server(&path).unwrap().is_none());
+        let token = load_or_create_token(&store).unwrap();
+        assert_eq!(local_server(&path).unwrap().unwrap().token, token);
     }
 
     #[test]

@@ -90,12 +90,14 @@ settings:
     calendar_accounts: 行事曆帳戶
     devices: 裝置
     agents: 代理程式
-    mcp: MCP
+    mcp: "MCP 與 CLI"
     help: 說明
     about: 關於
     agent_runs: "代理程式執行紀錄"
   devices:
     auto_gain: "自動調整麥克風靈敏度"
+    headset_buttons: "同步裝置按鈕"
+    headset_buttons_detail: "USB 耳機的靜音按鈕會將通話靜音。如果通話與耳機的狀態不一致，請將其關閉"
     noise_suppression: "雜音抑制"
     noise_suppression_detail: "消除麥克風的背景雜音"
     off_in_music_mode: "音樂模式開啟時會停用"
@@ -258,6 +260,13 @@ settings:
     weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
     weekend_next: 顯示下週
     weekend_this: 顯示本週
+    secondary_time_zone: "其他時區"
+    secondary_time_zone_detail: "在日檢視和週檢視中，於當地時間旁顯示第二欄時間"
+    secondary_time_zone_none: "無"
+    show_secondary_time_zone: "在行事曆中顯示"
+    show_secondary_time_zone_detail: "在行事曆的時間旁顯示第二個時區"
+    show_week_numbers: 顯示週數
+    show_week_numbers_detail: 在月檢視和日期選擇器中顯示，儲存在此裝置上
     open_expanded: 在完整檢視中開啟會議詳細資料
     open_expanded_detail: 點按會議時略過小型資訊卡
     work_hours_not_saved: 無法將工作時間儲存至您的信箱。
@@ -274,6 +283,8 @@ settings:
     os_sso: "使用 Windows 帳戶登入"
     os_sso_detail: "關閉後，Microsoft 會詢問要使用哪個帳戶。從下次登入起生效"
     open_in_background: 在背景中開啟應用程式
+    teams_links: "在 Rusty Teams 中開啟 Teams 連結"
+    teams_links_detail: "其他應用程式中的會議和聊天連結會在此開啟。開啟後會顯示 Windows 設定，請在其中為 MSTEAMS 連結選擇 Rusty Teams"
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
     show_in_tray: 在系統匣顯示圖示
@@ -351,6 +362,8 @@ settings:
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
+    use_teams_sound: 通知使用 Teams 音效
+    use_teams_sound_detail: "關閉：改由系統為桌面通知播放預設提示音"
     urgent_sounds: 收到緊急與優先聯絡人通知時播放音效
     call_sounds: "收到來電、加入要求及會議開始通知時播放音效"
     busy_sounds: "當我忙碌或正在會議中時仍播放音效"
@@ -381,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
+    settings_file_read_only: "設定檔 %{path} 為唯讀；此處的變更在重新啟動前有效。"
+    settings_file_invalid: "%{path} 中的下列值無效，已使用預設值：%{keys}"
+    settings_file_unreadable: "無法讀取 %{path}。在檔案更正之前，會繼續使用上次的設定。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
@@ -507,21 +523,37 @@ settings:
     no_chat: "沒有可見的聊天"
     none: "無"
     not_installed: "尚未安裝"
-    note_direct: "代理程式只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
-    note_review: "代理程式只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
-    off: "已關閉 - 代理程式無法連線至 Rusty Teams"
+    note_direct: "代理程式與「teams」命令只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
+    note_review: "代理程式與「teams」命令只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
+    off: "已關閉 - 代理程式與「teams」命令無法連線至 Rusty Teams"
     out_of_date: "已有新版本 - 更新"
     port: "連接埠"
     port_detail: "僅限這台電腦連線"
+    port_detail_proxy: "此電腦和您的代理可以連線"
     port_in_use: "連接埠 %{port} 已被其他程式佔用。請選擇另一個連接埠，並為每個代理程式重新按一次安裝。"
     port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
+    proxy_host: "反向代理主機"
+    proxy_host_detail: "選用：您自己的代理的確切主機名稱，僅用於 MCP。持有權杖的任何人都可以從外部使用此處允許的所有功能"
+    proxy_host_invalid: "請輸入單一主機名稱，不要包含萬用字元、路徑或空格。未儲存任何內容。"
     removing: "正在移除..."
+    organize: "整理我的聊天清單"
+    organize_detail: "\"teams\" 命令可以釘選、靜音及隱藏對話，變更區段，儲存訊息，並讀寫您的草稿。它也可以變更您追蹤的人員和快速撥號。其他人不會察覺"
+    manage: "變更群組聊天"
+    manage_detail: "\"teams\" 命令可以開始聊天、重新命名群組聊天、新增和移除人員、釘選訊息以及離開聊天。每項變更都由您在應用程式中的卡片上確認"
+    status: "設定我的狀態"
+    status_detail: "\"teams\" 命令可以設定您的狀態、狀態訊息和工作地點。每項變更都由您在聊天清單上方的卡片上確認"
+    calls: "通話"
+    calls_detail: "\"teams\" 命令可以讀取您的通話清單和進行中的通話、掛斷電話，以及關閉麥克風和相機。它無法將其開啟。只有在您確認後才會呼叫聊天"
+    runs: "代理程式執行紀錄"
+    runs_detail: "\"teams\" 命令可以列出您的代理程式及其在允許的聊天中的執行、讀取執行的回答並停止執行。它無法啟動執行"
+    app_settings: "應用程式設定"
+    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的設定，例如通知、佈景主題、語言、地區和拼字檢查。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
-    running: "這台電腦上的代理程式可進行讀寫"
+    running: "這台電腦上的代理程式與「teams」命令可以連線至 Rusty Teams"
     selected: "已選取"
-    server: "MCP 伺服器"
+    server: "本機存取"
     token: "權杖"
     transcripts: "會議逐字稿"
     transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商"
@@ -644,6 +676,7 @@ notify:
   agent_failed: "%{agent} 失敗：%{action}（%{sender}）"
   agent_finished: "%{agent} 已完成：%{action}（%{sender}）"
   auto_start_failed: "無法變更自動啟動設定：%{error}"
+  teams_links_failed: "無法設定 Teams 連結：%{error}"
   sent_picture: "傳送了一張圖片"
   ends_current_call: "接受會結束目前的通話"
 install:
@@ -687,6 +720,7 @@ install:
   update_failed: "檢查更新失敗：%{detail}"
   download_failed: "下載更新失敗：%{detail}"
 calls:
+  camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"
@@ -848,6 +882,8 @@ calls:
     reconnecting: 重新連線中...
     microphone: 麥克風
     speaker: 喇叭
+    mute_speaker: "將喇叭靜音"
+    unmute_speaker: "取消喇叭靜音"
     return_main: 返回主會議
     breakout_room: 分組討論室
     on_hold: 保留中
@@ -1142,6 +1178,11 @@ calls:
     turn_off_effects: "關閉效果"
     turn_off_incoming: "關閉接收視訊"
     video: "視訊"
+  alone:
+    title: "此會議中只剩您一人"
+    detail: "如果您不回應，將在 %{minutes} 分鐘後自動離開。"
+    detail_one: "如果您不回應，將在一分鐘內自動離開。"
+    stay: "留下"
   hold:
     local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
     remote_detail: "%{name} 已將通話保留。"
@@ -1383,6 +1424,20 @@ calendar:
     show_all: 全部顯示
     show_fewer: 顯示較少
     series: 週期性事件
+  filter:
+    all: "全部"
+    meetings: "會議"
+    private: "私人"
+    title: "篩選"
+    appointments: "約會"
+    organizer: "我是召集人"
+    attendee: "我是出席者"
+    canceled: "已取消"
+    categories: "類別"
+    recurrence: "週期"
+    single: "單次"
+    privacy: "隱私權"
+    not_private: "非私人"
   weekday:
     mon: 星期一
     tue: 星期二
@@ -1424,6 +1479,7 @@ calendar:
     tentative_and_propose: "暫訂並提議新時間"
     decline_and_propose: "拒絕並提議新時間"
     delete_title: "刪除\"%{title}\"?"
+    cancel_meeting: "取消會議"
     duplicate: "複製會議"
     err_read_only: "唯讀模式：未變更會議"
     err_failed: "無法變更會議"
@@ -1460,6 +1516,8 @@ agents:
     empty: 尚無代理程式執行紀錄。將游標移至訊息上並點按機器人按鈕即可啟動。
     running: 執行中
     show: 顯示
+    cancel_follow_up: "取消跟進"
+    follow_ups: "跟進"
   settings:
     note: "代理程式會收到該訊息、寄件者及最多前 20 則訊息。未經您的確認不會傳送任何內容至 Teams。"
     on_this_computer: 在這台電腦上
@@ -1515,6 +1573,7 @@ agents:
     output: "輸出格式"
     output_claude: "Claude stream-json - 即時步驟"
     output_copilot: "Copilot JSON - 即時步驟"
+    output_opencode: "OpenCode JSON"
     output_hint: "純文字格式只會顯示時間與最後一行。"
     output_text: "純文字 - 時間與最後一行"
     prompt: "提示詞"
@@ -2045,6 +2104,7 @@ conversation:
   beginning: "這是對話的開端"
   no_posts: "這個頻道還沒有貼文"
 proposal:
+  no_urgent: "此聊天無法傳送緊急訊息"
   send_and_allow: 傳送並允許期間為
   pill_unreact: "移除 %{emoji}"
   pill_delete: "刪除這則訊息"
@@ -2062,7 +2122,12 @@ proposal:
   return_to_posts: "請返回頻道貼文以編輯此草稿。"
   composer_busy: "請先完成或清除目前的草稿，再編輯此草稿。"
   proposes_post: "%{agent} 建議發佈一則貼文"
+  proposes_forward: "%{agent} 建議轉寄一則訊息"
   proposes_reply: "%{agent} 建議回覆"
+  proposes_messages: "%{agent} 提議傳送 %{count} 則訊息"
+  batch_held_typing: "因 %{name} 正在輸入，已暫緩傳送 %{count} 則"
+  batch_held_reply: "因收到新訊息，已暫緩傳送 %{count} 則"
+  batch_held_access: "因寫入權限已結束，已暫緩傳送 %{count} 則"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"
@@ -2189,6 +2254,7 @@ composer:
     style_heading_3: "標題 3"
   mention:
     add_someone: "將某人新增至聊天"
+    share_contact: "分享某人的連絡資訊"
     channel: "頻道"
     everyone: "通知聊天中的所有人"
     not_in_chat: "不在此聊天中"
@@ -2239,12 +2305,10 @@ composer:
     bad_time: "請輸入例如 14:30 的時間格式。"
     blocked_blank: "尚無可排程的內容"
     blocked_editing: "編輯訊息時無法排程"
-    blocked_files: "目前尚未支援排程含圖片或檔案的訊息"
+    blocked_upload: "有檔案尚未上傳"
     blocked_new_chat: "尚未支援在新建聊天中排程"
     blocked_notes: "您的私人空間不支援排程傳送"
     blocked_read_only: "唯讀模式"
-    blocked_replies: "目前尚未支援排程回覆"
-    blocked_reply: "請開啟對話再排程回覆"
     confirm: "排程"
     custom: "自訂..."
     send: "排程傳送"
@@ -2714,6 +2778,10 @@ activity:
   replied_to_message: "%{names} 回覆了訊息"
   replied_to_post: "%{names} 回覆了您的貼文"
   voicemail_from: "來自 %{actor} 的語音留言"
+share_contact:
+  info: "不會 @提及或通知對方"
+  share: "分享"
+  title: "在訊息中分享某人的連絡資訊"
 add_people:
   all_history: "包含所有聊天記錄"
   no_history: "不包含聊天記錄"
@@ -2973,6 +3041,14 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  folder_archive_download: "下載資料夾 (ZIP)"
+  folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
+  folder_archive_busy: "正在準備或下載另一個資料夾封存檔。"
+  folder_archive_unsupported: "此組織不支援資料夾下載。請在 SharePoint 中開啟資料夾並下載。"
+  folder_archive_limit: "無法安全封存此資料夾。限制：500 個項目、3 GiB；不支援的名稱將被拒絕。"
+  folder_archive_cancelled: "資料夾下載已取消或內容已變更。"
+  folder_archive_failed: "無法完成資料夾 ZIP，未儲存封存檔。"
+  folder_archive_timeout: "ZIP 下載逾時。"
   bulk_delete_body: "選取的檔案將移至資源回收筒。遇到第一個錯誤時停止批次作業。"
   bulk_delete_result: "已刪除 %{total} 個選取檔案中的 %{count} 個。"
   bulk_delete_cancelled: "已在送出下一項刪除要求之前停止。"
@@ -3123,6 +3199,10 @@ agent_run:
   wakes_up: "將於 %{time} 喚醒 - %{reason}"
   revision_requested: "已要求修改 - %{feedback}"
   woke_up: "已喚醒 - %{reason}"
+  follows_up: "若無人回覆，將於 %{time} 跟進"
+  followed_up: "已跟進 - 無人回覆"
+  follow_up_replied: "跟進已取消 - 有人回覆了"
+  follow_up_unreadable: "跟進已取消 - 聊天不可讀"
   age_now: "剛剛"
   age_minutes: "%{n} 分鐘"
   age_hours: "%{n} 小時"
@@ -3139,7 +3219,9 @@ agent_api:
   not_valid: "%{path} 無效：%{message}"
   cannot_start_server: "無法在連接埠 %{port} 啟動 MCP 伺服器：%{error}"
   could_not_update: "無法更新 %{target}：%{error}"
+  proposes_change: "%{agent} 建議：%{action}"
   proposes_meeting: "%{agent} 建議建立會議：%{subject}"
+  proposes_new_chat: "%{agent} 準備了與 %{people} 的新聊天"
   meetings_off: "已關閉安排會議功能 - 未建立 %{subject}"
   could_not_create: "無法建立 %{subject}：%{reason}"
   proposes_reply: "%{agent} 建議回覆"
@@ -3151,6 +3233,8 @@ agent_api:
   reaction_to: "%{glyph} 回應給：%{excerpt}"
   not_in_contacts: "%{name}（不在您的聯絡人清單中）"
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此電腦上以無視窗方式執行。請先結束（teams app quit），然後重新啟動。"
   gifs_disabled: "組織已停用 GIF 功能"
   core:
     cannot_write: "無法寫入檔案：%{error}"
@@ -3234,6 +3318,7 @@ errors:
     delivery_failed: "傳遞失敗：%{error}"
     exited_with_code: "結束代碼為 %{code}"
   browser:
+    no_window: "此次啟動不會開啟登入視窗。請先以有視窗的方式啟動一次 Rusty Teams"
     no_browser: "%{endpoint} 上找不到瀏覽器"
     chrome_not_found: "找不到 Chrome：%{error}"
     environment: "無法讀取 Windows 環境設定：%{error}"
@@ -3250,6 +3335,7 @@ errors:
 out_of_office:
   title: "不在辦公室"
   turn_on: "開啟自動回覆"
+  turn_off: "關閉自動回覆"
   intro: "設置訊息，以讓別人知道您正在度假或無法回覆。您的外出狀態將會一併同步至您的 Outlook 行事曆。"
   message_label: "[不在辦公室] 訊息"
   message_info: "當人們在 Teams 與您聯絡或開啟您的設定檔時，您的訊息就會顯示。它也會在 Outlook 中作為自動回覆傳送。"

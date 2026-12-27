@@ -21,8 +21,8 @@ pub(crate) use app_calendar::views::calendar_picker;
 pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
 #[cfg(test)]
 pub(crate) use app_call::views::{
-    call_health, call_mic_meter, call_share_prompt, call_transcript, call_view, call_window,
-    share_panel,
+    call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript, call_view,
+    call_window, share_panel,
 };
 pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;

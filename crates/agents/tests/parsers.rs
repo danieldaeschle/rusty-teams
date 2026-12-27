@@ -126,3 +126,47 @@ fn claude_api_error_without_a_delay_has_no_retry_time() {
         }]
     );
 }
+
+#[test]
+fn opencode_jsonl_parses_steps_text_session_and_finish() {
+    let mut parser = OutputParser::new(OutputFormat::OpenCodeJsonl);
+    assert_eq!(
+        parser.feed(r#"{"type":"step_start","sessionID":"ses_4f2a1c"}"#),
+        vec![RunEvent::SessionId("ses_4f2a1c".to_string())]
+    );
+    assert_eq!(
+        parser.feed(r#"{"type":"tool_use","sessionID":"ses_4f2a1c","part":{"tool":"read","state":{"status":"completed","input":{"filePath":"src/main.rs"}}}}"#),
+        vec![
+            RunEvent::SessionId("ses_4f2a1c".to_string()),
+            RunEvent::Step("read: src/main.rs".to_string()),
+        ]
+    );
+    assert_eq!(
+        parser.feed(r#"{"type":"text","sessionID":"ses_4f2a1c","part":{"text":"All good."}}"#),
+        vec![
+            RunEvent::SessionId("ses_4f2a1c".to_string()),
+            RunEvent::Text("All good.".to_string()),
+        ]
+    );
+    assert_eq!(
+        parser.feed(r#"{"type":"step_finish","sessionID":"ses_4f2a1c","part":{"reason":"stop"}}"#),
+        vec![
+            RunEvent::SessionId("ses_4f2a1c".to_string()),
+            RunEvent::Final("All good.".to_string()),
+        ]
+    );
+    assert!(parser.finish().is_empty());
+}
+
+#[test]
+fn an_opencode_run_that_only_used_tools_succeeds_without_text() {
+    let mut parser = OutputParser::new(OutputFormat::OpenCodeJsonl);
+    parser.feed(r#"{"type":"tool_use","part":{"tool":"teams_write_message"}}"#);
+    let stopped = parser.feed(r#"{"type":"step_finish","part":{"reason":"tool-calls"}}"#);
+    assert!(stopped.is_empty());
+    assert_eq!(
+        parser.feed(r#"{"type":"step_finish","part":{"reason":"stop"}}"#),
+        vec![RunEvent::Final(String::new())]
+    );
+    assert!(parser.finish().is_empty());
+}

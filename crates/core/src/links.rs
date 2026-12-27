@@ -128,12 +128,25 @@ pub fn link_preview_with_attachments(
         return None;
     }
     let first_link = first_link(&record.body_html)?;
-    select_preview(&record.links_json).filter(|preview| same_link(&preview.url, &first_link))
+    select_preview_where(&record.links_json, |preview| {
+        same_link(&preview.url, &first_link)
+    })
 }
 
-pub fn select_preview(links_json: &str) -> Option<LinkPreview> {
+#[cfg(test)]
+fn select_preview(links_json: &str) -> Option<LinkPreview> {
+    select_preview_where(links_json, |_| true)
+}
+
+fn select_preview_where(
+    links_json: &str,
+    predicate: impl Fn(&LinkPreview) -> bool,
+) -> Option<LinkPreview> {
     let entries: Vec<Value> = serde_json::from_str(links_json).ok()?;
-    entries.iter().find_map(entry_preview)
+    entries
+        .iter()
+        .filter_map(entry_preview)
+        .find(|preview| predicate(preview))
 }
 
 fn first_link(html: &str) -> Option<String> {
@@ -446,6 +459,44 @@ mod tests {
         assert_eq!(preview.domain(), "youtube.com");
         let missing_flag = linked_record(VIDEO_BODY, video_link_entry(Value::Null), json!([]));
         assert_eq!(link_preview(&missing_flag), None);
+    }
+
+    #[test]
+    fn preview_matching_skips_entries_for_other_urls() {
+        let preview = |url: &str, title: &str| {
+            json!({
+                "url": url,
+                "preview": {"title": title, "description": "Preview"},
+                "previewenabled": true,
+            })
+        };
+        let body = "<p><a href=\"https://a.example/Reports/Q1\">report</a></p>";
+        let multiple = linked_record(
+            body,
+            json!([
+                preview("https://other.example/Unrelated", "Wrong"),
+                preview("https://a.example/Reports/Q1", "Right"),
+            ]),
+            json!([]),
+        );
+        assert_eq!(
+            link_preview(&multiple).unwrap().title.as_deref(),
+            Some("Right")
+        );
+
+        let mismatched = linked_record(
+            body,
+            json!([preview("https://other.example/Unrelated", "Wrong")]),
+            json!([]),
+        );
+        assert_eq!(link_preview(&mismatched), None);
+
+        let matching = linked_record(
+            body,
+            json!([preview("https://a.example/Reports/Q1", "Right")]),
+            json!([]),
+        );
+        assert!(link_preview(&matching).is_some());
     }
 
     #[test]

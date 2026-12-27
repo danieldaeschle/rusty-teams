@@ -1,5 +1,6 @@
 mod claude;
 mod copilot;
+mod opencode;
 mod text;
 
 use std::time::Duration;
@@ -23,6 +24,7 @@ pub enum RunEvent {
 pub struct OutputParser {
     format: OutputFormat,
     last_text: Option<String>,
+    saw_final: bool,
     all_output: String,
 }
 
@@ -31,6 +33,7 @@ impl OutputParser {
         Self {
             format,
             last_text: None,
+            saw_final: false,
             all_output: String::new(),
         }
     }
@@ -39,6 +42,9 @@ impl OutputParser {
         match self.format {
             OutputFormat::ClaudeStreamJson => claude::parse_line(line),
             OutputFormat::CopilotJsonl => copilot::parse_line(line, &mut self.last_text),
+            OutputFormat::OpenCodeJsonl => {
+                opencode::parse_line(line, &mut self.last_text, &mut self.saw_final)
+            }
             OutputFormat::Text => text::parse_line(line, &mut self.all_output),
         }
     }
@@ -46,6 +52,7 @@ impl OutputParser {
     pub fn finish(&mut self) -> Vec<RunEvent> {
         match self.format {
             OutputFormat::Text => text::finish(&self.all_output),
+            OutputFormat::OpenCodeJsonl => opencode::finish(&mut self.last_text, self.saw_final),
             OutputFormat::ClaudeStreamJson | OutputFormat::CopilotJsonl => Vec::new(),
         }
     }

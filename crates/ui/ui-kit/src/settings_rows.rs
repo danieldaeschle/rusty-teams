@@ -49,18 +49,24 @@ impl Choice {
     }
 }
 
+/// White, or black on the white track of the high contrast theme.
+fn knob_color(track: Hsla) -> Hsla {
+    if track.l > 0.9 { black() } else { white() }
+}
+
 pub fn switch(on: bool) -> Div {
+    let track = if on {
+        theme::accent()
+    } else {
+        theme::border_strong()
+    };
     div()
         .w(px(36.))
         .h(px(20.))
         .flex_none()
         .rounded_full()
         .relative()
-        .bg(if on {
-            theme::accent()
-        } else {
-            theme::border_strong()
-        })
+        .bg(track)
         .child(
             div()
                 .absolute()
@@ -68,7 +74,7 @@ pub fn switch(on: bool) -> Div {
                 .left(px(if on { 18. } else { 2. }))
                 .size(px(16.))
                 .rounded_full()
-                .bg(theme::text()),
+                .bg(knob_color(track)),
         )
 }
 

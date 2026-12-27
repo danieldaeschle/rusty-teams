@@ -74,7 +74,7 @@ struct Host {
 }
 
 fn describe_browser_error(error: &browser::BrowserError) -> String {
-    use crate::i18n::tr_with;
+    use crate::i18n::{tr, tr_with};
     use browser::BrowserError;
     let number = |value: &dyn std::fmt::Display| value.to_string();
     match error {
@@ -108,6 +108,7 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::SessionTaken(port) => {
             tr_with("errors.browser.session_taken", &[("port", &number(port))])
         }
+        BrowserError::NoWindow => tr("errors.browser.no_window"),
         BrowserError::Http(detail) => tr_with("errors.browser.http", &[("error", detail)]),
         BrowserError::Cdp(detail) => tr_with("errors.browser.devtools", &[("error", detail)]),
         BrowserError::Parse(detail) => tr_with("errors.browser.parse", &[("error", detail)]),

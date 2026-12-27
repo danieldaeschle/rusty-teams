@@ -1,6 +1,6 @@
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike as _, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -25,7 +25,7 @@ use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
 use crate::call::{
     FormValues, Invitee, MeetingEdit, all_day_window, default_window, draft_from_form, edit_for,
-    form_window, only_optional,
+    form_moments, form_window, only_optional,
 };
 use crate::external_browser;
 use crate::i18n::{tr, tr_with};
@@ -290,22 +290,23 @@ impl MeetingForm {
         cx.notify();
     }
 
-    /// Why the form cannot be printed, for the same reasons it could not be saved.
+    /// Why the form cannot be printed, for the same reasons its times could not be saved.
     fn print_error(&self, cx: &App) -> Option<String> {
-        let date = self.date.read(cx).date().start();
-        if date.is_none() {
+        let Some(date) = self.date.read(cx).date().start() else {
             return Some(tr("calls.meeting.err_date"));
+        };
+        if self.options.all_day {
+            return None;
         }
         let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
-        // In the night the clocks go back a meeting may end at an earlier time than it starts.
-        let untouched = self.edit.as_ref().is_some_and(|edit| {
-            let minutes = |time: NaiveTime| (time.hour(), time.minute());
-            date == edit.original.date
-                && minutes(start) == minutes(edit.original.start)
-                && minutes(end) == minutes(edit.original.end)
-        });
-        let backwards = !self.options.all_day && !untouched && end <= start;
-        backwards.then(|| tr("calls.meeting.err_order"))
+        let kept = (self.edit.as_ref())
+            .map(|edit| edit.kept_moments(Some(date), start, end))
+            .unwrap_or_default();
+        let moments = match self.zone {
+            Some(picked) => form_moments(date, (start, end), &picked.zone, kept),
+            None => form_moments(date, (start, end), &Local, kept),
+        };
+        moments.err()
     }
 
     /// What the form has now, `None` without a date.

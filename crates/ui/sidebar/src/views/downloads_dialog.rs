@@ -365,7 +365,9 @@ impl DownloadsDialog {
         match &entry.state {
             DownloadState::Saving(percent) => {
                 let fraction = downloads::progress_fraction(Some(&entry.state)).unwrap_or(0.);
-                v_flex()
+                let can_cancel = self.app.read(cx).can_cancel_folder_archive(&entry.key);
+                let key = entry.key.clone();
+                let progress = v_flex()
                     .flex_none()
                     .items_end()
                     .gap(px(4.))
@@ -388,7 +390,23 @@ impl DownloadsDialog {
                                     .bg(theme::accent())
                                     .w(relative(fraction)),
                             ),
-                    )
+                    );
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(progress)
+                    .children(can_cancel.then(|| {
+                        action_button(
+                            format!("downloads-cancel-archive-{index}"),
+                            IconName::X,
+                            tr("common.cancel"),
+                            cx.listener(move |this, _, _, cx| {
+                                this.app
+                                    .update(cx, |state, cx| state.cancel_folder_archive(&key, cx))
+                            }),
+                        )
+                    }))
                     .into_any_element()
             }
             DownloadState::Saved(path) => {

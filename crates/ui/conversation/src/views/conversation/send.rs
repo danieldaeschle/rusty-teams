@@ -59,10 +59,10 @@ impl ConversationView {
             _ => None,
         }
     }
-    pub(super) fn send_typing(&self, active: bool, cx: &App) {
-        self.send_typing_in(self.typing_root(), active, cx);
+    pub(super) fn send_typing(&self, cx: &App) {
+        self.send_typing_in(self.typing_root(), cx);
     }
-    pub(super) fn send_typing_in(&self, thread_root_id: Option<String>, active: bool, cx: &App) {
+    pub(super) fn send_typing_in(&self, thread_root_id: Option<String>, cx: &App) {
         let state = self.app.read(cx);
         if state.mode.demo || state.mode.read_only || self.draft_active {
             return;
@@ -73,7 +73,7 @@ impl ConversationView {
         };
         drop(runtime::spawn(async move {
             let sent = engine
-                .send_typing(&conversation_id, thread_root_id.as_deref(), active)
+                .send_typing(&conversation_id, thread_root_id.as_deref())
                 .await;
             if let Err(error) = sent
                 && cfg!(debug_assertions)
@@ -83,12 +83,8 @@ impl ConversationView {
         }));
     }
     pub(super) fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self
-            .composer
-            .update(cx, |composer, _| composer.stop_typing())
-        {
-            self.send_typing(false, cx);
-        }
+        self.composer
+            .update(cx, |composer, _| composer.stop_typing());
     }
     pub(super) fn reply_target(
         &self,
@@ -859,6 +855,8 @@ impl ConversationView {
             return;
         }
         self.land_opening_rows(cx);
+        // Landing the rows can run a jump into a thread; its move must not drop the edit.
+        self.move_composer(window, cx);
         let key = self
             .rows
             .borrow()
@@ -1173,6 +1171,11 @@ fn settle_send(
     result: SendResult,
     cx: &mut AsyncWindowContext,
 ) {
+    if !send_left_queued(&result) {
+        let told = crate::agent_direct::delivery_result(&result);
+        cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
+            .ok();
+    }
     let mut result = Some(result);
     let handed = this.update(cx, |this, cx| {
         if let Some(result) = result.take() {

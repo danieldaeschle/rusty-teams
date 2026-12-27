@@ -1,4 +1,4 @@
-mod actions;
+pub(crate) mod actions;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -33,6 +34,8 @@ use crate::views::new_meeting_dialog::open_edit_meeting;
 use crate::window_corners::WindowCorners as _;
 use crate::{CalendarState, calendar};
 
+pub(super) const EVENT_TOOLTIP_TAG: &str = "calendar-event-tooltip";
+const TOOLTIP_MAX_WIDTH: f32 = 360.;
 const CARD_WIDTH: f32 = 440.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_PADDING: f32 = 16.;
@@ -111,9 +114,11 @@ impl EventPeek {
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
         let calendar = calendar(&state, cx);
-        calendar.update(cx, |calendar, cx| {
-            calendar.enrich_calendar_event(&event_key, cx)
-        });
+        calendar
+            .update(cx, |calendar, cx| {
+                calendar.enrich_calendar_event(&event_key, cx)
+            })
+            .detach();
         let message = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calendar.peek.message_placeholder"))
         });
@@ -208,27 +213,7 @@ impl EventPeek {
     }
 
     fn pull_event(&mut self, cx: &mut Context<Self>) {
-        let key = self.event.object_id.clone();
-        let app = self.state.read(cx);
-        let best = self
-            .calendar
-            .read(cx)
-            .calendar_week
-            .events
-            .iter()
-            .chain(app.calendar_events.iter())
-            .filter(|event| event.object_id == key)
-            .cloned()
-            .reduce(|best, candidate| {
-                if event_detail_score(&candidate) > event_detail_score(&best) {
-                    candidate
-                } else {
-                    best
-                }
-            });
-        if let Some(event) = best {
-            self.event = event;
-        }
+        self.event = known_details(&self.event, &self.calendar, &self.state, cx);
         self.refresh_agenda(cx);
     }
 
@@ -474,22 +459,11 @@ impl EventPeek {
     }
 
     fn subject_label(&self) -> String {
-        let event = &self.event;
-        if event.cancelled {
-            format!("{}{}", tr("calendar.peek.canceled_prefix"), event.subject)
-        } else if event.subject.is_empty() {
-            tr("calendar.peek.no_title")
-        } else {
-            event.subject.clone()
-        }
+        subject_label(&self.event)
     }
 
     fn organizer_label(&self) -> String {
-        self.event
-            .organizer_name
-            .clone()
-            .or_else(|| self.event.organizer_address.clone())
-            .unwrap_or_default()
+        organizer_label(&self.event)
     }
 
     fn expand_button(&self, cx: &mut Context<Self>) -> Button {
@@ -1094,7 +1068,7 @@ impl EventPeek {
             .event
             .attendees
             .iter()
-            .filter(|attendee| !is_organizer(&self.event, attendee))
+            .filter(|attendee| !self.event.is_organizer(attendee))
             .cloned()
             .collect();
         let (shown, hidden) = attendee_names(&self.organizer_label(), &invited)?;
@@ -1132,7 +1106,7 @@ impl EventPeek {
             .event
             .attendees
             .iter()
-            .filter(|attendee| !is_organizer(&self.event, attendee))
+            .filter(|attendee| !self.event.is_organizer(attendee))
             .collect();
         panel = panel.child(section_heading(tr("calendar.peek.attendees")));
         if let Some(reply) = self.your_reply() {
@@ -1332,7 +1306,7 @@ fn accepted_count(event: &CalendarEvent) -> Option<(u32, u32)> {
     let invited: Vec<&EventAttendee> = event
         .attendees
         .iter()
-        .filter(|attendee| !is_organizer(event, attendee))
+        .filter(|attendee| !event.is_organizer(attendee))
         .collect();
     let (accepted, total) = if invited.is_empty() {
         let counts = event.response_counts.filter(|counts| !counts.is_empty())?;
@@ -1348,18 +1322,6 @@ fn accepted_count(event: &CalendarEvent) -> Option<(u32, u32)> {
         (accepted as u32, invited.len() as u32)
     };
     (total > 0).then_some((accepted, total))
-}
-
-/// Outlook lists the organizer among the attendees, often without the organizer response, so
-/// they are also known by address or, without one, by name.
-fn is_organizer(event: &CalendarEvent, attendee: &EventAttendee) -> bool {
-    if attendee.response == ResponseType::Organizer {
-        return true;
-    }
-    match (&attendee.address, &event.organizer_address) {
-        (Some(address), Some(organizer)) => address.eq_ignore_ascii_case(organizer),
-        _ => event.organizer_name.as_deref() == Some(attendee.name.as_str()),
-    }
 }
 
 /// The first names for the attendee line, organizer first, and how many are left out. The caller
@@ -1412,6 +1374,31 @@ fn copy_join_clipboard(url: &str, dial_in: Option<&DialIn>) -> String {
     }
 }
 
+/// The copy of an event that knows most about it. The grid's copy can lack its text and people.
+pub(super) fn known_details(
+    event: &CalendarEvent,
+    calendar: &Entity<CalendarState>,
+    app: &Entity<AppState>,
+    cx: &App,
+) -> CalendarEvent {
+    calendar
+        .read(cx)
+        .calendar_week
+        .events
+        .iter()
+        .chain(app.read(cx).calendar_events.iter())
+        .filter(|known| known.object_id == event.object_id)
+        .reduce(|best, candidate| {
+            if event_detail_score(candidate) > event_detail_score(best) {
+                candidate
+            } else {
+                best
+            }
+        })
+        .unwrap_or(event)
+        .clone()
+}
+
 fn event_detail_score(event: &CalendarEvent) -> u8 {
     u8::from(event.body_html.is_some()) * 32
         + u8::from(!event.attendees.is_empty()) * 16
@@ -1429,6 +1416,55 @@ fn event_detail_score(event: &CalendarEvent) -> u8 {
         ) * 4
         + u8::from(event.response_counts.is_some()) * 2
         + u8::from(event.series_master_id.is_some())
+}
+
+fn subject_label(event: &CalendarEvent) -> String {
+    if event.cancelled {
+        format!("{}{}", tr("calendar.peek.canceled_prefix"), event.subject)
+    } else if event.subject.is_empty() {
+        tr("calendar.peek.no_title")
+    } else {
+        event.subject.clone()
+    }
+}
+
+fn organizer_label(event: &CalendarEvent) -> String {
+    event
+        .organizer_name
+        .clone()
+        .or_else(|| event.organizer_address.clone())
+        .unwrap_or_default()
+}
+
+fn hover_lines(event: &CalendarEvent) -> Vec<String> {
+    let mut lines = vec![
+        subject_label(event),
+        peek_when_label(event),
+        organizer_label(event),
+        location_label(event),
+    ];
+    lines.retain(|line| !line.is_empty());
+    lines
+}
+
+pub(super) fn event_tooltip(
+    event: &CalendarEvent,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let event = event.clone();
+    move |window, cx| {
+        let lines = hover_lines(&event);
+        Tooltip::element(move |_, _| {
+            v_flex()
+                .debug_selector(|| EVENT_TOOLTIP_TAG.into())
+                .max_w(px(TOOLTIP_MAX_WIDTH))
+                .children(lines.iter().enumerate().map(|(index, line)| {
+                    div()
+                        .when(index == 0, |title| title.font_weight(FontWeight::SEMIBOLD))
+                        .child(line.clone())
+                }))
+        })
+        .build(window, cx)
+    }
 }
 
 fn peek_when_label(event: &CalendarEvent) -> String {
@@ -1798,9 +1834,11 @@ pub fn open_calendar_event(
 
 #[cfg(test)]
 mod tests {
+    use app_base::format::{clock_label, weekday_date_year_label};
     use chatsvc::{AttendeeResponseCounts, CalendarEvent, EventAttendee, ResponseType};
+    use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
 
-    use super::{accepted_count, attendee_names};
+    use super::{accepted_count, attendee_names, hover_lines};
 
     fn person(name: &str, response: ResponseType) -> EventAttendee {
         EventAttendee {
@@ -1809,6 +1847,41 @@ mod tests {
             response,
             required: true,
         }
+    }
+
+    #[test]
+    fn the_hover_lines_skip_what_an_event_does_not_have() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let at = |day, hour| {
+            let local = Local.with_ymd_and_hms(2026, 11, day, hour, 0, 0);
+            local.unwrap().with_timezone(&Utc)
+        };
+        let date = weekday_date_year_label(NaiveDate::from_ymd_opt(2026, 11, 9).unwrap());
+        let timed = CalendarEvent {
+            subject: "Planning".to_owned(),
+            organizer_name: Some("Mara".to_owned()),
+            location: Some("Room 2".to_owned()),
+            start: at(9, 10),
+            end: at(9, 11),
+            ..Default::default()
+        };
+        let clock = |hour| clock_label(&NaiveTime::from_hms_opt(hour, 0, 0).unwrap());
+        let time = format!("{date} {} - {}", clock(10), clock(11));
+        assert_eq!(
+            hover_lines(&timed),
+            ["Planning", time.as_str(), "Mara", "Room 2"]
+        );
+
+        let all_day = CalendarEvent {
+            subject: "Offsite".to_owned(),
+            all_day: true,
+            start: at(9, 0),
+            end: at(10, 0),
+            ..Default::default()
+        };
+        let time = format!("All day · {date}");
+        assert_eq!(hover_lines(&all_day), ["Offsite", time.as_str()]);
     }
 
     #[test]

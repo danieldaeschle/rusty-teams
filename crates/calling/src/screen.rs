@@ -48,9 +48,31 @@ impl ShareSource {
 }
 
 fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
+    capturer_for(kind, CaptureWay::Usual)
+}
+
+fn capturer_for(kind: ShareKind, way: CaptureWay) -> Option<DesktopCapturer> {
     let mut options = DesktopCapturerOptions::new(kind.source_type());
     options.set_include_cursor(true);
+    options.set_allow_wgc(way == CaptureWay::Usual);
     DesktopCapturer::new(options)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureWay {
+    Usual,
+    /// Desktop duplication on Windows. The mouse pointer may be missing in it.
+    Older,
+}
+
+/// On some PCs Windows Graphics Capture starts and never delivers a picture. WebRTC leaves it only
+/// after a permanent error, which does not come then. A window has no other way that shows
+/// everything in it.
+fn capture_ways(kind: ShareKind, windows: bool) -> &'static [CaptureWay] {
+    match kind {
+        ShareKind::Screen if windows => &[CaptureWay::Usual, CaptureWay::Older],
+        _ => &[CaptureWay::Usual],
+    }
 }
 
 #[cfg(windows)]
@@ -281,6 +303,11 @@ struct CaptureLimits {
 
 const CAPTURE_LIMITS: CaptureLimits = CaptureLimits {
     first_picture: FIRST_PICTURE_LIMIT,
+    source_gone: SOURCE_GONE_AFTER,
+};
+/// Another way to capture is left, so a share does not have to wait long for this one.
+const LIMITS_BEFORE_ANOTHER_WAY: CaptureLimits = CaptureLimits {
+    first_picture: Duration::from_secs(4),
     source_gone: SOURCE_GONE_AFTER,
 };
 const SOURCE_GONE: &str = "the shared source is gone";
@@ -556,7 +583,7 @@ pub fn start_screen_capture(
 pub(crate) fn start_screen_capture_frames(
     wanted: ShareSource,
     fps: Arc<AtomicU32>,
-    mut deliver: impl FnMut(ScreenFrame) + Send + 'static,
+    deliver: impl FnMut(ScreenFrame) + Send + 'static,
     report: impl Fn(String) + Send + Sync + 'static,
     ended: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Capture> {
@@ -582,53 +609,92 @@ pub(crate) fn start_screen_capture_frames(
         );
     }
     Capture::spawn_thread("screen-capture", move |stop| {
-        let Some(source) = sources_of(wanted.kind)
-            .into_iter()
-            .find(|(source, _)| source.id == wanted.id)
-            .map(|(_, raw)| raw)
-        else {
-            report("not started, the source is not listed".to_owned());
-            return ended(Some(SOURCE_GONE.to_owned()));
-        };
-        let Some(mut capturer) = capturer(wanted.kind) else {
-            report("not started, no capturer".to_owned());
-            return ended(Some("screen capture is not available".to_owned()));
-        };
-        let watch = Arc::new(CaptureWatch::new(report));
-        let frames = watch.clone();
-        let mut scaled_scratch = Vec::new();
-        capturer.start_capture(Some(source), move |result| {
-            let frame = match result {
-                Ok(frame) => frame,
-                Err(error) => return frames.note_error(error),
+        let (deliver, report) = (Arc::new(Mutex::new(deliver)), Arc::new(report));
+        let ways = capture_ways(wanted.kind, cfg!(windows));
+        let reason = first_that_shows(ways, |way, limits| {
+            let ways_report = report.clone();
+            let report = move |line: String| match way {
+                CaptureWay::Usual => ways_report(line),
+                CaptureWay::Older => ways_report(format!("without Graphics Capture: {line}")),
             };
-            let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
-            let picture = share_frame(
-                frame.data(),
-                width,
-                height,
-                frame.stride(),
-                &mut scaled_scratch,
-            );
-            frames.note_frame(picture.is_some());
-            if let Some(picture) = picture {
-                deliver(ScreenFrame::I420(picture));
-            }
-        });
-        let listed = || {
-            sources_of(wanted.kind)
-                .iter()
-                .any(|(source, _)| source.id == wanted.id)
-        };
-        let reason = watch.run(&stop, &fps, CAPTURE_LIMITS, listed, || {
-            pump_messages();
-            capturer.capture_frame();
+            capture_source(&wanted, way, limits, &stop, &fps, deliver.clone(), report)
         });
         if let Some(reason) = reason {
             ended(Some(reason.to_owned()));
         }
     })
     .map_err(|error| Error::Webrtc(format!("screen thread: {error}")))
+}
+
+/// Goes on to the next way only when one showed nothing at all.
+fn first_that_shows(
+    ways: &[CaptureWay],
+    mut capture: impl FnMut(CaptureWay, CaptureLimits) -> Option<&'static str>,
+) -> Option<&'static str> {
+    let (last, earlier) = ways.split_last()?;
+    for way in earlier {
+        let reason = capture(*way, LIMITS_BEFORE_ANOTHER_WAY);
+        if reason != Some(STOP_REASON_NO_PICTURE) {
+            return reason;
+        }
+    }
+    capture(*last, CAPTURE_LIMITS)
+}
+
+/// Captures until `stop`. Returns why it ended before.
+fn capture_source<D: FnMut(ScreenFrame) + Send + 'static>(
+    wanted: &ShareSource,
+    way: CaptureWay,
+    limits: CaptureLimits,
+    stop: &AtomicBool,
+    fps: &AtomicU32,
+    deliver: Arc<Mutex<D>>,
+    report: impl Fn(String) + Send + Sync + 'static,
+) -> Option<&'static str> {
+    let Some(source) = sources_of(wanted.kind)
+        .into_iter()
+        .find(|(source, _)| source.id == wanted.id)
+        .map(|(_, raw)| raw)
+    else {
+        report("not started, the source is not listed".to_owned());
+        return Some(SOURCE_GONE);
+    };
+    let Some(mut capturer) = capturer_for(wanted.kind, way) else {
+        report("not started, no capturer".to_owned());
+        return Some("screen capture is not available");
+    };
+    let watch = Arc::new(CaptureWatch::new(report));
+    let frames = watch.clone();
+    let mut scaled_scratch = Vec::new();
+    capturer.start_capture(Some(source), move |result| {
+        let frame = match result {
+            Ok(frame) => frame,
+            Err(error) => return frames.note_error(error),
+        };
+        let (width, height) = (frame.width() as u32 & !1, frame.height() as u32 & !1);
+        let picture = share_frame(
+            frame.data(),
+            width,
+            height,
+            frame.stride(),
+            &mut scaled_scratch,
+        );
+        frames.note_frame(picture.is_some());
+        if let Some(picture) = picture
+            && let Ok(mut deliver) = deliver.lock()
+        {
+            deliver(ScreenFrame::I420(picture));
+        }
+    });
+    let listed = || {
+        sources_of(wanted.kind)
+            .iter()
+            .any(|(source, _)| source.id == wanted.id)
+    };
+    watch.run(stop, fps, limits, listed, || {
+        pump_messages();
+        capturer.capture_frame();
+    })
 }
 
 fn take_once<F>(slot: &Mutex<Option<F>>) -> Option<F> {
@@ -1049,6 +1115,38 @@ mod tests {
         );
         let lines = lines.lock().unwrap().clone();
         (reason, lines)
+    }
+
+    #[test]
+    fn a_screen_without_a_picture_is_captured_the_older_way() {
+        use super::CaptureWay::{Older, Usual};
+        let tried = |ways: &[super::CaptureWay], outcomes: &[Option<&'static str>]| {
+            let mut tried = Vec::new();
+            let reason = super::first_that_shows(ways, |way, _| {
+                tried.push(way);
+                outcomes[tried.len() - 1]
+            });
+            (tried, reason)
+        };
+        let screen = super::capture_ways(ShareKind::Screen, true);
+        let nothing = Some(STOP_REASON_NO_PICTURE);
+        assert_eq!(
+            tried(screen, &[nothing, None]),
+            (vec![Usual, Older], None),
+            "the user stopped the second one"
+        );
+        assert_eq!(tried(screen, &[nothing, nothing]).1, nothing);
+        assert_eq!(
+            tried(screen, &[Some(SOURCE_GONE)]),
+            (vec![Usual], Some(SOURCE_GONE))
+        );
+        assert_eq!(tried(screen, &[None]), (vec![Usual], None));
+        for ways in [
+            super::capture_ways(ShareKind::Window, true),
+            super::capture_ways(ShareKind::Screen, false),
+        ] {
+            assert_eq!(ways, [Usual]);
+        }
     }
 
     #[test]

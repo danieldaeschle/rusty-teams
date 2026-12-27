@@ -7,7 +7,8 @@ use gpui_kit::{AppContext as _, Context};
 use serde_json::json;
 use store::{DraftRecord, DraftSync, Store};
 use teams_core::{
-    ComposeContent, ComposeDraft, DraftList, ScheduledDraft, compose_content, compose_draft_record,
+    ComposeContent, ComposeDraft, Draft, DraftList, MentionInput, ScheduledDraft, compose_content,
+    compose_draft_record,
 };
 
 use crate::app_state::{AppEvent, AppState};
@@ -109,6 +110,44 @@ fn step(sides: &Sides, remote: Remote) -> Step {
         Remote::Unknown if sides.has_local => write(Step::Create),
         Remote::Unknown => Step::DeleteRemote,
     }
+}
+
+/// A draft of nothing but Markdown text and its mentions.
+pub fn text_draft(
+    conversation_id: &str,
+    markdown: &str,
+    mentions: Vec<MentionInput>,
+) -> Option<DraftRecord> {
+    let outgoing = Outgoing {
+        banner: None,
+        draft: Draft::from_markdown(markdown),
+        subject: None,
+        mentions,
+        replies: Vec::new(),
+        edit: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        link_preview: None,
+        importance: Default::default(),
+    };
+    Some(DraftRecord {
+        conversation_id: conversation_id.to_owned(),
+        preview: draft_preview(&outgoing),
+        payload: encode(&outgoing)?.payload,
+        images: Vec::new(),
+        updated_at: Utc::now(),
+    })
+}
+
+/// The text of a stored draft, and whether it holds more than text.
+pub fn draft_text(record: &DraftRecord) -> Option<(String, bool)> {
+    let outgoing = decode(&record.payload, &record.images)?;
+    let has_more = !outgoing.images.is_empty()
+        || !outgoing.files.is_empty()
+        || !outgoing.replies.is_empty()
+        || outgoing.subject.is_some()
+        || outgoing.banner.is_some();
+    Some((outgoing.text(), has_more))
 }
 
 fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
@@ -538,16 +577,19 @@ impl AppState {
         }
         self.apply_scheduled(synced.scheduled, cx);
         if synced.replaced {
-            self.refresh_local_previews(cx);
-            cx.emit(AppEvent::StoredDrafts);
+            self.stored_drafts_changed(cx);
         }
+    }
+
+    /// Something else than the compose box wrote a draft: shows it, and brings it to Teams.
+    pub fn stored_drafts_changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_local_previews(cx);
+        cx.emit(AppEvent::StoredDrafts);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use teams_core::{Draft, MentionInput};
-
     use super::*;
 
     const CHAT: &str = "19:chat@thread.v2";
@@ -587,6 +629,20 @@ mod tests {
             step(&sides(true, false, true), Remote::Gone),
             Step::RemoveLocal
         );
+    }
+
+    #[test]
+    fn a_draft_of_text_reads_back_and_one_with_a_quote_says_so() {
+        let mention = MentionInput::user("user-ada", "Ada Ek");
+        let record = text_draft(CHAT, "**Hi** @Ada Ek", vec![mention]).unwrap();
+        assert_eq!(draft_text(&record), Some(("Hi @Ada Ek".to_owned(), false)));
+        let mut outgoing = decode(&record.payload, &[]).unwrap();
+        assert!(outgoing.html().contains("<b>Hi</b>"), "{}", outgoing.html());
+        assert_eq!(outgoing.mentions.len(), 1);
+        outgoing.subject = Some("Release".to_owned());
+        let payload = encode(&outgoing).unwrap().payload;
+        let with_subject = DraftRecord { payload, ..record };
+        assert!(draft_text(&with_subject).unwrap().1);
     }
 
     #[test]

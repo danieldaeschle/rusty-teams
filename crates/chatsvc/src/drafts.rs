@@ -105,14 +105,15 @@ impl<T: MessageTransport> ScheduledDrafts<T> {
             .send_retrying_not_found(Method::Post, &self.base_url, &body)
             .await?;
         ensure_success(&answer)?;
-        // The POST answers without the draft id, so it is looked up by clientmessageid.
+        // The POST answers without the draft id, so it is looked up by clientmessageid. Teams has
+        // the message by now: a failed lookup is no error, or a second try would send it twice.
         let mut delay = self.retry_delay;
         for attempt in 0..=NOT_FOUND_RETRIES {
             if attempt > 0 {
                 tokio::time::sleep(delay).await;
                 delay *= BACKOFF_FACTOR;
             }
-            if let Some(draft) = self.find(&client_message_id).await? {
+            if let Ok(Some(draft)) = self.find(&client_message_id).await {
                 return Ok(draft);
             }
         }

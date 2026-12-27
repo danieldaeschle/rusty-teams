@@ -112,17 +112,43 @@ struct OpenWindow {
 static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
-    fn place(&self, native: NativeHandle, slot: Slot, x: i32, cx: &mut App) {
+    fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
         let rect = (x, slot.y, slot.width, slot.height);
-        match self.placed.replace(Some(rect)) {
-            Some(previous) if previous == rect => return,
-            Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
-            None => platform::place(native, x, slot.y, slot.width, slot.height),
+        let previous = self.placed.get();
+        if previous == Some(rect) {
+            return;
         }
-        // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
-        self.handle
-            .update(cx, |_, window, cx| window.bounds_changed(cx))
-            .ok();
+        if let Some(native) = self.native {
+            match previous {
+                Some(_) => platform::place_rect(native, x, slot.y, slot.width, slot.height),
+                None => platform::place(native, x, slot.y, slot.width, slot.height),
+            }
+            self.placed.set(Some(rect));
+            // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
+            self.handle
+                .update(cx, |_, window, cx| window.bounds_changed(cx))
+                .ok();
+            return;
+        }
+        let moved = self
+            .handle
+            .update(cx, |_, window, cx| {
+                window.move_to(point(px(x as f32 / scale), px(slot.y as f32 / scale)));
+                // Only what the slot gained or lost: with client decorations the window is
+                // larger than its slot.
+                let grown = previous.map_or(0, |(_, _, _, height)| slot.height - height);
+                if grown != 0 {
+                    let content = window.viewport_size();
+                    let zoom = window.bounds().size.height / content.height;
+                    let height = content.height + px(grown as f32 / scale / zoom);
+                    window.resize(size(content.width, height));
+                }
+                window.bounds_changed(cx);
+            })
+            .is_ok();
+        if moved {
+            self.placed.set(Some(rect));
+        }
     }
 }
 
@@ -571,6 +597,30 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// Windows shows its own page then: only the user can pick the app for a kind of link.
+    pub fn set_teams_links(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !self.demo_mode {
+            if let Err(error) = app_base::link_handler::offer(on) {
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        tr_with(
+                            "notify.teams_links_failed",
+                            &[("error", &error.to_string())],
+                        ),
+                        None,
+                        cx,
+                    )
+                });
+                return;
+            }
+            if on {
+                app_base::open_link::open_default_apps_settings(cx);
+            }
+        }
+        self.startup.teams_links = on;
+        cx.notify();
+    }
+
     pub fn set_open_in_background(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.startup.open_in_background = enabled;
         self.startup.save_background(&self.app.read(cx).store);
@@ -754,6 +804,42 @@ impl NotificationCenter {
         sound_cache::play(file_name, cx);
     }
 
+    /// Whether this instance currently has a Linux desktop notification daemon able to play
+    /// the OS alert sound.
+    pub fn desktop_sound_available(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.desktop
+                .as_ref()
+                .is_some_and(DesktopNotifications::connected)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    /// Plays the Teams notification sound when active, or marks the visible toast so the Linux
+    /// desktop notification daemon plays its alert sound instead. Queued toasts play Teams' sound
+    /// immediately rather than delaying sound until promotion.
+    fn trigger_toast_sound(&mut self, id: u64, urgent: bool, cx: &App) {
+        let os_allowed = self
+            .stack
+            .get(id)
+            .is_some_and(|toast| !toast.queued && !toast.dismissed)
+            && !self.settings.plays_teams_notification_sound()
+            && self.desktop_sound_available();
+        if os_allowed {
+            if let Some(model) = self.stack.get_mut(id) {
+                model.os_sound = true;
+            }
+        } else if urgent {
+            self.play_urgent_sound(cx);
+        } else {
+            self.play_notification_sound(cx);
+        }
+    }
+
     /// The window shows `state` now: selection, badge and tray follow it.
     pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.watch_org(state, cx);
@@ -836,6 +922,10 @@ impl NotificationCenter {
             AppEvent::Sidebar => {
                 self.on_listed_chats(source, cx);
                 self.refresh_badge(cx);
+            }
+            AppEvent::DeviceSettings(settings) if *source == self.home => {
+                let settings = (**settings).clone();
+                self.update_settings(cx, |current| *current = settings);
             }
             // Also from a chat window of another org, which the main window then shows.
             AppEvent::ShowConversation if !self.main_window_active(cx) => {
@@ -1141,11 +1231,7 @@ impl NotificationCenter {
             || first_mention
             || (decision.urgent_sound && throttle_allows);
         if decision.sound && audible && !self.app.read(cx).mode.demo {
-            if decision.urgent_sound {
-                self.play_urgent_sound(cx);
-            } else {
-                self.play_notification_sound(cx);
-            }
+            self.trigger_toast_sound(outcome.id, decision.urgent_sound, cx);
         }
         // Linux has its own D-Bus backend with inline replies. Demo messages
         // stay local except when the user explicitly sends a test.
@@ -1233,7 +1319,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1299,7 +1385,7 @@ impl NotificationCenter {
             model.source = Some(source.clone());
         }
         if decision.sound {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1359,7 +1445,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.app.read(cx).mode.demo {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
     }
@@ -1445,7 +1531,7 @@ impl NotificationCenter {
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.demo_mode {
-            self.play_notification_sound(cx);
+            self.trigger_toast_sound(id, false, cx);
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -1737,9 +1823,9 @@ impl NotificationCenter {
             }
             return;
         }
-        if let Some(native) = window.native {
+        if window.anchored.is_none() {
             let offset = self.slide_offset(window.opened, area);
-            window.place(native, slot, slot.x + offset, cx);
+            window.place(slot, slot.x + offset, area.scale, cx);
         }
     }
 
@@ -1965,9 +2051,9 @@ impl NotificationCenter {
             .map(|window| self.slide_offset(window.opened, area))
             .unwrap_or(0);
         if let Some(window) = self.windows.get(&id)
-            && let Some(native) = window.native
+            && window.anchored.is_none()
         {
-            window.place(native, slot, slot.x + offset, cx);
+            window.place(slot, slot.x + offset, area.scale, cx);
         }
     }
 
@@ -2024,9 +2110,9 @@ impl NotificationCenter {
             );
         }
         if let Some(pill) = self.pill.as_ref()
-            && let Some(native) = pill.native
+            && pill.anchored.is_none()
         {
-            pill.place(native, slot, slot.x, cx);
+            pill.place(slot, slot.x, area.scale, cx);
         }
     }
 
@@ -2352,6 +2438,7 @@ impl NotificationCenter {
         payload: DesktopPayload,
         image: Option<NotificationImage>,
         message_count: Option<u32>,
+        suppress_sound: bool,
     ) -> BusNotification {
         BusNotification {
             logical_key: payload.key.replace_token(),
@@ -2368,6 +2455,7 @@ impl NotificationCenter {
             urgency: payload.urgency as u8,
             category: payload.category.to_owned(),
             image,
+            suppress_sound,
         }
     }
 
@@ -2517,7 +2605,19 @@ impl NotificationCenter {
             let image = self.avatar_notification_image(source.read(cx), toast.sender_id.as_deref());
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image, Some(toast.count)));
+            let suppress_sound =
+                !(toast.os_sound && !self.settings.plays_teams_notification_sound());
+            if toast.os_sound
+                && let Some(model) = self.stack.get_mut(toast.id)
+            {
+                model.os_sound = false;
+            }
+            visible.push(Self::to_bus(
+                payload,
+                image,
+                Some(toast.count),
+                suppress_sound,
+            ));
         }
         for (payload, caller_id) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
@@ -2525,11 +2625,11 @@ impl NotificationCenter {
             }
             let image = self.avatar_notification_image(self.home.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image, None));
+            visible.push(Self::to_bus(payload, image, None, true));
         }
         for payload in meeting_payloads {
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, None, None));
+            visible.push(Self::to_bus(payload, None, None, true));
         }
         self.desktop_avatar_cache
             .retain(|user_id, _| used_avatars.contains(user_id));
@@ -4151,6 +4251,63 @@ mod tests {
             assert_eq!(preview_lines("a\nb", cx), 2);
             let long = "Cristina: ok, thanks for the info! I think not now ".repeat(3);
             assert!(preview_lines(&long, cx) >= 2);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn unanchored_window_without_native_handle_moves_when_placed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let any_handle = cx
+            .add_empty_window()
+            .update(|window, _| window.window_handle());
+        let open_window = super::OpenWindow {
+            handle: any_handle,
+            native: None,
+            opened: super::Instant::now(),
+            placed: super::Cell::new(None),
+            fallback: false,
+            anchored: None,
+        };
+        let first = super::Slot {
+            x: 900,
+            y: 500,
+            width: 340,
+            height: 110,
+        };
+        let second = super::Slot {
+            x: 900,
+            y: 620,
+            width: 340,
+            height: 110,
+        };
+        cx.update(|cx| {
+            open_window.place(first, first.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(500.))
+            );
+            let height = |cx: &mut gpui_kit::App| {
+                let bounds = any_handle.update(cx, |_, window, _| window.bounds());
+                bounds.unwrap().size.height
+            };
+            let before = height(cx);
+            let shorter = super::Slot {
+                height: first.height - 18,
+                ..first
+            };
+            open_window.place(shorter, shorter.x, 1.0, cx);
+            assert_eq!(height(cx), before - super::px(18.), "as much as its slot");
+            open_window.place(second, second.x, 1.0, cx);
+            assert_eq!(
+                any_handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .unwrap(),
+                super::point(super::px(900.), super::px(620.))
+            );
         });
     }
 }

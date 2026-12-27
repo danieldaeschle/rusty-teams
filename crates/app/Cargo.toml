@@ -28,6 +28,7 @@ rustc-hash = "2"
 [dependencies]
 app-agents-state.workspace = true
 app-agents.workspace = true
+command-line.workspace = true
 app-base.workspace = true
 app-calendar-state.workspace = true
 app-calendar.workspace = true

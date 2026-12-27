@@ -151,7 +151,7 @@ fn available_environments(windows: bool) -> impl Iterator<Item = (String, Enviro
         .filter(move |(_, environment)| windows || matches!(environment, Environment::Host))
 }
 
-fn output_choices() -> [(String, OutputFormat); 3] {
+fn output_choices() -> [(String, OutputFormat); 4] {
     [
         (
             tr("agents.settings.output_claude"),
@@ -160,6 +160,10 @@ fn output_choices() -> [(String, OutputFormat); 3] {
         (
             tr("agents.settings.output_copilot"),
             OutputFormat::CopilotJsonl,
+        ),
+        (
+            tr("agents.settings.output_opencode"),
+            OutputFormat::OpenCodeJsonl,
         ),
         (tr("agents.settings.output_text"), OutputFormat::Text),
     ]

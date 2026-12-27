@@ -7,6 +7,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ui_locale::{tr, tr_with};
 
+pub mod folder_zip;
+
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
 // Unix counts bytes; Windows counts UTF-16 code units.
@@ -875,13 +877,14 @@ impl PartFile {
     /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
     /// free name. Dropping it unfinished deletes it.
     pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
-        Self::create_inner(target, replacement, None)
+        Self::create_inner(target, replacement, None, false)
     }
 
     fn create_inner(
         target: &Path,
         replacement: Option<Replacement>,
         bulk_destination: Option<BulkDestination>,
+        private_archive: bool,
     ) -> std::io::Result<Self> {
         target
             .file_name()
@@ -904,8 +907,14 @@ impl PartFile {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
+            builder.permissions(std::fs::Permissions::from_mode(if private_archive {
+                0o600
+            } else {
+                0o666
+            }));
         }
+        #[cfg(not(unix))]
+        let _ = private_archive;
         let file = builder.tempfile_in(directory)?;
         if let Some(destination) = &bulk_destination {
             destination.check(target)?;
@@ -920,7 +929,16 @@ impl PartFile {
 
     /// A batch must still target the directory approved by the user.
     pub fn create_bulk(target: &Path, destination: BulkDestination) -> std::io::Result<Self> {
-        Self::create_inner(target, None, Some(destination))
+        Self::create_inner(target, None, Some(destination), false)
+    }
+
+    // Archive staging may combine many sensitive documents. On Unix create
+    // with private mode from the start, not a chmod after opening the file.
+    fn create_private_archive(
+        target: &Path,
+        destination: BulkDestination,
+    ) -> std::io::Result<Self> {
+        Self::create_inner(target, None, Some(destination), true)
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -950,10 +968,21 @@ impl PartFile {
     }
 
     fn finish_with_mark(
-        mut self,
+        self,
         no_clobber: bool,
         mark: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<PathBuf> {
+        self.finish_with_mark_guarded(no_clobber, mark, None, || Ok(()))
+    }
+
+    fn finish_with_mark_guarded(
+        mut self,
+        no_clobber: bool,
+        mark: impl FnOnce(&Path) -> std::io::Result<()>,
+        max_names: Option<usize>,
+        mut check: impl FnMut() -> std::io::Result<()>,
+    ) -> std::io::Result<PathBuf> {
+        check()?;
         if let Some(destination) = &self.bulk_destination {
             destination.check(&self.target)?;
         }
@@ -990,6 +1019,12 @@ impl PartFile {
         }
         let file_name = target.file_name().unwrap();
         for number in 0usize.. {
+            if max_names.is_some_and(|max| number >= max) {
+                return Err(std::io::Error::other(
+                    "no available archive name within limit",
+                ));
+            }
+            check()?;
             let numbered = numbered_os_name(file_name, number);
             let candidate = target.with_file_name(&numbered);
             if no_clobber {
@@ -998,6 +1033,7 @@ impl PartFile {
                 }
                 // Use the tempfile no-replace primitive instead of creating a
                 // placeholder and then doing an unconditional overwrite.
+                check()?;
                 match self.file.persist_noclobber(&candidate) {
                     Ok(_) => return Ok(self.target.with_file_name(numbered)),
                     Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {

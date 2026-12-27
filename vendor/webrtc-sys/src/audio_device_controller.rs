@@ -61,6 +61,8 @@ pub mod ffi {
 
         fn set_adm_playout_enabled(self: &AudioDeviceController, enabled: bool);
         fn adm_playout_enabled(self: &AudioDeviceController) -> bool;
+        fn set_adm_playout_gain(self: &AudioDeviceController, gain: f32);
+        fn adm_playout_gain(self: &AudioDeviceController) -> f32;
 
         fn acquire_platform_adm(self: &AudioDeviceController) -> bool;
         fn release_platform_adm(self: &AudioDeviceController);
@@ -112,6 +114,11 @@ mod tests {
         assert_eq!(audio.adm_playout_enabled(), !initial_playout);
         audio.set_adm_playout_enabled(initial_playout);
         assert_eq!(audio.adm_playout_enabled(), initial_playout);
+
+        audio.set_adm_playout_gain(0.25);
+        assert_eq!(audio.adm_playout_gain(), 0.25);
+        audio.set_adm_playout_gain(7.0);
+        assert_eq!(audio.adm_playout_gain(), 1.0);
 
         assert!(audio.platform_adm_ref_count() >= 0);
         let _ = audio.is_platform_adm_active();

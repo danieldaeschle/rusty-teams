@@ -145,10 +145,16 @@ pub enum ComposerEvent {
     },
     EditLast,
     FocusMessages,
-    Typing(bool),
+    Typing,
     Edited,
     ClosePost,
     RestorePost(Option<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MentionAction {
+    AddSomeone,
+    ShareContact,
 }
 
 struct MentionPopup {
@@ -157,6 +163,8 @@ struct MentionPopup {
     candidates: Vec<MentionCandidate>,
     /// Offers "Add someone to the chat" as the row below the candidates.
     add_someone: bool,
+    /// Offers "Share someone's contact info" as the last row.
+    share_contact: bool,
     /// `None` while nobody matches: Enter then sends the message, unless a row was `displaced`.
     highlighted: Option<usize>,
     /// The user moved the highlight, so an answer for the same text keeps it.
@@ -168,10 +176,26 @@ struct MentionPopup {
 
 impl MentionPopup {
     fn row_count(&self) -> usize {
-        self.candidates.len() + usize::from(self.add_someone)
+        self.candidates.len() + self.actions().len()
     }
 
-    /// The "Add someone" row is outside the list and always in view.
+    /// The rows below the candidates.
+    fn actions(&self) -> Vec<MentionAction> {
+        [
+            (self.add_someone, MentionAction::AddSomeone),
+            (self.share_contact, MentionAction::ShareContact),
+        ]
+        .into_iter()
+        .filter_map(|(offered, action)| offered.then_some(action))
+        .collect()
+    }
+
+    fn action_at(&self, row: usize) -> Option<MentionAction> {
+        let index = row.checked_sub(self.candidates.len())?;
+        self.actions().get(index).copied()
+    }
+
+    /// The action rows are outside the list and always in view.
     fn scroll_to_highlighted(&self) {
         if let Some(row) = self.highlighted.filter(|row| *row < self.candidates.len()) {
             self.scroll.scroll_to_item(row);
@@ -235,6 +259,7 @@ pub struct Composer {
     conversation_id: Option<String>,
     #[cfg(test)]
     prefetched_channel: Option<String>,
+    /// Root post of the channel thread the box writes in: each thread keeps its own draft.
     draft_thread: Option<String>,
     inline: bool,
     replies: Vec<ReplyPreview>,
@@ -288,8 +313,15 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
-    scheduling: Option<String>,
+    /// What is on its way to Teams.
+    scheduling: Option<schedule::ScheduledContent>,
+    /// The uploaded files of that message, by tray item. Teams may already point at them, so
+    /// nothing here deletes them until the request has failed.
+    scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
     scheduling_for: Option<String>,
+    scheduling_thread: Option<String>,
+    /// The subject of a post draft just loaded, until the view has put it in its field.
+    restored_subject: Option<Option<String>>,
     /// With the pictures in it and the places of those still loading.
     draft_before_edit: Option<(Outgoing, Vec<u64>, HashMap<u64, usize>)>,
     pending_anchors: HashMap<u64, usize>,
@@ -451,7 +483,10 @@ impl Composer {
             synced_at: None,
             schedule: None,
             scheduling: None,
+            scheduled_files: Vec::new(),
             scheduling_for: None,
+            scheduling_thread: None,
+            restored_subject: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
             link: ComposeLink::default(),
@@ -534,13 +569,13 @@ impl Composer {
         if self.editing.is_some() {
             return;
         }
-        if let Some(active) = self.typing.on_text(has_text, Instant::now()) {
-            cx.emit(ComposerEvent::Typing(active));
+        if self.typing.on_text(has_text, Instant::now()) {
+            cx.emit(ComposerEvent::Typing);
         }
     }
 
-    pub fn stop_typing(&mut self) -> bool {
-        self.typing.stop()
+    pub fn stop_typing(&mut self) {
+        self.typing.reset();
     }
 
     fn on_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -924,11 +959,40 @@ impl Composer {
     }
 
     fn leave_quote(&mut self, caret: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_block_at_end(caret, Draft::leave_quote_at_end, window, cx)
+    }
+
+    fn leave_code_block(
+        &mut self,
+        caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) || !self.on_last_row(caret, cx) {
+            return false;
+        }
+        self.leave_block_at_end(caret, Draft::leave_code_block_at_end, window, cx)
+    }
+
+    /// A long line wraps, and Down goes through all of its rows first.
+    fn on_last_row(&self, caret: usize, cx: &App) -> bool {
+        let input = self.input.read(cx);
+        let top = |at: usize| input.range_to_bounds(&(at..at)).map(|bounds| bounds.top());
+        top(caret) == top(self.draft.text().len())
+    }
+
+    fn leave_block_at_end(
+        &mut self,
+        caret: usize,
+        leave: fn(&mut Draft, usize) -> Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let selection = self.selection(cx);
         if !selection.is_empty() || self.input.read(cx).value().as_ref() != self.draft.text() {
             return false;
         }
-        match self.draft.leave_quote_at_end(caret) {
+        match leave(&mut self.draft, caret) {
             Some(cursor) => {
                 self.commit(Some(cursor), window, cx);
                 true
@@ -1235,11 +1299,6 @@ impl Composer {
         self
     }
 
-    pub fn with_draft_thread(mut self, root: Option<String>) -> Self {
-        self.draft_thread = root;
-        self
-    }
-
     /// `placeholder` runs again when the language changes.
     pub fn set_placeholder(
         &mut self,
@@ -1259,8 +1318,26 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_conversation_thread(conversation_id, None, window, cx);
+    }
+
+    /// Whether the box writes in this conversation and, for a channel, in this thread.
+    pub fn is_in(&self, conversation_id: &str, thread_root: Option<&str>) -> bool {
+        self.conversation_id.as_deref() == Some(conversation_id)
+            && self.draft_thread.as_deref() == thread_root
+    }
+
+    /// Moves the box to a conversation, or to one thread of a channel. The text typed so far
+    /// stays behind as the draft of the place it was written in.
+    pub fn set_conversation_thread(
+        &mut self,
+        conversation_id: &str,
+        thread_root: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.set_placeholder(|| tr("composer.placeholder"), window, cx);
-        if self.conversation_id.as_deref() != Some(conversation_id) {
+        if !self.is_in(conversation_id, thread_root) {
             self.save_draft_now(cx);
             self.preserve_stored_draft = None;
             self.draft_save = None;
@@ -1269,6 +1346,8 @@ impl Composer {
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
+            self.draft_thread = thread_root.map(str::to_owned);
+            self.restored_subject = None;
             self.close_rewrite();
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
@@ -1523,9 +1602,24 @@ impl Composer {
     fn can_send(&self, cx: &App) -> bool {
         let has_text = !self.is_draft_blank(cx);
         if self.editing.is_some() {
-            return has_text;
+            return has_text || self.edits_scheduled_files(cx);
         }
         (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
+    }
+
+    /// A scheduled message that keeps its files or pictures needs no text.
+    fn edits_scheduled_files(&self, cx: &App) -> bool {
+        let Some(edit) = (self.editing.as_ref()).filter(|edit| edit.scheduled.is_some()) else {
+            return false;
+        };
+        (self.app.read(cx).scheduled.iter())
+            .find(|draft| draft.id == edit.message_id)
+            .is_some_and(|draft| {
+                !crate::scheduled_rows::scheduled_outgoing(draft)
+                    .files
+                    .is_empty()
+                    || !teams_core::scheduled_pictures(&draft.html).is_empty()
+            })
     }
 
     fn has_attachments(&self, cx: &App) -> bool {
@@ -1616,7 +1710,10 @@ impl Composer {
     }
 
     pub fn submit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
+        if self.scheduling.is_some()
+            && self.scheduling_for == self.conversation_id
+            && self.scheduling_thread == self.draft_thread
+        {
             return;
         }
         if self.files_refused(cx) && self.drop_refused_files(cx) {
@@ -1667,6 +1764,9 @@ impl Composer {
             if matches!(mention.target, teams_core::MentionTarget::User { .. }) {
                 token = token.display_as_text();
             }
+            if matches!(mention.target, teams_core::MentionTarget::Contact { .. }) {
+                token = token.with_label(mention.text.clone());
+            }
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
                 self.mention_inputs
@@ -1713,6 +1813,7 @@ impl Composer {
             self.importance = outgoing.importance;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
+                self.restored_subject = Some(outgoing.subject.clone());
                 cx.emit(ComposerEvent::RestorePost(outgoing.subject.clone()));
             }
         }

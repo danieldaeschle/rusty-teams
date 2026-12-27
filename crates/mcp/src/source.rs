@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -6,6 +8,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use store::{MessageRecord, SavedRecording, Store};
+
+use crate::hub::{ProposalMention, ReviewedChange};
+use crate::policy::ConversationKind;
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
 
@@ -24,6 +29,34 @@ pub struct PresenceInfo {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+}
+
+/// A calendar of the Outlook mailbox besides the user's own, or one of a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CalendarInfo {
+    pub id: String,
+    pub title: String,
+    /// `mailbox`, `shared` or `group`.
+    pub kind: &'static str,
+    /// Its events are in the calendar of the app.
+    pub shown: bool,
+}
+
+/// What the profile card of a person shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PersonDetails {
+    pub email: Option<String>,
+    pub job_title: Option<String>,
+    pub department: Option<String>,
+    pub company: Option<String>,
+    pub office: Option<String>,
+    pub work_phones: Vec<String>,
+    pub mobile_phone: Option<String>,
+    pub manager: Option<String>,
+    pub time_zone: Option<String>,
+    pub status_message: Option<String>,
+    /// The automatic reply, empty when it has no text.
+    pub out_of_office: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,7 +100,32 @@ pub struct Meeting {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attendees: Vec<MeetingAttendee>,
+    /// The Teams options of a meeting the user organizes, by the names in [`MEETING_OPTIONS`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
+
+const ON_OFF: &[&str] = &["on", "off"];
+/// What `meeting set --option` can change, with the values each one takes.
+pub const MEETING_OPTIONS: [(&str, &[&str]); 7] = [
+    (
+        "lobby",
+        &[
+            "everyone",
+            "trusted",
+            "org",
+            "org-no-guests",
+            "invited",
+            "me",
+        ],
+    ),
+    ("present", &["everyone", "org", "me"]),
+    ("chat", &["on", "meeting", "off"]),
+    ("mic", ON_OFF),
+    ("camera", ON_OFF),
+    ("reactions", ON_OFF),
+    ("record", ON_OFF),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MeetingAttendee {
@@ -245,12 +303,152 @@ pub struct FilePicture {
     pub height: u32,
 }
 
+/// A person found by email address in the directory or, for other organizations, as External.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryPerson {
+    pub user_id: String,
+    pub name: String,
+}
+
+/// A message the user saved for later. `preview` is what Teams keeps of it in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedInfo {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub root_id: String,
+    pub sender: Option<String>,
+    pub sender_id: Option<String>,
+    pub preview: String,
+    pub saved_at: DateTime<Utc>,
+}
+
+/// A message Teams sends later for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledInfo {
+    pub id: String,
+    pub conversation_id: String,
+    /// Only in channels, for an answer in a thread.
+    pub thread_root_id: Option<String>,
+    pub text: String,
+    pub send_at: DateTime<Utc>,
+    /// What Teams says when it did not go out at its time.
+    pub delivery_state: Option<String>,
+}
+
+/// An entry of the user's call list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallInfo {
+    pub id: String,
+    pub started_at: DateTime<Utc>,
+    pub duration_seconds: Option<i64>,
+    pub incoming: bool,
+    /// accepted, missed or declined.
+    pub outcome: &'static str,
+    pub meeting: bool,
+    pub person_id: Option<String>,
+    pub person: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
+/// A meeting in the calendar that can be answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub title: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
+    /// The user organizes it, so there is nobody to answer.
+    pub own: bool,
+    pub cancelled: bool,
+    /// It has a Teams link, so it has options.
+    pub online: bool,
+    /// Not an appointment of the user alone: deleting it as the organizer cancels it for others.
+    pub meeting: bool,
+}
+
+/// Somebody who was in a meeting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttendanceInfo {
+    pub name: String,
+    pub joined_at: Option<DateTime<Utc>>,
+    pub left_at: Option<DateTime<Utc>>,
+    pub duration_seconds: u64,
+}
+
+/// The automatic replies as they are set now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AbsenceInfo {
+    pub enabled: bool,
+    pub reply: String,
+    /// None: nobody outside the organization gets a reply.
+    pub external_reply: Option<String>,
+    /// Both None without a time window.
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// An entry of the user's Activity: somebody mentioned them, reacted, called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityInfo {
+    pub id: String,
+    pub kind: &'static str,
+    /// Empty when it is about no conversation, as from an app.
+    pub conversation_id: String,
+    pub message_id: String,
+    pub sender: Option<String>,
+    pub sender_id: Option<String>,
+    pub preview: String,
+    pub emojis: Vec<String>,
+    /// How many of the same it stands for.
+    pub count: u32,
+    pub time: DateTime<Utc>,
+    pub read: bool,
+}
+
+/// What the user typed in a conversation and did not send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftInfo {
+    pub text: String,
+    pub updated_at: DateTime<Utc>,
+    /// It has pictures, files, a quote or a subject, which a new text would take away.
+    pub has_more: bool,
+}
+
+/// A change of the user's own chat list. Nobody else notices it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListChange {
+    Pinned(bool),
+    Muted(bool),
+    Hidden(bool),
+    /// On works for channels only: in a chat the others would see it.
+    Read(bool),
+    /// Into a section, or out of the one the user made.
+    Folder(Option<String>),
+}
+
+/// A change of the sections the user made in the own chat list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderEdit {
+    Create { title: String },
+    Rename { folder_id: String, title: String },
+    Delete { folder_id: String },
+}
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
     fn me_id(&self) -> Option<String>;
 
+    /// Whether the app has a session with Teams, so more than the stored messages can be read.
+    fn connected(&self) -> bool {
+        true
+    }
+
     fn presences<'a>(&'a self, people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>>;
+
+    fn person<'a>(&'a self, _user_id: &'a str) -> SourceFuture<'a, PersonDetails> {
+        Box::pin(async { Err(SourceError::Unsupported("profiles")) })
+    }
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras;
 
@@ -289,6 +487,15 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("get_file")) })
     }
 
+    /// Saves a picture of `message` as it was sent, not scaled down, and as `file` does.
+    fn picture_file<'a>(
+        &'a self,
+        _message: &'a MessageRecord,
+        _image_id: &'a str,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(async { Err(SourceError::Unsupported("saving a picture")) })
+    }
+
     fn reaction_supported(&self, emoji: &str) -> bool;
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)>;
@@ -306,6 +513,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Whether older messages than the stored ones can be loaded at all.
+    fn loads_older(&self) -> bool {
+        true
+    }
+
     /// Loads the next older page of a conversation into the store, as scrolling up does.
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 
@@ -319,6 +531,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         _include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
+    }
+
+    /// [`TeamsSource::calendar`] with details, but complete ones only for the meetings at these
+    /// positions: they cost a request each.
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        _detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        self.calendar(start, end, true)
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
@@ -343,7 +566,165 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("availability")) })
     }
 
+    /// The GIFs the picker of the message box finds.
+    fn gifs(&self, _query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async { Err(SourceError::Unsupported("gifs")) })
+    }
+
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    /// The person with exactly this email address, as the New chat search finds them.
+    fn person_by_email<'a>(&'a self, _email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async { Err(SourceError::Unsupported("person_by_email")) })
+    }
+
+    /// The messages the user saved, newest first, of all conversations.
+    fn saved_messages(&self) -> SourceFuture<'_, Vec<SavedInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading saved messages")) })
+    }
+
+    fn scheduled_messages(&self) -> SourceFuture<'_, Vec<ScheduledInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading scheduled messages")) })
+    }
+
+    /// The ids of the messages pinned in a conversation. Loads those that are not stored yet.
+    fn pinned_messages<'a>(&'a self, _conversation_id: &'a str) -> SourceFuture<'a, Vec<String>> {
+        Box::pin(async { Err(SourceError::Unsupported("reading pinned messages")) })
+    }
+
+    /// `root_id` is the first message of the thread, only in channels.
+    fn set_saved<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        _root_id: Option<&'a str>,
+        _saved: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("saving messages")) })
+    }
+
+    /// The user hears of new replies to this post in a channel.
+    fn set_post_followed<'a>(
+        &'a self,
+        _channel_id: &'a str,
+        _post_id: &'a str,
+        _followed: bool,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("following posts")) })
+    }
+
+    /// The link that opens this message in Teams.
+    fn message_link<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+    ) -> SourceFuture<'a, String> {
+        Box::pin(async { Err(SourceError::Unsupported("message links")) })
+    }
+
+    fn edit_folders(&self, _edit: FolderEdit) -> SourceFuture<'_, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing sections")) })
+    }
+
+    fn change_list<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _kind: ConversationKind,
+        _change: ListChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
+    }
+
+    /// Newest first, as the app last got it.
+    fn activity(&self) -> Result<Vec<ActivityInfo>, SourceError> {
+        Err(SourceError::Unsupported("the activity"))
+    }
+
+    fn mark_activity_read<'a>(&'a self, _id: &'a str) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("the activity")) })
+    }
+
+    /// The chat counts as unread from the message of this time on.
+    fn mark_unread_from<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _time: DateTime<Utc>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("marking as unread")) })
+    }
+
+    /// Who was in the newest meeting of this chat. None when Teams gives no report, as to anybody
+    /// but the organizer.
+    fn attendance<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+    ) -> SourceFuture<'a, Option<Vec<AttendanceInfo>>> {
+        Box::pin(async { Err(SourceError::Unsupported("attendance reports")) })
+    }
+
+    /// The newest first.
+    fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
+        Box::pin(async { Err(SourceError::Unsupported("the call list")) })
+    }
+
+    fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
+        Err(SourceError::Unsupported("calendars"))
+    }
+
+    /// The meetings of one of `calendars`, without details.
+    fn other_calendar<'a>(
+        &'a self,
+        _calendar_id: &'a str,
+        _start: DateTime<Utc>,
+        _end: DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<Meeting>> {
+        Box::pin(async { Err(SourceError::Unsupported("calendars")) })
+    }
+
+    /// The colors of a meeting in the user's own calendar. Nobody else sees them.
+    fn set_categories<'a>(
+        &'a self,
+        _meeting_id: &'a str,
+        _names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("categories")) })
+    }
+
+    /// The same meeting with its details, as `calendar` gives it.
+    fn meeting<'a>(&'a self, _meeting_id: &'a str) -> SourceFuture<'a, Option<Meeting>> {
+        Box::pin(async { Err(SourceError::Unsupported("calendar")) })
+    }
+
+    /// The meeting with this id from `calendar`, of yesterday or the next two months.
+    fn invitation<'a>(&'a self, _meeting_id: &'a str) -> SourceFuture<'a, Option<Invitation>> {
+        Box::pin(async { Err(SourceError::Unsupported("answering invitations")) })
+    }
+
+    fn absence(&self) -> SourceFuture<'_, AbsenceInfo> {
+        Box::pin(async { Err(SourceError::Unsupported("automatic replies")) })
+    }
+
+    /// Runs a change the user accepted.
+    fn change_chat<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _change: ReviewedChange,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing chats")) })
+    }
+
+    fn draft(&self, _conversation_id: &str) -> Result<Option<DraftInfo>, SourceError> {
+        Err(SourceError::Unsupported("drafts"))
+    }
+
+    /// Puts Markdown in place of the draft, or removes the draft.
+    fn replace_draft(
+        &self,
+        _conversation_id: &str,
+        _text: Option<(&str, &[ProposalMention])>,
+    ) -> Result<(), SourceError> {
+        Err(SourceError::Unsupported("drafts"))
     }
 }

@@ -168,9 +168,31 @@ pub struct CalendarEvent {
     /// Whether the organizer lets invited people propose another time. `None` until the details
     /// are read.
     pub allow_time_proposals: Option<bool>,
+    /// Nobody is invited (Teams `isAppointment`). `None` when the calendar does not say.
+    pub appointment: Option<bool>,
 }
 
 impl CalendarEvent {
+    /// Outlook lists the organizer among the attendees, often without the organizer response, so
+    /// they are also known by address or, without one, by name.
+    pub fn is_organizer(&self, attendee: &EventAttendee) -> bool {
+        if attendee.response == ResponseType::Organizer {
+            return true;
+        }
+        match (&attendee.address, &self.organizer_address) {
+            (Some(address), Some(organizer)) => address.eq_ignore_ascii_case(organizer),
+            _ => self.organizer_name.as_deref() == Some(attendee.name.as_str()),
+        }
+    }
+
+    /// Whether there are others in it. A list without the guests says it with `appointment`;
+    /// without that an online event counts as a meeting.
+    pub fn is_meeting(&self) -> bool {
+        let mut attendees = self.attendees.iter();
+        attendees.any(|attendee| !self.is_organizer(attendee))
+            || !self.appointment.unwrap_or(!self.online)
+    }
+
     pub fn outlook_defaults() -> (
         CalendarSource,
         Option<String>,
@@ -228,6 +250,7 @@ impl Default for CalendarEvent {
             categories: Vec::new(),
             reminder: None,
             allow_time_proposals: None,
+            appointment: None,
         }
     }
 }
@@ -630,7 +653,9 @@ fn time_zone(entry: &Value) -> Option<String> {
 }
 
 fn sensitivity(entry: &Value) -> Option<String> {
-    text(entry, "sensitivity").map(|value| value.to_ascii_lowercase())
+    text(entry, "sensitivity")
+        .map(|value| value.to_ascii_lowercase())
+        .or_else(|| flag(entry, "isPrivate").then(|| "private".to_owned()))
 }
 
 fn response_type(entry: &Value) -> ResponseType {
@@ -915,7 +940,9 @@ fn series_flag(entry: &Value) -> bool {
         .get("seriesMasterId")
         .and_then(Value::as_str)
         .is_some()
-        || entry.get("recurrence").is_some()
+        || entry
+            .get("recurrence")
+            .is_some_and(|value| !value.is_null())
 }
 
 fn series_master_id(entry: &Value) -> Option<String> {
@@ -1113,6 +1140,7 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         categories: categories(entry),
         reminder: reminder(entry),
         allow_time_proposals: allow_time_proposals(entry),
+        appointment: entry.get("isAppointment").and_then(Value::as_bool),
     })
 }
 
@@ -1520,18 +1548,48 @@ mod tests {
     }
 
     #[test]
-    fn the_organizer_flag_and_calendar_uid_are_read() {
+    fn the_organizer_and_appointment_flags_and_the_calendar_uid_are_read() {
         let body = serde_json::json!({"value": [{
             "objectId": "a",
             "startTime": "2026-10-12T08:30:00Z",
             "endTime": "2026-10-12T09:00:00Z",
             "isOrganizer": true,
+            "isAppointment": true,
             "myResponseType": "Accepted",
             "iCalUid": "uid-a"
         }]});
         let events = parse_calendar_events(&body);
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
+        assert_eq!(events[0].appointment, Some(true));
+    }
+
+    #[test]
+    fn a_teams_private_flag_reads_as_private_sensitivity() {
+        let entry = |id: &str, private: bool| {
+            serde_json::json!({
+                "objectId": id,
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "isPrivate": private
+            })
+        };
+        let body = serde_json::json!({"value": [entry("a", true), entry("b", false)]});
+        let events = parse_calendar_events(&body);
+        assert_eq!(events[0].sensitivity.as_deref(), Some("private"));
+        assert_eq!(events[1].sensitivity, None);
+    }
+
+    #[test]
+    fn a_null_recurrence_is_no_series() {
+        let body = serde_json::json!({"value": [{
+            "objectId": "a",
+            "startTime": "2026-10-12T08:30:00Z",
+            "endTime": "2026-10-12T09:00:00Z",
+            "type": "singleInstance",
+            "recurrence": null
+        }]});
+        assert!(!parse_calendar_events(&body)[0].series);
     }
 
     #[test]

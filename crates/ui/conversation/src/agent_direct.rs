@@ -5,17 +5,21 @@ use std::sync::Arc;
 
 mod files;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
-use store::{MessageRecord, OutboxTarget};
+use mcp::{
+    ForwardedFrom, MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome,
+    ReactionProposal,
+};
+use store::{MessageImportance, MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
 use crate::app_state::AppState;
 use crate::backend::Engine;
+use crate::delivery_options::{UrgentAvailability, urgent_too_many_members};
 use crate::i18n::tr;
 use crate::notice::short_error;
-use crate::outbox::{deliver, new_outbox_id, outbox_record};
+use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
@@ -98,17 +102,32 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
     }
 }
 
-pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
+pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) -> bool {
     let conversation_id = entry.proposal.conversation_id.clone();
     let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
     let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
         agent_api::hold_for_review(&conversation_id, cx);
-        return;
+        return false;
     };
     if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, reason, cx);
-        return;
+        return false;
+    }
+    if let Some(reason) = urgent_refusal(state.read(cx), &entry.proposal) {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, reason, cx);
+        return false;
+    }
+    if let Some(from) = entry.proposal.forward.clone() {
+        return forward(state, engine, entry.proposal, from, cx);
+    }
+    if let Some(send_at) = entry.proposal.send_at
+        && send_at <= Utc::now()
+    {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+        return false;
     }
     let in_channel = destination == Destination::Channel;
     let target_message = entry
@@ -116,13 +135,15 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         .reply_to_message_id
         .as_deref()
         .and_then(|message_id| message(state, &conversation_id, message_id, cx));
-    if !entry.proposal.files.is_empty()
+    if (!entry.proposal.files.is_empty()
+        || (in_channel
+            && (entry.proposal.send_at.is_some() || !entry.proposal.messages.is_empty())))
         && entry.proposal.reply_to_message_id.is_some()
         && target_message.is_none()
     {
         agent_api::hold_for_review(&conversation_id, cx);
         agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
-        return;
+        return false;
     }
     let Route {
         target,
@@ -144,15 +165,26 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         thread_root_id,
         outgoing: outgoing_for(&entry, quote, destination),
     };
+    if let Some(send_at) = entry.proposal.send_at {
+        return schedule(state, engine, entry.proposal, delivery, send_at, cx);
+    }
+    agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
-        return;
+        return true;
+    }
+    if !agent_api::take_for_sending(&entry.proposal, delivery.target, cx) {
+        return false;
+    }
+    if !entry.proposal.messages.is_empty() {
+        send_batch(state, engine, entry.proposal, delivery, cx);
+        return true;
     }
     if let Some(record) = delivery.record() {
         state.read(cx).store.put_outbox(&record).ok();
     }
-    agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
+    true
 }
 
 /// Why the draft's files cannot go to this conversation: the composer refuses them there too.
@@ -163,6 +195,17 @@ pub(crate) fn files_refusal(
 ) -> Option<String> {
     let refused = !files.is_empty() && state.chat_has_external_member(conversation_id);
     refused.then(|| tr("attachments.files_external"))
+}
+
+/// Why an urgent draft cannot go: Teams offers Urgent only in some chats.
+pub(crate) fn urgent_refusal(state: &AppState, proposal: &Proposal) -> Option<String> {
+    let availability = state.urgent_availability(&proposal.conversation_id, false);
+    match availability {
+        _ if proposal.importance != MessageImportance::Urgent => None,
+        UrgentAvailability::Available => None,
+        UrgentAvailability::Disabled => Some(urgent_too_many_members()),
+        UrgentAvailability::Hidden => Some(tr("proposal.no_urgent")),
+    }
 }
 
 struct Delivery {
@@ -184,6 +227,506 @@ impl Delivery {
             Utc::now(),
         )
     }
+}
+
+pub(crate) fn delivery_result(
+    result: &Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>,
+) -> mcp::DeliveryResult {
+    match result {
+        Ok(Ok(Delivered::Complete { message_id })) => Ok(message_id.clone()),
+        Ok(Ok(Delivered::WithoutBanner)) => Ok(None),
+        Ok(Err(error)) => Err(short_error(error)),
+        Err(error) => Err(short_error(error)),
+    }
+}
+
+/// The draft stays on its card until Teams has taken it, so a failure can be tried again.
+fn schedule(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    delivery: Delivery,
+    send_at: DateTime<Utc>,
+    cx: &mut App,
+) -> bool {
+    if !agent_api::owns_store(engine.store(), cx) {
+        agent_api::hold_for_review(&proposal.conversation_id, cx);
+        return false;
+    }
+    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+        return false;
+    };
+    if !hub.may_upload(&proposal, delivery.target) {
+        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        return false;
+    }
+    agent_api::expect_delivery(&proposal.id, &delivery.id, cx);
+    let Delivery {
+        id: delivery_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    } = delivery;
+    let html = outgoing.html();
+    let mentions = outgoing.mentions;
+    let quoted_ids: Vec<String> = (outgoing.replies.into_iter())
+        .map(|reply| reply.message_id)
+        .collect();
+    let receiver = runtime::spawn({
+        let engine = engine.clone();
+        async move {
+            engine
+                .schedule_message_with_extras(
+                    &conversation_id,
+                    thread_root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    teams_core::ScheduledExtras {
+                        quoted_ids: &quoted_ids,
+                        ..Default::default()
+                    },
+                    send_at,
+                )
+                .await
+        }
+    });
+    let state = state.downgrade();
+    cx.spawn(async move |cx| {
+        let result = match receiver.await {
+            Ok(Ok((draft, _))) => Ok(draft),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        };
+        cx.update(|cx| match result {
+            // The right to write without a review may have ended during the request.
+            Ok(draft) if !hub.may_upload(&proposal, target) => {
+                cancel(&state, engine, draft, cx);
+                agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+            }
+            Ok(draft) if agent_api::take_sent(&proposal, cx) => {
+                state
+                    .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                    .ok();
+                agent_api::settle_delivery(&delivery_id, Ok(None), cx);
+            }
+            // Discarded while the request was on its way.
+            Ok(draft) => cancel(&state, engine, draft, cx),
+            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+        });
+    })
+    .detach();
+    true
+}
+
+/// Like `schedule`: the draft stays on its card until Teams has taken it.
+fn forward(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    from: ForwardedFrom,
+    cx: &mut App,
+) -> bool {
+    let target_id = proposal.conversation_id.clone();
+    if message(state, &from.conversation_id, &from.message_id, cx).is_none() {
+        agent_api::hold_for_review(&target_id, cx);
+        agent_api::fail_proposal(&target_id, tr("agent_run.message_gone"), cx);
+        return false;
+    }
+    if !agent_api::owns_store(engine.store(), cx) {
+        agent_api::hold_for_review(&target_id, cx);
+        return false;
+    }
+    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+        return false;
+    };
+    if !hub.may_upload(&proposal, OutboxTarget::Flat) {
+        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        return false;
+    }
+    let delivery_id = new_outbox_id();
+    agent_api::expect_delivery(&proposal.id, &delivery_id, cx);
+    let comment = proposal.text.clone();
+    let receiver = runtime::spawn(async move {
+        engine
+            .forward_messages(
+                &from.conversation_id,
+                &target_id,
+                &[from.message_id],
+                &comment,
+            )
+            .await
+    });
+    cx.spawn(async move |cx| {
+        let result = match receiver.await {
+            Ok(Ok(sent)) => Ok(sent.message_id),
+            Ok(Err(error)) => Err(short_error(&error)),
+            Err(error) => Err(short_error(&error)),
+        };
+        cx.update(|cx| match result {
+            Ok(message_id) => {
+                agent_api::take_sent(&proposal, cx);
+                let message_id = Some(message_id).filter(|id| !id.is_empty());
+                agent_api::settle_delivery(&delivery_id, Ok(message_id), cx);
+            }
+            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+        });
+    })
+    .detach();
+    true
+}
+
+const NAMING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// When this fails too, the message shows in the conversation, where the user can delete it.
+fn cancel(
+    state: &WeakEntity<AppState>,
+    engine: Arc<Engine>,
+    draft: teams_core::ScheduledDraft,
+    cx: &mut App,
+) {
+    let (draft_id, client_id) = (draft.id.clone(), draft.client_message_id.clone());
+    let receiver = runtime::spawn(async move {
+        // Teams sometimes names a new draft only after a while.
+        let draft_id = if draft_id.is_empty() {
+            tokio::time::sleep(NAMING_WAIT).await;
+            let known = engine.scheduled_messages().await?.into_iter();
+            known
+                .filter(|known| known.client_message_id == client_id)
+                .map(|known| known.id)
+                .next()
+                .ok_or(teams_core::Error::UnknownConversation(client_id))?
+        } else {
+            draft_id
+        };
+        engine.cancel_scheduled(&draft_id).await
+    });
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        if !matches!(receiver.await, Ok(Ok(()))) {
+            state
+                .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
+                .ok();
+        }
+    })
+    .detach();
+}
+
+fn typing_pause(text: &str) -> std::time::Duration {
+    let chars = text.chars().count() as u64;
+    std::time::Duration::from_millis((800 + chars * 35).clamp(800, 4500))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HoldReason {
+    Typing(String),
+    Reply,
+    AccessEnded,
+}
+
+impl HoldReason {
+    fn notice(&self, held_count: usize) -> String {
+        let count = held_count.to_string();
+        match self {
+            Self::Typing(name) => crate::i18n::tr_with(
+                "proposal.batch_held_typing",
+                &[("count", &count), ("name", name)],
+            ),
+            Self::Reply => crate::i18n::tr_with("proposal.batch_held_reply", &[("count", &count)]),
+            Self::AccessEnded => {
+                crate::i18n::tr_with("proposal.batch_held_access", &[("count", &count)])
+            }
+        }
+    }
+
+    fn event_reason(&self) -> String {
+        match self {
+            Self::Typing(_) | Self::Reply => "interrupted".to_owned(),
+            Self::AccessEnded => "access_ended".to_owned(),
+        }
+    }
+}
+
+fn interrupted_by_other(
+    state: &WeakEntity<AppState>,
+    conversation_id: &str,
+    thread_root_id: Option<&str>,
+    started_at: chrono::DateTime<Utc>,
+    me: Option<&str>,
+    cx: &App,
+) -> Option<HoldReason> {
+    let state = state.upgrade()?;
+    let state = state.read(cx);
+    if thread_root_id.is_none() {
+        let typers = state.typing.names(conversation_id);
+        if let Some(first) = typers.first() {
+            return Some(HoldReason::Typing(first.clone()));
+        }
+    }
+    let me = me?;
+    // Asked several times a second: a whole thread is read only when something new is there.
+    state
+        .store
+        .first_message_after_from_others(conversation_id, Some(started_at), me)
+        .ok()
+        .flatten()?;
+    if let Some(root_id) = thread_root_id {
+        let interrupted = state
+            .store
+            .thread_messages(conversation_id, root_id)
+            .ok()
+            .is_some_and(|messages| {
+                messages.into_iter().any(|msg| {
+                    !msg.deleted
+                        && msg.created_at > started_at
+                        && msg.sender_id.as_deref() != Some(me)
+                })
+            });
+        return interrupted.then_some(HoldReason::Reply);
+    }
+    Some(HoldReason::Reply)
+}
+
+fn latest_timestamp(
+    store: &store::Store,
+    conversation_id: &str,
+    thread_root_id: Option<&str>,
+) -> chrono::DateTime<Utc> {
+    if let Some(root_id) = thread_root_id {
+        return store
+            .thread_messages(conversation_id, root_id)
+            .ok()
+            .and_then(|messages| messages.into_iter().map(|msg| msg.created_at).max())
+            .unwrap_or_else(Utc::now);
+    }
+    store
+        .newest_message_at(conversation_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(Utc::now)
+}
+
+/// The mentions of one message of the batch, in the order of its text: they are matched one after
+/// the other. `mentions` are those of all messages together.
+fn filter_mentions(
+    mentions: &[teams_core::MentionInput],
+    text: &str,
+) -> Vec<teams_core::MentionInput> {
+    let mut placed: Vec<(usize, &teams_core::MentionInput)> = Vec::new();
+    for (index, mention) in mentions.iter().enumerate() {
+        let same = |other: &&teams_core::MentionInput| other.text == mention.text;
+        let earlier = mentions[..index].iter().filter(same).count();
+        let at = mcp::mentioned_at(text, &mention.text);
+        placed.extend(at.get(earlier).map(|at| (*at, mention)));
+    }
+    // "@Ann Lee" is not also a mention of Ann.
+    placed.sort_by_key(|(at, mention)| (*at, std::cmp::Reverse(mention.text.len())));
+    placed.dedup_by_key(|(at, _)| *at);
+    placed.into_iter().map(|(_, it)| it.clone()).collect()
+}
+
+fn send_batch(
+    state: &Entity<AppState>,
+    engine: Arc<Engine>,
+    proposal: Proposal,
+    delivery: Delivery,
+    cx: &mut App,
+) {
+    let Delivery {
+        id: delivery_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    } = delivery;
+    let started_at = latest_timestamp(
+        &state.read(cx).store,
+        &conversation_id,
+        thread_root_id.as_deref(),
+    );
+    let me = engine.me().map(|person| person.user_id);
+    let weak_state = state.downgrade();
+    let messages = proposal.messages.clone();
+    let base_mentions = outgoing.mentions;
+    let first_replies = outgoing.replies;
+
+    cx.spawn(async move |cx| {
+        let mut sent = Vec::new();
+        let mut last_message_id = None;
+        let mut reason = None;
+        let mut hold_notice: Option<HoldReason> = None;
+
+        for (index, text) in messages.iter().enumerate() {
+            // The first one goes at once, like any accepted draft.
+            if index > 0 {
+                let can_continue =
+                    cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                if !can_continue {
+                    let hold = HoldReason::AccessEnded;
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
+                if let Some(hold) = cx.update(|cx| {
+                    interrupted_by_other(
+                        &weak_state,
+                        &conversation_id,
+                        thread_root_id.as_deref(),
+                        started_at,
+                        me.as_deref(),
+                        cx,
+                    )
+                }) {
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
+
+                let typing_engine = engine.clone();
+                let typing_conv = conversation_id.clone();
+                let typing_root = thread_root_id.clone();
+                let _ = runtime::spawn(async move {
+                    typing_engine
+                        .send_typing(&typing_conv, typing_root.as_deref())
+                        .await
+                })
+                .await;
+
+                let pause = typing_pause(text);
+                let tick = std::time::Duration::from_millis(200);
+                let mut elapsed = std::time::Duration::ZERO;
+                let mut paused_by_other: Option<HoldReason> = None;
+                while elapsed < pause {
+                    let step = tick.min(pause - elapsed);
+                    cx.background_executor().timer(step).await;
+                    elapsed += step;
+                    let can_continue =
+                        cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                    if !can_continue {
+                        paused_by_other = Some(HoldReason::AccessEnded);
+                        break;
+                    }
+                    if let Some(hold) = cx.update(|cx| {
+                        interrupted_by_other(
+                            &weak_state,
+                            &conversation_id,
+                            thread_root_id.as_deref(),
+                            started_at,
+                            me.as_deref(),
+                            cx,
+                        )
+                    }) {
+                        paused_by_other = Some(hold);
+                        break;
+                    }
+                }
+                if let Some(hold) = paused_by_other {
+                    reason = Some(hold.event_reason());
+                    hold_notice = Some(hold);
+                    break;
+                }
+            }
+
+            let msg_outgoing = Outgoing {
+                banner: None,
+                draft: teams_core::Draft::from_markdown(text),
+                subject: None,
+                mentions: filter_mentions(&base_mentions, text),
+                replies: if index == 0 {
+                    first_replies.clone()
+                } else {
+                    Vec::new()
+                },
+                edit: None,
+                images: Vec::new(),
+                files: Vec::new(),
+                link_preview: None,
+                importance: Default::default(),
+            };
+            let msg_delivery = Delivery {
+                id: new_outbox_id(),
+                conversation_id: conversation_id.clone(),
+                target,
+                thread_root_id: thread_root_id.clone(),
+                outgoing: msg_outgoing.clone(),
+            };
+            let store = engine.store().clone();
+            if let Some(record) = msg_delivery.record() {
+                store.put_outbox(&record).ok();
+                cx.update(|cx| {
+                    if let Some(state) = weak_state.upgrade() {
+                        state.update(cx, |state, cx| {
+                            state.outbox_changed(conversation_id.clone(), cx);
+                        });
+                    }
+                });
+            }
+
+            let send_engine = engine.clone();
+            let send_conv = conversation_id.clone();
+            let send_root = thread_root_id.clone();
+            let result = runtime::spawn(async move {
+                deliver(
+                    &send_engine,
+                    &send_conv,
+                    target,
+                    send_root.as_deref(),
+                    &msg_outgoing,
+                )
+                .await
+            })
+            .await;
+            match delivery_result(&result) {
+                Ok(message_id) => {
+                    store.delete_outbox(&msg_delivery.id).ok();
+                    cx.update(|cx| {
+                        if let Some(state) = weak_state.upgrade() {
+                            state.update(cx, |state, cx| {
+                                state.outbox_changed(conversation_id.clone(), cx);
+                            });
+                        }
+                    });
+                    sent.push(text.clone());
+                    if message_id.is_some() {
+                        last_message_id = message_id;
+                    }
+                }
+                Err(error) => {
+                    store.mark_outbox_failed(&msg_delivery.id, &error).ok();
+                    cx.update(|cx| {
+                        if let Some(state) = weak_state.upgrade() {
+                            state.update(cx, |state, cx| {
+                                state.outbox_changed(conversation_id.clone(), cx);
+                            });
+                        }
+                    });
+                    reason = Some(error);
+                    break;
+                }
+            }
+        }
+
+        let held: Vec<String> = messages.into_iter().skip(sent.len()).collect();
+        let held_count = held.len();
+        let delivery = if sent.is_empty() {
+            Err(reason.clone().unwrap_or_else(|| "interrupted".to_owned()))
+        } else {
+            Ok(last_message_id)
+        };
+        let _ = cx.update(|cx| {
+            if held_count > 0
+                && let Some(hold) = hold_notice
+                && let Some(state) = weak_state.upgrade()
+            {
+                state.update(cx, |state, cx| {
+                    state.raise_notice(hold.notice(held_count), None, cx);
+                });
+            }
+            agent_api::report_message_batch(&proposal.id, &conversation_id, sent, held, reason, cx);
+            agent_api::settle_delivery(&delivery_id, delivery, cx);
+        });
+    })
+    .detach();
 }
 
 fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Delivery, cx: &mut App) {
@@ -213,7 +756,9 @@ fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Deliv
     });
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let failure = match receiver.await {
+        let result = receiver.await;
+        cx.update(|cx| agent_api::settle_delivery(&outbox_id, delivery_result(&result), cx));
+        let failure = match result {
             Ok(Ok(_)) => None,
             Ok(Err(error)) => Some(short_error(&error)),
             Err(error) => Some(short_error(&error)),
@@ -483,5 +1028,112 @@ mod tests {
         );
         entry.proposal.conversation_id = "own".into();
         assert_eq!(refusal(&state, &entry), None);
+    }
+
+    #[test]
+    fn typing_pause_grows_with_message_length_and_clamps() {
+        let short = super::typing_pause("hi");
+        let medium = super::typing_pause(&"a".repeat(50));
+        let long = super::typing_pause(&"a".repeat(500));
+        assert!(short < medium);
+        assert!(medium < long);
+        assert_eq!(long, std::time::Duration::from_millis(4500));
+    }
+
+    #[test]
+    fn filter_mentions_uses_whole_word_case_insensitive_boundaries() {
+        let ann = teams_core::MentionInput::user("u1", "Ann");
+        let anna = teams_core::MentionInput::user("u2", "Anna");
+        let mentions = [ann.clone(), anna.clone()];
+        let only_anna = super::filter_mentions(&mentions, "Hello @Anna!");
+        assert_eq!(only_anna.len(), 1);
+        assert_eq!(only_anna[0].text, "Anna");
+
+        let lower_ann = super::filter_mentions(&mentions, "Hi @ann, see this");
+        assert_eq!(lower_ann.len(), 1);
+        assert_eq!(lower_ann[0].text, "Ann");
+    }
+
+    #[test]
+    fn each_message_of_a_batch_has_its_mentions_in_the_order_of_its_text() {
+        let named = |names: &[&str]| -> Vec<_> {
+            let input = |name: &&str| teams_core::MentionInput::user(*name, *name);
+            names.iter().map(input).collect()
+        };
+        let texts = |mentions: &[&str], text: &str| -> Vec<String> {
+            let found = super::filter_mentions(&named(mentions), text);
+            found.into_iter().map(|mention| mention.text).collect()
+        };
+        assert_eq!(texts(&["Ann", "Bob"], "@Bob then @Ann"), ["Bob", "Ann"]);
+        // Named once in each of two messages.
+        assert_eq!(texts(&["Ann", "Bob", "Ann"], "@Ann again"), ["Ann"]);
+        assert_eq!(texts(&["Ann", "Ann"], "@Ann and @Ann"), ["Ann", "Ann"]);
+        assert_eq!(texts(&["Ann", "Ann Lee"], "Hi @Ann Lee"), ["Ann Lee"]);
+    }
+
+    #[gpui_kit::test]
+    fn interrupted_by_other_respects_channel_threads_and_typing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let t0 = chrono::Utc::now() - chrono::Duration::seconds(10);
+        store
+            .upsert_messages(&[
+                MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "root1".to_owned(),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0,
+                    body_html: "<p>root</p>".to_owned(),
+                    ..MessageRecord::default()
+                },
+                MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "other_thread".to_owned(),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0 + chrono::Duration::seconds(5),
+                    body_html: "<p>unrelated</p>".to_owned(),
+                    ..MessageRecord::default()
+                },
+            ])
+            .unwrap();
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let weak = app.downgrade();
+        cx.update(|cx| {
+            // Unrelated channel thread post does NOT interrupt thread root1.
+            assert!(
+                super::interrupted_by_other(&weak, "ch1", Some("root1"), t0, Some("me"), cx)
+                    .is_none()
+            );
+            // A reply in thread root1 DOES interrupt.
+            store
+                .upsert_messages(&[MessageRecord {
+                    conversation_id: "ch1".to_owned(),
+                    message_id: "reply1".to_owned(),
+                    reply_to_id: Some("root1".to_owned()),
+                    sender_id: Some("other".to_owned()),
+                    created_at: t0 + chrono::Duration::seconds(6),
+                    body_html: "<p>reply</p>".to_owned(),
+                    ..MessageRecord::default()
+                }])
+                .unwrap();
+            assert_eq!(
+                super::interrupted_by_other(&weak, "ch1", Some("root1"), t0, Some("me"), cx),
+                Some(super::HoldReason::Reply)
+            );
+            // Chat typing interrupts when thread_root_id is None.
+            app.update(cx, |state, _| {
+                state.typing.start(
+                    "chat1",
+                    "u1",
+                    "Ada",
+                    std::time::Instant::now(),
+                    chrono::Utc::now(),
+                );
+            });
+            assert_eq!(
+                super::interrupted_by_other(&weak, "chat1", None, t0, Some("me"), cx),
+                Some(super::HoldReason::Typing("Ada".to_owned()))
+            );
+        });
     }
 }

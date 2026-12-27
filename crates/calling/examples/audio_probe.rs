@@ -42,9 +42,11 @@ mod probe {
         IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
         eRender,
     };
+    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ,
     };
+    use windows::Win32::System::Variant::VT_LPWSTR;
 
     const CHANNELS: u16 = 2;
     const BITS: u16 = 16;
@@ -73,16 +75,18 @@ mod probe {
                 let store = device
                     .OpenPropertyStore(STGM_READ)
                     .map_err(|error| failed("properties", error))?;
-                let value = store
+                let mut value = store
                     .GetValue(&PKEY_Device_FriendlyName)
                     .map_err(|error| failed("name", error))?;
-                let name = value
-                    .Anonymous
-                    .Anonymous
-                    .Anonymous
-                    .pwszVal
-                    .to_string()
-                    .unwrap_or_default();
+                // The tag names the field of the union that is set.
+                let name = match value.Anonymous.Anonymous.vt {
+                    VT_LPWSTR => {
+                        let text = value.Anonymous.Anonymous.Anonymous.pwszVal;
+                        text.to_string().unwrap_or_default()
+                    }
+                    _ => String::new(),
+                };
+                let _ = PropVariantClear(&mut value);
                 if name.contains(name_part) {
                     return Ok(device);
                 }

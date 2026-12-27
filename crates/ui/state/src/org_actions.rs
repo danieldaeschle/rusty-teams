@@ -206,6 +206,16 @@ impl AppState {
         true
     }
 
+    /// Cancel foreground operations before the owning engine or organization
+    /// leaves, even when its conversation view will not render again.
+    pub(crate) fn cancel_org_foreground_operations(&mut self) {
+        for flag in self.org_leave_cancellations.drain(..) {
+            if let Some(flag) = flag.upgrade() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
@@ -215,6 +225,7 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
+            self.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&self.store);
             self.reload_chat_settings(cx);
             self.refresh_caption_attribution(cx);
             self.reload_spellcheck_settings(cx);
@@ -224,11 +235,7 @@ impl AppState {
             self.times_left += 1;
             // Do this synchronously: the old shell may never render again, and
             // a Graph preflight can finish before another view observes us.
-            for flag in self.org_leave_cancellations.drain(..) {
-                if let Some(flag) = flag.upgrade() {
-                    flag.store(true, Ordering::Release);
-                }
-            }
+            self.cancel_org_foreground_operations();
         }
     }
 

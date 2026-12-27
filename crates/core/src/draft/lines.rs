@@ -586,6 +586,21 @@ impl Draft {
         self.lines[last + 1] = LineKind::Text;
         Some(end + 1)
     }
+    /// Down on the last line of a code block that ends the draft: a text line below it.
+    pub fn leave_code_block_at_end(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let end = self.text.len();
+        let last = self.lines.len().checked_sub(1)?;
+        if cursor > end
+            || !matches!(self.lines[last], LineKind::Code(_))
+            || self.line_at(cursor) != last
+        {
+            return None;
+        }
+        self.splice(end..end, "\n", &[]);
+        self.lines[last + 1] = LineKind::Text;
+        Some(end + 1)
+    }
     pub fn slice(&self, range: Range<usize>) -> Vec<DraftLine> {
         let mut lines = Vec::new();
         // The part of each line taken, to give it the marks on it.

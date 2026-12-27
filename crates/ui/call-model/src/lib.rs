@@ -1,4 +1,5 @@
 pub mod agenda;
+pub mod alone;
 pub mod background;
 pub mod bubbles;
 pub mod calendar_list;
@@ -28,6 +29,7 @@ pub mod ring;
 pub mod share_view;
 pub mod side_panel;
 pub mod slot_select;
+pub mod speaker_level;
 pub mod stage_layout;
 pub mod stage_split;
 pub mod transcript;

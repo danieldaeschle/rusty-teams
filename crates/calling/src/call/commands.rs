@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
 use tokio::sync::Mutex;
 
 use super::setup::{DriveState, DriveStep};
@@ -604,6 +605,10 @@ pub(super) async fn on_command(
                 control,
                 timeline,
             );
+        }
+        Some(CallCommand::SetSpeakerVolume(percent)) => {
+            s.factory.set_adm_playout_gain(f32::from(percent) / 100.0);
+            timeline.record("speaker volume", format!("{percent} %"));
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
@@ -1649,8 +1654,9 @@ pub(super) async fn on_command(
             if cleared_switch {
                 s.switch_held = false;
             }
-            if !s.remote_set {
-                if !hold && (cleared_switch || s.hold_requested == Some(true)) {
+            // A hold asked for this early stays requested until the other side has answered.
+            if !s.remote_set && !hold {
+                if cleared_switch || s.hold_requested == Some(true) {
                     s.hold_requested = None;
                     mic_start::silence_sent_audio(s, live, control);
                     settle_direct_hold(s, control);
