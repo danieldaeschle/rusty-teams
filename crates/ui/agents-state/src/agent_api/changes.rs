@@ -52,14 +52,14 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
-        ReviewedChange::TransferCall { .. } => "calls.chrome.audio_call",
-        ReviewedChange::ReactInCall { .. } => "calls.chrome.video_call",
-        ReviewedChange::AddCallParticipants { .. } => "agent_api.add_people",
-        ReviewedChange::RemoveCallParticipants { .. } => "agent_api.remove_people",
-        ReviewedChange::SetCallParticipants { .. } => "common.save",
-        ReviewedChange::AdmitCallParticipants { .. } => "admit",
-        ReviewedChange::DenyCallParticipants { .. } => "deny",
-        ReviewedChange::StartCallShare { .. } => "calls.chrome.share_window",
+        ReviewedChange::TransferCall { .. } => "calls.chrome.transfer",
+        ReviewedChange::ReactInCall { .. } => "calls.chrome.reactions",
+        ReviewedChange::AddCallParticipants { .. } => "state.label.add_people",
+        ReviewedChange::RemoveCallParticipants { .. } => "common.remove",
+        ReviewedChange::SetCallParticipants { .. } => "calls.chrome.call_options",
+        ReviewedChange::AdmitCallParticipants { .. } => "common.admit",
+        ReviewedChange::DenyCallParticipants { .. } => "common.deny",
+        ReviewedChange::StartCallShare { .. } => "calls.chrome.share",
     })
 }
 
@@ -552,6 +552,9 @@ fn apply_live_call_change(
 ) -> Option<ChangeOutcome> {
     let outcome = match change {
         ReviewedChange::TransferCall { person } => app.update(cx, |state, cx| {
+            if !state.can_transfer_call() {
+                return ChangeOutcome::Failed;
+            }
             let candidate = state.transfer_candidates().into_iter().find(|it| {
                 it.user_id.as_deref() == Some(person.user_id.as_str()) || it.mri == person.user_id
             });
@@ -565,36 +568,55 @@ fn apply_live_call_change(
             let Some(reaction) = calling::Reaction::from_name(emoji) else {
                 return ChangeOutcome::Failed;
             };
-            if state.call.is_none() {
+            let allowed = state
+                .call
+                .as_ref()
+                .is_some_and(|call| call.model.is_active() && call.model.has_reaction_controls());
+            if !allowed {
                 return ChangeOutcome::Failed;
             }
             state.send_call_reaction(reaction, cx);
             ChangeOutcome::Done
         }),
         ReviewedChange::AddCallParticipants { people } => app.update(cx, |state, cx| {
-            if state.call.is_none() {
+            if !state
+                .call
+                .as_ref()
+                .is_some_and(|call| call.model.can_invite())
+            {
                 return ChangeOutcome::Failed;
             }
             let candidates = state.invite_candidates();
-            let mut any = false;
-            for person in people {
-                if let Some(candidate) = candidates.iter().find(|it| {
-                    it.user_id.as_deref() == Some(person.user_id.as_str())
-                        || it.mri == person.user_id
-                }) {
-                    state.invite_call_person(candidate.clone(), cx);
-                    any = true;
-                }
+            let chosen: Vec<_> = people
+                .iter()
+                .filter_map(|person| {
+                    candidates
+                        .iter()
+                        .find(|it| {
+                            it.user_id.as_deref() == Some(person.user_id.as_str())
+                                || it.mri == person.user_id
+                        })
+                        .cloned()
+                })
+                .collect();
+            if chosen.len() != people.len() {
+                return ChangeOutcome::Failed;
             }
-            if any {
-                ChangeOutcome::Done
-            } else {
-                ChangeOutcome::Failed
+            for candidate in chosen {
+                state.invite_call_person(candidate, cx);
             }
+            ChangeOutcome::Done
         }),
         ReviewedChange::RemoveCallParticipants { people } => app.update(cx, |state, cx| {
+            if !state
+                .call
+                .as_ref()
+                .is_some_and(|call| call.model.can_manage())
+            {
+                return ChangeOutcome::Failed;
+            }
             let mris = matching_mris(state, people);
-            if mris.is_empty() {
+            if mris.len() != people.len() {
                 return ChangeOutcome::Failed;
             }
             for mri in mris {
@@ -610,10 +632,16 @@ fn apply_live_call_change(
             spotlight,
             role,
         } => app.update(cx, |state, cx| {
-            if state.call.is_none() {
+            let Some(call) = state.call.as_ref() else {
                 return ChangeOutcome::Failed;
-            }
+            };
             if *everyone {
+                if *muted && !call.model.can_manage() {
+                    return ChangeOutcome::Failed;
+                }
+                if *hand_off && (!call.model.can_lower_hands() || !call.model.any_hand_raised()) {
+                    return ChangeOutcome::Failed;
+                }
                 if *muted {
                     state.mute_all_call(cx);
                 }
@@ -623,7 +651,7 @@ fn apply_live_call_change(
                 return ChangeOutcome::Done;
             }
             let mris = matching_mris(state, people);
-            if mris.is_empty() {
+            if mris.len() != people.len() {
                 return ChangeOutcome::Failed;
             }
             let parsed_role = role.as_deref().and_then(|value| match value {
@@ -631,6 +659,17 @@ fn apply_live_call_change(
                 "attendee" => Some(calling::MeetingRole::Attendee),
                 _ => None,
             });
+            if (*muted || spotlight.is_some())
+                && !(call.model.can_manage() && call.model.is_active())
+            {
+                return ChangeOutcome::Failed;
+            }
+            if *hand_off && !call.model.can_lower_hands() {
+                return ChangeOutcome::Failed;
+            }
+            if parsed_role.is_some() && !mris.iter().all(|mri| call.model.can_change_roles(mri)) {
+                return ChangeOutcome::Failed;
+            }
             for mri in mris {
                 if *muted {
                     state.mute_call_participant(mri.clone(), cx);
@@ -655,7 +694,10 @@ fn apply_live_call_change(
         }),
         ReviewedChange::AdmitCallParticipants { people, everyone } => {
             app.update(cx, |state, cx| {
-                if state.call.is_none() {
+                let allowed = state.call.as_ref().is_some_and(|call| {
+                    call.model.can_admit() && !call.model.lobby_guests().is_empty()
+                });
+                if !allowed {
                     return ChangeOutcome::Failed;
                 }
                 if *everyone {
@@ -663,7 +705,7 @@ fn apply_live_call_change(
                     return ChangeOutcome::Done;
                 }
                 let mris = matching_mris(state, people);
-                if mris.is_empty() {
+                if mris.len() != people.len() {
                     return ChangeOutcome::Failed;
                 }
                 for mri in mris {
@@ -673,8 +715,15 @@ fn apply_live_call_change(
             })
         }
         ReviewedChange::DenyCallParticipants { people } => app.update(cx, |state, cx| {
+            if !state
+                .call
+                .as_ref()
+                .is_some_and(|call| call.model.can_admit())
+            {
+                return ChangeOutcome::Failed;
+            }
             let mris = matching_mris(state, people);
-            if mris.is_empty() {
+            if mris.len() != people.len() {
                 return ChangeOutcome::Failed;
             }
             for mri in mris {
@@ -775,5 +824,50 @@ mod tests {
         assert_eq!(off.internal_message, "Away");
         let text = detail(&ReviewedChange::SetAbsence(change)).unwrap();
         assert!(text.starts_with("Away\n"), "{text}");
+    }
+
+    #[test]
+    fn live_call_changes_have_valid_labels_and_details() {
+        let bob = mcp::ProposalMention {
+            user_id: "8:orgid:bob".to_owned(),
+            name: "Bob".to_owned(),
+        };
+        let samples = [
+            ReviewedChange::TransferCall {
+                person: bob.clone(),
+            },
+            ReviewedChange::ReactInCall {
+                emoji: "like".to_owned(),
+            },
+            ReviewedChange::AddCallParticipants {
+                people: vec![bob.clone()],
+            },
+            ReviewedChange::RemoveCallParticipants {
+                people: vec![bob.clone()],
+            },
+            ReviewedChange::SetCallParticipants {
+                people: vec![bob.clone()],
+                everyone: false,
+                muted: true,
+                hand_off: false,
+                spotlight: Some(true),
+                role: Some("presenter".to_owned()),
+            },
+            ReviewedChange::AdmitCallParticipants {
+                people: vec![bob.clone()],
+                everyone: false,
+            },
+            ReviewedChange::DenyCallParticipants { people: vec![bob] },
+            ReviewedChange::StartCallShare {
+                source_id: 1,
+                name: "Screen 1".to_owned(),
+                sound: Some(true),
+            },
+        ];
+        for change in samples {
+            let label = action_label(&change);
+            assert!(!label.is_empty() && !label.contains('.'), "{label}");
+            assert!(detail(&change).is_some());
+        }
     }
 }

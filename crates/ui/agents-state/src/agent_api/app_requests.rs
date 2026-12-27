@@ -225,15 +225,19 @@ fn share_sources(state: &mut AppState) -> Value {
     let Some(call) = state.call.as_ref() else {
         return Value::Null;
     };
-    if call.model.share_sources.is_empty() {
-        state.refresh_share_sources();
+    if call.model.uses_portal_picker() {
+        return Value::Array(Vec::new());
     }
-    let Some(call) = state.call.as_ref() else {
-        return Value::Null;
+    let sources = if call.model.share_sources.is_empty() && !state.mode.demo {
+        let listed = calling::screen::list_share_sources();
+        if let Some(call) = state.call.as_mut() {
+            call.model.share_sources = listed.clone();
+        }
+        listed
+    } else {
+        call.model.share_sources.clone()
     };
-    let items: Vec<Value> = call
-        .model
-        .share_sources
+    let items: Vec<Value> = sources
         .iter()
         .map(|source| {
             let kind = match source.kind {

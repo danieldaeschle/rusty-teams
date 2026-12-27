@@ -239,6 +239,7 @@ pub enum ParticipantVerb {
     /// Mutes, lowers hands, spotlights or changes roles in the running call.
     #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
     Set {
+        #[arg(conflicts_with = "everyone")]
         people: Vec<String>,
         #[arg(long)]
         everyone: bool,
@@ -255,6 +256,7 @@ pub enum ParticipantVerb {
     },
     /// Admits waiting guests from the lobby. You confirm it in the app.
     Admit {
+        #[arg(conflicts_with = "everyone")]
         people: Vec<String>,
         #[arg(long)]
         everyone: bool,

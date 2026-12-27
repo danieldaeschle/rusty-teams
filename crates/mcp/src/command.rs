@@ -3124,10 +3124,15 @@ impl Commands {
     }
 
     async fn react_call(&self, asked: ReactCallAsked) -> Answer {
-        let emoji = asked.emoji.trim();
-        if emoji.is_empty() {
-            return Err(Failure::argument("name a reaction"));
-        }
+        let emoji = match asked.emoji.trim() {
+            "" => return Err(Failure::argument("name a reaction")),
+            "👍" => "like",
+            "❤️" | "❤" => "heart",
+            "👏" => "applause",
+            "😂" => "laugh",
+            "😮" => "surprised",
+            other => other,
+        };
         self.ensure_active_call().await?;
         self.propose(
             String::new(),
@@ -3158,10 +3163,15 @@ impl Commands {
         )
     }
 
-    async fn resolve_call_people(&self, ids: Vec<String>) -> Result<Vec<ProposalMention>, Failure> {
+    async fn resolve_call_people(
+        &self,
+        ids: Vec<String>,
+        lobby_only: bool,
+    ) -> Result<Vec<ProposalMention>, Failure> {
         let roster = self.call(AppRequest::Participants).await?;
         let roster = roster.as_array().cloned().unwrap_or_default();
         let mut people = Vec::with_capacity(ids.len());
+        let mut seen = std::collections::HashSet::new();
         for id in ids {
             let found = roster.iter().find(|entry| {
                 entry["id"].as_str() == Some(id.as_str())
@@ -3170,10 +3180,16 @@ impl Commands {
             let Some(found) = found else {
                 return Err(Failure::not_found("participant not found in this call"));
             };
-            people.push(ProposalMention {
-                user_id: found["id"].as_str().unwrap_or(&id).to_owned(),
-                name: found["name"].as_str().unwrap_or(&id).to_owned(),
-            });
+            if lobby_only && found["state"].as_str() != Some("lobby") {
+                return Err(Failure::argument("that person is not in the lobby"));
+            }
+            let mri = found["id"].as_str().unwrap_or(&id).to_owned();
+            if seen.insert(mri.clone()) {
+                people.push(ProposalMention {
+                    user_id: mri,
+                    name: found["name"].as_str().unwrap_or(&id).to_owned(),
+                });
+            }
         }
         Ok(people)
     }
@@ -3182,7 +3198,7 @@ impl Commands {
         if asked.people.is_empty() {
             return Err(Failure::argument("name at least one person"));
         }
-        let people = self.resolve_call_people(asked.people).await?;
+        let people = self.resolve_call_people(asked.people, false).await?;
         self.propose(
             String::new(),
             ReviewedChange::RemoveCallParticipants { people },
@@ -3192,6 +3208,9 @@ impl Commands {
     async fn set_participants(&self, asked: SetParticipantsAsked) -> Answer {
         if asked.people.is_empty() && !asked.everyone {
             return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if !asked.people.is_empty() && asked.everyone {
+            return Err(Failure::argument("pass people or --everyone, not both"));
         }
         if !asked.muted && !asked.hand_off && asked.spotlight.is_none() && asked.role.is_none() {
             return Err(Failure::argument("nothing to change"));
@@ -3210,7 +3229,7 @@ impl Commands {
             self.ensure_active_call().await?;
             Vec::new()
         } else {
-            self.resolve_call_people(asked.people).await?
+            self.resolve_call_people(asked.people, false).await?
         };
         self.propose(
             String::new(),
@@ -3229,11 +3248,14 @@ impl Commands {
         if asked.people.is_empty() && !asked.everyone {
             return Err(Failure::argument("name a person or pass --everyone"));
         }
+        if !asked.people.is_empty() && asked.everyone {
+            return Err(Failure::argument("pass people or --everyone, not both"));
+        }
         let people = if asked.everyone {
             self.ensure_active_call().await?;
             Vec::new()
         } else {
-            self.resolve_call_people(asked.people).await?
+            self.resolve_call_people(asked.people, true).await?
         };
         self.propose(
             String::new(),
@@ -3248,7 +3270,7 @@ impl Commands {
         if asked.people.is_empty() {
             return Err(Failure::argument("name at least one person"));
         }
-        let people = self.resolve_call_people(asked.people).await?;
+        let people = self.resolve_call_people(asked.people, true).await?;
         self.propose(
             String::new(),
             ReviewedChange::DenyCallParticipants { people },
