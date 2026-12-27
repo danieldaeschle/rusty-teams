@@ -200,6 +200,8 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
+    /// Incremented on each reply submission so late completions cannot overwrite a newer attempt.
+    pub reply_attempt: u64,
     /// Set from opening the reply field of a channel post until it is closed.
     pub answering: Option<Answering>,
     pub hovered: bool,
@@ -359,21 +361,32 @@ impl ToastStack {
     }
 
     /// The reply submitted on `sent` did not go out. Its text goes back to the card, or to a card of
-    /// its own when the field was closed meanwhile and a newer post took the card.
+    /// its own when the card is gone, leaving, owned by a newer submission, or taken by a newer
+    /// channel post.
     pub fn keep_unsent_reply(&mut self, sent: ToastModel, now: Instant) {
         let is_channel = matches!(sent.kind, ChatKind::Channel { .. });
-        let Some(card) = self.get_mut(sent.id) else {
-            return;
-        };
-        if !is_channel || card.message_id == sent.message_id {
-            card.reply = ReplyState::Failed;
-            card.reply_text = sent.reply_text;
-            if is_channel {
-                // Posts that came while the field was closed were not counted.
-                card.answering
-                    .get_or_insert(Answering { newer_posts: true });
+        if let Some(card) = self.get_mut(sent.id)
+            && !card.dismissed
+            && !card.is_leaving()
+        {
+            if card.reply_attempt == sent.reply_attempt
+                && (!is_channel || card.message_id == sent.message_id)
+            {
+                card.reply = ReplyState::Failed;
+                card.reply_text = sent.reply_text;
+                if is_channel {
+                    // Posts that came while the field was closed were not counted.
+                    card.answering
+                        .get_or_insert(Answering { newer_posts: true });
+                }
+                return;
             }
-            return;
+            if card.reply == ReplyState::Sent
+                && card.reply_text == sent.reply_text
+                && (!is_channel || card.message_id == sent.message_id)
+            {
+                return;
+            }
         }
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
@@ -381,7 +394,10 @@ impl ToastStack {
             id: self.next_id,
             timer: ToastTimer::new(now, sent.mentions_me),
             reply: ReplyState::Failed,
-            answering: Some(Answering { newer_posts: true }),
+            reply_attempt: 0,
+            answering: Some(Answering {
+                newer_posts: is_channel,
+            }),
             hovered: false,
             queued,
             dismissed: false,
@@ -408,6 +424,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, incoming.mentions_me),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -448,6 +465,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -489,6 +507,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -525,6 +544,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, true),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
             hovered: false,
             time: String::new(),
             queued,
@@ -567,6 +587,7 @@ impl ToastStack {
             timer: ToastTimer::new(now, false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -1011,6 +1032,78 @@ mod tests {
                 .collect();
             assert_eq!(failed, [("a", "To a")], "newer post: {newer_post}");
         }
+    }
+
+    #[test]
+    fn a_failed_reply_creates_a_recovery_card_when_original_card_is_gone_or_leaving() {
+        for remove_card in [true, false] {
+            let mut stack = ToastStack::default();
+            let now = Instant::now();
+            let id = stack.push(&incoming("chat", false), now).id;
+            let card = stack.get_mut(id).unwrap();
+            card.open_reply(now);
+            card.reply_attempt += 1;
+            card.reply_text = "Keep me".into();
+            let sent = card.clone();
+            if remove_card {
+                stack.remove(id);
+            } else {
+                stack.dismiss(id, now, FAST_FADE);
+            }
+            stack.keep_unsent_reply(sent, now);
+            let recovered: Vec<_> = stack
+                .visible()
+                .iter()
+                .filter(|card| {
+                    card.reply == ReplyState::Failed && !card.dismissed && !card.is_leaving()
+                })
+                .map(|card| card.reply_text.as_str())
+                .collect();
+            assert_eq!(recovered, ["Keep me"], "remove_card: {remove_card}");
+        }
+    }
+
+    #[test]
+    fn overlapping_failed_submissions_on_the_same_card_keep_both_texts() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let id = stack.push(&channel_post("a"), now).id;
+        let card = stack.get_mut(id).unwrap();
+        card.open_reply(now);
+        card.reply_attempt += 1;
+        card.reply_text = "First".into();
+        let first = card.clone();
+        card.reply_attempt += 1;
+        card.reply_text = "Second".into();
+        let second = card.clone();
+
+        stack.keep_unsent_reply(second, now);
+        stack.keep_unsent_reply(first, now);
+
+        let mut failed: Vec<_> = stack
+            .visible()
+            .iter()
+            .filter(|card| card.reply == ReplyState::Failed)
+            .map(|card| (card.message_id.as_str(), card.reply_text.as_str()))
+            .collect();
+        failed.sort();
+        assert_eq!(failed, [("a", "First"), ("a", "Second")]);
+
+        // A late failure of an earlier retry for the same text does not create a false failure
+        // once a newer retry has already succeeded.
+        let mut stack = ToastStack::default();
+        let id = stack.push(&channel_post("a"), now).id;
+        let card = stack.get_mut(id).unwrap();
+        card.reply = ReplyState::Failed;
+        card.reply_attempt = 1;
+        card.reply_text = "Same".into();
+        let attempt_one = card.clone();
+        card.reply_attempt = 2;
+        card.reply = ReplyState::Sent;
+
+        stack.keep_unsent_reply(attempt_one, now);
+        assert_eq!(stack.visible().len(), 1);
+        assert_eq!(stack.get(id).unwrap().reply, ReplyState::Sent);
     }
 
     #[test]

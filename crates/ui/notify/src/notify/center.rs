@@ -3015,9 +3015,12 @@ impl NotificationCenter {
         let Some(toast) = self.stack.get_mut(id) else {
             return;
         };
+        toast.reply_attempt += 1;
         toast.reply_text = text.clone();
+        let attempt = toast.reply_attempt;
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
+        let answered_message_id = message_id.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         let submitted = toast.clone();
         let source = self.toast_state(id);
@@ -3027,9 +3030,10 @@ impl NotificationCenter {
             text,
             move |center, sent, cx| {
                 if sent {
-                    center.finish_reply(id, cx);
+                    center.finish_reply_for(id, attempt, answered_message_id, cx);
                 } else {
                     center.stack.keep_unsent_reply(submitted, Instant::now());
+                    center.sync_windows(cx);
                     cx.notify();
                 }
             },
@@ -3097,20 +3101,47 @@ impl NotificationCenter {
         .detach();
     }
 
+    #[cfg(test)]
     fn finish_reply(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(toast) = self.stack.get(id) else {
+            return;
+        };
+        let (attempt, message_id) = (toast.reply_attempt, toast.message_id.clone());
+        self.finish_reply_for(id, attempt, message_id, cx);
+    }
+
+    fn finish_reply_for(
+        &mut self,
+        id: u64,
+        attempt: u64,
+        answered_message_id: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(toast) = self.stack.get_mut(id) else {
             return;
         };
+        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        if toast.reply_attempt != attempt || (is_channel && toast.message_id != answered_message_id)
+        {
+            return;
+        }
         toast.reply = ReplyState::Sent;
         let conversation_id = toast.conversation_id.clone();
-        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         cx.notify();
         let source = self.toast_state(id);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SENT_DURATION).await;
             this.update(cx, |center, cx| {
-                // Without its card nothing tells whether newer posts came to the channel.
-                let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
+                if let Some(card) = center.stack.get(id)
+                    && (card.reply_attempt != attempt
+                        || (is_channel && card.message_id != answered_message_id))
+                {
+                    return;
+                }
+                // Without its card or answering state, nothing tells whether newer posts came to the channel.
+                let newer_posts = center
+                    .newer_posts_came(id, is_channel)
+                    .unwrap_or(is_channel);
                 if !newer_posts {
                     center.mark_conversation_read(&conversation_id, &source, cx);
                 }
@@ -3122,9 +3153,9 @@ impl NotificationCenter {
     }
 
     /// Newer posts than the answered one came: the channel stays unread. `None` when the card is gone.
-    fn newer_posts_came(&self, id: u64) -> Option<bool> {
+    fn newer_posts_came(&self, id: u64, is_channel: bool) -> Option<bool> {
         let answering = self.stack.get(id)?.answering.as_ref();
-        Some(answering.is_some_and(|answering| answering.newer_posts))
+        Some(answering.map_or(is_channel, |answering| answering.newer_posts))
     }
 
     /// The loaded org whose chat list holds `conversation_id`, else the shown org.
@@ -3312,7 +3343,7 @@ impl NotificationCenter {
     }
 
     /// Shows the message as the app's own card, with the text ready to send again. Without the
-    /// message the chat opens.
+    /// message the chat opens and the unsent text is shown in a notice.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn keep_unsent_reply(
         &mut self,
@@ -3322,6 +3353,7 @@ impl NotificationCenter {
     ) {
         let Some(message) = &target.message else {
             self.open_target(target, cx);
+            self.show_unsent_text(&text, cx);
             return;
         };
         let id = self.stack.push_unsent_reply(message, text, Instant::now());
@@ -3334,7 +3366,7 @@ impl NotificationCenter {
     }
 
     /// The alert's message is gone, so the text can only be shown.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn show_unsent_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
         let notice = format!("{} {text}", tr("conversation.notice.send_failed"));
@@ -4278,6 +4310,86 @@ mod tests {
                 assert_eq!(unread, stays_unread, "{newer_post}");
             });
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn a_failed_alert_reply_without_a_stored_message_shows_its_text_in_a_notice(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (app, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                let id = 42;
+                center.desktop_targets.remember(
+                    id,
+                    crate::notify::desktop_targets::DesktopTarget {
+                        pending: None,
+                        message: None,
+                        conversation_id: "chat-1".into(),
+                        message_id: "m1".into(),
+                        org: None,
+                        source: Some(app.clone()),
+                        is_channel: false,
+                        mention: false,
+                        seen_unread: false,
+                        proposal_id: None,
+                    },
+                );
+                center.reply_to_target(id, "Keep this reply".into(), cx);
+            });
+            let notice = app
+                .read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.as_str());
+            assert!(
+                notice.is_some_and(|text| text.contains("Keep this reply")),
+                "notice should preserve unsent reply text, got {notice:?}"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_channel_reply_field_before_a_newer_post_keeps_unread_and_card(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let id = center.update(window, |center, cx| {
+            app.update(cx, |state, _| {
+                state.mode.demo = true;
+                state.sidebar = sidebar();
+            });
+            let id = push_post_in(center, "a", "first");
+            center.open_reply(id, cx);
+            let card = center.stack.get_mut(id).unwrap();
+            card.reply_attempt += 1;
+            let attempt = card.reply_attempt;
+            center.close_reply(id, cx);
+            assert_eq!(push_post_in(center, "a", "second"), id);
+            center.finish_reply_for(id, attempt, "first".into(), cx);
+            id
+        });
+        window.executor().advance_clock(super::SENT_DURATION);
+        window.run_until_parked();
+        center.read_with(window, |center, _| {
+            let card = center
+                .stack
+                .get(id)
+                .expect("newer post card must stay on screen");
+            assert_eq!(card.message_id, "second");
+            assert_eq!(card.reply, ReplyState::Closed);
+        });
+        app.read_with(window, |state, _| {
+            assert!(
+                unread_conversation_ids(&state.sidebar).contains("a"),
+                "channel must stay unread when a newer post bundled into the card"
+            );
+        });
     }
 
     #[gpui_kit::test]
