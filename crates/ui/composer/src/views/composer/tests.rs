@@ -377,6 +377,50 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_voice_message_that_was_not_sent_waits_in_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let clip = std::sync::Arc::new(state::voice_messages::VoiceClip {
+            bytes: vec![1],
+            seconds: 3,
+        });
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                composer.voice = Some(Voice::Sending);
+                let turn = composer.voice_turn;
+                composer.set_conversation("b", window, cx);
+                assert!(composer.voice.is_none());
+                composer.voice_answered("a", turn, Some(clip.clone()));
+                assert!(composer.voice.is_none());
+                for _ in 0..2 {
+                    composer.set_conversation("a", window, cx);
+                    assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    composer.set_conversation("b", window, cx);
+                    assert!(composer.voice.is_none());
+                }
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_id_does_not_leave_a_voice_message_on_sending(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("old", window, cx);
+                composer.voice = Some(Voice::Sending);
+                composer.rekey_conversation("old", "new", false, cx);
+                composer.voice_answered("old", composer.voice_turn, None);
+                assert!(composer.voice.is_none());
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn write_with_is_in_the_composer_only_when_somebody_can_answer(cx: &mut TestAppContext) {
         use crate::agents::fixtures::write_with_test_agent;
         use crate::app_state::TestAccount;

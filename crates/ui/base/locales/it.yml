@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} non è connesso: %{feedback}"
   write_myself: "Scrivi tu"
 composer:
+  voice:
+    record: "Registra un messaggio vocale"
+    send: "Invia messaggio vocale"
+    sending: "Invio del messaggio vocale"
+    discard: "Elimina registrazione"
+    not_recorded: "Registrazione non riuscita: %{detail}"
+    not_sent: "Il messaggio vocale non è stato inviato: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF e adesivi"
   placeholder: Digita un messaggio
   message_to: "Messaggio per %{name}"

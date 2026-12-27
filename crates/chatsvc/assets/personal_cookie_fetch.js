@@ -272,7 +272,7 @@ try {
       method: "POST",
       headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
-        type: "pish/image",
+        type: args.upload.object,
         permissions: { [args.upload.conversationId]: ["read"] },
         sharingMode: "Inline",
         filename: args.upload.filename,
@@ -281,7 +281,7 @@ try {
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
     const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
-    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/" + args.upload.content, {
       method: "PUT",
       headers: {
         ...auth,

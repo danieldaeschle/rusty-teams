@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} 未連線：%{feedback}"
   write_myself: "我自己寫"
 composer:
+  voice:
+    record: "錄製語音訊息"
+    send: "傳送語音訊息"
+    sending: "正在傳送語音訊息"
+    discard: "捨棄錄音"
+    not_recorded: "錄音失敗：%{detail}"
+    not_sent: "語音訊息未傳送：%{detail}"
   emoji_gifs_stickers: "表情符號、GIF 與貼圖"
   placeholder: 輸入訊息
   message_to: "傳送訊息給 %{name}"

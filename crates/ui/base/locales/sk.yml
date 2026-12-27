@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} nie je pripojený: %{feedback}"
   write_myself: "Napísať sám"
 composer:
+  voice:
+    record: "Nahrať hlasovú správu"
+    send: "Odoslať hlasovú správu"
+    sending: "Odosiela sa hlasová správa"
+    discard: "Zahodiť nahrávku"
+    not_recorded: "Nahrávanie zlyhalo: %{detail}"
+    not_sent: "Hlasová správa nebola odoslaná: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
   message_to: "Správa pre %{name}"

@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "Sem conexão com %{agent}: %{feedback}"
   write_myself: "Escrever por conta própria"
 composer:
+  voice:
+    record: "Gravar mensagem de voz"
+    send: "Enviar mensagem de voz"
+    sending: "Enviando mensagem de voz"
+    discard: "Descartar gravação"
+    not_recorded: "A gravação falhou: %{detail}"
+    not_sent: "A mensagem de voz não foi enviada: %{detail}"
   emoji_gifs_stickers: "Emojis, GIFs e figurinhas"
   placeholder: "Digite uma mensagem"
   message_to: "Mensagem para %{name}"

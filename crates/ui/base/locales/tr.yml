@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} bağlı değil: %{feedback}"
   write_myself: "Kendim yazacağım"
 composer:
+  voice:
+    record: "Sesli mesaj kaydet"
+    send: "Sesli mesajı gönder"
+    sending: "Sesli mesaj gönderiliyor"
+    discard: "Kaydı sil"
+    not_recorded: "Kayıt başarısız oldu: %{detail}"
+    not_sent: "Sesli mesaj gönderilmedi: %{detail}"
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
   message_to: "%{name} için ileti"

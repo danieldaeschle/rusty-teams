@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent}이(가) 연결되어 있지 않습니다: %{feedback}"
   write_myself: "직접 작성"
 composer:
+  voice:
+    record: "음성 메시지 녹음"
+    send: "음성 메시지 보내기"
+    sending: "음성 메시지를 보내는 중"
+    discard: "녹음 삭제"
+    not_recorded: "녹음하지 못했습니다: %{detail}"
+    not_sent: "음성 메시지를 보내지 못했습니다: %{detail}"
   emoji_gifs_stickers: "이모지, GIF, 스티커."
   placeholder: "메시지 입력"
   message_to: "%{name}에게 메시지를 입력하세요."

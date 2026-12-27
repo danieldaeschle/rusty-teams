@@ -1667,6 +1667,7 @@ dependencies = [
  "pkg-config",
  "pollster 0.2.5",
  "realfft",
+ "rusty_aac",
  "serde",
  "serde_json",
  "session",
@@ -8965,6 +8966,12 @@ dependencies = [
  "tempfile",
  "wait-timeout",
 ]
+
+[[package]]
+name = "rusty_aac"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad17919c00d7ccf33302170fb417709c4090fd76d4c9e842a94043ca371aa33e"
 
 [[package]]
 name = "rustybuzz"

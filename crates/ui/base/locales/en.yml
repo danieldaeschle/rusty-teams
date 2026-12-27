@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} is not connected: %{feedback}"
   write_myself: "Write it myself"
 composer:
+  voice:
+    record: "Record a voice message"
+    send: "Send voice message"
+    sending: "Sending voice message"
+    discard: "Discard recording"
+    not_recorded: "The recording failed: %{detail}"
+    not_sent: "The voice message was not sent: %{detail}"
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
   message_to: "Message %{name}"

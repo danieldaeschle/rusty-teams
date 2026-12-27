@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} chưa kết nối: %{feedback}"
   write_myself: "Tự viết"
 composer:
+  voice:
+    record: "Ghi tin nhắn thoại"
+    send: "Gửi tin nhắn thoại"
+    sending: "Đang gửi tin nhắn thoại"
+    discard: "Hủy bản ghi"
+    not_recorded: "Ghi âm thất bại: %{detail}"
+    not_sent: "Tin nhắn thoại chưa được gửi: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF và nhãn dán"
   placeholder: "Nhập tin nhắn"
   message_to: "Nhắn tin cho %{name}"

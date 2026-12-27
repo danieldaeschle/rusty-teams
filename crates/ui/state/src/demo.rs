@@ -30,6 +30,8 @@ use crate::{demo_clip, demo_gifs};
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
+/// The recording of the demo voice messages, which the player knows.
+pub const VOICE_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio";
 pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
 pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";

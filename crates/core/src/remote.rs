@@ -151,6 +151,15 @@ pub trait Remote {
         bytes: &[u8],
         filename: &str,
     ) -> Result<chatsvc::ams::AmsImage>;
+    /// The recording of a voice message, for the members of `conversation_id`.
+    async fn upload_ams_voice(
+        &self,
+        _conversation_id: &str,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a voice message"))
+    }
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -1045,6 +1054,17 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ams::AmsImage> {
         Ok(chatsvc::ams::Ams::new(self.session())
             .upload_image(conversation_id, bytes, filename)
+            .await?)
+    }
+
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_voice(conversation_id, bytes, filename)
             .await?)
     }
 

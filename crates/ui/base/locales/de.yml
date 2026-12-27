@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
+  voice:
+    record: "Sprachnachricht aufnehmen"
+    send: "Sprachnachricht senden"
+    sending: "Sprachnachricht wird gesendet"
+    discard: "Aufnahme verwerfen"
+    not_recorded: "Die Aufnahme hat nicht geklappt: %{detail}"
+    not_sent: "Die Sprachnachricht wurde nicht gesendet: %{detail}"
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"

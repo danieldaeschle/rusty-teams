@@ -2039,7 +2039,9 @@ impl ConversationView {
             toggle_follow: post_followed
                 .map(|_| action(|this, key, _, cx| this.toggle_post_follow(key, cx))),
             followed: post_followed.unwrap_or_default(),
-            edit: own.then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
+            // A voice message has no text to edit.
+            edit: (own && message.voice_notes.is_empty())
+                .then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
             delete: own.then(|| {
                 action(|this, key, _, cx| {
                     this.delete(key, None, cx);

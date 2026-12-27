@@ -167,7 +167,7 @@ impl<R: Remote> SyncEngine<R> {
         })
     }
 
-    fn unconfirmed_chat(&self, conversation_id: &str) -> Result<bool> {
+    pub(crate) fn unconfirmed_chat(&self, conversation_id: &str) -> Result<bool> {
         // A local draft has a creation timestamp too.
         Ok(self.store.sync_state(conversation_id)?.is_none()
             && self.store.message_count(conversation_id)? == 0
@@ -213,7 +213,7 @@ impl<R: Remote> SyncEngine<R> {
             .ok_or(error)
     }
 
-    async fn ensure_one_on_one_for_send(
+    pub(crate) async fn ensure_one_on_one_for_send(
         &self,
         conversation_id: &str,
     ) -> Result<Option<RecoveredChat>> {

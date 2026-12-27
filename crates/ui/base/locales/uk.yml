@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} не підключений: %{feedback}"
   write_myself: "Написати самостійно"
 composer:
+  voice:
+    record: "Записати голосове повідомлення"
+    send: "Надіслати голосове повідомлення"
+    sending: "Надсилання голосового повідомлення"
+    discard: "Видалити запис"
+    not_recorded: "Не вдалося записати: %{detail}"
+    not_sent: "Голосове повідомлення не надіслано: %{detail}"
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення
   message_to: "Повідомлення для %{name}"

@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  voice:
+    record: "Enregistrer un message vocal"
+    send: "Envoyer le message vocal"
+    sending: "Envoi du message vocal"
+    discard: "Supprimer l'enregistrement"
+    not_recorded: "Échec de l'enregistrement : %{detail}"
+    not_sent: "Le message vocal n'a pas été envoyé : %{detail}"
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
   message_to: "Écrire à %{name}"
