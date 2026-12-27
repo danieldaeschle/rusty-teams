@@ -19,6 +19,7 @@ pub struct Client {
     endpoint: String,
     token: String,
     offline: bool,
+    allow_offline: bool,
 }
 
 /// How much of a list to get, from `--limit`, `--cursor` and `--all`.
@@ -32,13 +33,13 @@ pub struct Extent {
 impl Client {
     /// The running app of the selected account.
     pub fn new() -> Result<Client, Failure> {
-        let (endpoint, token, offline) =
+        let (endpoint, token, offline, allow_offline) =
             match (std::env::var(ENDPOINT_ENV), std::env::var(TOKEN_ENV)) {
-                (Ok(endpoint), Ok(token)) => (endpoint, token, false),
+                (Ok(endpoint), Ok(token)) => (endpoint, token, false, false),
                 _ => match local_server() {
-                    Ok((endpoint, token)) => (endpoint, token, false),
+                    Ok((endpoint, token)) => (endpoint, token, false, true),
                     Err(failure) if failure.code == "app_closed" => {
-                        (String::new(), String::new(), true)
+                        (String::new(), String::new(), true, true)
                     }
                     Err(failure) => return Err(failure),
                 },
@@ -55,6 +56,7 @@ impl Client {
             endpoint: endpoint.trim_end_matches('/').to_owned(),
             token,
             offline,
+            allow_offline,
         })
     }
 
@@ -75,9 +77,10 @@ impl Client {
             .await;
         let response = match sent {
             Ok(response) => response,
-            Err(error) if error.is_connect() => {
+            Err(error) if error.is_connect() && self.allow_offline => {
                 return crate::offline::ask(noun, verb, asked).await;
             }
+            Err(error) if error.is_connect() => return Err(app_closed()),
             Err(error) => return Err(Failure::internal(error.without_url())),
         };
         let status = response.status();

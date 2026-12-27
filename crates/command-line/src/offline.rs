@@ -5,35 +5,41 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use store::{MessageRecord, Store};
+use teams_core::{FileKind, ImageKind as CoreImageKind, MentionTarget};
 use tokio::sync::mpsc;
 
 use mcp::{
-    AgentHub, EncodedImage, MessageExtras, PresenceInfo, SourceError, SourceFuture, TeamsSource,
+    AgentHub, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, MentionInfo,
+    MessageExtras, PresenceInfo, QuoteInfo, ReactionInfo, SourceError, SourceFuture, TeamsSource,
 };
 
 use crate::client::app_closed;
 use crate::failure::Failure;
 
-/// Whether `(noun, verb)` can be answered from the local SQLite cache while the app is closed.
-pub fn supports_offline(noun: &str, verb: &str) -> bool {
-    matches!(
-        (noun, verb),
+/// Whether `(noun, verb)` with `asked` can be answered from the local SQLite cache while the app
+/// is closed.
+pub fn supports_offline(noun: &str, verb: &str, asked: &Value) -> bool {
+    match (noun, verb) {
         ("conversation", "list" | "get")
-            | ("team", "list")
-            | ("member", "list")
-            | ("folder", "list")
-            | ("tab", "list")
-            | ("draft", "get")
-            | ("message", "list" | "get" | "search")
-            | ("file", "list")
-            | ("person", "search" | "get")
-            | ("activity", "list")
-            | ("recording", "list")
-    )
+        | ("team", "list")
+        | ("folder", "list")
+        | ("tab", "list")
+        | ("message", "get" | "search")
+        | ("file", "list")
+        | ("person", "search")
+        | ("recording", "list") => true,
+        ("member", "list") => !asked["presence"].as_bool().unwrap_or(false),
+        ("message", "list") => {
+            !asked["saved"].as_bool().unwrap_or(false)
+                && !asked["pinned"].as_bool().unwrap_or(false)
+                && asked["state"].as_str() != Some("scheduled")
+        }
+        _ => false,
+    }
 }
 
 pub async fn ask(noun: &str, verb: &str, asked: &Value) -> Result<Value, Failure> {
-    if !supports_offline(noun, verb) {
+    if !supports_offline(noun, verb, asked) {
         return Err(app_closed());
     }
     let path =
@@ -50,19 +56,22 @@ pub async fn ask_database(
     verb: &str,
     asked: &Value,
 ) -> Result<Value, Failure> {
-    if !supports_offline(noun, verb) {
+    if !supports_offline(noun, verb, asked) {
         return Err(app_closed());
     }
     let store = Arc::new(Store::open(database).map_err(Failure::internal)?);
     ask_store(store, noun, verb, asked).await
 }
 
-pub async fn ask_store(
+pub(crate) async fn ask_store(
     store: Arc<Store>,
     noun: &str,
     verb: &str,
     asked: &Value,
 ) -> Result<Value, Failure> {
+    if !supports_offline(noun, verb, asked) {
+        return Err(app_closed());
+    }
     let policy = mcp::load_policy(&store);
     if !policy.enabled {
         return Err(Failure::new(
@@ -96,11 +105,91 @@ impl TeamsSource for OfflineSource {
     }
 
     fn presences<'a>(&'a self, _people: &'a [String]) -> SourceFuture<'a, Vec<PresenceInfo>> {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async { Err(SourceError::NotConnected) })
     }
 
-    fn message_extras(&self, _message: &MessageRecord, _my_user_id: Option<&str>) -> MessageExtras {
-        MessageExtras::default()
+    fn message_extras(&self, record: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
+        let images = teams_core::images(record)
+            .into_iter()
+            .map(|image| ImageInfo {
+                kind: match image.kind() {
+                    CoreImageKind::Inline => ImageKind::Inline,
+                    CoreImageKind::Gif => ImageKind::Gif,
+                    CoreImageKind::Sticker => ImageKind::Sticker,
+                },
+                image_id: image.id,
+                alt: image.alt,
+            })
+            .collect();
+        let reactions = teams_core::reaction_summaries(record, my_user_id)
+            .into_iter()
+            .map(|summary| ReactionInfo {
+                emoji: summary.emoji,
+                count: summary.count,
+                mine: summary.mine,
+            })
+            .collect();
+        let mentions = teams_core::editable_mention_inputs(record)
+            .into_iter()
+            .filter_map(|input| match input.target {
+                MentionTarget::User { user_id } => Some(MentionInfo {
+                    user_id: Some(user_id),
+                    name: input.text,
+                }),
+                _ => None,
+            })
+            .collect();
+        let files = teams_core::attachments(record)
+            .iter()
+            .flat_map(|attachment| {
+                teams_core::files_from_attachments(std::slice::from_ref(attachment))
+                    .into_iter()
+                    .map(|file| {
+                        let file_id = attachment
+                            .id
+                            .clone()
+                            .filter(|_| file.kind != FileKind::Loop);
+                        FileInfo {
+                            file_id,
+                            name: file.name,
+                            size: file.size,
+                            file_type: Some(format!("{:?}", file.kind).to_lowercase()),
+                            link: file.open_url,
+                        }
+                    })
+            })
+            .collect();
+        MessageExtras {
+            text: teams_core::readable_text(record),
+            images,
+            reactions,
+            mentions,
+            files,
+            quote: teams_core::message_quote(record).map(|quote| QuoteInfo {
+                message_id: quote.message_id,
+                sender: quote.sender_name,
+                text: quote.preview,
+            }),
+            forwarded: teams_core::forwards(record)
+                .into_iter()
+                .map(|forward| ForwardedInfo {
+                    text: forward.text(),
+                    message_id: forward.message_id,
+                    conversation_id: forward.conversation_id,
+                    sender: forward.sender_name,
+                    sender_id: forward.sender_id,
+                    time: forward.sent_at.map(|time| time.to_rfc3339()),
+                })
+                .collect(),
+            cards: teams_core::card_texts(record),
+            links: teams_core::link_preview(record)
+                .into_iter()
+                .map(|preview| LinkInfo {
+                    url: preview.url,
+                    title: preview.title,
+                })
+                .collect(),
+        }
     }
 
     fn reaction_supported(&self, _emoji: &str) -> bool {
@@ -112,7 +201,7 @@ impl TeamsSource for OfflineSource {
     }
 
     fn rendered_text(&self, body: &str) -> String {
-        body.to_owned()
+        teams_core::Draft::from_markdown(body).text().to_owned()
     }
 
     fn plain_mention_spans(
@@ -125,11 +214,11 @@ impl TeamsSource for OfflineSource {
     }
 
     fn refresh_recent(&self, _conversations: Vec<String>) -> SourceFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Err(SourceError::NotConnected) })
     }
 
     fn load_older(&self, _conversation_id: String) -> SourceFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Err(SourceError::NotConnected) })
     }
 
     fn image<'a>(
@@ -144,12 +233,13 @@ impl TeamsSource for OfflineSource {
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
     use serde_json::json;
 
     use super::*;
 
     #[tokio::test]
-    async fn offline_reads_allowed_conversations_from_store() {
+    async fn offline_reads_allowed_conversations_and_messages_from_store() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.set_meta("me_user_id", "user-me").unwrap();
         let chat = store::ChatRecord {
@@ -163,23 +253,46 @@ mod tests {
             ..Default::default()
         };
         store.upsert_chats(&[chat]).unwrap();
+        let message = MessageRecord {
+            conversation_id: "19:chat@thread.v2".to_owned(),
+            message_id: "1700000000000".to_owned(),
+            sender_id: Some("user-me".to_owned()),
+            sender_name: Some("Me".to_owned()),
+            created_at: Utc::now(),
+            body_html: "<p>Hello offline</p>".to_owned(),
+            ..Default::default()
+        };
+        store.upsert_messages(&[message]).unwrap();
         let mut policy = mcp::AgentPolicy::default();
         policy.enabled = true;
         policy.chats = mcp::Access::All;
         mcp::save_policy(&store, &policy);
 
-        let answer = ask_store(store.clone(), "conversation", "list", &json!({}))
+        let chats = ask_store(store.clone(), "conversation", "list", &json!({}))
             .await
             .expect("offline conversation list");
-        let items = answer["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "19:chat@thread.v2");
+        assert_eq!(chats["items"].as_array().unwrap().len(), 1);
 
-        let denied = ask_store(store, "message", "send", &json!({}))
-            .await
-            .unwrap_err();
-        assert_eq!(denied.code, "invalid_argument");
-        assert!(!supports_offline("message", "send"));
-        assert!(!supports_offline("call", "get"));
+        let messages = ask_store(
+            store.clone(),
+            "message",
+            "list",
+            &json!({"conversation": "19:chat@thread.v2"}),
+        )
+        .await
+        .expect("offline message list");
+        assert_eq!(messages["items"][0]["text"], "Hello offline");
+
+        for (noun, verb, body) in [
+            ("message", "send", json!({})),
+            ("message", "list", json!({"saved": true})),
+            ("member", "list", json!({"presence": true})),
+            ("call", "get", json!({})),
+        ] {
+            let denied = ask_store(store.clone(), noun, verb, &body)
+                .await
+                .unwrap_err();
+            assert_eq!(denied.code, "app_closed", "{noun} {verb}");
+        }
     }
 }
