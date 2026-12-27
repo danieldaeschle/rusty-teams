@@ -3106,6 +3106,19 @@ shared_tab:
   open_sharepoint: SharePoint'te aç ↗
   saved: Kaydedildi
   size: Boyut
+  move_to: "Taşı"
+  copy_to: "Kopyala"
+  move_title: "%{name} öğesini taşı"
+  copy_title: "%{name} öğesini kopyala"
+  move_here: "Buraya taşı"
+  copy_here: "Buraya kopyala"
+  move_same_library: "Yalnızca aynı kitaplık içinde taşınabilir. Bunun yerine dosyaları kopyalayın."
+  transfer_empty: "Alt klasör yok"
+  other_channels: "Diğer kanallar"
+  moved_count: "Taşındı: %{count}"
+  copied_count: "Kopyalandı: %{count}"
+  transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
+  transfer_items: "%{count} öğe"
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"

@@ -68,6 +68,7 @@ mod scheduled;
 mod send;
 mod shared;
 mod thread_pane;
+mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
 mod unsent;
