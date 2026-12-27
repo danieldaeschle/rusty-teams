@@ -775,9 +775,10 @@ impl ListState {
             && state.alignment == ListAlignment::Bottom
         {
             // Resting at the end: the rows end at the bottom, so a list shorter than its view has
-            // free room above the first row (a negative scroll position).
+            // free room above the first row (a negative scroll position). The top padding lies
+            // above the rows and does not move them.
             let padding = state.last_padding.unwrap_or_default();
-            state.items.summary().height + padding.top + padding.bottom - bounds.size.height
+            state.items.summary().height + padding.bottom - bounds.size.height
         } else {
             let scroll_top = state.logical_scroll_top();
             if ix < scroll_top.item_ix {

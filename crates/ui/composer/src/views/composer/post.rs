@@ -115,6 +115,14 @@ impl Composer {
             != subject.as_ref().map(Entity::entity_id);
         self.chat_subject = subject;
         if changed {
+            #[cfg(target_os = "macos")]
+            {
+                // What is there already was not typed just now.
+                self.previous_subject = self
+                    .subject_input()
+                    .map(|subject| subject.read(cx).value().to_string())
+                    .unwrap_or_default();
+            }
             cx.notify();
         }
     }
@@ -142,7 +150,7 @@ impl Composer {
 
     #[cfg(target_os = "macos")]
     pub fn apply_macos_subject_typing_aid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(subject) = self.post_subject.clone() else {
+        let Some(subject) = self.subject_input().cloned() else {
             return;
         };
         let app = self.app.clone();

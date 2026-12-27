@@ -13,6 +13,7 @@ const VIEW_HEIGHT: f32 = 200.;
 
 struct Host {
     list: ListState,
+    padding: f32,
 }
 
 impl Render for Host {
@@ -26,13 +27,25 @@ impl Render for Host {
         })
         .w(px(200.))
         .h(px(VIEW_HEIGHT))
+        .py(px(self.padding))
     }
 }
 
 fn open(cx: &mut TestAppContext, alignment: ListAlignment) -> (ListState, VisualTestContext) {
+    open_padded(cx, alignment, 0.)
+}
+
+fn open_padded(
+    cx: &mut TestAppContext,
+    alignment: ListAlignment,
+    padding: f32,
+) -> (ListState, VisualTestContext) {
     cx.update(gpui_kit::init);
     let list = ListState::new(ROWS, alignment, px(400.)).measure_all();
-    let host = Host { list: list.clone() };
+    let host = Host {
+        list: list.clone(),
+        padding,
+    };
     let (_, cx) = cx.add_window_view(move |_, _| host);
     let mut cx = cx.clone();
     draw(&mut cx);
@@ -115,4 +128,12 @@ fn a_list_keeps_its_end_when_it_stops_being_bottom_aligned(cx: &mut TestAppConte
     list.set_alignment(ListAlignment::Top);
     redraw(&mut cx);
     assert_close(scrolled(&list), end);
+}
+
+#[gpui_kit::test]
+fn the_padding_lies_between_the_last_row_and_the_edge(cx: &mut TestAppContext) {
+    let (list, _cx) = open_padded(cx, ListAlignment::Bottom, 8.);
+    let last = list.bounds_for_item(ROWS - 1).expect("the last row");
+    let end = list.viewport_bounds().bottom();
+    assert_close(f32::from(end - last.bottom()), 8.);
 }
