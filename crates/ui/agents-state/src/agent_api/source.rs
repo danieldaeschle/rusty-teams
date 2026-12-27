@@ -1534,7 +1534,7 @@ async fn add_files(
     let folder = engine.channel_library_root(channel_id).await?.folder();
     for file in files {
         engine
-            .upload_to_library(&folder, &file.name, &file.bytes, |_| {})
+            .upload_to_library(&folder, &file.name, &file.bytes, true, |_| {})
             .await?;
     }
     Ok(())
