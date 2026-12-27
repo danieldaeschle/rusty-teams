@@ -119,6 +119,10 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("calls", policy.calls.to_string()),
         ("runs", policy.runs.to_string()),
         ("settings", policy.settings.to_string()),
+        (
+            "allowed_host",
+            policy.allowed_host.clone().unwrap_or_default(),
+        ),
     ]
     .iter()
     .map(|(key, value)| format!("{key}={value}"))
@@ -150,6 +154,7 @@ fn parse(text: &str) -> AgentPolicy {
             "calls" => policy.calls = flag,
             "runs" => policy.runs = flag,
             "settings" => policy.settings = flag,
+            "allowed_host" => policy.allowed_host = crate::policy::normalize_allowed_host(value),
             _ => {}
         }
     }
@@ -187,6 +192,7 @@ mod tests {
             calls: true,
             runs: true,
             settings: true,
+            allowed_host: Some("teams.example.com".to_owned()),
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
