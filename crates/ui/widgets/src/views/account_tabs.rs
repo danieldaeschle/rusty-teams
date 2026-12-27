@@ -530,7 +530,7 @@ fn tab_element(tab: &AccountTab, index: usize, expanded: bool) -> AnyElement {
     let content = if expanded {
         expanded_content(tab, index, name)
     } else {
-        slim_content(tab, name, color, dropdown)
+        slim_content(tab, index, name, color, dropdown)
     };
     div()
         .id(SharedString::from(format!("account-tab-{index}")))
@@ -551,6 +551,9 @@ fn tab_element(tab: &AccountTab, index: usize, expanded: bool) -> AnyElement {
         .gap(px(TAB_INSET))
         .items_center()
         .rounded(px(TAB_RADIUS))
+        // Nothing inside a tab may paint over its neighbor: the label's own bound truncates
+        // it, and this clips any other child that ever outgrows the tab.
+        .overflow_hidden()
         .cursor_pointer()
         // The rail's active styling: raised while shown, a hover shade otherwise.
         .when(active, |tab| tab.bg(theme::surface_raised()))
@@ -748,8 +751,23 @@ fn overflow_row(row: &AccountRow, position: usize) -> PopupMenuItem {
     .on_click(move |_, _, cx| show_account(slot.clone(), cx))
 }
 
+/// The widest a tab's label may lay out: the tab's cap minus its padding, the avatar, one gap,
+/// and the chevron on a tab with the org dropdown. The shown account's content sits inside a
+/// `Button` whose root stops the flex-shrink chain, so `.truncate()` alone never binds there
+/// and the label would paint over the next tab; the explicit bound truncates it in every
+/// path, like the rail's own label.
+fn label_bound(expanded: bool, dropdown: bool) -> Pixels {
+    let cap = if expanded {
+        EXPANDED_TAB_MAX_WIDTH
+    } else {
+        TAB_MAX_WIDTH
+    };
+    let chevron = if dropdown { TAB_INSET + CHEVRON_SIZE } else { 0. };
+    px(cap - 2. * TAB_INSET - AVATAR_SIZE - TAB_INSET - chevron)
+}
+
 /// The slim tab's row: avatar, name, and the dropdown chevron on the shown account's tab.
-fn slim_content(tab: &AccountTab, name: &str, color: Hsla, dropdown: bool) -> Div {
+fn slim_content(tab: &AccountTab, index: usize, name: &str, color: Hsla, dropdown: bool) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
@@ -758,6 +776,10 @@ fn slim_content(tab: &AccountTab, name: &str, color: Hsla, dropdown: bool) -> Di
         .child(avatar_disc(tab.row.index, name))
         .child(
             div()
+                .debug_selector(move || {
+                    format!("shell/title-bar/account-tabs/tab-{index}/label").into()
+                })
+                .max_w(label_bound(false, dropdown))
                 .min_w_0()
                 .flex_1()
                 .truncate()
@@ -788,6 +810,10 @@ fn expanded_content(tab: &AccountTab, index: usize, name: &str) -> Div {
         .child(avatar_disc(tab.row.index, name))
         .child(
             div()
+                .debug_selector(move || {
+                    format!("shell/title-bar/account-tabs/tab-{index}/label").into()
+                })
+                .max_w(label_bound(true, tab.org_menu))
                 .min_w_0()
                 .flex_1()
                 .truncate()

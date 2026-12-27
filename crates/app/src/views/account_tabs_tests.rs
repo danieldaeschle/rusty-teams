@@ -799,6 +799,35 @@ fn the_expanded_setting_switches_the_height_and_slim_mode_stays_as_it_was(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_tabs_label_never_paints_outside_its_tab(cx: &mut TestAppContext) {
+    let (_accounts, homes) = tests::demo_accounts("label-overflow", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    settle(&mut visual, 4);
+    assert_eq!(tab_count(&mut visual), 4, "one tab per demo account");
+    for index in 0..4 {
+        let tab = tab_bounds(&mut visual, index);
+        let label = visual
+            .debug_bounds(leaked(format!(
+                "shell/title-bar/account-tabs/tab-{index}/label"
+            )))
+            .expect("the label is rendered");
+        assert!(
+            label.left() >= tab.left() && label.right() <= tab.right(),
+            "the label of tab {index} paints outside its tab: \
+             label {}..{} vs tab {}..{}",
+            label.left(),
+            label.right(),
+            tab.left(),
+            tab.right(),
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn crowded_account_tabs_shrink_to_icons_before_an_overflow_entry_appears(cx: &mut TestAppContext) {
     let (_accounts, homes) = tests::demo_accounts("account-tabs-crowded", cx);
     let mut visual = context(main_window(&homes[0], cx), cx);
