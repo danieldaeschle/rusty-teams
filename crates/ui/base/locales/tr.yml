@@ -260,6 +260,13 @@ settings:
     weekend_detail: Bugün iş günü değilse Bugün düğmesinin İş haftası görünümünde ne göstereceği
     weekend_next: Sonraki haftayı göster
     weekend_this: Bu haftayı göster
+    secondary_time_zone: "Başka saat dilimi"
+    secondary_time_zone_detail: "Gün ve hafta görünümlerinde yerel saatinizin yanında ikinci bir saat sütunu gösterir"
+    secondary_time_zone_none: "Yok"
+    show_secondary_time_zone: "Takvimde göster"
+    show_secondary_time_zone_detail: "İkinci saat dilimini takvimdeki saatlerin yanında gösterir"
+    show_week_numbers: Hafta numaralarını göster
+    show_week_numbers_detail: "Ay görünümünde ve tarih seçicide, bu cihazda saklanır"
     open_expanded: Toplantı ayrıntılarını tam görünümde aç
     open_expanded_detail: Bir toplantıya tıklamak küçük kartı atlar
     work_hours_not_saved: Çalışma saatleri posta kutunuza kaydedilmedi.
@@ -535,7 +542,7 @@ settings:
     runs: "Agent çalıştırmaları"
     runs_detail: "\"teams\" komutu agent'larınızı ve izin verdiğiniz sohbetlerdeki çalıştırmalarını listeleyebilir, bir çalıştırmanın yanıtını okuyabilir ve onu durdurabilir. Yeni bir çalıştırma başlatamaz"
     app_settings: "Uygulama ayarları"
-    app_settings_detail: "\"teams\" komutu bu cihazın bildirim, ses, sistem tepsisi, tema ve dil ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
+    app_settings_detail: "\"teams\" komutu bu cihazın bildirimler, tema, dil, bölge ve yazım denetimi gibi ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin

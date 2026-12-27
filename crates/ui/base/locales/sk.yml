@@ -260,6 +260,13 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    secondary_time_zone: "Iné časové pásmo"
+    secondary_time_zone_detail: "Zobrazí druhý stĺpec hodín vedľa miestneho času v zobrazení dňa a týždňa"
+    secondary_time_zone_none: "Žiadne"
+    show_secondary_time_zone: "Zobraziť v kalendári"
+    show_secondary_time_zone_detail: "Zobrazí druhé časové pásmo vedľa hodín v kalendári"
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
@@ -535,7 +542,7 @@ settings:
     runs: "Spustenia agentov"
     runs_detail: "Príkaz „teams“ môže vypísať vašich agentov a ich spustenia v povolených chatoch, prečítať odpoveď spustenia a zastaviť ho. Spustiť žiadne nemôže"
     app_settings: "Nastavenia aplikácie"
-    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia oznámení, zvukov, systémovej lišty, motívu a jazyka tohto zariadenia. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
+    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia tohto zariadenia, napríklad oznámenia, motív, jazyk, oblasť a kontrolu pravopisu. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"

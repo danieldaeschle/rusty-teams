@@ -221,9 +221,23 @@ teams setting set all_off on
 teams setting set corner top_left
 teams setting set theme light
 teams setting set language de
+teams setting set zoom 110
+teams setting set clock 24h
 ```
 
-Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones, the tray, the theme (`system`, `light`, `dark`, `contrast`) and the language (`auto` or a code such as `de`), and it works at once. A switch is `on` or `off`. What the command itself may do is not among them.
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and these, at once. A switch is `on` or `off`. What the command itself may do is not among them.
+
+| Key | Values |
+|---|---|
+| `theme` | `system`, `light`, `dark`, `contrast` |
+| `color_scheme` | `rusty-teams`, `teams` or the id of a scheme of yours |
+| `zoom` | A step of the app in percent: `50`, `67`, `75`, `80`, `90`, `100`, `110`, `125`, `150`, `175`, `200`, `250`, `300`, `400` |
+| `font` | `teams` or `system`, on Linux only |
+| `language` | `auto` or a code such as `de` |
+| `region` | `auto` or a country code such as `CH` |
+| `clock` | `auto`, `24h`, `12h` |
+| `first_day` | `auto`, `monday`, `sunday`, `saturday` |
+| `spellcheck`, `markdown`, `actions_on_right_click`, `app_bar_auto_collapse` | `on`, `off` |
 
 ## Export a chat with its pictures and files
 
