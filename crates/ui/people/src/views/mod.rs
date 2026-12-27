@@ -2,6 +2,7 @@ pub mod add_people_dialog;
 pub mod channel_admin_dialogs;
 pub mod channel_menu;
 pub mod chat_menu;
+mod meeting_option_picks;
 pub mod meeting_print;
 pub mod new_chat;
 pub mod new_meeting_dialog;
@@ -22,4 +23,6 @@ mod switcher_rows;
 pub mod switcher_server;
 
 pub(crate) use app_ui_kit::widgets;
-pub(crate) use app_widgets::views::{app_hooks, avatar, proposal_parts, shortcuts};
+pub(crate) use app_widgets::views::{
+    app_hooks, avatar, meeting_options, proposal_parts, shortcuts,
+};

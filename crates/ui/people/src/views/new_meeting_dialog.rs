@@ -1,3 +1,6 @@
+use std::rc::Rc;
+
+use calling::OptionPicks;
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -15,6 +18,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::meeting_option_picks::{EditPicks, option_picks_view};
 use super::meeting_print::MeetingPrint;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
@@ -57,6 +61,7 @@ pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
 pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
 pub const RECURRING_TAG: &str = "new-meeting/recurring";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
+pub const MEETING_OPTIONS_TAG: &str = "new-meeting/meeting-options";
 pub const PRINT_TAG: &str = "new-meeting/print";
 pub const PRINT_ALL_TAG: &str = "new-meeting/print-all";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
@@ -79,6 +84,10 @@ struct MeetingForm {
     show_as: Option<ShowAs>,
     edit: Option<MeetingEdit>,
     options: EventOptions,
+    meeting_options: OptionPicks,
+    /// The Teams options are in place of the form.
+    meeting_options_open: bool,
+    meeting_options_focus: FocusHandle,
     /// Only Outlook has categories.
     saves_to_outlook: bool,
     /// The own day beside the form, or in place of it everybody's.
@@ -196,6 +205,9 @@ impl MeetingForm {
                 reminder: Some(DEFAULT_REMINDER),
                 ..EventOptions::default()
             },
+            meeting_options: OptionPicks::default(),
+            meeting_options_open: false,
+            meeting_options_focus: cx.focus_handle(),
             saves_to_outlook,
             scheduler,
             scheduler_open: false,
@@ -359,6 +371,48 @@ impl MeetingForm {
         .detach();
     }
 
+    fn set_meeting_options_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.meeting_options_open = open;
+        // As for the preview: the focused field leaves the screen.
+        if open {
+            self.meeting_options_focus.focus(window, cx);
+        } else {
+            self.title.update(cx, |title, cx| title.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn meeting_options_view(&self, cx: &mut Context<Self>) -> Div {
+        let form = cx.entity();
+        let edit_picks: EditPicks = Rc::new(move |edit, cx| {
+            form.update(cx, |form, cx| {
+                edit(&mut form.meeting_options);
+                cx.notify();
+            })
+        });
+        v_flex()
+            .track_focus(&self.meeting_options_focus)
+            .gap(px(FIELD_GAP))
+            .child(option_picks_view(&edit_picks, &self.meeting_options))
+            .child(
+                h_flex().child(
+                    Button::new("meeting-options-back")
+                        .debug_selector(|| MEETING_OPTIONS_TAG.into())
+                        .icon(IconName::ArrowLeft)
+                        .label(tr("calls.meeting.back_to_form"))
+                        .on_click(cx.listener(|form, _, window, cx| {
+                            form.set_meeting_options_open(false, window, cx)
+                        })),
+                ),
+            )
+            .children(self.error_line())
+    }
+
     fn print_view(&self, printed: &MeetingPrint, cx: &mut Context<Self>) -> Div {
         v_flex()
             .track_focus(&self.print_focus)
@@ -489,7 +543,7 @@ impl MeetingForm {
                 None => draft_from_form(values, &Local, time_zone_name),
             },
         };
-        let draft = match draft {
+        let mut draft = match draft {
             Ok(draft) => draft,
             Err(message) => {
                 self.error = Some(message);
@@ -497,6 +551,7 @@ impl MeetingForm {
                 return;
             }
         };
+        draft.meeting_options = self.meeting_options.clone();
         self.error = None;
         self.sending = true;
         let edit = self.edit.clone();
@@ -606,6 +661,9 @@ impl Render for MeetingForm {
                         .on_click(cx.listener(|form, _, _, cx| form.set_scheduler_open(false, cx))),
                 ),
             );
+        }
+        if self.meeting_options_open {
+            return self.meeting_options_view(cx);
         }
         let show_as_form = cx.entity();
         let current_show_as = self.show_as();
@@ -890,9 +948,24 @@ impl Render for MeetingForm {
                 form.child(
                     h_flex()
                         .debug_selector(|| "new-meeting/switches".into())
-                        .gap(px(24.))
+                        .flex_wrap()
+                        .gap_x(px(24.))
+                        .gap_y(px(8.))
                         .items_center()
                         .child(teams_switch)
+                        .when(self.options.teams_meeting, |row| {
+                            row.child(
+                                Button::new("meeting-options")
+                                    .debug_selector(|| MEETING_OPTIONS_TAG.into())
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Settings)
+                                    .label(tr("calls.options.title"))
+                                    .on_click(cx.listener(|form, _, window, cx| {
+                                        form.set_meeting_options_open(true, window, cx)
+                                    })),
+                            )
+                        })
                         .child(private_switch),
                 )
             })
@@ -1083,6 +1156,7 @@ fn open_meeting_form(
             (false, false, true) => tr("common.send"),
         };
         let print_open = form.read(cx).print_open;
+        let meeting_options_open = form.read(cx).meeting_options_open;
         let open_print = {
             let form = form.clone();
             move |open| {
@@ -1107,17 +1181,20 @@ fn open_meeting_form(
                     .on_click(move |_, _, cx| print_form.update(cx, |form, cx| form.print(cx))),
             );
         let footer = DialogFooter::new()
-            .when(!form.read(cx).scheduler_open, |footer| {
-                footer.child(
-                    Button::new("meeting-print")
-                        .debug_selector(|| PRINT_TAG.into())
-                        .ghost()
-                        .icon(IconName::Printer)
-                        .label(tr("calls.meeting.print"))
-                        .disabled(sending)
-                        .on_click(open_print(true)),
-                )
-            })
+            .when(
+                !form.read(cx).scheduler_open && !meeting_options_open,
+                |footer| {
+                    footer.child(
+                        Button::new("meeting-print")
+                            .debug_selector(|| PRINT_TAG.into())
+                            .ghost()
+                            .icon(IconName::Printer)
+                            .label(tr("calls.meeting.print"))
+                            .disabled(sending)
+                            .on_click(open_print(true)),
+                    )
+                },
+            )
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
@@ -1136,6 +1213,8 @@ fn open_meeting_form(
         dialog
             .title(if print_open {
                 tr("calls.meeting.print")
+            } else if meeting_options_open {
+                tr("calls.options.title")
             } else if editing {
                 tr("calls.meeting.edit_title")
             } else {
@@ -1143,7 +1222,7 @@ fn open_meeting_form(
             })
             .w(px(if form.read(cx).scheduler_open {
                 SCHEDULER_WIDTH
-            } else if !print_open && form.read(cx).shows_day(window) {
+            } else if !print_open && !meeting_options_open && form.read(cx).shows_day(window) {
                 DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH
             } else {
                 DIALOG_WIDTH
@@ -1163,6 +1242,19 @@ fn open_meeting_form(
                     form.update(cx, |form, cx| form.set_print_open(false, window, cx));
                     false
                 })
+            })
+            .when(meeting_options_open, |dialog| {
+                let form = form.clone();
+                let back = move |window: &mut Window, cx: &mut App| {
+                    form.update(cx, |form, cx| {
+                        form.set_meeting_options_open(false, window, cx)
+                    });
+                    false
+                };
+                let confirm = back.clone();
+                dialog
+                    .on_ok(move |_, window, cx| confirm(window, cx))
+                    .on_cancel(move |_, window, cx| back(window, cx))
             })
             .child(form.clone())
             .footer(if print_open { print_footer } else { footer })
@@ -1495,6 +1587,47 @@ mod tests {
                 assert!(!form.print_open && form.error.is_some(), "no date");
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_teams_options_are_picked_in_place_of_the_form(cx: &mut TestAppContext) {
+        use super::MEETING_OPTIONS_TAG;
+        use calling::OptionPicks;
+        use calling::meeting_options::BYPASS_CHOICES;
+        let (mut visual, form) = open(cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)));
+        click(&mut visual, MEETING_OPTIONS_TAG);
+        assert!(visual.debug_bounds(ALL_DAY_TAG).is_none());
+        form.update(&mut visual, |form, _| {
+            assert!(form.meeting_options.is_empty(), "nothing is preset");
+        });
+        // "Default" is the first entry and the current one.
+        click(&mut visual, "pick-bypass");
+        visual.simulate_keystrokes("down down enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let form = form.read(cx);
+            assert!(form.meeting_options_focus.contains_focused(window, cx));
+            assert_eq!(
+                form.meeting_options,
+                OptionPicks {
+                    bypass_lobby: Some(BYPASS_CHOICES[0].0),
+                    ..Default::default()
+                }
+            );
+        });
+        click(&mut visual, MEETING_OPTIONS_TAG);
+        assert!(visual.debug_bounds(ALL_DAY_TAG).is_some(), "back");
+        form.update(&mut visual, |form, cx| {
+            assert!(!form.meeting_options.is_empty(), "the pick is kept");
+            form.options.teams_meeting = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(MEETING_OPTIONS_TAG).is_none(),
+            "without a Teams link there are none"
+        );
     }
 
     #[gpui_kit::test]

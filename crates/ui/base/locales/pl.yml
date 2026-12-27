@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Jesteś niedostępny(-a)"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
+    options_not_set: "Nie udało się ustawić wszystkich opcji spotkania. Otwórz spotkanie, aby je sprawdzić."
     optional_people: "Uczestnicy opcjonalni"
     add_optional: "Dodaj uczestnika opcjonalnego"
     reminder: "Przypomnienie"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Kto może pominąć poczekalnię"
     chat: "Czat spotkania"
     choice:
+      default: "Domyślny"
       everyone: "Wszyscy"
       in_meeting_only: "Tylko podczas spotkania"
       off: "Wyłączone"

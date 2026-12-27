@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
+    options_not_set: "Nicht alle Optionen der Besprechung konnten gesetzt werden. Öffnen Sie die Besprechung, um die Optionen zu prüfen."
     optional_people: "Optionale Teilnehmer"
     add_optional: "Optionalen Teilnehmer hinzufügen"
     reminder: "Erinnerung"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Wer den Warteraum umgehen kann"
     chat: "Besprechungschat"
     choice:
+      default: "Standard"
       everyone: "Alle"
       in_meeting_only: "Nur während der Besprechung"
       off: "Aus"

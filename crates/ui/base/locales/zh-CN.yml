@@ -959,6 +959,7 @@ calls:
     you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
+    options_not_set: "会议的部分选项未能设置。请打开会议进行检查。"
     optional_people: "可选与会者"
     add_optional: "添加可选与会者"
     reminder: "提醒"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "谁可以绕过大厅"
     chat: "会议聊天"
     choice:
+      default: "默认"
       everyone: "所有人"
       in_meeting_only: "仅限会议期间"
       off: "关"

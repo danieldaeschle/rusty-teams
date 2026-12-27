@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Nie ste k dispozícii"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
+    options_not_set: "Nepodarilo sa nastaviť všetky možnosti schôdze. Otvorte schôdzu a skontrolujte ich."
     optional_people: "Voliteľní účastníci"
     add_optional: "Pridať voliteľného účastníka"
     reminder: "Pripomenutie"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Kto môže obísť čakáreň"
     chat: "Chat schôdze"
     choice:
+      default: "Predvolené"
       everyone: "Všetci"
       in_meeting_only: "Iba počas schôdze"
       off: "Vypnuté"

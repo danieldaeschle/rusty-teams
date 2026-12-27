@@ -959,6 +959,7 @@ calls:
     you_unavailable: "您沒有空"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
+    options_not_set: "會議的部分選項無法設定。請開啟會議進行檢查。"
     optional_people: "選擇性出席者"
     add_optional: "新增選擇性出席者"
     reminder: "提醒"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
     choice:
+      default: "預設"
       everyone: "所有人"
       in_meeting_only: "僅會議進行中"
       off: "關閉"

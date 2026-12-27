@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Uygun değilsiniz"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
+    options_not_set: "Toplantı seçeneklerinin tümü ayarlanamadı. Kontrol etmek için toplantıyı açın."
     optional_people: "İsteğe bağlı katılımcılar"
     add_optional: "İsteğe bağlı katılımcı ekle"
     reminder: "Anımsatıcı"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     choice:
+      default: "Varsayılan"
       everyone: Herkes
       in_meeting_only: Yalnızca toplantı sırasında
       off: Kapalı

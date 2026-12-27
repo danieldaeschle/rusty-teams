@@ -840,6 +840,7 @@ calls:
     room_unavailable: "空きなし"
     rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
     rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
+    options_not_set: "会議の一部のオプションを設定できませんでした。会議を開いて確認してください。"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -1043,6 +1044,7 @@ calls:
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
     choice:
+      default: "既定"
       everyone: "全員"
       in_meeting_only: "会議中のみ"
       off: "オフ"
