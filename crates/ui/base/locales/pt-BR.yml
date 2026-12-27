@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agentes (%{count})"
   agent: "Agente"
   remove_detail: "Essa pessoa ainda terá acesso ao histórico do chat."
+  remove_agent_detail: "O aplicativo do agente é removido deste chat."
   remove_from_chat: "Remover do chat"
   remove_title: "Remover %{name} da conversa?"
   view_and_add: "Exibir e adicionar participantes"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "não foi possível reduzir a imagem o suficiente"
     posted_without_banner: "postado sem a faixa"
     stale_older_link: "o link do histórico mais antigo do chat não pode mais ser usado"
+    no_agent_entitlement: "este agente não tem nenhum aplicativo no chat para remover"
   chatsvc:
     unexpected_answer: "resposta inesperada do serviço: %{error}"
     stale_link: "o link da página mais antiga não pode mais ser usado: %{error}"

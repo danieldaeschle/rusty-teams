@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agenci (%{count})"
   agent: "Agent"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
+  remove_agent_detail: "Aplikacja agenta zostanie usunięta z tego czatu."
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "nie można wystarczająco zmniejszyć obrazu"
     posted_without_banner: "opublikowano bez banera"
     stale_older_link: "link do starszej historii czatu nie jest już aktualny"
+    no_agent_entitlement: "ten agent nie ma w czacie aplikacji do usunięcia"
   chatsvc:
     unexpected_answer: "nieoczekiwana odpowiedź usługi: %{error}"
     stale_link: "link do starszej strony nie jest już aktualny: %{error}"

@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agenti (%{count})"
   agent: "Agent"
   remove_detail: "Naďalej budú mať prístup k histórii chatu."
+  remove_agent_detail: "Aplikácia agenta sa z tohto chatu odstráni."
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "obrázok sa nedá dostatočne zmenšiť"
     posted_without_banner: "odoslané bez banneru"
     stale_older_link: "odkaz na staršiu históriu chatu už nie je použiteľný"
+    no_agent_entitlement: "tento agent nemá v chate žiadnu aplikáciu na odstránenie"
   chatsvc:
     unexpected_answer: "neočakávaná odpoveď služby: %{error}"
     stale_link: "odkaz na staršiu stránku už nie je použiteľný: %{error}"

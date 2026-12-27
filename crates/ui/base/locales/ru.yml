@@ -2938,6 +2938,7 @@ members:
   agents_count: "Агенты (%{count})"
   agent: "Агент"
   remove_detail: "Они по-прежнему будут иметь доступ к истории чата."
+  remove_agent_detail: "Приложение агента будет удалено из этого чата."
   remove_from_chat: "Удалить из чата"
   remove_title: "Удалить %{name} из беседы?"
   view_and_add: "Просмотр и добавление участников"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "изображение нельзя уменьшить до нужного размера"
     posted_without_banner: "опубликовано без баннера"
     stale_older_link: "ссылка на старую историю чата больше не работает"
+    no_agent_entitlement: "у этого агента нет приложения в чате, которое можно удалить"
   chatsvc:
     unexpected_answer: "неожиданный ответ службы: %{error}"
     stale_link: "ссылка на предыдущую страницу больше не действует: %{error}"

@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agent'lar (%{count})"
   agent: "Agent"
   remove_detail: Sohbet geçmişine erişimleri devam eder.
+  remove_agent_detail: "Ajanın uygulaması bu sohbetten kaldırılır."
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: resim yeterince küçültülemiyor
     posted_without_banner: başlık resmi olmadan gönderildi
     stale_older_link: eski sohbet geçmişi bağlantısı artık kullanılamıyor
+    no_agent_entitlement: "bu aracının sohbette kaldırılacak bir uygulaması yok"
   chatsvc:
     unexpected_answer: "beklenmeyen hizmet yanıtı: %{error}"
     stale_link: "eski sayfa bağlantısı artık kullanılamıyor: %{error}"

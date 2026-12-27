@@ -229,6 +229,39 @@ impl<T: CardTransport> CardActions<T> {
         parse_chat_apps(&body)
     }
 
+    /// Removes a bot's app from the chat, the way Teams web does when an agent is removed from
+    /// the members list: a capture shows `DELETE .../apps/entitlements/{id}` with no body, where
+    /// the id is the app's entry in the chat's entitlements. An agent without an app entitlement
+    /// in this chat (such as a newer agent with an account of its own) is an error, not a guess
+    /// at the person-removal request.
+    pub async fn remove_bot_app(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        let body = self
+            .read_apps(
+                Request::get(self.entitlements_url(chat_id)),
+                "chatentitlements",
+            )
+            .await?;
+        let entitlement = bot_entitlement_id(&body, bot_id).ok_or(Error::NoAgentEntitlement)?;
+        let url = format!(
+            "{}/chats/{}/apps/entitlements/{}",
+            self.mt_base,
+            encode(chat_id),
+            encode(&entitlement)
+        );
+        let answer = self
+            .transport
+            .send(Request::delete(url), spaces_scope())
+            .await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "entitlements",
+                answer.body,
+            )));
+        }
+        Ok(())
+    }
+
     /// Apps installed for the user, such as a bot an admin installed in personal scope: the chat's own list leaves those out.
     pub async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         let request = Request::with_body(Method::Post, self.user_apps_url(), json!([]));
@@ -413,6 +446,51 @@ fn domain_allows(domain: &str, host: &str) -> bool {
     }
 }
 
+/// The states an app entitlement in a chat can be in while the app is there to remove.
+/// A capture of Teams web removing a bot deleted an `InstalledAndHidden` entitlement, among
+/// dozens in other states (`InstalledAndPermanent`, `PreConsented`, `HiddenFromAppStore`, ...).
+const INSTALLED_IN_CHAT: [&str; 5] = [
+    "Installed",
+    "InstalledAndHidden",
+    "AdminPreInstalled",
+    "InstalledAndFavorited",
+    "InstalledAndDeprecated",
+];
+
+/// The entitlement to delete to remove `bot_id`'s app from a chat. Several definitions can
+/// name the same bot; the one to delete is an entitlement of such an app in an installed
+/// state, not merely the first definition that names the bot.
+pub fn bot_entitlement_id(body: &Value, bot_id: &str) -> Option<String> {
+    let definitions = body.pointer("/value/definitions")?.as_array()?;
+    let app_ids: Vec<&str> = definitions
+        .iter()
+        .filter(|definition| {
+            definition
+                .get("bots")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|bot| bot.get("id")?.as_str())
+                .any(|known| bot_guid(known).eq_ignore_ascii_case(bot_guid(bot_id)))
+        })
+        .filter_map(|definition| definition.get("id")?.as_str())
+        .collect();
+    let entitlements = body.pointer("/value/entitlements")?.as_array()?;
+    let matching = |installed_only: bool| {
+        entitlements.iter().find_map(|entry| {
+            let id = entry.get("id")?.as_str()?;
+            let installed = entry
+                .get("state")
+                .and_then(Value::as_str)
+                .is_some_and(|state| INSTALLED_IN_CHAT.contains(&state));
+            (app_ids.iter().any(|app| app.eq_ignore_ascii_case(id))
+                && (!installed_only || installed))
+                .then(|| id.to_owned())
+        })
+    };
+    matching(true).or_else(|| matching(false))
+}
+
 pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
     let definitions = body
         .pointer("/value/definitions")
@@ -595,7 +673,10 @@ mod tests {
     }
 
     fn entitlements() -> Value {
-        json!({"value": {"definitions": [
+        json!({"value": {"entitlements": [
+            {"id": "app-1", "state": "InstalledAndHidden"},
+            {"id": "app-2", "state": "Installed"}
+        ], "definitions": [
             {
                 "id": "app-1",
                 "name": "Wiki Bot",
@@ -915,6 +996,67 @@ mod tests {
             "https://teams.cloud.microsoft/api/mt/emea/beta/teams/apps/aggregatedEntitlements"
         );
         assert_eq!(sent[0].0.body, Some(json!([TEAM])));
+    }
+
+    #[tokio::test]
+    async fn removing_a_bot_deletes_its_app_entitlement() {
+        let actions = canned(vec![(200, entitlements()), (200, Value::Null)]);
+        actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:0000AAAA-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1].0.method, Method::Delete);
+        assert_eq!(
+            sent[1].0.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/chats/19%3Agroup%40thread.v2/apps/entitlements/app-1"
+        );
+        assert_eq!(sent[1].0.body, None);
+        assert_eq!(sent[1].1, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn a_bot_without_an_entitlement_is_not_removed_by_guessing() {
+        let actions = canned(vec![(200, entitlements())]);
+        let error = actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:99999999-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::NoAgentEntitlement));
+        // Only the entitlements read went out; no delete followed it.
+        assert_eq!(actions.transport.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn removing_a_bot_skips_definitions_without_an_installed_entitlement() {
+        // The same bot named by two definitions: the first app has no entitlement in the
+        // chat, the second is installed; the delete must name the second.
+        let body = json!({"value": {"entitlements": [
+            {"id": "app-2", "state": "InstalledAndHidden"}
+        ], "definitions": [
+            {"id": "app-1", "name": "Same Bot, Other App",
+             "bots": [{"id": "28:0000AAAA-0000-0000-0000-000000000001"}]},
+            {"id": "app-2", "name": "Wiki Bot",
+             "bots": [{"id": "0000aaaa-0000-0000-0000-000000000001"}]}
+        ]}});
+        let actions = canned(vec![(200, body), (200, Value::Null)]);
+        actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:0000aaaa-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[1].0.url.ends_with("/apps/entitlements/app-2"));
     }
 
     #[test]
