@@ -2923,6 +2923,10 @@ meeting_proposal:
 members:
   add_people: Aggiungi persone
   people_count: "Persone (%{count})"
+  participants: "Partecipanti"
+  participants_count: "Partecipanti (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agente"
   remove_detail: Questa persona avrà comunque accesso alla cronologia della chat.
   remove_from_chat: Rimuovi dalla chat
   remove_title: "Rimuovere %{name} dalla conversazione?"
@@ -3067,6 +3071,11 @@ shared_tab:
   refresh: "Aggiorna cartella"
   sort_ascending: "Crescente"
   sort_descending: "Decrescente"
+  upload_conflict_title: "%{name} esiste già"
+  upload_conflict_body: "In questa cartella esiste già un file con questo nome. Vuoi sostituirlo o caricare una copia?"
+  upload_conflict_folder_body: "In questa cartella esiste già una cartella denominata \"%{name}\". Vuoi caricare una copia con un altro nome?"
+  replace: "Sostituisci"
+  upload_a_copy: "Carica una copia"
   change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
   rename: "Rinomina"
   delete_title: "Eliminare «%{name}»?"
