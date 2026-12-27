@@ -6953,15 +6953,14 @@ mod accessibility {
 
     #[gpui_kit::test]
     fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
-        let (composer, mut visual) = open_composer(cx);
-        visual.update(|window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.input.update(cx, |state, cx| {
-                    state.set_value("```", window, cx);
-                });
-            });
-        });
-        visual.run_until_parked();
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let handle = typist.handle;
+        let mut visual = VisualTestContext::from_window(handle, typist.cx);
         visual.update(|window, cx| window.render_frame(cx));
 
         let options = visual
@@ -6987,7 +6986,7 @@ mod accessibility {
                     let text = state.value().to_string();
                     state.replace_range(
                         text.len()..text.len(),
-                        "fn main() {\n    println!(\"hi\");\n}",
+                        "\nfn main() {\n    println!(\"hi\");\n}",
                         window,
                         cx,
                     );
