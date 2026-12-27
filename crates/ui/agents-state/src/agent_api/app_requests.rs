@@ -7,7 +7,7 @@ use state::call::summary::CallSummary;
 use state::notify::settings as device_settings;
 use store::Store;
 
-use crate::app_state::AppEvent;
+use crate::app_state::{AppEvent, AppState};
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -56,7 +56,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
-        AppRequest::Settings => return Ok(settings(&app.read(cx).store, cx)),
+        AppRequest::Settings => return Ok(settings(app.read(cx), cx)),
         AppRequest::SetSetting { key, value } => {
             if let Some(control) = cx.try_global::<AppControl>().copied()
                 && (control.settings)(cx).iter().any(|(known, _)| known == key)
@@ -74,6 +74,13 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     "off" => "false",
                     other => other,
                 };
+                if let Some(now) = super::app_settings::value(state, key) {
+                    if now != wanted && !super::app_settings::set(state, key, wanted, cx) {
+                        return Value::Null;
+                    }
+                    let now = super::app_settings::value(state, key).unwrap_or_default();
+                    return json!({"key": key, "value": shown(&now)});
+                }
                 let Some(changed) = device_settings::changed(&current, key, wanted) else {
                     return Value::Null;
                 };
@@ -175,16 +182,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     serde_json::to_value(call).map_err(|error| error.to_string())
 }
 
-fn settings(store: &Store, cx: &App) -> Value {
+fn settings(state: &AppState, cx: &App) -> Value {
     let of_program = cx
         .try_global::<AppControl>()
         .map(|control| (control.settings)(cx))
         .unwrap_or_default();
     let of_program = of_program
         .into_iter()
+        .chain(super::app_settings::items(state))
         .map(|(key, value)| (key.to_owned(), value));
     of_program
-        .chain(device_settings::items(&device_settings::load(store)))
+        .chain(device_settings::items(&device_settings::load(&state.store)))
         .map(|(key, value)| json!({"key": key, "value": shown(&value)}))
         .collect()
 }

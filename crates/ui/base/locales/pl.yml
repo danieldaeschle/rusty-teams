@@ -260,6 +260,13 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    secondary_time_zone: "Inna strefa czasowa"
+    secondary_time_zone_detail: "Pokazuje drugą kolumnę godzin obok czasu lokalnego w widoku dnia i tygodnia"
+    secondary_time_zone_none: "Brak"
+    show_secondary_time_zone: "Pokaż w kalendarzu"
+    show_secondary_time_zone_detail: "Pokazuje drugą strefę czasową obok godzin w kalendarzu"
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.
@@ -533,7 +540,7 @@ settings:
     runs: "Uruchomienia agentów"
     runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
     app_settings: "Ustawienia aplikacji"
-    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia powiadomień, dźwięków, zasobnika, motywu i języka na tym urządzeniu. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
+    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia tego urządzenia, na przykład powiadomienia, motyw, język, region i sprawdzanie pisowni. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

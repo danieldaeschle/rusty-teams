@@ -1,5 +1,6 @@
 mod agent_runs;
 mod app_requests;
+mod app_settings;
 pub mod body;
 pub mod bridge;
 pub mod changes;

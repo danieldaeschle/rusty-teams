@@ -260,6 +260,13 @@ settings:
     weekend_detail: O que Hoje mostra na Semana de trabalho quando hoje não é um dia útil
     weekend_next: Mostrar próxima semana
     weekend_this: Mostrar esta semana
+    secondary_time_zone: "Outro fuso horário"
+    secondary_time_zone_detail: "Mostra uma segunda coluna de horas ao lado do horário local nos modos de exibição de dia e semana"
+    secondary_time_zone_none: "Nenhum"
+    show_secondary_time_zone: "Mostrar no calendário"
+    show_secondary_time_zone_detail: "Mostra o segundo fuso horário ao lado das horas do calendário"
+    show_week_numbers: Mostrar números das semanas
+    show_week_numbers_detail: "Na visualização de mês e no seletor de data, salvo neste dispositivo"
     open_expanded: Abrir detalhes da reunião na visualização completa
     open_expanded_detail: Um clique em uma reunião pula o cartão pequeno
     work_hours_not_saved: O horário de trabalho não foi salvo na sua caixa de correio.
@@ -533,7 +540,7 @@ settings:
     runs: "Execuções de agentes"
     runs_detail: "O comando \"teams\" pode listar seus agentes e as execuções deles nos chats permitidos, ler a resposta de uma execução e interrompê-la. Ele não pode iniciar uma"
     app_settings: "Configurações do aplicativo"
-    app_settings_detail: "O comando \"teams\" pode ler e alterar as configurações de notificações, sons, bandeja, tema e idioma deste dispositivo. Ele também pode encerrar o aplicativo e instalar atualizações. Ele não pode alterar o que é permitido aqui"
+    app_settings_detail: "O comando \"teams\" pode ler e alterar as configurações deste dispositivo, como notificações, tema, idioma, região e verificação ortográfica. Ele também pode encerrar o aplicativo e instalar atualizações. Ele não pode alterar o que é permitido aqui"
     review: "Revisar antes de enviar"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"
