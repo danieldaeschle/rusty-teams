@@ -273,7 +273,13 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let mut without_agent = chat.clone();
+        let agent = chat
+            .bots
+            .iter()
+            .chain(&chat.members)
+            .find(|bot| bot.user_id.as_deref() == Some(bot_id))
+            .cloned();
+        let mut without_agent = chat;
         without_agent
             .bots
             .retain(|bot| bot.user_id.as_deref() != Some(bot_id));
@@ -295,10 +301,26 @@ impl AppState {
                     .remove_chat_agent(&owned_chat_id, &owned_bot_id)
                     .await
             },
-            move |state, cx| state.restore_chat_locally(&chat, cx),
+            move |state, cx| state.put_agent_back(&without_agent.id, agent, cx),
             |_, _| {},
             cx,
         );
+    }
+
+    /// Only this one: other people or agents may have come or gone while the request ran.
+    fn put_agent_back(
+        &mut self,
+        chat_id: &str,
+        agent: Option<MemberRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(mut chat), Some(agent)) = (self.chat_record(chat_id), agent) else {
+            return;
+        };
+        if !chat.bots.iter().any(|bot| bot.user_id == agent.user_id) {
+            chat.bots.push(agent);
+        }
+        self.restore_chat_locally(&chat, cx);
     }
 
     pub fn add_chat_members(

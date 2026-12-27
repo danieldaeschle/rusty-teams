@@ -476,19 +476,13 @@ pub fn bot_entitlement_id(body: &Value, bot_id: &str) -> Option<String> {
         .filter_map(|definition| definition.get("id")?.as_str())
         .collect();
     let entitlements = body.pointer("/value/entitlements")?.as_array()?;
-    let matching = |installed_only: bool| {
-        entitlements.iter().find_map(|entry| {
-            let id = entry.get("id")?.as_str()?;
-            let installed = entry
-                .get("state")
-                .and_then(Value::as_str)
-                .is_some_and(|state| INSTALLED_IN_CHAT.contains(&state));
-            (app_ids.iter().any(|app| app.eq_ignore_ascii_case(id))
-                && (!installed_only || installed))
-                .then(|| id.to_owned())
-        })
-    };
-    matching(true).or_else(|| matching(false))
+    entitlements.iter().find_map(|entry| {
+        let id = entry.get("id")?.as_str()?;
+        let state = entry.get("state")?.as_str()?;
+        (INSTALLED_IN_CHAT.contains(&state)
+            && app_ids.iter().any(|app| app.eq_ignore_ascii_case(id)))
+        .then(|| id.to_owned())
+    })
 }
 
 pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
@@ -1057,6 +1051,15 @@ mod tests {
         let sent = actions.transport.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
         assert!(sent[1].0.url.ends_with("/apps/entitlements/app-2"));
+    }
+
+    #[test]
+    fn an_app_that_is_only_offered_in_the_chat_is_not_the_one_to_remove() {
+        let mut body = entitlements();
+        let bot = "28:0000AAAA-0000-0000-0000-000000000001";
+        assert_eq!(bot_entitlement_id(&body, bot).as_deref(), Some("app-1"));
+        body["value"]["entitlements"][0]["state"] = json!("PreConsented");
+        assert_eq!(bot_entitlement_id(&body, bot), None);
     }
 
     #[test]

@@ -1053,6 +1053,7 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
         self.receipts.member_changes.note(chat_id);
+        self.forget_chat_app(chat_id, bot_id);
         crate::native::forget_roster_member(&self.store, chat_id, bot_id);
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.bots
