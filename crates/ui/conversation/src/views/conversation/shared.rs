@@ -3494,10 +3494,14 @@ mod tests {
                         cx,
                     );
                     assert!(
-                        view.demo_library.find_item(&folder.id, &file.name).is_none()
+                        view.demo_library
+                            .find_item(&folder.id, &file.name)
+                            .is_none()
                     );
                     assert!(
-                        view.demo_library.find_item(&root.item_id, &file.name).is_some()
+                        view.demo_library
+                            .find_item(&root.item_id, &file.name)
+                            .is_some()
                     );
                 }
                 assert!(view.access_overview_active(cx));
