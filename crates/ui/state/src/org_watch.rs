@@ -20,6 +20,9 @@ const RETRY: Duration = Duration::from_secs(30);
 /// or a proxy blocking tokens). Longer than the managed browser's 180 s idle sleep window so a
 /// refused secondary org does not keep resetting park/sleep timers right after startup.
 const REFUSED_RETRY: Duration = Duration::from_secs(5 * 60);
+/// How often a due retry looks whether the browser is awake. Shorter than the 180 s it stays awake
+/// after the last use, so no waking is missed. Looking costs no request.
+const RESTING_CHECK: Duration = Duration::from_secs(60);
 /// Refused retries double from [`REFUSED_RETRY`] up to this cap.
 const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 /// Other failures double the wait too, but only up to this: each start looks up a token in the tab.
@@ -92,10 +95,7 @@ async fn watch_with_wake(
     loop {
         let skip_reason = retry_skip_reason(told_blocked, told_sign_in);
         if should_skip_while_resting(skip_reason, session.transport().resting()) {
-            let wait = crate::live_backoff::jittered(failures.wait());
-            if wait_for_org_retry(wait, skip_reason, &mut wake_rx).await {
-                failures.resumed();
-            }
+            tokio::time::sleep(RESTING_CHECK).await;
             continue;
         }
         let config = RealtimeConfig {
