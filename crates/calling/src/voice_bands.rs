@@ -14,6 +14,8 @@ const WINDOW: usize = 4096;
 const HOP: usize = WINDOW / 2;
 const SPEECH_GATE_DB: f32 = 30.0;
 const ROLLOFF_SHARE: f64 = 0.99;
+/// About -55 dBFS: the start of a call before anybody speaks is no speech.
+const QUIETEST_SPEECH: f64 = 60.0 * 60.0 * WINDOW as f64;
 
 /// Spectral shape of the speech in a recording: level does not matter, so a quieter copy of the
 /// same voice scores the same.
@@ -40,16 +42,57 @@ impl VoiceBands {
             return None;
         }
         let gate = loudest * 10f64.powf(-f64::from(SPEECH_GATE_DB) / 10.0);
-        let speech: Vec<&Window> = windows
-            .iter()
-            .filter(|window| window.energy >= gate)
-            .collect();
-        let mut spectrum = vec![0.0f64; WINDOW / 2 + 1];
-        for window in &speech {
-            for (total, bin) in spectrum.iter_mut().zip(&window.power) {
-                *total += bin;
+        let speech = windows.iter().filter(|window| window.energy >= gate);
+        let mut total = Summed::default();
+        for window in speech {
+            total.add(window);
+        }
+        total.bands()
+    }
+}
+
+/// The same for sound that comes in pieces, as in a call. The loudest window so far sets the gate.
+#[derive(Default)]
+pub struct RunningBands {
+    loudest: f64,
+    summed: Summed,
+}
+
+impl RunningBands {
+    pub fn add(&mut self, samples: &[i16]) {
+        for window in analysis_windows(samples) {
+            self.loudest = self.loudest.max(window.energy);
+            let gate = self.loudest * 10f64.powf(-f64::from(SPEECH_GATE_DB) / 10.0);
+            if window.energy >= gate.max(QUIETEST_SPEECH) {
+                self.summed.add(&window);
             }
         }
+    }
+
+    pub fn bands(&self) -> Option<VoiceBands> {
+        self.summed.bands()
+    }
+}
+
+#[derive(Default)]
+struct Summed {
+    spectrum: Vec<f64>,
+    energy: f64,
+    windows: usize,
+}
+
+impl Summed {
+    fn add(&mut self, window: &Window) {
+        self.spectrum.resize(WINDOW / 2 + 1, 0.0);
+        for (total, bin) in self.spectrum.iter_mut().zip(&window.power) {
+            *total += bin;
+        }
+        self.energy += window.energy;
+        self.windows += 1;
+    }
+
+    fn bands(&self) -> Option<VoiceBands> {
+        let spectrum = &self.spectrum;
         let total: f64 = spectrum.iter().sum();
         if total <= 0.0 {
             return None;
@@ -71,13 +114,11 @@ impl VoiceBands {
                 cumulative >= total * ROLLOFF_SHARE
             })
             .unwrap_or(spectrum.len() - 1);
-        let mean_square = speech.iter().map(|window| window.energy).sum::<f64>()
-            / speech.len() as f64
-            / WINDOW as f64;
+        let mean_square = self.energy / self.windows as f64 / WINDOW as f64;
         Some(VoiceBands {
             share_db,
             rolloff_hz: bin_hz(rolloff_bin),
-            speech_seconds: (speech.len() * HOP) as f32 / SAMPLE_RATE as f32,
+            speech_seconds: (self.windows * HOP) as f32 / SAMPLE_RATE as f32,
             speech_dbfs: (10.0 * (mean_square / 32768f64.powi(2) + 1e-12).log10()) as f32,
         })
     }

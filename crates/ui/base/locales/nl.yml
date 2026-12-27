@@ -1033,3 +1033,12 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+members:
+  participants: "Deelnemers"
+  participants_count: "Deelnemers (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
+  remove_agent_detail: "De app van de agent wordt uit deze chat verwijderd."
+errors:
+  core:
+    no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"

@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows blocca la fotocamera per le app desktop. Consentila nelle impostazioni di Windows in Privacy e sicurezza > Fotocamera."
   notice:
+    card_outdated: "Questa scheda non è più aggiornata. Non è stato fatto nulla."
     not_connected: Non ancora connesso a Teams
     already_in_call: "Sei già in una chiamata"
     call_elsewhere: "Sei già in una chiamata in un'altra organizzazione"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} non è connesso: %{feedback}"
   write_myself: "Scrivi tu"
 composer:
+  voice:
+    record: "Registra un messaggio vocale"
+    send: "Invia messaggio vocale"
+    sending: "Invio del messaggio vocale"
+    discard: "Elimina registrazione"
+    not_recorded: "Registrazione non riuscita: %{detail}"
+    not_sent: "Il messaggio vocale non è stato inviato: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF e adesivi"
   placeholder: Digita un messaggio
   message_to: "Messaggio per %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: Elimina colonna
     delete_table: Elimina tabella
   code_plain_text: Testo semplice
+  code_auto_detect_language: "Rileva automaticamente la lingua"
 fun_picker:
   popular: Popolari
   recent: Usati di recente
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} risposta"
     count_other: "%{count} risposte"
     last_reply: "Ultima risposta %{time}"
+    replied_in_thread: "Risposta nel thread:"
     from_one: "%{count} risposta da %{people}"
     from_other: "%{count} risposte da %{people}"
     two: "%{first} e %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: Ora disponibile
     now_offline: Ora offline
     following: "Ora segui lo stato di presenza di %{name}"
+    follow_limit: "Puoi seguire al massimo %{count} persone."
+    unfollow_failed: "Segui ancora %{name}, la disattivazione non è riuscita. Riprova."
     unfollowing: "Non segui più lo stato di presenza di %{name}"
     out_of_office: Fuori sede
     in_call: In chiamata
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: Aggiungi persone
   people_count: "Persone (%{count})"
+  participants: "Partecipanti"
+  participants_count: "Partecipanti (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agente"
   remove_detail: Questa persona avrà comunque accesso alla cronologia della chat.
+  remove_agent_detail: "L'app dell'agente viene rimossa da questa chat."
   remove_from_chat: Rimuovi dalla chat
   remove_title: "Rimuovere %{name} dalla conversazione?"
   view_and_add: Visualizza e aggiungi partecipanti
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Aggiorna cartella"
   sort_ascending: "Crescente"
   sort_descending: "Decrescente"
+  upload_conflict_title: "%{name} esiste già"
+  upload_conflict_body: "In questa cartella esiste già un file con questo nome. Vuoi sostituirlo o caricare una copia?"
+  upload_conflict_folder_body: "In questa cartella esiste già una cartella denominata \"%{name}\". Vuoi caricare una copia con un altro nome?"
+  replace: "Sostituisci"
+  upload_a_copy: "Carica una copia"
   change_running: "Un'altra modifica è ancora in corso, riprova tra poco"
   rename: "Rinomina"
   delete_title: "Eliminare «%{name}»?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: Apri in SharePoint ↗
   saved: Salvato
   size: Dimensioni
+  move_to: "Sposta in"
+  copy_to: "Copia in"
+  move_title: "Sposta %{name} in"
+  copy_title: "Copia %{name} in"
+  move_here: "Sposta qui"
+  copy_here: "Copia qui"
+  move_same_library: "Lo spostamento è possibile solo nella stessa raccolta. Copia invece i file."
+  transfer_empty: "Nessuna sottocartella"
+  other_channels: "Canali"
+  moved_count: "Spostati: %{count}"
+  copied_count: "Copiati: %{count}"
+  transfer_partial: "Completati: %{succeeded}, non riusciti: %{failed}. %{reason}"
+  transfer_items: "%{count} elementi"
 switcher:
   created_by: "Creato da %{author}"
   find_in_this_channel: "Trova nel canale"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "non è possibile ridurre abbastanza le dimensioni dell'immagine"
     posted_without_banner: pubblicato senza il banner
     stale_older_link: il link alla cronologia chat precedente non è più utilizzabile
+    no_agent_entitlement: "questo agente non ha un'app nella chat da rimuovere"
   chatsvc:
     unexpected_answer: "risposta imprevista del servizio: %{error}"
     stale_link: "link alla pagina precedente non più utilizzabile: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Salvataggio..."
   save_failed: "Impossibile salvare le impostazioni di fuori sede"
   conflict: "Le impostazioni di fuori sede sono cambiate in Outlook. Sono state ricaricate le impostazioni più recenti."
+voice_note:
+  play: "Riproduci messaggio vocale"
+  pause: "Pausa"
+  loading: "Caricamento del messaggio vocale"
+  retry: "Riprova"
+  failed: "Impossibile riprodurre il messaggio vocale"
+  position: "Posizione nel messaggio vocale"

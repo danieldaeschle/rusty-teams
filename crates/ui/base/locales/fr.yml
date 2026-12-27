@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows bloque la caméra pour les applications de bureau. Autorisez-la dans les paramètres Windows, sous Confidentialité et sécurité > Caméra."
   notice:
+    card_outdated: "Cette carte n'est plus à jour. Rien n'a été fait."
     not_connected: Pas encore connecté à Teams
     already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  voice:
+    record: "Enregistrer un message vocal"
+    send: "Envoyer le message vocal"
+    sending: "Envoi du message vocal"
+    discard: "Supprimer l'enregistrement"
+    not_recorded: "Échec de l'enregistrement : %{detail}"
+    not_sent: "Le message vocal n'a pas été envoyé : %{detail}"
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
   message_to: "Écrire à %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Supprimer la colonne"
     delete_table: "Supprimer le tableau"
   code_plain_text: "Texte brut"
+  code_auto_detect_language: "Détecter automatiquement la langue"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} réponse"
     count_other: "%{count} réponses"
     last_reply: "Dernière réponse %{time}"
+    replied_in_thread: "Réponse dans le fil de discussion :"
     from_one: "%{count} réponse de %{people}"
     from_other: "%{count} réponses de %{people}"
     two: "%{first} et %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Désormais disponible"
     now_offline: "Désormais hors connexion"
     following: "Vous suivez désormais la présence de %{name}"
+    follow_limit: "Vous pouvez suivre au maximum %{count} personnes."
+    unfollow_failed: "Vous suivez toujours %{name}, la désactivation a échoué. Réessayez."
     unfollowing: "Vous ne suivez plus la présence de %{name}"
     out_of_office: "Absent(e) du bureau"
     in_call: "En appel"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Ajouter des personnes"
   people_count: "Personnes (%{count})"
+  participants: "Participants"
+  participants_count: "Participants (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
   remove_detail: "Cette personne conservera l'accès à l'historique de la conversation."
+  remove_agent_detail: "L'application de l'agent est retirée de cette conversation."
   remove_from_chat: "Retirer de la conversation"
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Actualiser le dossier"
   sort_ascending: "Croissant"
   sort_descending: "Décroissant"
+  upload_conflict_title: "%{name} existe déjà"
+  upload_conflict_body: "Un fichier portant ce nom existe déjà dans ce dossier. Voulez-vous le remplacer ou charger une copie ?"
+  upload_conflict_folder_body: "Un dossier nommé « %{name} » existe déjà dans ce dossier. Charger une copie sous un autre nom ?"
+  replace: "Remplacer"
+  upload_a_copy: "Charger une copie"
   change_running: "Une autre modification est encore en cours, réessayez dans un instant"
   rename: "Renommer"
   delete_title: "Supprimer « %{name} » ?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Ouvrir dans SharePoint ↗"
   saved: "Enregistré"
   size: "Taille"
+  move_to: "Déplacer vers"
+  copy_to: "Copier vers"
+  move_title: "Déplacer %{name} vers"
+  copy_title: "Copier %{name} vers"
+  move_here: "Déplacer ici"
+  copy_here: "Copier ici"
+  move_same_library: "Le déplacement n'est possible que dans la même bibliothèque. Copiez plutôt les fichiers."
+  transfer_empty: "Aucun sous-dossier ici"
+  other_channels: "Canaux"
+  moved_count: "Déplacés : %{count}"
+  copied_count: "Copiés : %{count}"
+  transfer_partial: "Terminés : %{succeeded}, échecs : %{failed}. %{reason}"
+  transfer_items: "%{count} éléments"
 switcher:
   created_by: "Créé par %{author}"
   find_in_this_channel: "Rechercher dans ce canal"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "l'image ne peut pas être suffisamment réduite"
     posted_without_banner: "publié sans la bannière"
     stale_older_link: "le lien vers l'historique plus ancien de la conversation n'est plus utilisable"
+    no_agent_entitlement: "cet agent n'a aucune application dans la conversation à supprimer"
   chatsvc:
     unexpected_answer: "réponse inattendue du service : %{error}"
     stale_link: "le lien vers la page plus ancienne n'est plus utilisable : %{error}"
@@ -3357,3 +3393,10 @@ out_of_office:
   saving: "Enregistrement…"
   save_failed: "Impossible d'enregistrer les paramètres d'absence"
   conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."
+voice_note:
+  play: "Lire le message vocal"
+  pause: "Pause"
+  loading: "Chargement du message vocal"
+  retry: "Réessayer"
+  failed: "Impossible de lire le message vocal"
+  position: "Position dans le message vocal"

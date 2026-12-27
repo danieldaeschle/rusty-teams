@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows блокирует камеру для классических приложений. Разрешите доступ в параметрах Windows: Конфиденциальность и защита > Камера."
   notice:
+    card_outdated: "Эта карточка устарела. Ничего не сделано."
     not_connected: Пока нет подключения к Teams
     already_in_call: "Вы уже на звонке"
     call_elsewhere: "Вы уже на звонке в другой организации"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} не подключен: %{feedback}"
   write_myself: "Написать самостоятельно"
 composer:
+  voice:
+    record: "Записать голосовое сообщение"
+    send: "Отправить голосовое сообщение"
+    sending: "Отправка голосового сообщения"
+    discard: "Удалить запись"
+    not_recorded: "Не удалось записать: %{detail}"
+    not_sent: "Голосовое сообщение не отправлено: %{detail}"
   emoji_gifs_stickers: "Эмодзи, GIF и стикеры"
   placeholder: Введите сообщение
   message_to: "Сообщение для %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Удалить столбец"
     delete_table: "Удалить таблицу"
   code_plain_text: "Обычный текст"
+  code_auto_detect_language: "Автоопределение языка"
 fun_picker:
   popular: Популярные
   recent: Недавно использованные
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} ответ"
     count_other: "Ответов: %{count}"
     last_reply: "Последний ответ %{time}"
+    replied_in_thread: "Ответ в обсуждении:"
     from_one: "%{count} ответ от %{people}"
     from_other: "Ответов от %{people}: %{count}"
     two: "%{first} и %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Теперь в сети"
     now_offline: "Теперь не в сети"
     following: "Теперь вы отслеживаете присутствие %{name}"
+    follow_limit: "Можно отслеживать не более %{count} человек."
+    unfollow_failed: "Не удалось отключить отслеживание: %{name}. Повторите попытку."
     unfollowing: "Вы больше не отслеживаете присутствие %{name}"
     out_of_office: "Нет на месте"
     in_call: "На звонке"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Добавить людей"
   people_count: "Люди (%{count})"
+  participants: "Участники"
+  participants_count: "Участники (%{count})"
+  agents_count: "Агенты (%{count})"
+  agent: "Агент"
   remove_detail: "Они по-прежнему будут иметь доступ к истории чата."
+  remove_agent_detail: "Приложение агента будет удалено из этого чата."
   remove_from_chat: "Удалить из чата"
   remove_title: "Удалить %{name} из беседы?"
   view_and_add: "Просмотр и добавление участников"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Обновить папку"
   sort_ascending: "По возрастанию"
   sort_descending: "По убыванию"
+  upload_conflict_title: "%{name} уже существует"
+  upload_conflict_body: "В этой папке уже есть файл с таким именем. Заменить его или загрузить копию?"
+  upload_conflict_folder_body: "В этой папке уже есть папка с именем \"%{name}\". Загрузить копию под другим именем?"
+  replace: "Заменить"
+  upload_a_copy: "Загрузить копию"
   change_running: "Другое изменение ещё выполняется, повторите чуть позже"
   rename: "Переименовать"
   delete_title: "Удалить «%{name}»?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Открыть в SharePoint ↗"
   saved: "Сохранено"
   size: "Размер"
+  move_to: "Переместить в"
+  copy_to: "Копировать в"
+  move_title: "Переместить %{name} в"
+  copy_title: "Копировать %{name} в"
+  move_here: "Переместить сюда"
+  copy_here: "Копировать сюда"
+  move_same_library: "Перемещать можно только в пределах одной библиотеки. Вместо этого скопируйте файлы."
+  transfer_empty: "Нет вложенных папок"
+  other_channels: "Каналы"
+  moved_count: "Перемещено: %{count}"
+  copied_count: "Скопировано: %{count}"
+  transfer_partial: "Готово: %{succeeded}, с ошибкой: %{failed}. %{reason}"
+  transfer_items: "Элементов: %{count}"
 switcher:
   created_by: "Автор: %{author}"
   find_in_this_channel: "Найти в этом канале"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "изображение нельзя уменьшить до нужного размера"
     posted_without_banner: "опубликовано без баннера"
     stale_older_link: "ссылка на старую историю чата больше не работает"
+    no_agent_entitlement: "у этого агента нет приложения в чате, которое можно удалить"
   chatsvc:
     unexpected_answer: "неожиданный ответ службы: %{error}"
     stale_link: "ссылка на предыдущую страницу больше не действует: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Сохранение..."
   save_failed: "Не удалось сохранить параметры отсутствия на рабочем месте"
   conflict: "Параметры отсутствия на рабочем месте изменены в Outlook. Загружены последние параметры."
+voice_note:
+  play: "Воспроизвести голосовое сообщение"
+  pause: "Пауза"
+  loading: "Загрузка голосового сообщения"
+  retry: "Повторить попытку"
+  failed: "Не удалось воспроизвести голосовое сообщение"
+  position: "Позиция в голосовом сообщении"

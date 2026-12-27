@@ -219,6 +219,38 @@ jobs:
           name: teams-windows-arm64
           path: target/release/teams.exe
 
+  # Packs both Windows binaries into setup programs. A missing one does not hold back the other.
+  windows-setup:
+    name: Windows setup
+    needs: [windows, windows-arm]
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: teams-windows-*
+
+      - name: Compile
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+        run: |
+          foreach ($arch in 'amd64', 'arm64') {
+            $binary = "$PWD\dist\teams-windows-$arch\teams.exe"
+            if (-not (Test-Path $binary)) { Write-Host "no $arch binary"; continue }
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($env:TAG.TrimStart('v'))" "/DArch=$arch" "/DBinary=$binary" "/O$PWD\setup" packaging\windows\rusty-teams.iss
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: teams-setup
+          path: setup/*.exe
+
   macos:
     name: macOS
     runs-on: macos-latest
@@ -247,7 +279,7 @@ jobs:
 
   release:
     name: Release
-    needs: [linux, windows, windows-arm, macos]
+    needs: [linux, windows, windows-arm, windows-setup, macos]
     # A failed platform must not hide the artifacts the other jobs already uploaded.
     # The job stays red afterwards when an expected asset is missing.
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v')
@@ -342,6 +374,10 @@ jobs:
           done
           take dist/teams-windows-amd64/teams.exe "release/rusty-teams-$ver-windows-amd64.exe" "windows-amd64"
           take dist/teams-windows-arm64/teams.exe "release/rusty-teams-$ver-windows-arm64.exe" "windows-arm64"
+          for arch in amd64 arm64; do
+            setup="rusty-teams-$ver-windows-$arch-setup.exe"
+            take "dist/teams-setup/$setup" "release/$setup" "windows-setup-$arch"
+          done
           take dist/teams-macos/teams-macos.zip "release/rusty-teams-$ver-macos-arm64.zip" "macos"
           # The Windows .exe and the bare Linux binaries come alone: their notices are an asset.
           bare=(release/*-windows-*.exe release/*-linux-amd64 release/*-linux-arm64)
@@ -379,7 +415,7 @@ jobs:
           # The public key comes from the variable the app is built with, so a mismatched secret fails here.
           { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "${TEAMS_RELEASE_PUBLIC_KEY%%,*}" | base64 -d; } \
             | openssl pkey -pubin -inform DER -out "$public"
-          for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64 release/rusty-teams-*-linux-arm64; do
+          for binary in release/rusty-teams-*-windows-*64.exe release/rusty-teams-*-linux-amd64 release/rusty-teams-*-linux-arm64; do
             [ -f "$binary" ] || continue
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
             base64 -d "$binary.sig" > "$signature"

@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Systém Windows blokuje kameru pre počítačové aplikácie. Povoľte ju v Nastaveniach Windowsu v časti Ochrana osobných údajov a zabezpečenie > Kamera."
   notice:
+    card_outdated: "Táto karta je neaktuálna. Nič sa nevykonalo."
     not_connected: Zatiaľ nie ste pripojení k Teams
     already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} nie je pripojený: %{feedback}"
   write_myself: "Napísať sám"
 composer:
+  voice:
+    record: "Nahrať hlasovú správu"
+    send: "Odoslať hlasovú správu"
+    sending: "Odosiela sa hlasová správa"
+    discard: "Zahodiť nahrávku"
+    not_recorded: "Nahrávanie zlyhalo: %{detail}"
+    not_sent: "Hlasová správa nebola odoslaná: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
   message_to: "Správa pre %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Odstrániť stĺpec"
     delete_table: "Odstrániť tabuľku"
   code_plain_text: "Obyčajný text"
+  code_auto_detect_language: "Automaticky zistiť jazyk"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} odpoveď"
     count_other: "%{count} odpovedí"
     last_reply: "Posledná odpoveď %{time}"
+    replied_in_thread: "Odpoveď vo vlákne:"
     from_one: "%{count} odpoveď od používateľov %{people}"
     from_other: "%{count} odpovedí od používateľov %{people}"
     two: "%{first} a %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Teraz dostupný"
     now_offline: "Teraz offline"
     following: "Teraz sledujete stav prítomnosti používateľa %{name}"
+    follow_limit: "Môžete sledovať najviac %{count} ľudí."
+    unfollow_failed: "Používateľa %{name} stále sledujete, vypnutie zlyhalo. Skúste to znova."
     unfollowing: "Už nesledujete stav prítomnosti používateľa %{name}"
     out_of_office: "Mimo kancelárie"
     in_call: "Práve telefonuje"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Pridať ľudí"
   people_count: "Ľudia (%{count})"
+  participants: "Účastníci"
+  participants_count: "Účastníci (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agent"
   remove_detail: "Naďalej budú mať prístup k histórii chatu."
+  remove_agent_detail: "Aplikácia agenta sa z tohto chatu odstráni."
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Obnoviť priečinok"
   sort_ascending: "Vzostupne"
   sort_descending: "Zostupne"
+  upload_conflict_title: "%{name} už existuje"
+  upload_conflict_body: "V tomto priečinku už existuje súbor s týmto názvom. Chcete ho nahradiť alebo nahrať kópiu?"
+  upload_conflict_folder_body: "V tomto priečinku už existuje priečinok s názvom \"%{name}\". Chcete nahrať kópiu pod iným názvom?"
+  replace: "Nahradiť"
+  upload_a_copy: "Nahrať kópiu"
   change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
   rename: "Premenovať"
   delete_title: "Odstrániť „%{name}“?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Otvoriť v SharePointe ↗"
   saved: "Uložené"
   size: "Veľkosť"
+  move_to: "Presunúť do"
+  copy_to: "Kopírovať do"
+  move_title: "Presunúť %{name} do"
+  copy_title: "Kopírovať %{name} do"
+  move_here: "Presunúť sem"
+  copy_here: "Kopírovať sem"
+  move_same_library: "Presúvať sa dá len v rámci tej istej knižnice. Súbory radšej skopírujte."
+  transfer_empty: "Žiadne podpriečinky"
+  other_channels: "Kanály"
+  moved_count: "Presunuté: %{count}"
+  copied_count: "Skopírované: %{count}"
+  transfer_partial: "Hotovo: %{succeeded}, zlyhalo: %{failed}. %{reason}"
+  transfer_items: "Položky: %{count}"
 switcher:
   created_by: "Autor: %{author}"
   find_in_this_channel: "Hľadať v tomto kanáli"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "obrázok sa nedá dostatočne zmenšiť"
     posted_without_banner: "odoslané bez banneru"
     stale_older_link: "odkaz na staršiu históriu chatu už nie je použiteľný"
+    no_agent_entitlement: "tento agent nemá v chate žiadnu aplikáciu na odstránenie"
   chatsvc:
     unexpected_answer: "neočakávaná odpoveď služby: %{error}"
     stale_link: "odkaz na staršiu stránku už nie je použiteľný: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Ukladá sa..."
   save_failed: "Nastavenia neprítomnosti sa nepodarilo uložiť"
   conflict: "Nastavenia neprítomnosti sa zmenili v Outlooku. Načítali sa najnovšie nastavenia."
+voice_note:
+  play: "Prehrať hlasovú správu"
+  pause: "Pozastaviť"
+  loading: "Načítava sa hlasová správa"
+  retry: "Skúsiť znova"
+  failed: "Hlasovú správu sa nedá prehrať"
+  position: "Pozícia v hlasovej správe"

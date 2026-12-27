@@ -70,21 +70,15 @@ pub(super) struct ThreadPane {
 }
 
 impl ConversationView {
-    /// A view of one thread of a channel, for the pane beside the channel's posts.
+    /// A view of one thread of a channel or chat, for the pane beside it.
     fn for_thread_pane(
         app: Entity<crate::app_state::AppState>,
-        channel_id: String,
+        selection: Selection,
         root_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(
-            app,
-            Some(Selection::Channel(channel_id)),
-            Some(root_id),
-            window,
-            cx,
-        );
+        let mut view = Self::build(app, Some(selection), Some(root_id), window, cx);
         view.in_pane = true;
         view.composer.update(cx, |composer, cx| {
             composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
@@ -155,7 +149,11 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> ThreadPane {
         let app = self.app.clone();
-        let view = cx.new(|cx| Self::for_thread_pane(app, channel_id, root_id.clone(), window, cx));
+        let selection = match self.in_chat() {
+            true => Selection::Chat(channel_id),
+            false => Selection::Channel(channel_id),
+        };
+        let view = cx.new(|cx| Self::for_thread_pane(app, selection, root_id.clone(), window, cx));
         let subscription = cx.subscribe_in(
             &view,
             window,
@@ -682,6 +680,80 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_reply_sent_to_the_channel_is_a_post_of_it_with_no_follow_of_its_own(
+        cx: &mut TestAppContext,
+    ) {
+        // The demo has a reply of the postmortem thread that was also sent to the channel.
+        let s = setup(cx);
+        s.view.read_with(cx, |view, cx| {
+            let keys: Vec<String> = view
+                .rows
+                .borrow()
+                .iter()
+                .map(|row| row.key().to_owned())
+                .collect();
+            assert!(keys.contains(&"i3r2".to_owned()), "{keys:?}");
+            assert!(keys.contains(&"i3".to_owned()));
+            assert!(
+                !keys.contains(&"i3r1".to_owned()),
+                "a reply that was not shared stays in its thread"
+            );
+            assert!(
+                view.post_follow("i3", cx).is_some(),
+                "the post can be followed"
+            );
+            // `i3r2` is in the rows (asserted above), so None is the guard and not a missing key.
+            assert_eq!(
+                view.post_follow("i3r2", cx),
+                None,
+                "a reply has no follow state of its own, following it would write to Teams"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn every_way_to_open_the_thread_of_a_shared_reply_opens_the_one_of_its_post(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::rows::Row;
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let key_of = |id: &str| {
+                rows.iter()
+                    .find_map(|row| match row {
+                        Row::Post(post) if post.root.key == id => {
+                            Some(super::super::render_env::thread_key(&post.root))
+                        }
+                        _ => None,
+                    })
+                    .expect("a post of that message")
+            };
+            // The right-click menu and the toolbar take the thread from here.
+            assert_eq!(key_of("i3r2"), "i3");
+            assert_eq!(key_of("i3"), "i3");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shared_reply_names_its_thread_by_the_start_of_its_post(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let copy = rows
+                .iter()
+                .find_map(|row| match row {
+                    crate::rows::Row::Post(post) if post.root.key == "i3r2" => Some(post),
+                    _ => None,
+                })
+                .expect("the shared reply is a post");
+            let said = copy.replied_in.as_ref().expect("it names its thread");
+            assert_eq!(said.root_id, "i3");
+            assert!(said.preview.starts_with("Customers report"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_thread_of_a_threads_channel_opens_beside_the_posts(cx: &mut TestAppContext) {
         let s = setup(cx);
         let root = s.answered.clone();
@@ -1031,20 +1103,16 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn escape_cancels_a_new_post_before_it_closes_the_pane(cx: &mut TestAppContext) {
+    fn escape_closes_the_pane_because_a_threads_channel_has_no_post_card_to_cancel(
+        cx: &mut TestAppContext,
+    ) {
         let s = setup(cx);
         let root = s.answered.clone();
         cx.update_window(s.window, |_, window, cx| {
             s.view.update(cx, |view, cx| {
                 view.open_new_post(window, cx);
                 view.open_thread(root, window, cx);
-                assert!(view.new_post_open);
-                assert!(view.on_escape(window, cx));
                 assert!(!view.new_post_open);
-                assert!(
-                    view.thread_pane.is_some(),
-                    "the pane waits for the next Esc"
-                );
                 assert!(view.on_escape(window, cx));
                 assert!(view.thread_pane.is_none());
             });

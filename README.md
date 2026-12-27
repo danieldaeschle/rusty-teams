@@ -35,7 +35,7 @@ brew install --cask danieldaeschle/rusty-teams/rusty-teams
 curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 ```
 
-On Windows, run the installer from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). Then sign in with your work account: nothing to register, so it works in company tenants too.
+On Windows, get the app from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). `rusty-teams-<version>-windows-amd64-setup.exe` (`arm64` on ARM, in releases after 0.12.0) installs it without admin rights, and you can remove it again under Installed apps. The file without `-setup` is the app itself and runs without being installed. Then sign in with your work account: nothing to register, so it works in company tenants too.
 
 > [!NOTE]
 > The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so macOS blocks the first start. Allow it under System Settings > Privacy & Security > Open Anyway.

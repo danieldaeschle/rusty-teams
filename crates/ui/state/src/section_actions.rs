@@ -185,6 +185,7 @@ impl AppState {
     fn finish_section_change(&mut self, cx: &mut Context<Self>) {
         let has_next = self.section_changes.finish().is_some();
         self.reload_directory();
+        self.release_retired_avatar_textures(cx);
         self.notify_sections(cx);
         if has_next {
             self.run_next_section_change(cx);

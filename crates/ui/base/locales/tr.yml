@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows, masaüstü uygulamaları için kamerayı engelliyor. Windows Ayarları'nda Gizlilik ve güvenlik > Kamera altında izin verin."
   notice:
+    card_outdated: "Bu kart güncel değil. Hiçbir şey yapılmadı."
     not_connected: Henüz Teams'e bağlanılmadı
     already_in_call: "Zaten bir aramadasınız"
     call_elsewhere: Başka bir kuruluşta zaten bir aramadasınız
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} bağlı değil: %{feedback}"
   write_myself: "Kendim yazacağım"
 composer:
+  voice:
+    record: "Sesli mesaj kaydet"
+    send: "Sesli mesajı gönder"
+    sending: "Sesli mesaj gönderiliyor"
+    discard: "Kaydı sil"
+    not_recorded: "Kayıt başarısız oldu: %{detail}"
+    not_sent: "Sesli mesaj gönderilmedi: %{detail}"
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
   message_to: "%{name} için ileti"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  code_auto_detect_language: "Dili otomatik algıla"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} yanıt"
     count_other: "%{count} yanıt"
     last_reply: "Son yanıt %{time}"
+    replied_in_thread: "Konu içinde yanıtlandı:"
     from_one: "%{people} kişisinden %{count} yanıt"
     from_other: "%{people} kişilerinden %{count} yanıt"
     two: "%{first} ve %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: Şimdi uygun
     now_offline: Şimdi çevrimdışı
     following: Artık %{name} kişisinin durumunu takip ediyorsunuz
+    follow_limit: "En fazla %{count} kişiyi takip edebilirsiniz."
+    unfollow_failed: "%{name} hâlâ takip ediliyor, kapatma başarısız oldu. Yeniden deneyin."
     unfollowing: Artık %{name} kişisinin durumunu takip etmiyorsunuz
     out_of_office: Ofis dışında
     in_call: Aramada
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: Kişi ekle
   people_count: Kişiler (%{count})
+  participants: "Katılımcılar"
+  participants_count: "Katılımcılar (%{count})"
+  agents_count: "Agent'lar (%{count})"
+  agent: "Agent"
   remove_detail: Sohbet geçmişine erişimleri devam eder.
+  remove_agent_detail: "Ajanın uygulaması bu sohbetten kaldırılır."
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Klasörü yenile"
   sort_ascending: "Artan"
   sort_descending: "Azalan"
+  upload_conflict_title: "%{name} zaten var"
+  upload_conflict_body: "Bu klasörde bu ada sahip bir dosya zaten var. Mevcut dosya değiştirilsin mi, yoksa bir kopya mı yüklensin?"
+  upload_conflict_folder_body: "Bu klasörde \"%{name}\" adlı bir klasör zaten var. Başka bir adla kopya yüklensin mi?"
+  replace: "Değiştir"
+  upload_a_copy: "Kopya yükle"
   change_running: "Başka bir değişiklik hâlâ sürüyor, biraz sonra yeniden deneyin"
   rename: "Yeniden adlandır"
   delete_title: "“%{name}” silinsin mi?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: SharePoint'te aç ↗
   saved: Kaydedildi
   size: Boyut
+  move_to: "Taşı"
+  copy_to: "Kopyala"
+  move_title: "%{name} öğesini taşı"
+  copy_title: "%{name} öğesini kopyala"
+  move_here: "Buraya taşı"
+  copy_here: "Buraya kopyala"
+  move_same_library: "Yalnızca aynı kitaplık içinde taşınabilir. Bunun yerine dosyaları kopyalayın."
+  transfer_empty: "Alt klasör yok"
+  other_channels: "Kanallar"
+  moved_count: "Taşındı: %{count}"
+  copied_count: "Kopyalandı: %{count}"
+  transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
+  transfer_items: "%{count} öğe"
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: resim yeterince küçültülemiyor
     posted_without_banner: başlık resmi olmadan gönderildi
     stale_older_link: eski sohbet geçmişi bağlantısı artık kullanılamıyor
+    no_agent_entitlement: "bu aracının sohbette kaldırılacak bir uygulaması yok"
   chatsvc:
     unexpected_answer: "beklenmeyen hizmet yanıtı: %{error}"
     stale_link: "eski sayfa bağlantısı artık kullanılamıyor: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Kaydediliyor..."
   save_failed: "Ofis dışında ayarları kaydedilemedi"
   conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."
+voice_note:
+  play: "Sesli mesajı oynat"
+  pause: "Duraklat"
+  loading: "Sesli mesaj yükleniyor"
+  retry: "Yeniden dene"
+  failed: "Sesli mesaj oynatılamıyor"
+  position: "Sesli mesajdaki konum"

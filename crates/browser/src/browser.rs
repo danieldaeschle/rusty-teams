@@ -613,6 +613,14 @@ impl Browser {
         self.ensure_tabs_locked().await
     }
 
+    /// The PID and the `.app` of our browser while it runs without a window, on macOS.
+    pub fn windowless_app(&self) -> Option<(u32, std::path::PathBuf)> {
+        if self.mode() != Mode::Headless {
+            return None;
+        }
+        self.inner.launcher.app_bundle()
+    }
+
     pub fn is_visible_managed(&self) -> bool {
         self.inner.config.mode_file.exists() && self.mode() == Mode::Visible
     }

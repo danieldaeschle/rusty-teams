@@ -568,13 +568,42 @@ impl ListState {
         self.0.borrow().logical_scroll_top()
     }
 
+    /// The item at the top of the viewport. Unlike [`Self::logical_scroll_top`] it is a real item
+    /// while a bottom-aligned list rests at its end, where the logical offset is past the last item.
+    pub fn shown_scroll_top(&self) -> ListOffset {
+        let state = self.0.borrow();
+        let height = state
+            .last_layout_bounds
+            .map(|bounds| bounds.size.height)
+            .unwrap_or_default();
+        state.shown_scroll_top(height)
+    }
+
+    /// Change where a list that is shorter than its viewport rests: at the top or at the bottom.
+    ///
+    /// A list that rests at its end stays at its end: from the bottom to the top alignment the end
+    /// becomes an explicit position, as the top alignment has no resting place there.
+    pub fn set_alignment(&self, alignment: ListAlignment) {
+        let state = &mut *self.0.borrow_mut();
+        if state.alignment == ListAlignment::Bottom
+            && alignment == ListAlignment::Top
+            && state.logical_scroll_top.is_none()
+        {
+            state.logical_scroll_top = Some(ListOffset {
+                item_ix: state.items.summary().count,
+                offset_in_item: px(0.),
+            });
+        }
+        state.alignment = alignment;
+    }
+
     /// Scroll the list by the given offset
     pub fn scroll_by(&self, distance: Pixels) {
         if distance == px(0.) {
             return;
         }
 
-        let current_offset = self.logical_scroll_top();
+        let current_offset = self.shown_scroll_top();
         let state = &mut *self.0.borrow_mut();
 
         if distance < px(0.) {
@@ -706,10 +735,10 @@ impl ListState {
     pub fn scroll_to_reveal_item(&self, ix: usize) {
         let state = &mut *self.0.borrow_mut();
 
-        let mut scroll_top = state.logical_scroll_top();
         let height = state
             .last_layout_bounds
             .map_or(px(0.), |bounds| bounds.size.height);
+        let mut scroll_top = state.shown_scroll_top(height);
         let padding = state.last_padding.unwrap_or_default();
 
         if ix <= scroll_top.item_ix {
@@ -741,15 +770,23 @@ impl ListState {
         let state = &*self.0.borrow();
 
         let bounds = state.last_layout_bounds.unwrap_or_default();
-        let scroll_top = state.logical_scroll_top();
-        if ix < scroll_top.item_ix {
-            return None;
-        }
-
         let mut cursor = state.items.cursor::<Dimensions<Count, Height>>(());
-        cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
-
-        let scroll_top = cursor.start().1.0 + scroll_top.offset_in_item;
+        let scroll_top = if state.logical_scroll_top.is_none()
+            && state.alignment == ListAlignment::Bottom
+        {
+            // Resting at the end: the rows end at the bottom, so a list shorter than its view has
+            // free room above the first row (a negative scroll position). The top padding lies
+            // above the rows and does not move them.
+            let padding = state.last_padding.unwrap_or_default();
+            state.items.summary().height + padding.bottom - bounds.size.height
+        } else {
+            let scroll_top = state.logical_scroll_top();
+            if ix < scroll_top.item_ix {
+                return None;
+            }
+            cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
+            cursor.start().1.0 + scroll_top.offset_in_item
+        };
 
         cursor.seek_forward(&Count(ix), Bias::Right);
         if let Some(&ListItem::Measured { size, .. }) = cursor.item() {
@@ -839,7 +876,7 @@ impl ListState {
     pub fn item_is_above_viewport(&self, ix: usize) -> Option<bool> {
         let viewport_bounds = self.0.borrow().last_layout_bounds?;
 
-        let scroll_top = self.logical_scroll_top();
+        let scroll_top = self.shown_scroll_top();
         if ix < scroll_top.item_ix {
             // Rows before the logical scroll top have no item bounds, but
             // their position relative to the viewport is known from scroll state.
@@ -858,7 +895,7 @@ impl ListState {
     pub fn item_is_below_viewport(&self, ix: usize) -> Option<bool> {
         let viewport_bounds = self.0.borrow().last_layout_bounds?;
 
-        let scroll_top = self.logical_scroll_top();
+        let scroll_top = self.shown_scroll_top();
         if ix < scroll_top.item_ix {
             // Rows before the logical scroll top have no item bounds, but
             // their position relative to the viewport is known from scroll state.

@@ -30,6 +30,8 @@ use crate::{demo_clip, demo_gifs};
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
+/// The recording of the demo voice messages, which the player knows.
+pub const VOICE_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio";
 pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
 pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
@@ -1235,10 +1237,20 @@ fn seed_chats(store: &Store) {
             last_message_at: Some(demo.time),
             unread: demo.unread,
             members: demo.members,
+            // One agent in the release chat, so the participants popup shows it.
+            bots: if demo.id == RELEASE_CHAT {
+                vec![MemberRecord {
+                    user_id: Some("28:demo-helper".to_owned()),
+                    display_name: "Release Helper".to_owned(),
+                }]
+            } else {
+                Vec::new()
+            },
             last_message_preview: demo.preview.map(|(_, _, text)| text.to_owned()),
             last_message_sender_id: demo.preview.map(|(id, _, _)| id.to_owned()),
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),
             last_message_deleted: demo.deleted,
+            threaded: Some(demo.id == UNREAD_CHAT),
             picture_url: (demo.id == RELEASE_CHAT).then(|| RELEASE_PICTURE_URL.to_owned()),
             picture_known: true,
             ..Default::default()
@@ -1310,6 +1322,8 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
     let _ = store.upsert_messages(&threads_channel_messages());
+    // Jonas sent this reply to the channel as well, so it is a post of the channel too.
+    let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.upsert_messages(&meeting_link_messages());
@@ -2256,6 +2270,19 @@ fn standup_messages() -> Vec<MessageRecord> {
         with_attachments(
             message(
                 "demo-chat-meeting-standup",
+                "su1v",
+                None,
+                priya,
+                at(0, 9, 32),
+                "",
+                "[]",
+                false,
+            ),
+            r#"[{"content_type":"application/vnd.microsoft.card.audio","name":null,"url":null,"text":null,"content":"{\"duration\":\"PT6S\",\"media\":[{\"url\":\"https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio\"}]}"}]"#,
+        ),
+        with_attachments(
+            message(
+                "demo-chat-meeting-standup",
                 "su2",
                 None,
                 jonas,
@@ -2767,10 +2794,29 @@ fn unread_messages() -> Vec<MessageRecord> {
             "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"u2-review\"><strong itemprop=\"mri\">Dana Demo</strong><p itemprop=\"preview\">Thanks. The access review is due on Friday.</p></blockquote><p>Who is taking the review?</p>",
         ),
     ];
+    // A chat with threads: these stand below the message they answer.
+    let replies = [
+        (
+            "u2-r1",
+            priya,
+            at(1, 17, 24),
+            "<p>They need the user names.</p>",
+        ),
+        (
+            "u2-r2",
+            me,
+            at(1, 17, 26),
+            "<p>I sent the list this morning.</p>",
+        ),
+    ]
+    .map(|(id, sender, time, html)| {
+        message(UNREAD_CHAT, id, Some("u2"), sender, time, html, "[]", false)
+    });
     rows.into_iter()
         .map(|(id, sender, time, html)| {
             message(UNREAD_CHAT, id, None, sender, time, html, "[]", false)
         })
+        .chain(replies)
         .map(|record| match record.message_id.as_str() {
             "u6" => with_importance(record, MessageImportance::Urgent),
             _ => record,
