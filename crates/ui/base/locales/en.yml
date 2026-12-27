@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Delete column"
     delete_table: "Delete table"
   code_plain_text: "Plain Text"
+  code_auto_detect_language: "Auto-detect language"
 fun_picker:
   popular: Popular
   recent: Recently used

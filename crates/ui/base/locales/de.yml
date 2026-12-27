@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
   code_plain_text: "Nur Text"
+  code_auto_detect_language: "Sprache automatisch erkennen"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
