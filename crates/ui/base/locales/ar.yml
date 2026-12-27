@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "نسخ إلى هنا"
   move_same_library: "يمكن النقل داخل المكتبة نفسها فقط. انسخ الملفات بدلاً من ذلك."
   transfer_empty: "لا توجد مجلدات فرعية"
-  other_channels: "قنوات أخرى"
+  other_channels: "القنوات"
   moved_count: "تم النقل: %{count}"
   copied_count: "تم النسخ: %{count}"
   transfer_partial: "تم: %{succeeded}، فشل: %{failed}. %{reason}"

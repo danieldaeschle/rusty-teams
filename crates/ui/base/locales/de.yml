@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Hierhin kopieren"
   move_same_library: "Verschieben geht nur innerhalb derselben Bibliothek. Kopieren Sie die Dateien stattdessen."
   transfer_empty: "Keine Unterordner"
-  other_channels: "Andere Kanäle"
+  other_channels: "Kanäle"
   moved_count: "Verschoben: %{count}"
   copied_count: "Kopiert: %{count}"
   transfer_partial: "Erledigt: %{succeeded}, fehlgeschlagen: %{failed}. %{reason}"

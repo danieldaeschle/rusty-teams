@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Buraya kopyala"
   move_same_library: "Yalnızca aynı kitaplık içinde taşınabilir. Bunun yerine dosyaları kopyalayın."
   transfer_empty: "Alt klasör yok"
-  other_channels: "Diğer kanallar"
+  other_channels: "Kanallar"
   moved_count: "Taşındı: %{count}"
   copied_count: "Kopyalandı: %{count}"
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"

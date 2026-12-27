@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "複製到這裡"
   move_same_library: "只能在同一個文件庫中移動。請改為複製檔案。"
   transfer_empty: "這裡沒有子資料夾"
-  other_channels: "其他頻道"
+  other_channels: "頻道"
   moved_count: "已移動：%{count}"
   copied_count: "已複製：%{count}"
   transfer_partial: "完成：%{succeeded}，失敗：%{failed}。%{reason}"

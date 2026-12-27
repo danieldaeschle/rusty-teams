@@ -379,15 +379,11 @@ pub(super) fn open_transfer_picker(
         return;
     }
     let app = view.read(cx).app.clone();
-    let current_channel_id = view.read(cx).channel_id();
     let other_channels = {
         let state = app.read(cx);
         let mut list = Vec::new();
         for team in &state.sidebar.teams {
             for channel in &team.channels {
-                if current_channel_id.as_deref() == Some(channel.id.as_str()) {
-                    continue;
-                }
                 list.push((
                     channel.id.clone(),
                     format!("{} / {}", team.team.name, channel.name),
@@ -403,9 +399,11 @@ pub(super) fn open_transfer_picker(
         .collect();
     let title = kind.title(&entries);
     let confirm_label = kind.confirm_label();
+    // A linked folder lies in another library, and its items move only within that one.
     let initial_root = root_path
         .crumbs()
-        .first()
+        .iter()
+        .find(|crumb| crumb.folder.drive_id == source_folder.drive_id)
         .cloned()
         .map(LibraryPath::new)
         .unwrap_or(root_path);

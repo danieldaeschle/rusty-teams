@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Копировать сюда"
   move_same_library: "Перемещать можно только в пределах одной библиотеки. Вместо этого скопируйте файлы."
   transfer_empty: "Нет вложенных папок"
-  other_channels: "Другие каналы"
+  other_channels: "Каналы"
   moved_count: "Перемещено: %{count}"
   copied_count: "Скопировано: %{count}"
   transfer_partial: "Готово: %{succeeded}, с ошибкой: %{failed}. %{reason}"

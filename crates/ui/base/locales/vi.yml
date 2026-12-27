@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Sao chép vào đây"
   move_same_library: "Chỉ có thể di chuyển trong cùng một thư viện. Hãy sao chép tệp thay thế."
   transfer_empty: "Không có thư mục con"
-  other_channels: "Kênh khác"
+  other_channels: "Kênh"
   moved_count: "Đã di chuyển: %{count}"
   copied_count: "Đã sao chép: %{count}"
   transfer_partial: "Hoàn tất: %{succeeded}, thất bại: %{failed}. %{reason}"

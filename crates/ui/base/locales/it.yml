@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Copia qui"
   move_same_library: "Lo spostamento è possibile solo nella stessa raccolta. Copia invece i file."
   transfer_empty: "Nessuna sottocartella"
-  other_channels: "Altri canali"
+  other_channels: "Canali"
   moved_count: "Spostati: %{count}"
   copied_count: "Copiati: %{count}"
   transfer_partial: "Completati: %{succeeded}, non riusciti: %{failed}. %{reason}"

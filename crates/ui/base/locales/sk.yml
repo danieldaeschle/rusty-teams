@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "Kopírovať sem"
   move_same_library: "Presúvať sa dá len v rámci tej istej knižnice. Súbory radšej skopírujte."
   transfer_empty: "Žiadne podpriečinky"
-  other_channels: "Iné kanály"
+  other_channels: "Kanály"
   moved_count: "Presunuté: %{count}"
   copied_count: "Skopírované: %{count}"
   transfer_partial: "Hotovo: %{succeeded}, zlyhalo: %{failed}. %{reason}"

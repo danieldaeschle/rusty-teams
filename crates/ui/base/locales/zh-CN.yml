@@ -3114,7 +3114,7 @@ shared_tab:
   copy_here: "复制到此处"
   move_same_library: "只能在同一个库中移动。请改为复制文件。"
   transfer_empty: "此处没有子文件夹"
-  other_channels: "其他频道"
+  other_channels: "频道"
   moved_count: "已移动：%{count}"
   copied_count: "已复制：%{count}"
   transfer_partial: "完成：%{succeeded}，失败：%{failed}。%{reason}"
