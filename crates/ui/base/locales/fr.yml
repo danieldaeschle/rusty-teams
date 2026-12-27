@@ -1728,6 +1728,7 @@ sidebar:
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
   new_channel: Nouveau canal
+  create_team: "Créer une équipe"
   join_team: "Rejoindre une équipe"
   new_message: Nouveau message
   new_items: Nouveaux éléments
@@ -2837,6 +2838,21 @@ card:
   more_actions: "Autres actions"
   not_supported: "Non pris en charge dans cette application"
   add_app_unavailable: "L'ajout d'applications n'est pas pris en charge"
+team_dialog:
+  creating: "Création de l'équipe..."
+  title: "Créer une équipe"
+  name: "Nom de l'équipe"
+  name_placeholder: "Donnez un nom à votre équipe"
+  kind: "De quel type d'équipe s'agit-il ?"
+  private: "Privée : une autorisation est nécessaire pour la rejoindre"
+  public: "Publique : tous les membres de votre organisation peuvent la rejoindre"
+  name_length: "Le nom d'une équipe peut contenir jusqu'à 256 caractères."
+  name_link: "Les liens ne sont pas autorisés dans le nom de l'équipe"
+  failed: "Un problème est survenu lors de la création de votre équipe. Réessayez."
+  not_allowed: "Vous n'êtes pas autorisé à créer une équipe"
+  name_refused: "L'équipe n'a pas pu être créée avec ce nom. Réessayez avec un autre nom."
+  limit_reached: "L'équipe n'a pas été créée, car vous avez déjà atteint le nombre d'équipes autorisé."
+  created_soon: "L'équipe %{team} a été créée. Elle apparaîtra bientôt dans la liste."
 channel_dialog:
   channel_name: "Nom du canal"
   choose_type: "Choisir un type de canal"

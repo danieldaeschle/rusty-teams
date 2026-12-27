@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, LeaveTeamOutcome, Mailbox,
-    NewChannel, TeamMemberChange, TeamMemberOutcome,
+    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam,
+    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, TeamPrivacy,
 };
 use chrono::{Duration, Utc};
 
@@ -13,6 +14,7 @@ use crate::remote::Remote;
 
 pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
+pub const MAX_TEAM_NAME_LENGTH: usize = 256;
 const META_DELETED_CHANNELS: &str = "deleted_channels";
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
 const META_LEFT_TEAMS: &str = "left_teams";
@@ -187,6 +189,38 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn join_team(&self, group_id: &str) -> Result<()> {
         self.folder_source()?.join_team(group_id).await?;
         self.show_joined_team(Some(group_id)).await
+    }
+
+    /// `None` when the organization does not let the user create teams.
+    pub async fn team_creation(&self) -> Result<Option<TeamCreation>> {
+        let my_user_id = self.my_user_id().await?;
+        self.folder_source()?.team_creation(&my_user_id).await
+    }
+
+    pub async fn create_team(
+        &self,
+        name: &str,
+        description: &str,
+        privacy: TeamPrivacy,
+        check_name: bool,
+    ) -> Result<CreateTeamOutcome> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Unsupported("a team needs a name"));
+        }
+        let outcome = self
+            .folder_source()?
+            .create_team(NewTeam {
+                name,
+                description: description.trim(),
+                privacy,
+                check_name,
+            })
+            .await?;
+        if let CreateTeamOutcome::Created { group_id, .. } = &outcome {
+            self.show_joined_team(group_id.as_deref()).await?;
+        }
+        Ok(outcome)
     }
 
     /// The thread of the joined team, which is its General channel too. `None`: unknown code.

@@ -1728,6 +1728,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  create_team: "Ekip oluştur"
   join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
@@ -2837,6 +2838,21 @@ card:
   more_actions: Diğer eylemler
   not_supported: Bu uygulamada desteklenmiyor
   add_app_unavailable: Uygulama ekleme desteklenmiyor
+team_dialog:
+  creating: "Ekip oluşturuluyor..."
+  title: "Ekip oluştur"
+  name: "Ekip adı"
+  name_placeholder: "Ekibinize bir ad verin"
+  kind: "Bu nasıl bir ekip olacak?"
+  private: "Özel: Katılmak için izin gerekir"
+  public: "Genel: Kuruluşunuzdaki herkes katılabilir"
+  name_length: "Ekip adları en fazla 256 karakter olabilir."
+  name_link: "Ekip adında bağlantılara izin verilmez"
+  failed: "Ekibiniz oluşturulurken bir sorun oluştu. Yeniden deneyin."
+  not_allowed: "Ekip oluşturma izniniz yok"
+  name_refused: "Ekip seçtiğiniz adla oluşturulamadı. Farklı bir adla yeniden deneyin."
+  limit_reached: "İzin verilen ekip sayısına zaten ulaştığınız için ekip oluşturulmadı."
+  created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
   channel_name: Kanal adı
   choose_type: Bir kanal türü seçin

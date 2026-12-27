@@ -371,6 +371,9 @@ pub struct AppState {
     pub quick_view: Option<QuickView>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
+    /// `None` when the organization does not let the user create teams, or did not tell yet.
+    pub team_creation: Option<teams_core::TeamCreation>,
+    pub(crate) team_creation_known: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
@@ -892,6 +895,8 @@ impl AppState {
             quick_view: None,
             manage_team: None,
             join_teams: None,
+            team_creation: None,
+            team_creation_known: false,
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
@@ -3413,6 +3418,7 @@ impl AppState {
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_copilot_licence(cx);
+                self.refresh_team_creation(cx);
                 self.refresh_account_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
@@ -3612,6 +3618,7 @@ impl AppState {
                 if full {
                     // Teams may not have answered before the sign-in; an answer it gave is reused.
                     self.refresh_copilot_licence(cx);
+                    self.refresh_team_creation(cx);
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
