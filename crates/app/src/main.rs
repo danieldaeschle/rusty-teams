@@ -420,8 +420,11 @@ fn main() {
     }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
-    if let Some(raw_host) = arguments.allowed_host.as_deref() {
-        agent_api::set_allowed_host(&store, raw_host);
+    if let Some(raw_host) = arguments.allowed_host.as_deref()
+        && let Err(error) = agent_api::set_allowed_host(&store, raw_host)
+    {
+        eprintln!("{error}");
+        std::process::exit(2);
     }
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)
@@ -640,7 +643,7 @@ fn main() {
             if !arguments.demo {
                 linux_update::start(cx);
             }
-            if !arguments.autostart {
+            if !arguments.autostart && !arguments.no_window {
                 cx.activate(true);
             }
             cx.spawn(async move |cx| {
@@ -874,5 +877,10 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+
+        let headless = parse(&["--no-window", "--allowed-host", "teams.example.com"]).unwrap();
+        assert!(headless.no_window);
+        assert_eq!(headless.allowed_host.as_deref(), Some("teams.example.com"));
+        assert!(parse(&["--allowed-host"]).is_err());
     }
 }

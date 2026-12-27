@@ -59,8 +59,11 @@ impl AuthState {
     }
 
     fn host_allowed(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, HOST)
-            .is_some_and(|host| self.allowed_hosts().iter().any(|allowed| allowed == host))
+        header_text(headers, HOST).is_some_and(|host| {
+            self.allowed_hosts()
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(host))
+        })
     }
 
     fn origin_allowed(&self, headers: &HeaderMap) -> bool {
@@ -69,7 +72,7 @@ impl AuthState {
             Some(origin) => origin.to_str().is_ok_and(|origin| {
                 self.allowed_origins()
                     .iter()
-                    .any(|allowed| allowed == origin)
+                    .any(|allowed| allowed.eq_ignore_ascii_case(origin))
             }),
         }
     }

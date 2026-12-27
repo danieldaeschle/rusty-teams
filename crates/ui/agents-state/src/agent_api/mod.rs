@@ -187,10 +187,19 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
     }
 }
 
-pub fn set_allowed_host(store: &Store, raw_host: &str) {
+pub fn set_allowed_host(store: &Store, raw_host: &str) -> Result<(), String> {
+    let normalized = if raw_host.trim().is_empty() {
+        None
+    } else {
+        Some(
+            mcp::normalize_allowed_host(raw_host)
+                .ok_or_else(|| format!("invalid --allowed-host value: {raw_host:?}"))?,
+        )
+    };
     let mut policy = mcp::load_policy(store);
-    policy.allowed_host = mcp::normalize_allowed_host(raw_host);
+    policy.allowed_host = normalized;
     mcp::save_policy(store, &policy);
+    Ok(())
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
