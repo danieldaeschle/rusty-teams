@@ -398,6 +398,16 @@ impl NotificationCenter {
             .count()
     }
 
+    /// The ids of the toasts that are open, as [`Self::open_toasts`] counts them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_toast_ids(&self) -> Vec<u64> {
+        self.stack
+            .ids()
+            .into_iter()
+            .filter(|id| self.stack.get(*id).is_some_and(|toast| !toast.dismissed))
+            .collect()
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.settings
     }

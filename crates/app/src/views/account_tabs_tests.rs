@@ -549,6 +549,96 @@ fn an_org_turned_off_while_shown_stays_listed_and_silent(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_toast_from_a_hidden_account_switches_the_tab_and_selects_its_org(cx: &mut TestAppContext) {
+    let (accounts, first, second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    cx.update(|cx| {
+        assert_eq!(
+            accounts.read(cx).shown(cx),
+            Some(first.clone()),
+            "the first account starts shown"
+        );
+    });
+
+    // A message in a guest org of the hidden account: its toast names the org, so its click
+    // must show that account in that org, and the tab bar must follow both.
+    let org = tests::guest(&second, cx);
+    let conversation = format!("19:{}@thread.v2", org.id);
+    let message = crate::org_watch::OrgMessage {
+        org: org.clone(),
+        conversation_id: conversation.clone(),
+        message_id: org.id.clone(),
+        chat_title: "Fabrikam".to_owned(),
+        sender_name: "Mara Lindqvist".to_owned(),
+        preview: "Hello".to_owned(),
+        direct: true,
+    };
+    cx.update(|cx| {
+        second.update(cx, |_, cx| {
+            cx.emit(crate::app_state::AppEvent::OrgMessage(message))
+        })
+    });
+    cx.run_until_parked();
+    let center = toast_center(cx);
+    let toast = cx.update(|cx| {
+        center
+            .read(cx)
+            .open_toast_ids()
+            .into_iter()
+            .find(|id| {
+                center
+                    .read(cx)
+                    .model(*id)
+                    .is_some_and(|toast| toast.conversation_id == conversation)
+            })
+            .expect("the hidden account's org message shows a toast")
+    });
+
+    cx.update(|cx| center.update(cx, |center, cx| center.activate(toast, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let rows = loaded_accounts::rows(cx);
+        assert!(
+            rows[1].shown && !rows[0].shown,
+            "the toast's account is shown"
+        );
+        // The org the toast names is shown: a guest org opens its own state, so the shown
+        // state is that org's, not the account's home any more.
+        let shown = accounts.read(cx).shown(cx).expect("an org is shown");
+        assert_eq!(
+            shown.read(cx).org().cloned(),
+            Some(org.clone()),
+            "the toast's org is the one shown"
+        );
+        assert!(
+            shown != first && shown != second,
+            "the toast's org shows in the hidden account's own org state"
+        );
+    });
+
+    // The tab bar followed: the second tab is the active one now, so it owns the org
+    // dropdown, and it pins the toast's org. A bar that stayed on the first account would
+    // leave the second tab without a dropdown and the menu would never open.
+    open_menu(&mut visual, 1);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(
+            menu.find(0usize).label(),
+            Some(org.name.as_str()),
+            "the toast's org is pinned first in the dropdown"
+        );
+        assert_eq!(
+            menu.find(0usize).checked(),
+            Some(true),
+            "the toast's org carries the checkmark"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn an_account_with_a_single_org_shows_no_dropdown(cx: &mut TestAppContext) {
     let (_accounts, homes) = tests::demo_accounts("account-tabs-single-org", cx);
     let mut visual = context(main_window(&homes[0], cx), cx);

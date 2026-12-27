@@ -419,7 +419,7 @@ impl AccountTabsBar {
     /// the width the bar took. Re-renders while something moved, so the ladder settles like
     /// the search's span does.
     fn painted(&mut self, level: Level, children: &[Bounds<Pixels>], cx: &mut Context<Self>) {
-        let Some((first, last)) = children.first().zip(children.last()) else {
+        let Some(first) = children.first() else {
             return;
         };
         let fixed_leading = f32::from(first.left());
