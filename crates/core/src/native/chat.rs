@@ -18,6 +18,13 @@ pub struct NativeMember {
     pub name: Option<String>,
 }
 
+impl NativeMember {
+    /// An agent or bot: its id keeps the `28:` prefix people lose (`8:orgid:`).
+    pub fn is_bot(&self) -> bool {
+        store::is_bot_id(&self.user_id)
+    }
+}
+
 /// Graph lists chats, meetings and 1:1s; channels, teams and the service streams stay out.
 pub fn chat_type(conversation: &Value) -> Option<&'static str> {
     let id = conversation["id"].as_str()?;
@@ -60,6 +67,12 @@ pub fn thread_members(thread: &Value) -> Vec<NativeMember> {
     roster_members(thread["members"].as_array().map_or(&[], Vec::as_slice))
 }
 
+pub fn thread_bots(thread: &Value) -> Vec<NativeMember> {
+    roster_bots(thread["members"].as_array().map_or(&[], Vec::as_slice))
+}
+
+/// The people on a roster. Bots stay out: this list also feeds the chat
+/// title, the member count, read receipts, presence and calls.
 pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
     rows.iter()
         .filter_map(|member| {
@@ -69,6 +82,21 @@ pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                name: None,
+            })
+        })
+        .collect()
+}
+
+/// The agents and bots on a roster, beside the people. Their names are not
+/// on the roster; the bot profile lookup fills them in later.
+pub fn roster_bots(rows: &[Value]) -> Vec<NativeMember> {
+    rows.iter()
+        .filter_map(|member| {
+            let user_id = member["id"].as_str()?;
+            store::is_bot_id(user_id).then(|| NativeMember {
+                user_id: user_id.to_owned(),
+                owner: false,
                 name: None,
             })
         })
@@ -86,7 +114,7 @@ pub fn graph_member(member: &NativeMember, email: Option<&str>) -> Value {
 }
 
 /// A chat service conversation in the shape of a Graph chat with `members` and `lastMessagePreview`.
-pub fn graph_chat(conversation: &Value, members: Vec<Value>) -> Option<Chat> {
+pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -> Option<Chat> {
     let id = conversation["id"].as_str()?;
     let kind = chat_type(conversation)?;
     let thread = &conversation["threadProperties"];
@@ -104,6 +132,7 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>) -> Option<Chat> {
         "createdDateTime": created,
         "lastUpdatedDateTime": last_updated,
         "members": members,
+        "bots": bots,
         "lastMessagePreview": preview,
         "viewpoint": {
             "lastMessageReadDateTime": read_time(read.consumed_until_ms),
@@ -134,7 +163,11 @@ pub fn is_team_thread(aggregator_chat: &Value) -> bool {
     )
 }
 
-pub fn graph_chat_from_aggregator(chat: &Value, members: Vec<Value>) -> Option<Chat> {
+pub fn graph_chat_from_aggregator(
+    chat: &Value,
+    members: Vec<Value>,
+    bots: Vec<Value>,
+) -> Option<Chat> {
     if is_team_thread(chat) {
         return None;
     }
@@ -158,6 +191,7 @@ pub fn graph_chat_from_aggregator(chat: &Value, members: Vec<Value>) -> Option<C
         "createdDateTime": chat["createdAt"].as_str().and_then(rfc3339),
         "lastUpdatedDateTime": preview.as_ref().and_then(|preview| preview["createdDateTime"].as_str().map(str::to_owned)),
         "members": members,
+        "bots": bots,
         "lastMessagePreview": preview,
         "viewpoint": {"lastMessageReadDateTime": read_time(read_ms), "isHidden": null},
         "onlineMeetingInfo": {
@@ -184,7 +218,12 @@ pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
             let mri = member["mri"].as_str()?;
             // Work uses `8:orgid:…`; personal Teams Free uses `8:live:…`. Prefer the
             // chatsvc MRI strip so ids match message `from` / `imdisplayname` rows.
-            let user_id = chatsvc::graph_events::user_id(mri);
+            // A bot keeps its `28:` prefix, which is how the rest tells it apart.
+            let user_id = if store::is_bot_id(mri) {
+                mri
+            } else {
+                chatsvc::graph_events::user_id(mri)
+            };
             if user_id.is_empty() {
                 return None;
             }
@@ -249,7 +288,7 @@ fn rfc3339(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn roster_members_keep_people_from_both_pages_and_skip_bots() {
+    fn roster_members_keep_people_from_both_pages_and_bots_stay_beside_them() {
         let rows = [
             json!({"id":"8:orgid:self"}),
             json!({"id":"28:bot"}),
@@ -263,16 +302,36 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["self", "other"]
         );
+        let bots = super::roster_bots(&rows);
+        assert_eq!(
+            bots.iter().map(|p| p.user_id.as_str()).collect::<Vec<_>>(),
+            ["28:bot"]
+        );
+        assert!(bots[0].is_bot());
+    }
+
+    #[test]
+    fn aggregator_members_keep_the_bot_prefix() {
+        let chat = json!({"members": [
+            {"mri": "8:orgid:ann", "friendlyName": "Ann"},
+            {"mri": "28:helper", "friendlyName": "Helper"},
+        ]});
+        let members = aggregator_members(&chat);
+        assert_eq!(members[0].user_id, "ann");
+        assert!(!members[0].is_bot());
+        assert_eq!(members[1].user_id, "28:helper");
+        assert!(members[1].is_bot());
+        assert_eq!(members[1].name.as_deref(), Some("Helper"));
     }
 
     #[test]
     fn a_channel_thread_from_the_aggregator_is_no_chat() {
         let channel = json!({"id": "19:c@thread.skype", "threadType": "topic", "chatType": "chat", "isOneOnOne": false});
         assert!(is_team_thread(&channel));
-        assert!(graph_chat_from_aggregator(&channel, Vec::new()).is_none());
+        assert!(graph_chat_from_aggregator(&channel, Vec::new(), Vec::new()).is_none());
         let group = json!({"id": "19:g@thread.v2", "threadType": "chat", "chatType": "chat", "isOneOnOne": false});
         assert!(!is_team_thread(&group));
-        assert!(graph_chat_from_aggregator(&group, Vec::new()).is_some());
+        assert!(graph_chat_from_aggregator(&group, Vec::new(), Vec::new()).is_some());
     }
 
     use serde_json::json;
@@ -322,24 +381,34 @@ mod tests {
         let picture = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/avatar_fullsize";
         let mut group = conversation("19:a@thread.v2", "Chat");
         group["threadProperties"]["picture"] = json!(format!("URL@{picture}"));
-        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        let record = chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me");
         assert_eq!(record.picture_url.as_deref(), Some(picture));
         assert!(record.picture_known);
 
         group["threadProperties"]["picture"] =
             json!("URL@https://evil.example/v1/objects/x/views/avatar_fullsize");
-        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        let record = chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me");
         assert_eq!(record.picture_url, None);
         group["threadProperties"]["picture"] =
             json!("URL@https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=x");
-        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        let record = chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me");
         assert_eq!(record.picture_url, None);
 
         let mut meeting = conversation("19:m@thread.v2", "Meeting");
         meeting["threadProperties"]["picture"] = json!(format!("URL@{picture}"));
-        assert_eq!(graph_chat(&meeting, Vec::new()).unwrap().picture_url, None);
+        assert_eq!(
+            graph_chat(&meeting, Vec::new(), Vec::new())
+                .unwrap()
+                .picture_url,
+            None
+        );
 
-        let plain = graph_chat(&conversation("19:b@thread.v2", "Chat"), Vec::new()).unwrap();
+        let plain = graph_chat(
+            &conversation("19:b@thread.v2", "Chat"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
         assert_eq!(plain.picture_url, None);
         assert!(plain.picture_known);
     }
@@ -364,7 +433,8 @@ mod tests {
                 None,
             ),
         ];
-        let chat = graph_chat(&conversation("19:a@thread.v2", "Chat"), members).unwrap();
+        let chat =
+            graph_chat(&conversation("19:a@thread.v2", "Chat"), members, Vec::new()).unwrap();
         let record = chat_record(&chat, "me");
         assert_eq!(record.title, "Plan");
         assert_eq!(record.kind, "group");
@@ -378,14 +448,14 @@ mod tests {
     fn an_unmapped_last_message_still_dates_the_chat() {
         let mut pinned = conversation("19:a@thread.v2", "Chat");
         pinned["lastMessage"]["messagetype"] = json!("ThreadActivity/PinnedItemsUpdate");
-        let chat = graph_chat(&pinned, Vec::new()).unwrap();
+        let chat = graph_chat(&pinned, Vec::new(), Vec::new()).unwrap();
         assert!(chat.last_message_time().is_some());
     }
 
     fn meeting_with_last(last_message: Value) -> ChatRecord {
         let mut meeting = conversation("19:meeting_m@thread.v2", "Meeting");
         meeting["lastMessage"] = last_message;
-        chat_record(&graph_chat(&meeting, Vec::new()).unwrap(), "me")
+        chat_record(&graph_chat(&meeting, Vec::new(), Vec::new()).unwrap(), "me")
     }
 
     #[test]
@@ -470,7 +540,7 @@ mod tests {
             },
             "members": []
         });
-        let graph = graph_chat_from_aggregator(&chat, Vec::new()).unwrap();
+        let graph = graph_chat_from_aggregator(&chat, Vec::new(), Vec::new()).unwrap();
         let info = graph.online_meeting_info.unwrap();
         assert_eq!(info.join_web_url, None);
         assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
@@ -491,7 +561,7 @@ mod tests {
             .iter()
             .map(|member| graph_member(member, None))
             .collect();
-        let graph = graph_chat_from_aggregator(&chat, members).unwrap();
+        let graph = graph_chat_from_aggregator(&chat, members, Vec::new()).unwrap();
         assert_eq!(graph.chat_type, "meeting");
         assert_eq!(graph.members[0].display_name.as_deref(), Some("Ann"));
         assert_eq!(

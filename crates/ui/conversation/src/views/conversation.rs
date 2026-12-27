@@ -2100,7 +2100,7 @@ impl ConversationView {
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                 let paths = dropped.paths().to_vec();
                 if this.shared_active() {
-                    this.upload_paths(paths, cx);
+                    this.upload_paths(paths, window, cx);
                     return;
                 }
                 this.composer

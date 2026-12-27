@@ -17,7 +17,7 @@ use super::profile_card::opens_profile_on_avatar;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::chat_actions::TITLE_LIMIT;
-use crate::chat_members::{MemberRow, can_leave, member_rows};
+use crate::chat_members::{MemberRow, can_leave, member_rows, participant_counts};
 use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
@@ -72,6 +72,20 @@ fn members_panel(
     });
     let title = chat.display_title();
     let member_count = chat.members.len();
+    let (people, agents) = participant_counts(chat);
+    let heading = if agents == 0 {
+        tr_with(
+            "members.participants_count",
+            &[("count", &people.to_string())],
+        )
+    } else {
+        format!(
+            "{} · {}, {}",
+            tr("members.participants"),
+            tr_with("members.people_count", &[("count", &people.to_string())]),
+            tr_with("members.agents_count", &[("count", &agents.to_string())]),
+        )
+    };
     let list =
         v_flex()
             .id("chat-members-list")
@@ -88,10 +102,7 @@ fn members_panel(
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
-                    .child(tr_with(
-                        "members.people_count",
-                        &[("count", &rows.len().to_string())],
-                    )),
+                    .child(div().min_w_0().flex_1().truncate().child(heading)),
             )
             .children(rows.iter().enumerate().map(|(index, row)| {
                 member_row(app, &popover, &state.directory, chat_id, index, row)
@@ -162,7 +173,8 @@ fn member_row(
     let group = SharedString::from(format!("chat-member-{index}"));
     let user_id = row.user_id.as_deref();
     let avatar = person_avatar(directory, user_id, &row.name, AVATAR_SIZE);
-    let avatar = match user_id {
+    // An agent has no presence to show.
+    let avatar = match user_id.filter(|_| !row.is_agent) {
         Some(id) => with_presence(
             avatar,
             directory.badge_presence_of(id),
@@ -172,8 +184,17 @@ fn member_row(
         .into_any_element(),
         None => avatar,
     };
-    let opens_chat = user_id.filter(|_| !row.is_self).map(str::to_owned);
-    let row_height = if row.is_self {
+    let opens_chat = user_id
+        .filter(|_| !row.is_self && !row.is_agent)
+        .map(str::to_owned);
+    let subtitle = if row.is_agent {
+        Some(tr("members.agent"))
+    } else if row.is_self {
+        Some(tr("common.you"))
+    } else {
+        None
+    };
+    let row_height = if subtitle.is_some() {
         OWN_ROW_HEIGHT
     } else {
         ROW_HEIGHT
@@ -192,7 +213,7 @@ fn member_row(
             opens_profile_on_avatar(
                 div().id(("chat-member-avatar", index)).flex_none(),
                 app,
-                user_id,
+                user_id.filter(|_| !row.is_agent),
             )
             .child(avatar),
         )
@@ -207,12 +228,12 @@ fn member_row(
                         .text_color(theme::text())
                         .child(row.name.clone()),
                 )
-                .when(row.is_self, |column| {
+                .when_some(subtitle, |column, subtitle| {
                     column.child(
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
-                            .child(tr("common.you")),
+                            .child(subtitle),
                     )
                 }),
         )

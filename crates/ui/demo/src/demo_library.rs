@@ -86,6 +86,14 @@ impl DemoLibrary {
         entry
     }
 
+    pub fn find_item(&self, parent_id: &str, name: &str) -> Option<DriveEntry> {
+        self.children
+            .get(parent_id)?
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
     pub fn add_file(&mut self, parent_id: &str, name: &str, size: u64) -> DriveEntry {
         let id = self.new_id(parent_id);
         let entry = self.entry(&id, name, None, size);
@@ -94,6 +102,52 @@ impl DemoLibrary {
             .or_default()
             .push(entry.clone());
         entry
+    }
+
+    pub fn add_file_copy(&mut self, parent_id: &str, name: &str, size: u64) -> DriveEntry {
+        let mut candidate = name.to_owned();
+        if let Some(entries) = self.children.get(parent_id) {
+            let mut number = 1usize;
+            while entries
+                .iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(&candidate))
+            {
+                candidate = match name.rfind('.') {
+                    Some(dot) if dot > 0 => format!("{} {number}{}", &name[..dot], &name[dot..]),
+                    _ => format!("{name} {number}"),
+                };
+                number += 1;
+            }
+        }
+        self.add_file(parent_id, &candidate, size)
+    }
+
+    pub fn replace_file(
+        &mut self,
+        parent_id: &str,
+        item_id: &str,
+        etag: Option<&str>,
+        size: u64,
+    ) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|entry| entry.id == item_id && !entry.is_folder())
+        else {
+            return false;
+        };
+        if etag.is_some() && entry.e_tag.as_deref() != etag {
+            return false;
+        }
+        entry.size = size;
+        entry.modified_at = Some(Utc::now());
+        entry.e_tag = Some(format!(
+            "\"demo-etag-{}\"",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        true
     }
 
     pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {

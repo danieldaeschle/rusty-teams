@@ -1033,3 +1033,8 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+members:
+  participants: "Deelnemers"
+  participants_count: "Deelnemers (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"

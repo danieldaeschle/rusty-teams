@@ -315,6 +315,14 @@ pub trait Remote {
         Err(Error::Unsupported("creating a folder"))
     }
 
+    async fn find_folder_item(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Err(Error::Unsupported("checking a library item"))
+    }
+
     async fn upload_file(
         &self,
         _destination: &UploadDestination,
@@ -323,6 +331,27 @@ pub trait Remote {
         _progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Err(Error::Unsupported("a file upload"))
+    }
+
+    async fn upload_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+        _bytes: &[u8],
+        _rename_on_conflict: bool,
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("a library file upload"))
+    }
+
+    async fn replace_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _bytes: &[u8],
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("replacing a library file"))
     }
 
     async fn share_file(
@@ -1397,6 +1426,14 @@ impl Remote for Graph {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
 
+    async fn find_folder_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Ok(Graph::find_folder_item(self, folder, file_name).await?)
+    }
+
     async fn upload_file(
         &self,
         destination: &UploadDestination,
@@ -1405,6 +1442,37 @@ impl Remote for Graph {
         progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Ok(Graph::upload_file(self, destination, file_name, bytes, progress).await?)
+    }
+
+    async fn upload_library_file(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(
+            Graph::upload_library_file(
+                self,
+                folder,
+                file_name,
+                bytes,
+                rename_on_conflict,
+                progress,
+            )
+            .await?,
+        )
+    }
+
+    async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(Graph::replace_library_file(self, folder, entry, bytes, progress).await?)
     }
 
     async fn share_file(

@@ -154,6 +154,14 @@ pub fn folder_upload_session(drive_id: &str, folder_id: &str, file_name: &str) -
     )
 }
 
+pub fn drive_item_upload_session(drive_id: &str, item_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/drives/{}/items/{}/createUploadSession",
+        segment(drive_id),
+        segment(item_id),
+    )
+}
+
 pub fn channel_files_folder(team_id: &str, channel_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/teams/{}/channels/{}/filesFolder",
@@ -443,6 +451,10 @@ mod tests {
         assert_eq!(
             folder_upload_session("b!d", "01F", "a.pdf"),
             "https://graph.microsoft.com/v1.0/drives/b%21d/items/01F:/a.pdf:/createUploadSession"
+        );
+        assert_eq!(
+            drive_item_upload_session("b!d", "01F"),
+            "https://graph.microsoft.com/v1.0/drives/b%21d/items/01F/createUploadSession"
         );
     }
 
