@@ -2610,6 +2610,8 @@ state:
     now_available: "متوفر الآن"
     now_offline: "غير متصل الآن"
     following: "أنت الآن تتابع حالة %{name}"
+    follow_limit: "يمكنك متابعة %{count} شخصًا كحد أقصى."
+    unfollow_failed: "لم يتم إيقاف متابعة %{name}. حاول مرة أخرى."
     unfollowing: "لم تعد تتابع حالة %{name}"
     out_of_office: "خارج المكتب"
     in_call: "في مكالمة"

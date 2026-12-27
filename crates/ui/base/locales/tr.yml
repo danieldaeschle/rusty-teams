@@ -2610,6 +2610,8 @@ state:
     now_available: Şimdi uygun
     now_offline: Şimdi çevrimdışı
     following: Artık %{name} kişisinin durumunu takip ediyorsunuz
+    follow_limit: "En fazla %{count} kişiyi takip edebilirsiniz."
+    unfollow_failed: "%{name} hâlâ takip ediliyor, kapatma başarısız oldu. Yeniden deneyin."
     unfollowing: Artık %{name} kişisinin durumunu takip etmiyorsunuz
     out_of_office: Ofis dışında
     in_call: Aramada

@@ -2610,6 +2610,8 @@ state:
     now_available: "Agora disponível"
     now_offline: "Agora offline"
     following: "Agora você está seguindo a presença de %{name}"
+    follow_limit: "Você pode seguir no máximo %{count} pessoas."
+    unfollow_failed: "Você ainda segue %{name}, não foi possível desativar. Tente novamente."
     unfollowing: "Você não está mais seguindo a presença de %{name}"
     out_of_office: "Ausência temporária"
     in_call: "Em chamada"

@@ -2610,6 +2610,8 @@ state:
     now_available: "Teraz dostupný"
     now_offline: "Teraz offline"
     following: "Teraz sledujete stav prítomnosti používateľa %{name}"
+    follow_limit: "Môžete sledovať najviac %{count} ľudí."
+    unfollow_failed: "Používateľa %{name} stále sledujete, vypnutie zlyhalo. Skúste to znova."
     unfollowing: "Už nesledujete stav prítomnosti používateľa %{name}"
     out_of_office: "Mimo kancelárie"
     in_call: "Práve telefonuje"

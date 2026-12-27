@@ -2610,6 +2610,8 @@ state:
     now_available: "目前有空"
     now_offline: "目前離線"
     following: "您現在正追蹤 %{name} 的線上狀態"
+    follow_limit: "最多可以追蹤 %{count} 人。"
+    unfollow_failed: "仍在追蹤 %{name}，關閉失敗。請再試一次。"
     unfollowing: "您已停止追蹤 %{name} 的線上狀態"
     out_of_office: "不在辦公室"
     in_call: "通話中"

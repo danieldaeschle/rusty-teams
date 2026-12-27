@@ -754,6 +754,15 @@ pub trait Remote {
         Err(Error::Unsupported("sound settings"))
     }
 
+    /// The people whose status the user follows, on the account.
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Err(Error::Unsupported("followed people"))
+    }
+
+    async fn set_followed(&self, _user_id: &str, _tenant_id: &str, _follow: bool) -> Result<()> {
+        Err(Error::Unsupported("followed people"))
+    }
+
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -1998,6 +2007,22 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .patch(patch)
             .await?)
+    }
+
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Ok(
+            chatsvc::followed_people::FollowedPeople::new(self.session())
+                .list()
+                .await?,
+        )
+    }
+
+    async fn set_followed(&self, user_id: &str, tenant_id: &str, follow: bool) -> Result<()> {
+        let people = chatsvc::followed_people::FollowedPeople::new(self.session());
+        Ok(match follow {
+            true => people.follow(user_id, tenant_id).await?,
+            false => people.unfollow(user_id).await?,
+        })
     }
 
     async fn sound_settings(&self) -> Result<SoundSettings> {

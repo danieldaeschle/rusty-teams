@@ -2610,6 +2610,8 @@ state:
     now_available: "现在有空"
     now_offline: "现已脱机"
     following: "你已开始关注 %{name} 的状态"
+    follow_limit: "最多可以关注 %{count} 人。"
+    unfollow_failed: "仍在关注 %{name}，关闭失败。请重试。"
     unfollowing: "你已不再关注 %{name} 的状态"
     out_of_office: "外出"
     in_call: "通话中"

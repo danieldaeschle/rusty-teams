@@ -2610,6 +2610,8 @@ state:
     now_available: "Teraz dostępny"
     now_offline: "Teraz offline"
     following: "Śledzisz teraz stan obecności: %{name}"
+    follow_limit: "Możesz obserwować najwyżej %{count} osób."
+    unfollow_failed: "Nadal obserwujesz %{name}, wyłączenie nie powiodło się. Spróbuj ponownie."
     unfollowing: "Nie śledzisz już stanu obecności: %{name}"
     out_of_office: "Poza biurem"
     in_call: "W trakcie połączenia"

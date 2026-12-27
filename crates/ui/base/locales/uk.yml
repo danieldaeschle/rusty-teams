@@ -2610,6 +2610,8 @@ state:
     now_available: "Тепер на місці"
     now_offline: "Тепер не в мережі"
     following: "Тепер ви стежите за станом: %{name}"
+    follow_limit: "Можна стежити щонайбільше за %{count} людьми."
+    unfollow_failed: "Не вдалося вимкнути стеження: %{name}. Спробуйте ще раз."
     unfollowing: "Ви більше не стежите за станом: %{name}"
     out_of_office: "Поза офісом"
     in_call: "У виклику"

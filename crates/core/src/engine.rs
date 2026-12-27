@@ -592,6 +592,15 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// The tenant of the signed-in account, cached after the first lookup.
+    pub async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        self.remote.followed_people().await
+    }
+
+    pub async fn set_followed(&self, user_id: &str, follow: bool) -> Result<()> {
+        let tenant_id = self.my_tenant_id().await?;
+        self.remote.set_followed(user_id, &tenant_id, follow).await
+    }
+
     pub async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id

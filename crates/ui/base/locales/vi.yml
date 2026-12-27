@@ -2610,6 +2610,8 @@ state:
     now_available: "Hiện đã sẵn sàng"
     now_offline: "Hiện đã ngoại tuyến"
     following: "Bạn đang theo dõi trạng thái hiện diện của %{name}"
+    follow_limit: "Bạn có thể theo dõi tối đa %{count} người."
+    unfollow_failed: "Bạn vẫn đang theo dõi %{name}, không tắt được. Hãy thử lại."
     unfollowing: "Bạn không còn theo dõi trạng thái hiện diện của %{name}"
     out_of_office: "Vắng mặt tại văn phòng"
     in_call: "Đang gọi điện"

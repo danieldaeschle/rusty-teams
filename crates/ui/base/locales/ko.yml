@@ -2610,6 +2610,8 @@ state:
     now_available: "지금 이용 가능"
     now_offline: "이제 오프라인"
     following: "이제 %{name}의 현재 상태를 팔로우하고 있습니다."
+    follow_limit: "최대 %{count}명까지 팔로우할 수 있습니다."
+    unfollow_failed: "%{name} 팔로우를 해제하지 못했습니다. 다시 시도하세요."
     unfollowing: "더 이상 %{name}의 현재 상태를 팔로우하지 않습니다."
     out_of_office: "부재 중"
     in_call: "통화 중"
