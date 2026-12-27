@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use calling::CameraDevice;
 use calling::call::VideoReport;
 use calling::timeline::TimelineEntry;
-use calling::video_frame::bgra_from_i420;
+use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AttendeeLimits, AudioDevice, BackgroundChoice, BreakoutMove, CallCommand, CallControl,
@@ -534,15 +534,21 @@ fn publish_demo_video(
     }
     for (index, (mri, _)) in people.iter().take(cameras).enumerate() {
         let frame = pattern_frame(PatternKind::Camera, tick + index as u32 * GUEST_PHASE);
-        control
-            .video
-            .publish(VideoKey::Person(mri.clone()), bgra_from_i420(frame));
+        let key = VideoKey::Person(mri.clone());
+        if let Some(surface) = surface_from_i420(frame, key.max_width(), false) {
+            control.video.publish_surface(key, surface);
+        }
     }
-    if sharing && sharer.is_some() && tick.is_multiple_of(SCREEN_EVERY_TICKS) {
-        control.video.publish(
-            VideoKey::Screen,
-            bgra_from_i420(pattern_frame(PatternKind::Screen, tick)),
-        );
+    if sharing
+        && sharer.is_some()
+        && tick.is_multiple_of(SCREEN_EVERY_TICKS)
+        && let Some(surface) = surface_from_i420(
+            pattern_frame(PatternKind::Screen, tick),
+            VideoKey::Screen.max_width(),
+            false,
+        )
+    {
+        control.video.publish_surface(VideoKey::Screen, surface);
     }
 }
 
