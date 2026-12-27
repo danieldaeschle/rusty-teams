@@ -6,11 +6,15 @@ use store::Store;
 use crate::appearance::{self, AppearanceSettings, FontChoice, SystemTheme, ThemeChoice};
 use crate::theme::{self, ColorScheme};
 use crate::zoom;
+use app_ui_kit::settings_file::{self, SaveError, SettingKey, SettingsFileState};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ActiveAppearance {
     settings: AppearanceSettings,
     system: SystemTheme,
+    account: Option<String>,
+    use_settings_file: bool,
+    file_state: SettingsFileState,
 }
 
 impl Global for ActiveAppearance {}
@@ -29,15 +33,41 @@ pub fn system_theme(appearance: WindowAppearance) -> SystemTheme {
 const THEME_FILE_SETTLE: Duration = Duration::from_millis(150);
 
 pub fn install(store: &Store, cx: &mut App) {
+    install_with_options(store, None, false, cx);
+}
+
+pub fn install_with_options(
+    store: &Store,
+    account: Option<&str>,
+    use_settings_file: bool,
+    cx: &mut App,
+) {
     // Before the settings load: the saved scheme may be a custom one.
     theme::custom::apply_sources(theme::custom::read_sources());
-    let settings = appearance::load(store);
+    let (settings, file_state) = settings_file::load_or_migrate(store, account, use_settings_file);
+    // The last settings that could be read, for a start with a broken file.
+    if file_state.parse_error.is_none() && appearance::saved(store).is_some_and(|it| it != settings)
+    {
+        appearance::save(store, &settings);
+    }
     let system = system_theme(cx.window_appearance());
     theme::activate_scheme(settings.color_scheme);
     theme::set_active_shade(settings.theme.shade(system));
     apply_font_choice(settings.font, cx);
     zoom::set_factor(settings.zoom);
-    cx.set_global(ActiveAppearance { settings, system });
+    cx.set_global(ActiveAppearance {
+        settings,
+        system,
+        account: account.map(str::to_owned),
+        use_settings_file,
+        file_state,
+    });
+}
+
+pub fn file_state(cx: &App) -> Option<SettingsFileState> {
+    cx.try_global::<ActiveAppearance>()
+        .filter(|active| active.use_settings_file)
+        .map(|active| active.file_state.clone())
 }
 
 /// Point the theme at the desktop fonts or back at the bundled one. The caller runs
@@ -67,14 +97,40 @@ fn system(cx: &App) -> SystemTheme {
         .unwrap_or_default()
 }
 
-fn store_settings(settings: AppearanceSettings, store: &Store, cx: &mut App) {
+fn store_setting(settings: AppearanceSettings, key: SettingKey, store: &Store, cx: &mut App) {
     appearance::save(store, &settings);
-    store_settings_in_memory(settings, cx);
+    let mut active = cx
+        .try_global::<ActiveAppearance>()
+        .cloned()
+        .unwrap_or_default();
+    if active.use_settings_file
+        && let Some(path) = active.file_state.path.clone()
+    {
+        match settings_file::save_setting(&path, key, &settings, active.account.as_deref()) {
+            Ok(()) => {
+                active.file_state.read_only = false;
+                active.file_state.parse_error = None;
+            }
+            Err(SaveError::ReadOnly) => {
+                active.file_state.read_only = true;
+            }
+            Err(SaveError::InvalidToml(err)) => {
+                active.file_state.read_only = false;
+                active.file_state.parse_error = Some(err);
+            }
+        }
+    }
+    active.settings = settings;
+    cx.set_global(active);
 }
 
 fn store_settings_in_memory(settings: AppearanceSettings, cx: &mut App) {
-    let system = system(cx);
-    cx.set_global(ActiveAppearance { settings, system });
+    let mut active = cx
+        .try_global::<ActiveAppearance>()
+        .cloned()
+        .unwrap_or_default();
+    active.settings = settings;
+    cx.set_global(active);
 }
 
 fn restyle(cx: &mut App) {
@@ -129,13 +185,84 @@ pub fn watch_theme_files(cx: &mut App) {
     .detach();
 }
 
+/// Watches `settings.toml` for manual edits and applies them live while the app runs.
+pub fn watch_settings_file(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut watcher = theme::watch::ThemeWatcher::new();
+        let text = || settings_file::settings_path().and_then(|path| std::fs::read(path).ok());
+        let mut seen = text();
+        loop {
+            watcher.retarget(settings_file::watch_targets());
+            if !watcher.changed().await {
+                break;
+            }
+            cx.background_executor().timer(THEME_FILE_SETTLE).await;
+            watcher.settle();
+            // Another file in the folder changed, or this one is gone: what somebody chose since,
+            // and could not be saved, stays.
+            let now = text();
+            if now.is_none() || now == seen {
+                continue;
+            }
+            seen = now;
+            let account = cx.update(|cx| {
+                cx.try_global::<ActiveAppearance>()
+                    .and_then(|active| active.account.clone())
+            });
+            let loaded = cx
+                .background_spawn(async move {
+                    settings_file::settings_path()
+                        .map(|path| settings_file::read_at(&path, account.as_deref()))
+                })
+                .await;
+            if let Some((settings, file_state)) = loaded {
+                cx.update(|cx| apply_watched_settings(settings, file_state, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+fn apply_watched_settings(
+    settings: AppearanceSettings,
+    file_state: SettingsFileState,
+    cx: &mut App,
+) {
+    let Some(mut active) = cx.try_global::<ActiveAppearance>().cloned() else {
+        return;
+    };
+    if file_state.parse_error.is_some() {
+        if active.file_state != file_state {
+            active.file_state = file_state;
+            cx.set_global(active);
+            cx.refresh_windows();
+        }
+        return;
+    }
+    if active.settings == settings && active.file_state == file_state {
+        return;
+    }
+    let font_changed = active.settings.font != settings.font;
+    let zoom_changed = (active.settings.zoom - settings.zoom).abs() >= f32::EPSILON;
+    active.settings = settings;
+    active.file_state = file_state;
+    cx.set_global(active);
+    if font_changed {
+        apply_font_choice(settings.font, cx);
+    }
+    if zoom_changed {
+        zoom::set_factor(settings.zoom);
+    }
+    restyle(cx);
+}
+
 pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut App) {
     let settings = AppearanceSettings {
         color_scheme: scheme,
         pending_scheme: None,
         ..current(cx)
     };
-    store_settings(settings, store, cx);
+    store_setting(settings, SettingKey::ColorScheme, store, cx);
     restyle(cx);
 }
 
@@ -144,7 +271,7 @@ pub fn set_font(choice: FontChoice, store: &Store, cx: &mut App) {
         font: choice,
         ..current(cx)
     };
-    store_settings(settings, store, cx);
+    store_setting(settings, SettingKey::Font, store, cx);
     apply_font_choice(choice, cx);
     theme::apply(cx);
     cx.refresh_windows();
@@ -155,17 +282,20 @@ pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
         theme: choice,
         ..current(cx)
     };
-    store_settings(settings, store, cx);
+    store_setting(settings, SettingKey::Theme, store, cx);
     restyle(cx);
 }
 
 pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
     let system = system_theme(appearance);
-    if cx.try_global::<ActiveAppearance>().is_none() || self::system(cx) == system {
+    let Some(mut active) = cx.try_global::<ActiveAppearance>().cloned() else {
+        return;
+    };
+    if active.system == system {
         return;
     }
-    let settings = current(cx);
-    cx.set_global(ActiveAppearance { settings, system });
+    active.system = system;
+    cx.set_global(active);
     restyle(cx);
 }
 
@@ -182,7 +312,7 @@ pub fn set_zoom(zoom: f32, store: &Store, cx: &mut App) -> bool {
         return false;
     }
     let settings = AppearanceSettings { zoom, ..current };
-    store_settings(settings, store, cx);
+    store_setting(settings, SettingKey::Zoom, store, cx);
     zoom::set_factor(zoom);
     cx.refresh_windows();
     true

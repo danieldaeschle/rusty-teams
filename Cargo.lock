@@ -768,6 +768,7 @@ dependencies = [
  "store",
  "teams-core",
  "tempfile",
+ "toml_edit 0.22.27",
  "unicode-bidi",
  "unicode-segmentation",
  "windows 0.62.2",

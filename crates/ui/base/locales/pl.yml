@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
+    settings_file_read_only: "Plik ustawień %{path} jest tylko do odczytu; zmiany działają do ponownego uruchomienia."
+    settings_file_invalid: "Nieprawidłowe w %{path}, użyto wartości domyślnej: %{keys}"
+    settings_file_unreadable: "Nie można odczytać %{path}. Do czasu poprawienia pliku obowiązują ostatnie ustawienia."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"

@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
+    settings_file_read_only: "设置文件 %{path} 为只读；此处的更改在重启前有效。"
+    settings_file_invalid: "%{path} 中的以下值无效，已使用默认值：%{keys}"
+    settings_file_unreadable: "无法读取 %{path}。在文件更正之前，将继续使用上次的设置。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"

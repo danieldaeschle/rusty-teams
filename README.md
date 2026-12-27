@@ -96,6 +96,7 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 - Read your chats in scripts with the [`teams` command](docs/command-line.md), under the same access rules
+- Keep theme, colours and zoom in a [settings file](docs/settings-file.md) with your dotfiles
 
 </details>
 
