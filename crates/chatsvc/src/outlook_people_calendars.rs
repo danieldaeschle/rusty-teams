@@ -27,7 +27,9 @@ const CLEAR_COLOR: &str = "SetCalendarColor";
 const AUTOMATIC: i64 = -1;
 const VIEW_STATE: &str = "OWA.ViewStateConfiguration";
 const SELECTED_CALENDARS: &str = "SelectedCalendarsDesktop";
-/// `GroupType` of "People's calendars"; 0 is "My calendars", 1 "Other calendars".
+/// `GroupType` of "Other calendars"; 0 is "My calendars".
+const OTHER_GROUP: i64 = 1;
+/// `GroupType` of "People's calendars".
 const PEOPLE_GROUP: i64 = 2;
 /// `GroupType` of a group the user made.
 const CUSTOM_GROUP: i64 = 3;
@@ -115,6 +117,9 @@ pub struct PeopleGroup {
     pub name: String,
     /// Made by the user, so it can be renamed.
     pub custom: bool,
+    /// Outlook's "Other calendars". Nothing is added or moved there.
+    #[serde(default)]
+    pub outlook_other: bool,
     /// Calendars in the group which are not a person's, and which this list leaves out.
     pub others: usize,
     pub order: String,
@@ -269,14 +274,14 @@ fn moves(now: &[String], wanted: &[String]) -> Vec<Move> {
     }
 }
 
-/// "People's calendars" and the user's own groups with their people, in the list's order. Rooms
-/// and shared calendars in the other groups are left out, and so is an entry whose owner no
-/// longer exists.
+/// "People's calendars", the user's own groups and "Other calendars" with their people, in the
+/// list's order. An entry whose owner no longer exists is left out. So is "Other calendars" when
+/// nobody is in it: its remaining calendars come from Graph, which does not list these people.
 pub fn parse_people(body: &Value) -> Option<PeopleList> {
     let mut list = PeopleList::default();
     for group in body.get("CalendarGroups")?.as_array()? {
         let kind = group.get("GroupType").and_then(Value::as_i64);
-        if kind != Some(PEOPLE_GROUP) && kind != Some(CUSTOM_GROUP) {
+        if !matches!(kind, Some(PEOPLE_GROUP | CUSTOM_GROUP | OTHER_GROUP)) {
             continue;
         }
         let guid = text(group, "GroupId").unwrap_or_default();
@@ -286,6 +291,10 @@ pub fn parse_people(body: &Value) -> Option<PeopleList> {
             .iter()
             .filter_map(|entry| parse_person(entry, &guid))
             .collect();
+        let outlook_other = kind == Some(OTHER_GROUP);
+        if outlook_other && people.is_empty() {
+            continue;
+        }
         list.groups.push(PeopleGroup {
             id: group
                 .pointer("/ItemId/Id")
@@ -294,6 +303,7 @@ pub fn parse_people(body: &Value) -> Option<PeopleList> {
                 .to_owned(),
             name: text(group, "GroupName").unwrap_or_default(),
             custom: kind == Some(CUSTOM_GROUP),
+            outlook_other,
             others: entries.len() - people.len(),
             order: text(group, "DisplayOrder").unwrap_or_default(),
             guid,
@@ -566,7 +576,8 @@ async fn read_selected(session: &Session) -> Result<Vec<String>> {
 
 /// `GroupId` of "People's calendars", where a new entry goes.
 fn people_group_id(list: &PeopleList) -> Option<&str> {
-    let group = list.groups.iter().find(|group| !group.custom)?;
+    let mut groups = list.groups.iter();
+    let group = groups.find(|group| !group.custom && !group.outlook_other)?;
     Some(&group.guid)
 }
 
@@ -970,12 +981,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_people_group_is_read_in_its_order() {
+    fn the_people_group_is_read_in_its_order_without_the_users_own_calendars() {
         let mut gone = entry("gone", "10", 0);
         gone["IsOwnerEmailAddressInvalid"] = json!(true);
         let body = json!({"CalendarGroups": [
             {"GroupType": 0, "Calendars": [entry("own", "7F", 0)]},
-            {"GroupType": 1, "Calendars": [entry("room", "7F", 0)]},
             {"GroupType": 2, "Calendars": [entry("jonas", "BF", 0), entry("mara", "7F", -138_496), gone]},
         ]});
         let people = parse_people(&body).unwrap().people;
@@ -985,6 +995,37 @@ mod tests {
         assert_eq!(people[0].color, Some(0xfde300));
         assert_eq!(people[1].color, None);
         assert_eq!(parse_people(&json!({"error": "x"})), None);
+    }
+
+    #[test]
+    fn people_in_other_calendars_are_listed_under_that_heading() {
+        let mut internet = entry("internet", "10", 0);
+        internet["__type"] = json!("LocalCalendarEntry:#Exchange");
+        let mut body = json!({"CalendarGroups": [
+            {"GroupType": 0, "GroupId": "mine", "DisplayOrder": "3F", "Calendars": [entry("own", "7F", 0)]},
+            {"GroupType": 1, "GroupId": "other", "DisplayOrder": "7F",
+             "Calendars": [entry("sofia", "7F", 0), internet]},
+            {"GroupType": 2, "GroupId": "people", "DisplayOrder": "BF", "Calendars": [entry("mara", "7F", 0)]},
+        ]});
+        let list = parse_people(&body).unwrap();
+        assert_eq!(ids(&list), ["sofia", "mara"]);
+        assert_eq!(list.people[0].group, "other");
+        assert!(list.groups[0].outlook_other && !list.groups[0].custom);
+        assert!(!list.groups[1].outlook_other);
+        assert!(is_person(&body, "sofia"));
+        assert_eq!(
+            people_group_id(&list),
+            Some("people"),
+            "a new person never goes to Other calendars"
+        );
+
+        // Graph lists what is left, so the heading would stand there empty.
+        body["CalendarGroups"][1]["Calendars"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let list = parse_people(&body).unwrap();
+        assert_eq!((list.groups.len(), ids(&list)), (1, vec!["mara"]));
     }
 
     #[test]

@@ -35,10 +35,13 @@ pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
 pub const MINI_MONTH_TAG: &str = "shell/islands/calendar/picker/mini-month";
 pub const PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/people";
+pub const OTHER_PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/other-people";
 pub const PERSON_LOADING_TAG: &str = "shell/islands/calendar/picker/person-loading";
 pub const PEOPLE_FAILED_TAG: &str = "shell/islands/calendar/picker/people-failed";
 pub const ADD_CALENDAR_TAG: &str = "shell/islands/calendar/picker/add";
 const PEOPLE_GROUP: &str = "people";
+/// "Other calendars" of the account's calendar list.
+const OTHER_PEOPLE_GROUP: &str = "other-people";
 const SWATCH: f32 = 22.;
 const SWATCH_GAP: f32 = 6.;
 const SWATCH_COLUMNS: usize = 5;
@@ -353,7 +356,7 @@ fn outlook_groups(
 }
 
 /// Colleagues from the account's calendar list, all of them as in Teams, in "People's
-/// calendars" and the groups the user made.
+/// calendars", "Other calendars" and the groups the user made.
 fn people_groups(
     app: &Entity<CalendarState>,
     calendars: &PeopleCalendars,
@@ -368,6 +371,8 @@ fn people_groups(
     let rows: Vec<_> = list.people.iter().zip(colors).collect();
     list.groups
         .iter()
+        // The last one in "Other calendars" can be gone before the list is read again.
+        .filter(|group| !group.outlook_other || list.members(&group.guid).next().is_some())
         .map(|people| {
             let members = rows
                 .iter()
@@ -376,6 +381,8 @@ fn people_groups(
             let check = group_check(&selected);
             let key = if people.custom {
                 people.guid.clone()
+            } else if people.outlook_other {
+                OTHER_PEOPLE_GROUP.to_owned()
             } else {
                 PEOPLE_GROUP.to_owned()
             };
@@ -408,7 +415,12 @@ fn people_groups(
             )
             .group(hover)
             .when(!people.custom, |body| {
-                body.debug_selector(|| PEOPLE_GROUP_TAG.into())
+                let tag = if people.outlook_other {
+                    OTHER_PEOPLE_GROUP_TAG
+                } else {
+                    PEOPLE_GROUP_TAG
+                };
+                body.debug_selector(|| tag.into())
             });
             if collapsed {
                 return body;
@@ -453,6 +465,8 @@ fn people_not_listed(app: &Entity<CalendarState>) -> Div {
 fn group_name(group: &PeopleGroup) -> String {
     if group.custom {
         group.name.clone()
+    } else if group.outlook_other {
+        tr("calendar.view.add_other_calendar")
     } else {
         tr("calendar.view.people_calendars")
     }
@@ -631,12 +645,7 @@ fn person_menu(
             })
             .disabled(!list.can_step_person(&person.id, false)),
         );
-    let targets: Vec<PeopleGroup> = list
-        .groups
-        .iter()
-        .filter(|group| group.guid != person.group)
-        .cloned()
-        .collect();
+    let targets = move_targets(list, person);
     if targets.is_empty() {
         return menu;
     }
@@ -656,6 +665,15 @@ fn person_menu(
             })
         },
     )
+}
+
+/// The groups "Move to" offers. "Other calendars" is not among them, as in Teams.
+fn move_targets(list: &PeopleList, person: &PersonCalendar) -> Vec<PeopleGroup> {
+    list.groups
+        .iter()
+        .filter(|group| group.guid != person.group && !group.outlook_other)
+        .cloned()
+        .collect()
 }
 
 fn color_menu(
@@ -1056,4 +1074,42 @@ fn check_box(check: GroupCheck, color: Hsla) -> Div {
             // Lines stay soft: an empty box is a light fill of the calendar colour.
             GroupCheck::None => check_box.bg(color.opacity(0.22)),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PeopleGroup, PeopleList, PersonCalendar, move_targets};
+
+    #[test]
+    fn nobody_is_moved_to_other_calendars() {
+        let group = |guid: &str, custom, outlook_other| PeopleGroup {
+            guid: guid.to_owned(),
+            custom,
+            outlook_other,
+            ..PeopleGroup::default()
+        };
+        let person = |id: &str, group: &str| PersonCalendar {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            email: format!("{id}@example.com"),
+            color: None,
+            selected: false,
+            group: group.to_owned(),
+            order: String::new(),
+        };
+        let list = PeopleList {
+            groups: vec![
+                group("people", false, false),
+                group("other", false, true),
+                group("team", true, false),
+            ],
+            people: vec![person("mara", "people"), person("sofia", "other")],
+        };
+        let targets = |index: usize| -> Vec<String> {
+            let targets = move_targets(&list, &list.people[index]);
+            targets.into_iter().map(|group| group.guid).collect()
+        };
+        assert_eq!(targets(0), ["team"]);
+        assert_eq!(targets(1), ["people", "team"]);
+    }
 }

@@ -931,32 +931,41 @@ fn save_people(store: &store::Store, people: &PeopleList) {
 }
 
 const DEMO_PEOPLE: &str = "demo-people";
+const DEMO_OTHER: &str = "demo-other";
 
 fn demo_list() -> PeopleList {
     PeopleList {
-        groups: vec![PeopleGroup {
-            guid: DEMO_PEOPLE.to_owned(),
-            ..PeopleGroup::default()
-        }],
+        groups: vec![
+            PeopleGroup {
+                guid: DEMO_PEOPLE.to_owned(),
+                ..PeopleGroup::default()
+            },
+            PeopleGroup {
+                guid: DEMO_OTHER.to_owned(),
+                outlook_other: true,
+                ..PeopleGroup::default()
+            },
+        ],
         people: demo_people(),
     }
 }
 
 fn demo_people() -> Vec<PersonCalendar> {
     [
-        ("mara", "Mara Lindqvist", Some(0x0000_78d4)),
-        ("jonas", "Jonas Ortega", Some(0x0000_cc6a)),
-        ("priya", "Priya Nair", None),
-        ("lena", "Lena Brandt", None),
+        ("mara", "Mara Lindqvist", Some(0x0000_78d4), DEMO_PEOPLE),
+        ("jonas", "Jonas Ortega", Some(0x0000_cc6a), DEMO_PEOPLE),
+        ("priya", "Priya Nair", None, DEMO_PEOPLE),
+        ("lena", "Lena Brandt", None, DEMO_PEOPLE),
+        ("sofia", "Sofia Marin", None, DEMO_OTHER),
     ]
     .into_iter()
-    .map(|(id, name, color)| PersonCalendar {
+    .map(|(id, name, color, group)| PersonCalendar {
         id: format!("demo-{id}"),
         name: name.to_owned(),
         email: format!("{}@example.com", name.to_lowercase().replace(' ', ".")),
         color,
         selected: false,
-        group: DEMO_PEOPLE.to_owned(),
+        group: group.to_owned(),
         order: String::new(),
     })
     .collect()
@@ -1248,7 +1257,7 @@ mod tests {
         assert_eq!((after[2], after[3]), (before[3], before[2]));
         before.sort_unstable();
         before.dedup();
-        assert_eq!(before.len(), 4);
+        assert_eq!(before.len(), people.list.people.len());
         // More people than colours.
         people.list.people = vec![people.list.people[0].clone(); 20];
         assert_eq!(people.colors().len(), 20);
