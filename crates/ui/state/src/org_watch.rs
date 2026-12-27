@@ -16,8 +16,11 @@ use tokio::time::Instant;
 use crate::backend::BackendEvent;
 
 const RETRY: Duration = Duration::from_secs(30);
-/// When the org refuses to renew the session (multi-factor sign-in, revoked consent), asking
-/// again every 30 s only fills the log: the wait doubles up to this.
+/// First backoff when the org refuses to renew the session (multi-factor sign-in, revoked consent,
+/// or a proxy blocking tokens). Longer than the managed browser's 180 s idle sleep window so a
+/// refused secondary org does not keep resetting park/sleep timers right after startup.
+const REFUSED_RETRY: Duration = Duration::from_secs(5 * 60);
+/// Refused retries double from [`REFUSED_RETRY`] up to this cap.
 const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 /// Other failures double the wait too, but only up to this: each start looks up a token in the tab.
 const OTHER_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
@@ -87,6 +90,14 @@ async fn watch_with_wake(
     // same for the sign that the proxy blocks this org
     let mut told_blocked = false;
     loop {
+        let skip_reason = retry_skip_reason(told_blocked, told_sign_in);
+        if should_skip_while_resting(skip_reason, session.transport().resting()) {
+            let wait = crate::live_backoff::jittered(failures.wait());
+            if wait_for_org_retry(wait, skip_reason, &mut wake_rx).await {
+                failures.resumed();
+            }
+            continue;
+        }
         let config = RealtimeConfig {
             retry: Some(retry.clone()),
             ..RealtimeConfig::default()
@@ -240,18 +251,28 @@ async fn watch_with_wake(
                 }
             }
         }
-        let skip_reason = if told_blocked {
-            Some("blocked")
-        } else if told_sign_in {
-            Some("sign-in required")
-        } else {
-            None
-        };
+        let skip_reason = retry_skip_reason(told_blocked, told_sign_in);
         let wait = crate::live_backoff::jittered(failures.wait());
         if wait_for_org_retry(wait, skip_reason, &mut wake_rx).await {
             failures.resumed();
         }
     }
+}
+
+fn retry_skip_reason(told_blocked: bool, told_sign_in: bool) -> Option<&'static str> {
+    if told_blocked {
+        Some("blocked")
+    } else if told_sign_in {
+        Some("sign-in required")
+    } else {
+        None
+    }
+}
+
+/// A secondary org that already refused token renewal or is blocked by a proxy must not wake a
+/// managed browser that the host intentionally put to sleep (`Transport::resting`).
+fn should_skip_while_resting(skip_reason: Option<&str>, resting: bool) -> bool {
+    skip_reason.is_some() && resting
 }
 
 /// Waits between guest-org reconnect attempts. Blocked or sign-in-required orgs keep their full
@@ -336,7 +357,7 @@ impl Failures {
         if self.refused == 0 {
             return crate::live_backoff::doubling(RETRY, OTHER_RETRY_MAX, self.other);
         }
-        crate::live_backoff::doubling(RETRY, REFUSED_RETRY_MAX, self.refused)
+        crate::live_backoff::doubling(REFUSED_RETRY, REFUSED_RETRY_MAX, self.refused)
     }
 }
 
@@ -427,19 +448,36 @@ mod tests {
     fn a_refused_session_is_asked_less_and_less_often() {
         let mut failures = Failures::default();
         assert_eq!(failures.failed(true), Some(1));
-        assert_eq!(failures.wait(), RETRY);
+        assert_eq!(failures.wait(), REFUSED_RETRY);
+        assert!(
+            REFUSED_RETRY > Duration::from_secs(180),
+            "first refused wait must exceed the 180 s managed-browser sleep window"
+        );
         let mut waits = Vec::new();
-        for try_number in 2..=12 {
+        for try_number in 2..=6 {
             assert_eq!(failures.failed(true), Some(try_number));
             waits.push(failures.wait());
         }
-        assert_eq!(waits[0], RETRY * 2);
-        assert_eq!(waits[1], RETRY * 4);
+        assert_eq!(waits[0], REFUSED_RETRY * 2);
+        assert_eq!(waits[1], REFUSED_RETRY * 4);
         assert!(waits.windows(2).all(|pair| pair[0] <= pair[1]));
-        // Try 6 waits 30 s doubled five times (16 min); from try 7 the 30-minute cap.
-        assert_eq!(waits[4], RETRY * 32);
-        assert_eq!(waits[5], REFUSED_RETRY_MAX);
+        // Try 4 hits the 30-minute cap (5 m -> 10 m -> 20 m -> 30 m).
+        assert_eq!(waits[2], REFUSED_RETRY_MAX);
         assert_eq!(*waits.last().unwrap(), REFUSED_RETRY_MAX);
+    }
+
+    #[test]
+    fn refused_or_blocked_org_does_not_wake_resting_browser() {
+        assert_eq!(retry_skip_reason(false, false), None);
+        assert_eq!(retry_skip_reason(false, true), Some("sign-in required"));
+        assert_eq!(retry_skip_reason(true, false), Some("blocked"));
+        assert_eq!(retry_skip_reason(true, true), Some("blocked"));
+
+        assert!(!should_skip_while_resting(None, false));
+        assert!(!should_skip_while_resting(None, true));
+        assert!(!should_skip_while_resting(Some("sign-in required"), false));
+        assert!(should_skip_while_resting(Some("sign-in required"), true));
+        assert!(should_skip_while_resting(Some("blocked"), true));
     }
 
     #[test]
@@ -608,5 +646,127 @@ mod tests {
         let started = Instant::now();
         assert!(!wait_for_org_retry(Duration::from_secs(5), None, &mut closed_rx).await);
         assert_eq!(started.elapsed(), Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watch_does_not_wake_resting_browser_after_refusal() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct RestingRefused {
+            resting: Arc<AtomicBool>,
+            opens: Arc<AtomicUsize>,
+            requests: Arc<AtomicUsize>,
+        }
+
+        impl session::Transport for RestingRefused {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                _: session::App,
+                with_events: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                self.opens.fetch_add(1, Ordering::SeqCst);
+                let requests = self.requests.clone();
+                Box::pin(async move {
+                    let mut tab = session::TabChannel::new(with_events);
+                    tokio::spawn(async move {
+                        while let Some(call) = tab.commands.recv().await {
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            let value = json!({
+                                "noToken": true,
+                                "refreshError": "invalid_grant: AADSTS50158: External security challenge not satisfied",
+                            });
+                            call.respond(Ok(json!({ "result": { "value": value } })));
+                        }
+                    });
+                    Ok(Some((tab.control, tab.events)))
+                })
+            }
+
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(
+                &self,
+                _: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                Box::pin(async { Ok(session::Diagnosis::default()) })
+            }
+
+            fn resting(&self) -> bool {
+                self.resting.load(Ordering::SeqCst)
+            }
+        }
+
+        let resting = Arc::new(AtomicBool::new(false));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let session = Session::with_transport(
+            Arc::new(RestingRefused {
+                resting: resting.clone(),
+                opens: opens.clone(),
+                requests: requests.clone(),
+            }),
+            session::SessionConfig::default(),
+        )
+        .await
+        .expect("session");
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let (_wake_tx, wake_rx) = broadcast::channel(4);
+
+        let task = tokio::spawn(watch_with_wake(
+            session,
+            org(),
+            Some("me-1".to_owned()),
+            Vec::new(),
+            events_tx,
+            wake_rx,
+        ));
+
+        let first = events_rx.recv().await.expect("sign-in event");
+        assert!(matches!(
+            first,
+            BackendEvent::OrgSignIn { ref org_id, needed: true } if org_id == "bbbb"
+        ));
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        let requests_after_first = requests.load(Ordering::SeqCst);
+        assert!(requests_after_first >= 1);
+
+        // Browser falls asleep; advancing two hours must not wake it for the refused org.
+        resting.store(true, Ordering::SeqCst);
+        for _ in 0..8 {
+            tokio::time::advance(Duration::from_secs(15 * 60)).await;
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            opens.load(Ordering::SeqCst),
+            1,
+            "refused org watcher must not reopen a resting browser"
+        );
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            requests_after_first,
+            "refused org watcher must not query tokens while the browser is resting"
+        );
+
+        // Once the browser is awake again, the next retry runs normally.
+        resting.store(false, Ordering::SeqCst);
+        tokio::time::advance(REFUSED_RETRY_MAX + Duration::from_secs(60)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+            if requests.load(Ordering::SeqCst) > requests_after_first {
+                break;
+            }
+        }
+        assert!(
+            requests.load(Ordering::SeqCst) > requests_after_first,
+            "watcher should resume retrying once the browser is awake again"
+        );
+
+        task.abort();
     }
 }
