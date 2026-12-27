@@ -2866,6 +2866,66 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn escape_in_the_upload_dialog_asks_about_the_next_file(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ChannelPane, ConversationView, PendingUploadConflict};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let root = view.demo_library.root("demo-channel-1-1", "General");
+                let folder = root.folder();
+                for name in ["a.docx", "b.docx"] {
+                    let existing = view.demo_library.add_file(&folder.item_id, name, 1);
+                    let conflict = PendingUploadConflict {
+                        folder: folder.clone(),
+                        file_name: name.to_owned(),
+                        bytes: Arc::new(vec![1]),
+                        existing,
+                    };
+                    view.queue_upload_conflict(conflict, window, cx);
+                }
+                assert_eq!(view.shared.pending_upload_conflicts.len(), 1);
+            });
+        });
+        for (open, waiting) in [(true, 0), (false, 0)] {
+            visual.run_until_parked();
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                assert_eq!(window.has_active_dialog(cx), open);
+                let shared = &view.read(cx).shared;
+                assert_eq!(shared.upload_conflict_open, open);
+                assert_eq!(shared.pending_upload_conflicts.len(), waiting);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn bulk_delete_demo_rejects_stale_selection_then_deletes_only_confirmed_files(
         cx: &mut gpui_kit::TestAppContext,
     ) {
