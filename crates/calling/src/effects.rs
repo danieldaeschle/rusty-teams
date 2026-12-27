@@ -1844,6 +1844,34 @@ mod tests {
         assert_eq!(at_end.alpha[0], 0);
     }
 
+    /// The worker measures the scaled frame and the stage the whole one, so both must see the
+    /// same picture: a difference would look like movement and let the mask drift.
+    #[test]
+    fn the_scaled_frame_measures_like_the_whole_one() {
+        let textured = |shift: usize| {
+            let (width, height) = (1280, 720);
+            let mut frame = I420Buffer::new(width, height);
+            let (plane, _, _) = frame.data_mut();
+            for (at, value) in plane.iter_mut().enumerate() {
+                let (x, y) = (at % width as usize + shift, at / width as usize);
+                let wave = (x as f32 / 37.).sin() + (y as f32 / 23.).cos();
+                *value = (128. + 50. * wave) as u8;
+            }
+            frame
+        };
+        let difference = |a: &LumaGrid, b: &LumaGrid| {
+            let pairs = a.values.iter().zip(&b.values);
+            pairs.map(|(a, b)| (a - b).abs()).fold(0., f32::max)
+        };
+        let still = textured(0);
+        let whole = LumaGrid::of(&still);
+        let scaled = LumaGrid::of(&frame_for_mask(&still));
+        assert!(difference(&whole, &scaled) < 2.);
+        let moved = LumaGrid::of(&textured(16));
+        assert!(difference(&whole, &moved) > 10.);
+        assert!((difference(&whole, &moved) - difference(&scaled, &moved)).abs() < 2.);
+    }
+
     #[test]
     fn frame_for_mask_downscales_hd_frames_while_preserving_luma_grid_dimensions() {
         for (width, height) in [(1920, 1080), (1280, 720), (640, 480), (64, 36)] {
