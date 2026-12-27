@@ -2923,6 +2923,10 @@ meeting_proposal:
 members:
   add_people: "Dodaj osoby"
   people_count: "Osoby (%{count})"
+  participants: "Uczestnicy"
+  participants_count: "Uczestnicy (%{count})"
+  agents_count: "Agenci (%{count})"
+  agent: "Agent"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"

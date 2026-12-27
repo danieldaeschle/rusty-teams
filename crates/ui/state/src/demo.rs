@@ -1235,6 +1235,15 @@ fn seed_chats(store: &Store) {
             last_message_at: Some(demo.time),
             unread: demo.unread,
             members: demo.members,
+            // One agent in the release chat, so the participants popup shows it.
+            bots: if demo.id == RELEASE_CHAT {
+                vec![MemberRecord {
+                    user_id: Some("28:demo-helper".to_owned()),
+                    display_name: "Release Helper".to_owned(),
+                }]
+            } else {
+                Vec::new()
+            },
             last_message_preview: demo.preview.map(|(_, _, text)| text.to_owned()),
             last_message_sender_id: demo.preview.map(|(id, _, _)| id.to_owned()),
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),

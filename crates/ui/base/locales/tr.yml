@@ -2923,6 +2923,10 @@ meeting_proposal:
 members:
   add_people: Kişi ekle
   people_count: Kişiler (%{count})
+  participants: "Katılımcılar"
+  participants_count: "Katılımcılar (%{count})"
+  agents_count: "Agent'lar (%{count})"
+  agent: "Agent"
   remove_detail: Sohbet geçmişine erişimleri devam eder.
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
