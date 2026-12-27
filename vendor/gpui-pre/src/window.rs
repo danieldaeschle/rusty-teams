@@ -4979,18 +4979,27 @@ impl Window {
             frame_index,
         };
 
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(params.into(), &mut || {
-                Ok(Some((
-                    data.size(frame_index),
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
+        let yuv_tile = match data.yuv_image(frame_index) {
+            Some(yuv) => self
+                .sprite_atlas
+                .get_or_insert_yuv(params.clone().into(), yuv)?,
+            None => None,
+        };
+        let tile = match yuv_tile {
+            Some(tile) => tile,
+            None => self
+                .sprite_atlas
+                .get_or_insert_with(params.into(), &mut || {
+                    Ok(Some((
+                        data.size(frame_index),
+                        Cow::Borrowed(
+                            data.as_bytes(frame_index)
+                                .expect("It's the caller's job to pass a valid frame index"),
+                        ),
+                    )))
+                })?
+                .expect("Callback above only returns Some"),
+        };
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 

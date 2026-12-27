@@ -30,6 +30,8 @@ pub mod window_corners;
 pub mod zoom;
 
 #[cfg(test)]
+mod bottom_list;
+#[cfg(test)]
 mod scrollable_layout;
 #[cfg(test)]
 mod touch_scroll;

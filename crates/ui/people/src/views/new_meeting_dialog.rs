@@ -922,6 +922,19 @@ pub fn open_new_meeting_at(
     open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
 }
 
+/// New meeting over the whole of `date`. `time` is what the form shows when all day is turned off.
+pub fn open_new_all_day_meeting(
+    state: Entity<AppState>,
+    date: NaiveDate,
+    (start, end): (NaiveTime, NaiveTime),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let when = (date.and_time(start), date.and_time(end));
+    let form = open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
+    form.update(cx, |form, cx| form.set_all_day(true, cx));
+}
+
 /// The people of an existing meeting are known by address only. As typed addresses they keep it
 /// when a search in the field does not find them.
 fn picks(invitees: &[Invitee]) -> Vec<Pick> {

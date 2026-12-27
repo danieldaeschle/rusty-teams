@@ -179,7 +179,11 @@ pub fn paint_inline_image(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
+    let loaded = match resource {
+        Resource::Path(_) => crate::image_memory::bounded_resource(resource, window, cx),
+        _ => window.use_asset::<ImgResourceLoader>(resource, cx),
+    };
+    let Some(Ok(image)) = loaded else {
         return false;
     };
     paint_inline_frames(

@@ -89,6 +89,87 @@ pub(crate) fn device_matches_key(device_id: &str, device_name: &str, key: &str) 
         || (key_lower.len() >= 4 && name_lower.contains(&key_lower))
 }
 
+/// PulseAudio first, like the call tones: it knows the speaker of the calls by its name.
+pub(crate) fn open_speaker(
+    recording: &crate::voice_player::Recording,
+) -> Result<Box<dyn crate::voice_player::Speaker>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let sink = selected_output_key()
+            .and_then(|key| Some(matching_sink(&pulse_sinks()?, &key)?.name.clone()));
+        match PulseSpeaker::open(sink.as_deref(), recording) {
+            Ok(speaker) => return Ok(Box::new(speaker)),
+            Err(error) => note_missing_once(
+                "pulse:voice",
+                format!("voice message: {error}, trying ALSA"),
+            ),
+        }
+    }
+    Ok(Box::new(crate::voice_player::RodioSpeaker::new(
+        open_sink()?,
+        recording,
+    )))
+}
+
+#[cfg(target_os = "linux")]
+struct PulseSpeaker(libpulse_simple_binding::Simple);
+
+#[cfg(target_os = "linux")]
+impl PulseSpeaker {
+    fn open(
+        sink: Option<&str>,
+        recording: &crate::voice_player::Recording,
+    ) -> Result<PulseSpeaker, String> {
+        use libpulse_binding::def::BufferAttr;
+        use libpulse_binding::sample::{Format, Spec};
+        use libpulse_binding::stream::Direction;
+
+        let spec = Spec {
+            format: Format::FLOAT32NE,
+            channels: u8::try_from(recording.channels).map_err(|_| "too many channels")?,
+            rate: recording.rate,
+        };
+        if !spec.is_valid() {
+            return Err("pulse cannot play this format".to_owned());
+        }
+        // Its own choice is up to two seconds, so long a pause would come late.
+        let fifth = spec.rate * u32::from(spec.channels) * 4 / 5;
+        let buffer = BufferAttr {
+            maxlength: u32::MAX,
+            tlength: fifth,
+            prebuf: u32::MAX,
+            minreq: u32::MAX,
+            fragsize: u32::MAX,
+        };
+        libpulse_simple_binding::Simple::new(
+            None,
+            "rusty-teams",
+            Direction::Playback,
+            sink,
+            "voice message",
+            &spec,
+            None,
+            Some(&buffer),
+        )
+        .map(PulseSpeaker)
+        .map_err(|error| format!("pulse open: {error}"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl crate::voice_player::Speaker for PulseSpeaker {
+    fn write(&mut self, samples: &[f32]) -> Result<(), String> {
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_ne_bytes()).collect();
+        self.0
+            .write(&bytes)
+            .map_err(|error| format!("pulse write: {error}"))
+    }
+
+    fn finish(&mut self) {
+        let _ = self.0.drain();
+    }
+}
+
 struct Decoded {
     rate: u32,
     channels: u16,
@@ -257,6 +338,36 @@ fn shared_device_stream_config(
         sample_rate,
         buffer_size: rodio::cpal::BufferSize::Default,
     }
+}
+
+/// The speaker of the calls, else the default one, with a stream that leaves a running call alone.
+#[cfg(target_os = "macos")]
+fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
+    let open = |device: rodio::cpal::Device| {
+        let state = device_uid(&device)
+            .as_deref()
+            .and_then(super::macos_audio_device::read_state);
+        open_shared_device_sink(device, state.map(|state| state.nominal_rate))
+    };
+    if let Some(key) = selected_output_key() {
+        match find_output_device(&key).map(open) {
+            Some(Ok(sink)) => return Ok(sink),
+            failed => note_missing_once(
+                &key,
+                match failed {
+                    Some(Err(error)) => {
+                        format!("sound: selected output failed ({error}), using system default")
+                    }
+                    _ => "sound: selected output not found, using system default".to_owned(),
+                },
+            ),
+        }
+    }
+    rodio::cpal::default_host()
+        .default_output_device()
+        .ok_or_else(|| "cannot open audio output: no output device".to_owned())
+        .and_then(open)
+        .map_err(|error| format!("cannot open audio output: {error}"))
 }
 
 #[cfg(target_os = "macos")]

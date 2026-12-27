@@ -56,25 +56,72 @@ pub(crate) fn strip_pipewire_key_prefix(key: &str) -> Option<&str> {
     is_pipewire_key(key).then(|| &key[PIPEWIRE_KEY_PREFIX.len()..])
 }
 
-fn v4l2_node_index_from_path(path: &str) -> Option<&str> {
+fn normalize_v4l2_path(path: &str) -> Option<&str> {
     let trimmed = path.trim();
-    let tail = trimmed
+    let without_scheme =
+        if trimmed.len() >= 5 && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"v4l2:") {
+            trimmed[5..].trim()
+        } else {
+            trimmed
+        };
+    (!without_scheme.is_empty()).then_some(without_scheme)
+}
+
+fn v4l2_node_index_from_path(path: &str) -> Option<&str> {
+    let normalized = normalize_v4l2_path(path)?;
+    let tail = normalized
         .strip_prefix("/dev/video")
-        .or_else(|| trimmed.strip_prefix("video"))?;
+        .or_else(|| normalized.strip_prefix("video"))?;
     (!tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit())).then_some(tail)
 }
 
-fn matches_v4l2_camera(v4l2_cameras: &[CameraDevice], candidate: &PipeWireDeviceInfo) -> bool {
-    if let Some(v4l2_path) = candidate
-        .v4l2_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
+/// WirePlumber appends ` (V4L2)` to V4L2-backed PipeWire node descriptions (e.g.
+/// `Intel MIPI Camera (V4L2)`). Strip that suffix before matching against direct V4L2
+/// entries or formatting the ` (PipeWire)` label.
+fn strip_v4l2_suffix(name: &str) -> &str {
+    let trimmed = name.trim();
+    const SUFFIX: &[u8] = b"(v4l2)";
+    let bytes = trimmed.as_bytes();
+    if bytes.len() > SUFFIX.len()
+        && bytes[bytes.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
     {
-        let candidate_index = v4l2_node_index_from_path(v4l2_path);
+        let stripped = trimmed[..bytes.len() - SUFFIX.len()].trim_end();
+        if !stripped.is_empty() {
+            return stripped;
+        }
+    }
+    trimmed
+}
+
+fn ends_with_pipewire_suffix(name: &str) -> bool {
+    const SUFFIX: &[u8] = b"(pipewire)";
+    let bytes = name.trim_end().as_bytes();
+    bytes.len() >= SUFFIX.len() && bytes[bytes.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+}
+
+fn names_match_v4l2(v4l2_name: &str, pw_base_name: &str) -> bool {
+    let v4l2 = v4l2_name.trim();
+    let pw = pw_base_name.trim();
+    if v4l2.is_empty() || pw.is_empty() {
+        return false;
+    }
+    if v4l2.eq_ignore_ascii_case(pw) {
+        return true;
+    }
+    // UVC V4L2 card names often repeat the product name after `: `
+    // (e.g. "UGREEN Camera 4K: UGREEN Camera" vs PipeWire "UGREEN Camera 4K").
+    v4l2.len() > pw.len() + 2
+        && v4l2.is_char_boundary(pw.len())
+        && v4l2[..pw.len()].eq_ignore_ascii_case(pw)
+        && v4l2[pw.len()..].starts_with(": ")
+}
+
+fn matches_v4l2_camera(v4l2_cameras: &[CameraDevice], candidate: &PipeWireDeviceInfo) -> bool {
+    if let Some(normalized) = candidate.v4l2_path.as_deref().and_then(normalize_v4l2_path) {
+        let candidate_index = v4l2_node_index_from_path(normalized);
         if v4l2_cameras.iter().any(|camera| {
             let key = camera.key.trim();
-            key == v4l2_path
+            key == normalized
                 || candidate_index.is_some_and(|idx| key == idx || key == format!("video{idx}"))
         }) {
             return true;
@@ -86,11 +133,10 @@ fn matches_v4l2_camera(v4l2_cameras: &[CameraDevice], candidate: &PipeWireDevice
         .as_deref()
         .is_some_and(|api| api.eq_ignore_ascii_case("v4l2"))
     {
-        let name = candidate.friendly_name.trim();
-        if !name.is_empty()
-            && v4l2_cameras
-                .iter()
-                .any(|camera| camera.name.trim().eq_ignore_ascii_case(name))
+        let base_name = strip_v4l2_suffix(&candidate.friendly_name);
+        if v4l2_cameras
+            .iter()
+            .any(|camera| names_match_v4l2(&camera.name, base_name))
         {
             return true;
         }
@@ -100,8 +146,8 @@ fn matches_v4l2_camera(v4l2_cameras: &[CameraDevice], candidate: &PipeWireDevice
 }
 
 /// Keeps all valid PipeWire cameras alongside V4L2 cameras, deduplicating
-/// repeated PipeWire keys and appending ` (PipeWire)` when a PipeWire node
-/// shares a V4L2 device or display name so both remain distinguishable.
+/// repeated PipeWire keys and labeling matching or V4L2-backed PipeWire nodes
+/// with ` (PipeWire)` (replacing WirePlumber's misleading ` (V4L2)` suffix).
 pub(crate) fn unique_pipewire_devices(
     v4l2_cameras: &[CameraDevice],
     pw_devices: Vec<PipeWireDeviceInfo>,
@@ -109,22 +155,24 @@ pub(crate) fn unique_pipewire_devices(
     let mut seen_keys = HashSet::new();
     let mut unique = Vec::new();
     for mut device in pw_devices {
-        if device.friendly_name.trim().is_empty() {
+        let trimmed = device.friendly_name.trim();
+        if trimmed.is_empty() {
             continue;
         }
         if !seen_keys.insert(device.key()) {
             continue;
         }
-        let same_name = v4l2_cameras.iter().any(|camera| {
-            camera
-                .name
-                .trim()
-                .eq_ignore_ascii_case(device.friendly_name.trim())
-        });
-        if (matches_v4l2_camera(v4l2_cameras, &device) || same_name)
-            && !device.friendly_name.trim_end().ends_with("(PipeWire)")
-        {
-            device.friendly_name = format!("{} (PipeWire)", device.friendly_name.trim_end());
+        let base_name = strip_v4l2_suffix(trimmed);
+        let had_v4l2_suffix = base_name.len() != trimmed.len();
+        let same_name = v4l2_cameras
+            .iter()
+            .any(|camera| names_match_v4l2(&camera.name, base_name));
+        if matches_v4l2_camera(v4l2_cameras, &device) || same_name || had_v4l2_suffix {
+            if ends_with_pipewire_suffix(base_name) {
+                device.friendly_name = base_name.to_owned();
+            } else {
+                device.friendly_name = format!("{base_name} (PipeWire)");
+            }
         }
         unique.push(device);
     }
@@ -424,6 +472,86 @@ mod tests {
         let unique = unique_pipewire_devices(&v4l2, pw);
         assert_eq!(unique.len(), 1);
         assert_eq!(unique[0].friendly_name, "USB Camera (PipeWire)");
+    }
+
+    #[test]
+    fn unique_pipewire_devices_replaces_wireplumber_v4l2_suffix_with_pipewire() {
+        let v4l2 = vec![
+            v4l2_cam("/dev/video48", "UGREEN Camera 4K: UGREEN Camera"),
+            v4l2_cam("/dev/video60", "Intel MIPI Camera"),
+        ];
+        let pw = vec![
+            pw_cam(
+                65,
+                "v4l2_input.pci-0000_00_14.0-usb-0_1.2_1.0",
+                "UGREEN Camera 4K (V4L2)",
+                Some("v4l2"),
+                Some("v4l2:/dev/video48"),
+            ),
+            pw_cam(
+                63,
+                "v4l2_input._sys_devices_virtual_video4linux_video60",
+                "Intel MIPI Camera (V4L2)",
+                None,
+                None,
+            ),
+            pw_cam(
+                70,
+                "libcamera_input._SB_.PC00",
+                "Built-in Front Camera",
+                Some("libcamera"),
+                None,
+            ),
+        ];
+
+        let unique = unique_pipewire_devices(&v4l2, pw);
+        assert_eq!(unique.len(), 3);
+        assert_eq!(unique[0].friendly_name, "UGREEN Camera 4K (PipeWire)");
+        assert_eq!(unique[1].friendly_name, "Intel MIPI Camera (PipeWire)");
+        assert_eq!(unique[2].friendly_name, "Built-in Front Camera");
+    }
+
+    #[test]
+    fn a_v4l2_camera_is_found_by_path_alone_and_by_uvc_name_alone() {
+        let by_path = unique_pipewire_devices(
+            &[v4l2_cam("/dev/video48", "Desk Camera")],
+            vec![pw_cam(
+                1,
+                "a",
+                "Other Name",
+                None,
+                Some("v4l2:/dev/video48"),
+            )],
+        );
+        assert_eq!(by_path[0].friendly_name, "Other Name (PipeWire)");
+
+        let by_name = unique_pipewire_devices(
+            &[v4l2_cam("/dev/video48", "UGREEN Camera 4K: UGREEN Camera")],
+            vec![pw_cam(2, "b", "UGREEN Camera 4K", None, None)],
+        );
+        assert_eq!(by_name[0].friendly_name, "UGREEN Camera 4K (PipeWire)");
+    }
+
+    #[test]
+    fn strip_v4l2_suffix_and_paths_handle_utf8_and_edge_cases() {
+        // Multi-byte UTF-8 characters straddling len - 6 must never panic.
+        assert_eq!(strip_v4l2_suffix("USB – Cam"), "USB – Cam");
+        assert_eq!(strip_v4l2_suffix("📷📷"), "📷📷");
+        assert_eq!(strip_v4l2_suffix("Caméra (v4l2)"), "Caméra");
+        assert_eq!(strip_v4l2_suffix("(V4L2)"), "(V4L2)");
+
+        assert_eq!(v4l2_node_index_from_path("v4l2:/dev/video48"), Some("48"));
+        assert_eq!(v4l2_node_index_from_path("V4L2:/dev/video60"), Some("60"));
+        assert_eq!(v4l2_node_index_from_path("v4l2:"), None);
+
+        let v4l2 = vec![v4l2_cam("/dev/video0", "USB – Cam")];
+        let pw = vec![
+            pw_cam(1, "node.utf8", "USB – Cam", Some("v4l2"), None),
+            pw_cam(2, "node.already", "Desk Cam (PipeWire) (V4L2)", None, None),
+        ];
+        let unique = unique_pipewire_devices(&v4l2, pw);
+        assert_eq!(unique[0].friendly_name, "USB – Cam (PipeWire)");
+        assert_eq!(unique[1].friendly_name, "Desk Cam (PipeWire)");
     }
 
     #[test]

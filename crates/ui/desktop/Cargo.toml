@@ -35,7 +35,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 libc = "0.2"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3", "mp4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
@@ -55,7 +55,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 tray-icon = { version = "0.21", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3", "mp4"] }
 windows = { version = "0.62", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",

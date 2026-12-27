@@ -64,6 +64,7 @@ use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
+use crate::views::shortcuts::OpenCalendar;
 use app_desktop::{notify::wake, notify::wake::Waker};
 use chatsvc::sounds::RingtoneCallType;
 
@@ -2831,30 +2832,31 @@ impl NotificationCenter {
                         state.open_settings(SettingsSection::Notifications, cx)
                     });
                 }
-                TrayCommand::AllEvents => {
-                    self.raise_main_window(cx);
-                    self.app.update(cx, |state, cx| state.open_calendar(cx));
-                }
+                TrayCommand::AllEvents => self.show_calendar_page(cx),
                 TrayCommand::Meeting(key) => {
                     let choices = super::up_next::tray_choices(self.home.read(cx));
                     let Some(choice) = choices.into_iter().find(|c| c.shortcut.key == key) else {
                         continue;
                     };
-                    self.raise_main_window(cx);
                     match choice.action {
                         super::up_next::TrayAction::Join(url, subject) => {
+                            self.raise_main_window(cx);
                             self.home.update(cx, |state, cx| {
                                 state.join_calendar_meeting(Some(&url), &subject, cx);
                             });
                         }
                         super::up_next::TrayAction::Open(event) => {
-                            self.app.update(cx, |state, cx| {
-                                state.open_calendar(cx);
-                            });
-                            let cal = app_calendar_state::calendar(&self.app, cx);
-                            cal.update(cx, |cal, cx| {
-                                cal.request_calendar_event_peek(event, cx);
-                            });
+                            app_calendar_state::calendar(&self.home, cx).update(
+                                cx,
+                                |calendar, cx| {
+                                    calendar.show_calendar_event(
+                                        event.start,
+                                        vec![event.subject],
+                                        cx,
+                                    );
+                                },
+                            );
+                            self.show_calendar_page(cx);
                         }
                     }
                 }
@@ -2895,6 +2897,25 @@ impl NotificationCenter {
         self.home
             .update(cx, |state, cx| state.decline_ring(ring_id, cx));
         self.finish_ring_card(ring_id, cx);
+    }
+
+    /// The menu shows the events of the home org, so its calendar opens, also from a guest org.
+    fn show_calendar_page(&mut self, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        if self.app != self.home {
+            self.home
+                .update(cx, |_, cx| cx.emit(AppEvent::ShowConversation));
+        }
+        // The window may only open now, and the org changes with the event above.
+        cx.defer(|cx| {
+            cx.defer(|cx| {
+                if let Some(window) = app_hooks::main_window(cx) {
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(OpenCalendar), cx)
+                    });
+                }
+            })
+        });
     }
 
     fn raise_main_window(&mut self, cx: &mut Context<Self>) {

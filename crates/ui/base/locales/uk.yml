@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows блокує камеру для класичних програм. Дозвольте доступ у параметрах Windows: Конфіденційність і безпека > Камера."
   notice:
+    card_outdated: "Ця картка застаріла. Нічого не зроблено."
     not_connected: Ще немає з’єднання з Teams
     already_in_call: "Ви вже у виклику"
     call_elsewhere: "Ви вже у виклику в іншій організації"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} не підключений: %{feedback}"
   write_myself: "Написати самостійно"
 composer:
+  voice:
+    record: "Записати голосове повідомлення"
+    send: "Надіслати голосове повідомлення"
+    sending: "Надсилання голосового повідомлення"
+    discard: "Видалити запис"
+    not_recorded: "Не вдалося записати: %{detail}"
+    not_sent: "Голосове повідомлення не надіслано: %{detail}"
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення
   message_to: "Повідомлення для %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Видалити стовпець"
     delete_table: "Видалити таблицю"
   code_plain_text: "Звичайний текст"
+  code_auto_detect_language: "Автоматично визначати мову"
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} відповідь"
     count_other: "Відповідей: %{count}"
     last_reply: "Остання відповідь %{time}"
+    replied_in_thread: "Відповідь у гілці:"
     from_one: "%{count} відповідь · %{people}"
     from_other: "Відповідей: %{count} · %{people}"
     two: "%{first} і %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Тепер на місці"
     now_offline: "Тепер не в мережі"
     following: "Тепер ви стежите за станом: %{name}"
+    follow_limit: "Можна стежити щонайбільше за %{count} людьми."
+    unfollow_failed: "Не вдалося вимкнути стеження: %{name}. Спробуйте ще раз."
     unfollowing: "Ви більше не стежите за станом: %{name}"
     out_of_office: "Поза офісом"
     in_call: "У виклику"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Додати користувачів"
   people_count: "Користувачі (%{count})"
+  participants: "Учасники"
+  participants_count: "Учасники (%{count})"
+  agents_count: "Агенти (%{count})"
+  agent: "Агент"
   remove_detail: "Доступ до історії чату збережеться."
+  remove_agent_detail: "Застосунок агента буде видалено з цього чату."
   remove_from_chat: "Вилучити з чату"
   remove_title: "Вилучити %{name} з розмови?"
   view_and_add: "Переглянути й додати учасників"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Оновити папку"
   sort_ascending: "За зростанням"
   sort_descending: "За спаданням"
+  upload_conflict_title: "%{name} уже існує"
+  upload_conflict_body: "У цій папці вже є файл із такою назвою. Замінити його чи передати копію?"
+  upload_conflict_folder_body: "У цій папці вже є папка з назвою \"%{name}\". Передати копію під іншою назвою?"
+  replace: "Замінити"
+  upload_a_copy: "Передати копію"
   change_running: "Інша зміна ще триває, спробуйте за мить"
   rename: "Перейменувати"
   delete_title: "Видалити «%{name}»?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Відкрити в SharePoint ↗"
   saved: "Збережено"
   size: "Розмір"
+  move_to: "Перемістити до"
+  copy_to: "Копіювати до"
+  move_title: "Перемістити %{name} до"
+  copy_title: "Копіювати %{name} до"
+  move_here: "Перемістити сюди"
+  copy_here: "Копіювати сюди"
+  move_same_library: "Переміщувати можна лише в межах однієї бібліотеки. Натомість скопіюйте файли."
+  transfer_empty: "Немає вкладених папок"
+  other_channels: "Канали"
+  moved_count: "Переміщено: %{count}"
+  copied_count: "Скопійовано: %{count}"
+  transfer_partial: "Готово: %{succeeded}, з помилкою: %{failed}. %{reason}"
+  transfer_items: "Елементів: %{count}"
 switcher:
   created_by: "Автор: %{author}"
   find_in_this_channel: "Знайти у цьому каналі"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "не вдалося достатньо зменшити зображення"
     posted_without_banner: "опубліковано без банера"
     stale_older_link: "посилання на старішу історію чату більше не дійсне"
+    no_agent_entitlement: "цей агент не має в чаті застосунку, який можна видалити"
   chatsvc:
     unexpected_answer: "неочікувана відповідь служби: %{error}"
     stale_link: "посилання на старішу сторінку більше не дійсне: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Збереження..."
   save_failed: "Не вдалося зберегти налаштування відсутності"
   conflict: "Налаштування відсутності змінено в Outlook. Завантажено найновіші налаштування."
+voice_note:
+  play: "Відтворити голосове повідомлення"
+  pause: "Призупинити"
+  loading: "Завантаження голосового повідомлення"
+  retry: "Спробувати ще раз"
+  failed: "Не вдалося відтворити голосове повідомлення"
+  position: "Позиція в голосовому повідомленні"

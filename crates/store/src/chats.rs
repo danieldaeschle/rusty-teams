@@ -9,7 +9,7 @@ use crate::store::{Store, json_ids};
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
-     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url";
+     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url, threaded";
 
 /// A listing older than the stored line: its line time is older, or it has a line it cannot read
 /// (no line time, not a kept line) and its last message is older than a known line (a line, a
@@ -53,8 +53,8 @@ impl Store {
             let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
                     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url,
-                    listed_departure_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END)
+                    listed_departure_at, threaded)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END, ?20)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
@@ -90,6 +90,7 @@ impl Store {
                     last_message_deleted = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
                     preview_at = CASE WHEN ?13 OR {keeps_line} THEN chats.preview_at ELSE excluded.preview_at END,
                     picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END,
+                    threaded = COALESCE(excluded.threaded, chats.threaded),
                     listed_departure_at = CASE WHEN ?19
                         THEN COALESCE(MAX(excluded.listed_departure_at, chats.listed_departure_at), chats.listed_departure_at, excluded.listed_departure_at)
                         WHEN excluded.last_message_at >= chats.listed_departure_at THEN NULL
@@ -129,9 +130,12 @@ impl Store {
                     chat.picture_known,
                     chat.read_from_server,
                     chat.keeps_stored_time,
+                    chat.threaded,
                 ])?;
                 clear_members.execute([&chat.id])?;
-                for (position, member) in chat.members.iter().enumerate() {
+                // People and bots share the table; loading splits them again by
+                // the bot id prefix, so no migration is needed.
+                for (position, member) in chat.members.iter().chain(&chat.bots).enumerate() {
                     insert_member.execute(params![
                         chat.id,
                         position as i64,
@@ -459,6 +463,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_read_at: optional_from_millis(row.get(5)?),
         unread: row.get(6)?,
         members: Vec::new(),
+        bots: Vec::new(),
         last_message_preview: row.get(7)?,
         last_message_sender_id: row.get(8)?,
         last_message_sender_name: row.get(9)?,
@@ -467,6 +472,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         preview_at: optional_from_millis(row.get(12)?),
         picture_url: row.get(13)?,
         picture_known: false,
+        threaded: row.get(14)?,
         read_from_server: false,
         last_event_system: false,
         keeps_stored_preview: false,
@@ -483,7 +489,7 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
         let mut statement = connection.prepare_cached(
             "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
         )?;
-        chats[0].members = statement
+        let rows = statement
             .query_map([&chats[0].id], |row| {
                 Ok(MemberRecord {
                     user_id: row.get(0)?,
@@ -491,6 +497,7 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        split_bots(&mut chats[0], rows);
         return Ok(());
     }
     let ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
@@ -516,8 +523,20 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
     }
     for chat in chats {
         if let Some(members) = by_chat.remove(&chat.id) {
-            chat.members = members;
+            split_bots(chat, members);
         }
     }
     Ok(())
+}
+
+/// Bots stored beside the people go back to their own list. A 1:1 bot chat
+/// keeps its bot among the members, as it was stored before the split.
+fn split_bots(chat: &mut ChatRecord, rows: Vec<MemberRecord>) {
+    if chat.kind.eq_ignore_ascii_case("oneOnOne") {
+        chat.members = rows;
+        return;
+    }
+    let (bots, people): (Vec<_>, Vec<_>) = rows.into_iter().partition(|member| member.is_bot());
+    chat.members = people;
+    chat.bots = bots;
 }

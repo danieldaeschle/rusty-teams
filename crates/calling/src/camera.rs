@@ -1936,6 +1936,15 @@ fn direct_i420(
 }
 
 /// Asks the camera for the person mask Windows computes, only while something needs it.
+/// Windows gives how sure it is of a person, not how much of one covers the cell. Shown as it is,
+/// a doubtful cell at the outline would let the room shine through.
+fn person_alpha(sure: u8) -> f32 {
+    const ROOM: f32 = 0.35;
+    const PERSON: f32 = 0.75;
+    let t = ((f32::from(sure) / 255. - ROOM) / (PERSON - ROOM)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 struct SystemMask {
     offered: bool,
     on: bool,
@@ -1978,8 +1987,10 @@ impl SystemMask {
         }
         mask.filter(|mask| mask.cells.len() == mask.width * mask.height)
             .map_or(CameraMask::Missing, |mask| {
-                let values = mask.cells.iter().map(|&cell| f32::from(cell) / 255.);
-                CameraMask::Ready(Mask::new(mask.width, mask.height, values.collect()).into_tight())
+                let values = mask.cells.iter().map(|&cell| person_alpha(cell));
+                let mask = Mask::new(mask.width, mask.height, values.collect());
+                // Our edge filter is made for coarser masks and closes narrow gaps.
+                CameraMask::Ready(mask.into_tight().into_matte())
             })
     }
 }
@@ -2667,7 +2678,10 @@ mod tests {
         let CameraMask::Ready(ready) = mask.of_frame(Some(cells(2)), (1280, 720)) else {
             panic!("the mask fits");
         };
-        assert_eq!((ready.values, ready.tight), (vec![1., 1.], true));
+        assert!(ready.tight && ready.matte);
+        assert_eq!(ready.values, vec![1., 1.]);
+        assert_eq!((person_alpha(80), person_alpha(200)), (0., 1.));
+        assert!((0.3..0.7).contains(&person_alpha(140)));
         assert!(matches!(
             mask.of_frame(Some(cells(2)), (640, 480)),
             CameraMask::None
