@@ -119,6 +119,9 @@ impl CalendarState {
         let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
             AppEvent::EngineReady => this.on_session(cx),
             AppEvent::Calendar(request) => this.on_request(*request, cx),
+            AppEvent::ShowCalendar { calendar_id, shown } => {
+                this.show_other_outlook_calendar(calendar_id, *shown, cx)
+            }
             _ => {}
         });
         let state = app.read(cx);

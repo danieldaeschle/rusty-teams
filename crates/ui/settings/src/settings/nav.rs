@@ -29,12 +29,13 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 6] = [
+const CALENDAR_VIEW_TERMS: [&str; 7] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
     "settings.calendar.time_scale",
     "settings.calendar.weekend",
+    "settings.calendar.show_week_numbers",
     "settings.calendar.open_expanded",
 ];
 
@@ -68,6 +69,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.sign_in_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_user_agent"),
+            #[cfg(windows)]
+            tr("settings.general.teams_links"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -90,6 +93,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
+            #[cfg(target_os = "linux")]
+            tr("settings.notifications.use_teams_sound"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
@@ -174,6 +179,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.mcp.manage"),
             tr("settings.mcp.status"),
             tr("settings.mcp.calls"),
+            tr("settings.mcp.runs"),
+            tr("settings.mcp.app_settings"),
             tr("settings.mcp.calendar"),
             tr("settings.mcp.meetings"),
             tr("settings.mcp.transcripts"),
@@ -533,6 +540,8 @@ mod tests {
                 "settings.notifications.team_mentions",
                 "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
+                #[cfg(target_os = "linux")]
+                "settings.notifications.use_teams_sound",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
@@ -584,6 +593,8 @@ mod tests {
                 "settings.mcp.manage",
                 "settings.mcp.status",
                 "settings.mcp.calls",
+                "settings.mcp.runs",
+                "settings.mcp.app_settings",
                 "settings.mcp.calendar",
                 "settings.mcp.meetings",
                 "settings.mcp.transcripts",

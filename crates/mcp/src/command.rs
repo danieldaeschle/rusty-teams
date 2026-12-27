@@ -2,6 +2,7 @@
 //! settings allow, as agents do, and answers from the same functions. Fields that an MCP tool also
 //! returns have the same name here.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, CallRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
+    AbsenceChange, AgentHub, AppRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
     MeetingEdit, MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange,
     StatusChoice,
 };
@@ -29,15 +30,17 @@ use crate::meetings::{
 };
 use crate::policy::{Access, AgentPolicy, ConversationKind};
 use crate::source::{
-    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, SourceError, TeamsSource,
+    ActivityInfo, DraftInfo, FolderEdit, Invitation, ListChange, MEETING_OPTIONS, SourceError,
+    TeamsSource,
 };
 use crate::tools::{
-    AddReactionParams, DeleteMessageParams, EditMessageParams, FileParams, GetFileParams,
-    GetPresenceParams, GetTranscriptParams, ImageParams, ListMeetingsParams, MAX_MEETING_DAYS,
-    MAX_PRESENCE_PEOPLE, MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT,
-    ReadMessagesParams, RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED,
-    TeamsTools, WRITE_DISABLED, WriteMessageParams, allowed_chats, chat_kind, conversation_kind,
-    is_one_on_one_chat_id, meeting_chat_readable, mentions_in, message_view, people_of, timestamp,
+    AddReactionParams, CALENDAR_DISABLED, DEFAULT_MEETING_DAYS, DeleteMessageParams,
+    EditMessageParams, FileParams, GetFileParams, GetPresenceParams, GetTranscriptParams,
+    ImageParams, ListMeetingsParams, MAX_MEETING_DAYS, MAX_PRESENCE_PEOPLE,
+    MAX_PROPOSAL_CHARACTERS, NOT_ALLOWED, NOT_LOADED, REFRESH_TIMEOUT, ReadMessagesParams,
+    RecentMessagesParams, RemoveReactionParams, TRANSCRIPTS_DISABLED, TeamsTools, WRITE_DISABLED,
+    WriteMessageParams, allowed_chats, chat_kind, conversation_kind, is_one_on_one_chat_id,
+    meeting_chat_readable, mentions_in, message_view, people_of, read_files, timestamp,
 };
 
 pub const COMMAND_ROUTE: &str = "/command/v1";
@@ -57,6 +60,9 @@ const MANAGE_DISABLED: &str =
     "changing chats is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const CALLS_DISABLED: &str =
     "calls are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const SETTINGS_DISABLED: &str = "the app settings are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
+const RUNS_DISABLED: &str =
+    "agent runs are turned off for the command (enable them in Rusty Teams Settings > MCP and CLI)";
 const STATUS_DISABLED: &str =
     "setting the status is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 /// As in Teams.
@@ -203,6 +209,49 @@ async fn answer(
 ) -> Response {
     let result = match (noun.as_str(), verb.as_str()) {
         ("app", "status") => commands.status(),
+        ("app", "quit") => commands.control_app(AppRequest::Quit).await,
+        ("app", "update") => commands.control_app(AppRequest::Update).await,
+        ("app", "report") => commands.ask_app(AppRequest::Report).await,
+        ("org", "list") => match parse(&body) {
+            Ok(asked) => commands.orgs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "list") => match parse(&body) {
+            Ok(asked) => commands.settings(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "get") => match parse(&body) {
+            Ok(asked) => commands.setting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("setting", "set") => match parse(&body) {
+            Ok(asked) => commands.change_setting(asked).await,
+            Err(error) => Err(error),
+        },
+        ("agent", "list") => match parse(&body) {
+            Ok(asked) => commands.agents(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "list") => match parse(&body) {
+            Ok(asked) => commands.runs(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "get") => match parse(&body) {
+            Ok(asked) => commands.run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "start") => match parse(&body) {
+            Ok(asked) => commands.ask_to_run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("run", "stop") => match parse(&body) {
+            Ok(asked) => commands.stop_run(asked).await,
+            Err(error) => Err(error),
+        },
+        ("app", "open") => match parse(&body) {
+            Ok(asked) => commands.open(asked).await,
+            Err(error) => Err(error),
+        },
         ("conversation", "list") => parse(&body).and_then(|asked| commands.conversations(asked)),
         ("conversation", "get") => parse(&body).and_then(|asked| commands.conversation(asked)),
         ("conversation", "set") => match parse(&body) {
@@ -211,6 +260,7 @@ async fn answer(
         },
         ("conversation", "rename") => parse(&body).and_then(|asked| commands.rename(asked)),
         ("conversation", "create") => parse(&body).and_then(|asked| commands.create_chat(asked)),
+        ("conversation", "clear") => parse(&body).and_then(|asked| commands.clear_history(asked)),
         ("conversation", "leave") => parse(&body).and_then(|asked| commands.leave(asked)),
         ("member", "add") => parse(&body).and_then(|asked| commands.add_members(asked)),
         ("member", "remove") => parse(&body).and_then(|asked| commands.remove_members(asked)),
@@ -240,9 +290,17 @@ async fn answer(
             Ok(asked) => commands.read_activity(asked).await,
             Err(error) => Err(error),
         },
+        ("gif", "search") => match parse(&body) {
+            Ok(asked) => commands.gifs(asked).await,
+            Err(error) => Err(error),
+        },
         ("tab", "list") => parse(&body).and_then(|asked| commands.tabs(asked)),
         ("person", "get") => match parse(&body) {
             Ok(asked) => commands.person(asked).await,
+            Err(error) => Err(error),
+        },
+        ("person", "set") => match parse(&body) {
+            Ok(asked) => commands.keep_person(asked).await,
             Err(error) => Err(error),
         },
         ("person", "search") => parse(&body).and_then(|asked| commands.people(asked)),
@@ -272,6 +330,7 @@ async fn answer(
             Ok(asked) => commands.files(asked).await,
             Err(error) => Err(error),
         },
+        ("file", "add") => parse(&body).and_then(|asked| commands.add_files(asked)),
         ("file", "get") => match parse(&body) {
             Ok(asked) => commands.file(asked).await,
             Err(error) => Err(error),
@@ -297,6 +356,11 @@ async fn answer(
             Ok(asked) => commands.react(asked, false).await,
             Err(error) => Err(error),
         },
+        ("calendar", "set") => match parse(&body) {
+            Ok(asked) => commands.show_calendar(asked).await,
+            Err(error) => Err(error),
+        },
+        ("calendar", "list") => parse(&body).and_then(|asked| commands.calendars(asked)),
         ("meeting", "list") => match parse(&body) {
             Ok(asked) => commands.meetings(asked).await,
             Err(error) => Err(error),
@@ -333,9 +397,9 @@ async fn answer(
             Ok(asked) => commands.calls(asked).await,
             Err(error) => Err(error),
         },
-        ("call", "get") => commands.call(CallRequest::Get).await,
-        ("call", "leave") => commands.call(CallRequest::Leave).await,
-        ("call", "decline") => commands.call(CallRequest::Decline).await,
+        ("call", "get") => commands.call(AppRequest::Get).await,
+        ("call", "leave") => commands.call(AppRequest::Leave).await,
+        ("call", "decline") => commands.call(AppRequest::Decline).await,
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
             Err(error) => Err(error),
@@ -415,6 +479,13 @@ struct ConversationsAsked {
     unread: bool,
     team: Option<String>,
     folder: Option<String>,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct GifsAsked {
+    query: String,
     #[serde(flatten)]
     page: Page,
 }
@@ -513,6 +584,13 @@ struct PersonAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct KeepPersonAsked {
+    person: String,
+    followed: Option<bool>,
+    speed_dial: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
 struct TabsAsked {
     conversation: String,
     #[serde(flatten)]
@@ -560,6 +638,18 @@ struct SetCallAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct AddFilesAsked {
+    conversation: String,
+    files: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAsked {
+    conversation: String,
+    message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct CreateChatAsked {
     people: Vec<String>,
     title: Option<String>,
@@ -580,6 +670,48 @@ struct EditMeetingAsked {
     invite: Vec<String>,
     location: Option<String>,
     description: Option<String>,
+    /// Empty takes them all away.
+    categories: Option<Vec<String>>,
+    #[serde(default)]
+    options: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingAsked {
+    key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChangeSettingAsked {
+    key: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunsAsked {
+    /// Only those that run now.
+    #[serde(default)]
+    running: bool,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunAsked {
+    run: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartRunAsked {
+    action: String,
+    conversation: String,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShowCalendarAsked {
+    calendar: String,
+    shown: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -700,6 +832,8 @@ struct SendAsked {
     text: String,
     reply_to: Option<String>,
     subject: Option<String>,
+    importance: Option<String>,
+    gif: Option<String>,
     #[serde(default)]
     images: Vec<String>,
     #[serde(default)]
@@ -734,6 +868,7 @@ struct ReactionAsked {
 struct MeetingsAsked {
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
+    calendar: Option<String>,
     #[serde(flatten)]
     page: Page,
 }
@@ -834,6 +969,7 @@ fn kind_word(kind: ConversationKind) -> &'static str {
 }
 
 const MAX_LOCATION: usize = 255;
+const MAX_CATEGORIES: usize = 25;
 const MAX_PIN_PREVIEW: usize = 200;
 
 fn chat_title(title: &str) -> Result<String, Failure> {
@@ -906,8 +1042,162 @@ impl Commands {
                 "manage": policy.manage,
                 "status": policy.status,
                 "calls": policy.calls,
+                "runs": policy.runs,
+                "settings": policy.settings,
             },
         }))
+    }
+
+    async fn ask_app(&self, request: AppRequest) -> Answer {
+        (self.hub.ask_app(request).await).map_err(|error| Failure::new("unavailable", error))
+    }
+
+    async fn orgs(&self, asked: Page) -> Answer {
+        let orgs = self.ask_app(AppRequest::Orgs).await?;
+        asked.cut(orgs.as_array().cloned().unwrap_or_default())
+    }
+
+    fn may_use_settings(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.settings {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", SETTINGS_DISABLED))
+        }
+    }
+
+    async fn control_app(&self, request: AppRequest) -> Answer {
+        self.may_use_settings()?;
+        self.ask_app(request).await
+    }
+
+    async fn all_settings(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_settings()?;
+        let settings = self.ask_app(AppRequest::Settings).await?;
+        Ok(settings.as_array().cloned().unwrap_or_default())
+    }
+
+    async fn settings(&self, asked: Page) -> Answer {
+        asked.cut(self.all_settings().await?)
+    }
+
+    async fn setting(&self, asked: SettingAsked) -> Answer {
+        let mut settings = self.all_settings().await?.into_iter();
+        settings
+            .find(|setting| setting["key"] == asked.key.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no setting {}", asked.key)))
+    }
+
+    async fn change_setting(&self, asked: ChangeSettingAsked) -> Answer {
+        let ChangeSettingAsked { key, value } = asked;
+        self.setting(SettingAsked { key: key.clone() }).await?;
+        let change = AppRequest::SetSetting {
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let changed = self.ask_app(change).await?;
+        if changed.is_null() {
+            return Err(Failure::argument(format!("{key} cannot be {value:?}")));
+        }
+        Ok(changed)
+    }
+
+    fn may_use_runs(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.runs {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", RUNS_DISABLED))
+        }
+    }
+
+    async fn agents(&self, asked: Page) -> Answer {
+        self.may_use_runs()?;
+        let agents = self.ask_app(AppRequest::Agents).await?;
+        asked.cut(agents.as_array().cloned().unwrap_or_default())
+    }
+
+    /// The runs about conversations the user allowed: an answer can quote what is in them.
+    async fn allowed_runs(&self) -> Result<Vec<Value>, Failure> {
+        self.may_use_runs()?;
+        let runs = self.ask_app(AppRequest::Runs).await?;
+        // The permission may have been revoked meanwhile.
+        self.may_use_runs()?;
+        let store = self.store()?;
+        let readable = |run: &Value| {
+            let conversation = run["conversation_id"].as_str().unwrap_or_default();
+            self.readable(&store, conversation).is_ok()
+        };
+        let runs = runs.as_array().cloned().unwrap_or_default();
+        Ok(runs.into_iter().filter(readable).collect())
+    }
+
+    async fn runs(&self, asked: RunsAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?;
+        runs.retain(|run| !asked.running || run["state"] == "running");
+        for run in &mut runs {
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("answer");
+            }
+        }
+        asked.page.cut(runs)
+    }
+
+    async fn run(&self, asked: RunAsked) -> Answer {
+        let mut runs = self.allowed_runs().await?.into_iter();
+        runs.find(|run| run["id"] == asked.run.as_str())
+            .ok_or_else(|| Failure::not_found(format!("no run {}", asked.run)))
+    }
+
+    async fn stop_run(&self, asked: RunAsked) -> Answer {
+        let run = self.run(asked).await?;
+        let id = run["id"].as_str().and_then(|id| id.parse().ok());
+        let id = id.ok_or_else(|| Failure::argument("not the id of a run"))?;
+        let stopped = self.ask_app(AppRequest::StopRun(id)).await?;
+        if stopped.is_null() {
+            return Err(Failure::argument("this run is over already"));
+        }
+        Ok(json!({"id": run["id"], "state": "stopping"}))
+    }
+
+    /// An agent runs programs on this computer, so only the user starts one, in the app.
+    async fn ask_to_run(&self, asked: StartRunAsked) -> Answer {
+        self.may_use_runs()?;
+        self.known_message(&asked.conversation, Some(&asked.message))?;
+        let ask = AppRequest::AskToRun {
+            action_id: asked.action.clone(),
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        if self.ask_app(ask).await?.is_null() {
+            return Err(Failure::not_found(format!("no action {}", asked.action)));
+        }
+        Ok(json!({"state": "opened"}))
+    }
+
+    /// A conversation the user allowed, and a message of it that is still there.
+    fn known_message(&self, conversation: &str, message: Option<&String>) -> Result<(), Failure> {
+        let store = self.store()?;
+        self.readable(&store, conversation)?;
+        if let Some(message) = message {
+            store
+                .messages_by_id(conversation, std::slice::from_ref(message))
+                .map_err(Failure::internal)?
+                .remove(message)
+                .filter(|message| !message.deleted)
+                .ok_or_else(|| Failure::not_found(format!("no message {message}")))?;
+        }
+        Ok(())
+    }
+
+    async fn open(&self, asked: OpenAsked) -> Answer {
+        self.known_message(&asked.conversation, asked.message.as_ref())?;
+        let show = AppRequest::Show {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+        };
+        self.ask_app(show).await?;
+        Ok(json!({"state": "opened"}))
     }
 
     /// Every allowed conversation, newest first, with the fields to filter on.
@@ -1350,6 +1640,17 @@ impl Commands {
         self.propose(asked.conversation, ReviewedChange::Leave)
     }
 
+    fn clear_history(&self, asked: LeaveAsked) -> Answer {
+        if !self.policy().manage {
+            return Err(Failure::new("access_off", MANAGE_DISABLED));
+        }
+        let store = self.store()?;
+        if self.readable(&store, &asked.conversation)? != ConversationKind::Chat {
+            return Err(Failure::argument("this works for chats only"));
+        }
+        self.propose(asked.conversation, ReviewedChange::ClearHistory)
+    }
+
     fn add_members(&self, asked: MemberChangeAsked) -> Answer {
         let members = self.managed(&asked.conversation)?;
         let known = self.known_people()?;
@@ -1516,9 +1817,9 @@ impl Commands {
 
     /// By id. The directory of the organization is not part of what the settings allow, so these
     /// are the members of allowed chats only.
-    fn known_people(&self) -> Result<std::collections::BTreeMap<String, KnownPerson>, Failure> {
+    fn known_people(&self) -> Result<BTreeMap<String, KnownPerson>, Failure> {
         let store = self.store()?;
-        let mut people = std::collections::BTreeMap::new();
+        let mut people = BTreeMap::new();
         for chat in allowed_chats(&store, &self.policy()).map_err(Failure::internal)? {
             let direct = is_one_on_one_chat_id(&chat.id);
             for member in chat.members {
@@ -1602,6 +1903,31 @@ impl Commands {
             item.extend(details);
         }
         Ok(item)
+    }
+
+    async fn keep_person(&self, asked: KeepPersonAsked) -> Answer {
+        self.may_organize()?;
+        if asked.followed.is_none() && asked.speed_dial.is_none() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        let person = self.known_people()?.remove(&asked.person);
+        if self.is_me(&asked.person) {
+            return Err(Failure::argument("this is you"));
+        }
+        let person =
+            person.ok_or_else(|| Failure::not_found(format!("no person {}", asked.person)))?;
+        let keep = AppRequest::KeepPerson {
+            user_id: asked.person.clone(),
+            name: person.name,
+            followed: asked.followed,
+            speed_dial: asked.speed_dial,
+        };
+        self.ask_app(keep).await?;
+        Ok(json!({
+            "id": asked.person,
+            "followed": asked.followed,
+            "speed_dial": asked.speed_dial,
+        }))
     }
 
     fn tabs(&self, asked: TabsAsked) -> Answer {
@@ -2223,6 +2549,38 @@ impl Commands {
         asked.page.cut(items)
     }
 
+    fn add_files(&self, asked: AddFilesAsked) -> Answer {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        if !self.policy().write {
+            return Err(Failure::new("access_off", WRITE_DISABLED));
+        }
+        if kind != ConversationKind::Channel {
+            return Err(Failure::argument(
+                "only channels have files of their own, use message send --file in a chat",
+            ));
+        }
+        if asked.files.is_empty() {
+            return Err(Failure::argument("name at least one file"));
+        }
+        let files = asked.files.into_iter().map(|path| FileParams {
+            path: Some(path),
+            name: None,
+            data_base64: None,
+        });
+        let files = read_files(files.collect(), 0).map_err(Failure::argument)?;
+        let channel = (store.channel(&asked.conversation))
+            .map_err(Failure::internal)?
+            .map(|channel| channel.name)
+            .unwrap_or_default();
+        let change = ReviewedChange::AddFiles {
+            channel_id: asked.conversation,
+            channel,
+            files,
+        };
+        self.propose(String::new(), change)
+    }
+
     /// The pictures and files of messages, newest message first. One page looks at `limit`
     /// messages, so it can have more or fewer files than that.
     async fn files(&self, asked: FilesAsked) -> Answer {
@@ -2330,8 +2688,21 @@ impl Commands {
         Ok(answer)
     }
 
+    async fn gifs(&self, asked: GifsAsked) -> Answer {
+        let found = self.source.gifs(asked.query).await;
+        let found = found.map_err(Failure::from_source)?;
+        self.hub.found_gifs(&found);
+        asked.page.cut(found.iter().map(|gif| json!(gif)).collect())
+    }
+
     async fn send(&self, asked: SendAsked) -> Answer {
         let since = self.hub.last_seq();
+        let gif = match asked.gif {
+            Some(url) => Some(self.hub.found_gif(&url).ok_or_else(|| {
+                Failure::argument("take the address of a GIF from teams gif search".to_owned())
+            })?),
+            None => None,
+        };
         let images = asked.images.into_iter().map(|path| ImageParams {
             path: Some(path),
             data_base64: None,
@@ -2345,8 +2716,11 @@ impl Commands {
         let params = WriteMessageParams {
             conversation_id: asked.conversation,
             text: asked.text,
+            messages: None,
             reply_to_message_id: asked.reply_to,
             subject: asked.subject,
+            importance: asked.importance,
+            gif,
             session_id: None,
             mentions: None,
             images: Some(images.collect()),
@@ -2474,6 +2848,65 @@ impl Commands {
 }
 
 impl Commands {
+    fn may_read_calendar(&self) -> Result<(), Failure> {
+        let policy = self.policy();
+        if policy.enabled && policy.calendar {
+            Ok(())
+        } else {
+            Err(Failure::new("access_off", CALENDAR_DISABLED))
+        }
+    }
+
+    fn calendars(&self, asked: Page) -> Answer {
+        self.may_read_calendar()?;
+        let calendars = self.source.calendars().map_err(Failure::from_source)?;
+        let items = (calendars.into_iter())
+            .map(|calendar| serde_json::to_value(calendar).map_err(Failure::internal));
+        asked.cut(items.collect::<Result<_, _>>()?)
+    }
+
+    /// Only on this computer, so it needs no answer of the user.
+    async fn show_calendar(&self, asked: ShowCalendarAsked) -> Answer {
+        self.may_organize()?;
+        self.may_read_calendar()?;
+        self.known_calendar(&asked.calendar)?;
+        let show = AppRequest::ShowCalendar {
+            calendar_id: asked.calendar.clone(),
+            shown: asked.shown,
+        };
+        self.ask_app(show).await?;
+        Ok(json!({"id": asked.calendar, "shown": asked.shown}))
+    }
+
+    fn known_calendar(&self, calendar: &str) -> Result<(), Failure> {
+        let known = self.source.calendars().map_err(Failure::from_source)?;
+        if known.iter().any(|known| known.id == calendar) {
+            Ok(())
+        } else {
+            Err(Failure::not_found(format!("no calendar {calendar}")))
+        }
+    }
+
+    async fn other_meetings(
+        &self,
+        calendar: &str,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<Value>, Failure> {
+        self.may_read_calendar()?;
+        self.known_calendar(calendar)?;
+        let meetings = self.source.other_calendar(calendar, since, until).await;
+        // The permission may have been revoked while the calendar was read.
+        self.may_read_calendar()?;
+        (meetings.map_err(Failure::from_source)?.into_iter())
+            .map(|meeting| {
+                Ok(own_names(
+                    serde_json::to_value(meeting).map_err(Failure::internal)?,
+                ))
+            })
+            .collect()
+    }
+
     async fn meetings(&self, asked: MeetingsAsked) -> Answer {
         if let Some(until) = asked.until {
             if until <= asked.since {
@@ -2485,11 +2918,19 @@ impl Commands {
                 )));
             }
         }
+        if let Some(calendar) = &asked.calendar {
+            let until =
+                (asked.until).unwrap_or(asked.since + chrono::Duration::days(DEFAULT_MEETING_DAYS));
+            let items = self.other_meetings(calendar, asked.since, until).await?;
+            return asked.page.cut(items);
+        }
         let params = ListMeetingsParams {
             start: Some(asked.since),
             end: asked.until,
         };
-        let answer = self.tools.list_meetings(Parameters(params)).await;
+        let start = asked.page.start()?;
+        let shown = start..start.saturating_add(asked.page.limit());
+        let answer = self.tools.list_meetings_page(params, shown).await;
         let items = items_of(answer, "meetings")?.into_iter().map(own_names);
         asked.page.cut(items.collect())
     }
@@ -2526,15 +2967,13 @@ impl Commands {
         asked.page.cut(items)
     }
 
-    async fn call(&self, request: CallRequest) -> Answer {
+    async fn call(&self, request: AppRequest) -> Answer {
         self.may_use_calls()?;
-        let call = self
-            .hub
-            .ask_call(request)
-            .await
-            .map_err(|error| Failure::new("unavailable", error))?
-            .ok_or_else(|| Failure::not_found("there is no call"))?;
-        serde_json::to_value(call).map_err(Failure::internal)
+        let call = self.ask_app(request).await?;
+        if call.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        Ok(call)
     }
 
     /// Nobody notices anything before the user joins on that screen.
@@ -2548,10 +2987,7 @@ impl Commands {
                 ));
             }
         }
-        self.hub
-            .ask_call(CallRequest::Join(asked.target))
-            .await
-            .map_err(|error| Failure::new("unavailable", error))?;
+        self.ask_app(AppRequest::Join(asked.target)).await?;
         Ok(json!({"state": "opened"}))
     }
 
@@ -2578,7 +3014,7 @@ impl Commands {
         if !microphone && !camera {
             return Err(Failure::argument("nothing to change"));
         }
-        self.call(CallRequest::TurnOff { microphone, camera }).await
+        self.call(AppRequest::TurnOff { microphone, camera }).await
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {
@@ -2640,6 +3076,64 @@ impl Commands {
         self.propose(String::new(), change)
     }
 
+    async fn set_categories(&self, meeting: &str, names: Vec<String>) -> Answer {
+        let names: Vec<String> = (names.iter())
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let too_long = |name: &String| name.chars().count() > MAX_LOCATION;
+        if names.len() > MAX_CATEGORIES || names.iter().any(too_long) {
+            return Err(Failure::argument(format!(
+                "at most {MAX_CATEGORIES} categories of {MAX_LOCATION} characters"
+            )));
+        }
+        self.invitation(meeting).await?;
+        self.source
+            .set_categories(meeting, names.clone())
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": meeting, "categories": names}))
+    }
+
+    async fn set_options(&self, meeting: String, options: BTreeMap<String, String>) -> Answer {
+        for (name, value) in &options {
+            let known = MEETING_OPTIONS.iter().find(|(known, _)| known == name);
+            let Some((_, values)) = known else {
+                let names = MEETING_OPTIONS.map(|(name, _)| name).join(", ");
+                return Err(Failure::argument(format!(
+                    "no option {name:?}, there are {names}"
+                )));
+            };
+            if !values.contains(&value.as_str()) {
+                let values = values.join(", ");
+                return Err(Failure::argument(format!("{name} takes {values}")));
+            }
+        }
+        let found = self.own_meeting(&meeting).await?;
+        if !found.online {
+            return Err(Failure::argument(
+                "this meeting has no Teams link, so it has no options",
+            ));
+        }
+        let meeting = chosen(meeting, found);
+        self.propose(
+            String::new(),
+            ReviewedChange::SetMeetingOptions { meeting, options },
+        )
+    }
+
+    /// A meeting the user may change: an own one that is not cancelled.
+    async fn own_meeting(&self, meeting: &str) -> Result<Invitation, Failure> {
+        let found = self.invitation(meeting).await?;
+        if found.cancelled {
+            return Err(Failure::argument("this meeting is cancelled"));
+        }
+        if !found.own {
+            return Err(Failure::argument("somebody else organizes this meeting"));
+        }
+        Ok(found)
+    }
+
     async fn edit_meeting(&self, asked: EditMeetingAsked) -> Answer {
         self.may_organize_meetings()?;
         let title = (asked.title.as_deref().map(clean_subject))
@@ -2659,17 +3153,31 @@ impl Commands {
             )));
         }
         let moves = asked.start.is_some() || asked.end.is_some();
-        let changes = title.is_some() || moves || location.is_some() || description.is_some();
-        if !changes && invite.is_empty() {
+        let changes = title.is_some()
+            || moves
+            || location.is_some()
+            || description.is_some()
+            || !invite.is_empty();
+        if let Some(categories) = asked.categories {
+            if changes || !asked.options.is_empty() {
+                return Err(Failure::argument(
+                    "--category is only for you and done at once, so change the rest in another command",
+                ));
+            }
+            return self.set_categories(&asked.meeting, categories).await;
+        }
+        if !asked.options.is_empty() {
+            if changes {
+                return Err(Failure::argument(
+                    "--option is saved on its own, so change the rest in another command",
+                ));
+            }
+            return self.set_options(asked.meeting, asked.options).await;
+        }
+        if !changes {
             return Err(Failure::argument("nothing to change"));
         }
-        let found = self.invitation(&asked.meeting).await?;
-        if found.cancelled {
-            return Err(Failure::argument("this meeting is cancelled"));
-        }
-        if !found.own {
-            return Err(Failure::argument("somebody else organizes this meeting"));
-        }
+        let found = self.own_meeting(&asked.meeting).await?;
         let time = if moves {
             if found.all_day {
                 return Err(Failure::argument(

@@ -22,7 +22,7 @@ use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
+use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageImportance, MessageRecord, RecentScope, Store};
 
 use crate::auth::Caller;
 use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
@@ -100,9 +100,9 @@ const RECORDING_EARLY_MINUTES: i64 = 30;
 /// How long after a recording ended Teams may say that it is ready.
 const RECORDING_READY_DELAY_MINUTES: i64 = 5;
 const PEOPLE_SCAN_MESSAGES: usize = 2000;
-const DEFAULT_MEETING_DAYS: i64 = 7;
+pub(crate) const DEFAULT_MEETING_DAYS: i64 = 7;
 pub(crate) const MAX_MEETING_DAYS: i64 = 62;
-const CALENDAR_DISABLED: &str =
+pub(crate) const CALENDAR_DISABLED: &str =
     "calendar access is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 pub(crate) const TRANSCRIPTS_DISABLED: &str =
     "meeting transcripts are turned off (enable them in rusty-teams Settings > MCP and CLI)";
@@ -207,13 +207,20 @@ pub struct SearchMessagesParams {
 pub struct WriteMessageParams {
     /// Raw conversation id as returned by list_chats or list_channels.
     pub conversation_id: String,
-    /// Markdown message. Optional when files are attached.
+    /// Markdown message. Optional when files are attached or messages is used.
     #[serde(default)]
     pub text: String,
+    /// Up to 3 messages to send one after another with a natural typing pause between them, shown together in one review card. Cannot be combined with text, subject, images, files, or send_at.
+    pub messages: Option<Vec<String>>,
     /// Id of the message this one answers: in a channel the thread it goes into, in a chat the message it quotes.
     pub reply_to_message_id: Option<String>,
     /// Subject of a new channel post. Only for a channel without reply_to_message_id.
     pub subject: Option<String>,
+    /// Only the command sends one.
+    #[serde(skip)]
+    pub gif: Option<store::GifRecord>,
+    /// "important" marks the message as important. "urgent" also notifies everyone in a chat every 2 minutes for 20 minutes: only when the user asked for it. Not with messages or send_at.
+    pub importance: Option<String>,
     /// Send later with Teams' scheduled send: ISO 8601 with offset, in the future and at most 7 days ahead. The same review as a normal write applies; accepting schedules it in Teams instead of sending now. Not with images, files or a subject, and not in the notes chat.
     pub send_at: Option<DateTime<Utc>>,
     /// Your session id, so the user can tell messages of different sessions apart.
@@ -1124,7 +1131,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, or scheduled in Teams when the write had send_at, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). If quiet_seconds is set (max 50; 0 or omitted returns right away), waits until a strictly allowed conversation with new messages or typing/sent activity has been quiet for that many seconds (keep it less than timeout_seconds), returning the pending batch as soon as any eligible conversation is quiet so a busy chat does not starve a quiet one; other events return right away, and if timeout_seconds expires before quietness, returns empty events with the unchanged next cursor so no events are missed. Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, or scheduled in Teams when the write had send_at, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), message_batch (a write with messages is through: sent and held list the texts, reason says why the rest was held), proposal_held (a message could not be sent, for example because its upload failed, and waits for the user), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). If quiet_seconds is set (max 50; 0 or omitted returns right away), waits until a strictly allowed conversation with new messages or typing/sent activity has been quiet for that many seconds (keep it less than timeout_seconds), returning the pending batch as soon as any eligible conversation is quiet so a busy chat does not starve a quiet one; other events return right away, and if timeout_seconds expires before quietness, returns empty events with the unchanged next cursor so no events are missed. Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
     )]
     async fn wait_for_event(
         &self,
@@ -1331,6 +1338,15 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListMeetingsParams>,
     ) -> Result<String, String> {
+        self.list_meetings_page(params, 0..usize::MAX).await
+    }
+
+    /// All meetings of the window. Those at the positions of `shown` have their details.
+    pub(crate) async fn list_meetings_page(
+        &self,
+        params: ListMeetingsParams,
+        shown: Range<usize>,
+    ) -> Result<String, String> {
         let policy = self.hub.policy();
         if !policy.enabled || !policy.calendar {
             return Err(CALENDAR_DISABLED.to_owned());
@@ -1344,11 +1360,12 @@ impl TeamsTools {
             return Err("end must be after start".to_owned());
         }
         let with_details = policy.calendar_details;
-        let mut meetings = self
-            .source
-            .calendar(start, end, with_details)
-            .await
-            .map_err(failure)?;
+        let meetings = if with_details {
+            self.source.calendar_page(start, end, shown).await
+        } else {
+            self.source.calendar(start, end, false).await
+        };
+        let mut meetings = meetings.map_err(failure)?;
         // The permission may have been revoked while the provider reads were running.
         let current = self.hub.policy();
         if !current.enabled || !current.calendar {
@@ -1629,6 +1646,10 @@ impl TeamsTools {
             kind,
             params.reply_to_message_id.is_some(),
         )?;
+        let importance = message_importance(params.importance.as_deref(), kind)?;
+        if importance.is_marked() && (params.send_at.is_some() || params.messages.is_some()) {
+            return Err("importance cannot be combined with messages or send_at".to_owned());
+        }
         if let Some(send_at) = params.send_at {
             check_send_at(
                 send_at,
@@ -1639,6 +1660,7 @@ impl TeamsTools {
                     .images
                     .as_ref()
                     .is_some_and(|images| !images.is_empty())
+                    || params.gif.is_some()
                     || params.files.as_ref().is_some_and(|files| !files.is_empty()),
             )?;
         }
@@ -1652,15 +1674,19 @@ impl TeamsTools {
                 ));
             }
         }
-        let text = params.text.trim();
         let raw_files = params.files.unwrap_or_default();
-        if (text.is_empty() && raw_files.is_empty())
-            || text.chars().count() > MAX_PROPOSAL_CHARACTERS
-        {
-            return Err(format!(
-                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
-            ));
-        }
+        let has_images = params
+            .images
+            .as_ref()
+            .is_some_and(|images| !images.is_empty());
+        let (text, messages) = validate_messages(
+            params.messages,
+            &params.text,
+            subject.is_some(),
+            has_images,
+            !raw_files.is_empty() || params.gif.is_some(),
+            params.send_at.is_some(),
+        )?;
         let permit = self
             .hub
             .proposal_permits()
@@ -1678,6 +1704,7 @@ impl TeamsTools {
             params.session_id,
             params.send_at,
         );
+        let gif = params.gif;
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
@@ -1695,7 +1722,6 @@ impl TeamsTools {
                         .take(MAX_FREE_WRITING_REASON)
                         .collect(),
                 });
-        let text = text.to_owned();
         let (proposal, not_mentioned) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let people = people_of(&store, &conversation_id)?;
@@ -1724,6 +1750,9 @@ impl TeamsTools {
                     subject,
                     send_at,
                     forward: None,
+                    messages,
+                    importance,
+                    gif,
                     mentions,
                     images,
                     files,
@@ -2312,6 +2341,68 @@ fn owned_recordings(
         .collect())
 }
 
+const MAX_PROPOSAL_MESSAGES: usize = 3;
+
+fn message_importance(
+    asked: Option<&str>,
+    kind: ConversationKind,
+) -> Result<MessageImportance, String> {
+    match asked {
+        None | Some("normal") => Ok(MessageImportance::Normal),
+        Some("important") => Ok(MessageImportance::High),
+        Some("urgent") if kind == ConversationKind::Channel => {
+            Err("urgent messages work only in chats".to_owned())
+        }
+        Some("urgent") => Ok(MessageImportance::Urgent),
+        Some(other) => Err(format!(
+            "importance must be normal, important or urgent, not {other}"
+        )),
+    }
+}
+
+fn validate_messages(
+    raw_messages: Option<Vec<String>>,
+    raw_text: &str,
+    has_subject: bool,
+    has_images: bool,
+    has_files: bool,
+    has_send_at: bool,
+) -> Result<(String, Vec<String>), String> {
+    let text = raw_text.trim();
+    let Some(raw_messages) = raw_messages else {
+        if (text.is_empty() && !has_files) || text.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "text must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long, or empty with files"
+            ));
+        }
+        return Ok((text.to_owned(), Vec::new()));
+    };
+    if !text.is_empty() {
+        return Err("pass either text or messages, not both".to_owned());
+    }
+    if has_subject || has_images || has_files || has_send_at {
+        return Err(
+            "messages cannot be combined with subject, images, files, or send_at".to_owned(),
+        );
+    }
+    if raw_messages.is_empty() || raw_messages.len() > MAX_PROPOSAL_MESSAGES {
+        return Err(format!(
+            "messages must contain 1 to {MAX_PROPOSAL_MESSAGES} entries"
+        ));
+    }
+    let mut trimmed = Vec::with_capacity(raw_messages.len());
+    for entry in raw_messages {
+        let entry = entry.trim();
+        if entry.is_empty() || entry.chars().count() > MAX_PROPOSAL_CHARACTERS {
+            return Err(format!(
+                "each message in messages must be 1 to {MAX_PROPOSAL_CHARACTERS} characters long"
+            ));
+        }
+        trimmed.push(entry.to_owned());
+    }
+    Ok((trimmed.join("\n\n"), trimmed))
+}
+
 /// The same limits the composer puts on Teams' scheduled send.
 fn check_send_at(
     send_at: DateTime<Utc>,
@@ -2512,6 +2603,12 @@ fn spelled_len(text: &str, name: &str, ignore_case: bool) -> Option<usize> {
         length = offset + actual.len_utf8();
     }
     (length > 0).then_some(length)
+}
+
+/// Where each whole-word `@name` starts in the text.
+pub fn mentioned_at(text: &str, name: &str) -> Vec<usize> {
+    let found = text_occurrences(text, name, true);
+    found.into_iter().map(|range| range.start).collect()
 }
 
 /// Every whole-word `@name` in the text, wherever it sits.
@@ -2788,7 +2885,10 @@ fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn read_files(files: Vec<FileParams>, image_bytes: usize) -> Result<Vec<ProposalFile>, String> {
+pub(crate) fn read_files(
+    files: Vec<FileParams>,
+    image_bytes: usize,
+) -> Result<Vec<ProposalFile>, String> {
     if files.len() > MAX_PROPOSAL_FILES {
         return Err(format!("at most {MAX_PROPOSAL_FILES} files"));
     }
@@ -2960,6 +3060,9 @@ fn read_local_file(
     if !is_on_local_drive(path) {
         return Err(NOT_LOCAL);
     }
+    // Opening a link signs in to the server it points to, so each link is read and checked first.
+    #[cfg(windows)]
+    let path = &without_links(path, is_on_local_drive, link_target)?;
     // Opening a pipe waits for its other end.
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(UNREADABLE);
@@ -3093,15 +3196,87 @@ fn is_deleted(_: &std::fs::File) -> bool {
     false
 }
 
-/// On Windows, opening a network path signs in to a server the agent picked.
+/// On Windows, opening a network path signs in to a server the agent picked. A drive letter can
+/// stand for such a path too.
 fn is_on_local_drive(path: &Path) -> bool {
     path.is_absolute()
         && path.components().all(|component| match component {
-            Component::Prefix(prefix) => {
-                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-            }
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => is_local_letter(letter),
+                _ => false,
+            },
             _ => true,
         })
+}
+
+#[cfg(windows)]
+fn is_local_letter(letter: u8) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::PCWSTR;
+
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    const CD_ROM: u32 = 5;
+    const RAM_DISK: u32 = 6;
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` ends with a zero and lives during the call, which only reads it.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(kind, REMOVABLE | FIXED | CD_ROM | RAM_DISK)
+}
+
+#[cfg(not(windows))]
+fn is_local_letter(_: u8) -> bool {
+    true
+}
+
+/// Where a symbolic link or junction points. Reads the link itself and opens nothing behind it.
+#[cfg(windows)]
+fn link_target(path: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    if !std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Ok(None);
+    }
+    let target = std::fs::read_link(path)?;
+    // A volume mounted in a folder is on this computer and has no drive letter to go on with.
+    let is_volume = (target.to_str()).is_some_and(|target| target.starts_with(r"\\?\Volume{"));
+    Ok((!is_volume).then_some(target))
+}
+
+/// `path` with every link in it replaced by its target, as long as all of them are local.
+#[cfg(any(windows, test))]
+fn without_links(
+    path: &Path,
+    is_local: impl Fn(&Path) -> bool,
+    link: impl Fn(&Path) -> std::io::Result<Option<std::path::PathBuf>>,
+) -> Result<std::path::PathBuf, &'static str> {
+    const MAX_LINKS: usize = 40;
+    let parts = |path: &Path| -> Vec<std::ffi::OsString> {
+        let parts = path.components().rev();
+        parts.map(|part| part.as_os_str().to_owned()).collect()
+    };
+    let mut left = parts(path);
+    let mut real = std::path::PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        if part == ".." {
+            real.pop();
+            continue;
+        }
+        real.push(&part);
+        let Some(folder) = real.parent() else {
+            continue;
+        };
+        let Some(target) = link(&real).map_err(|_| UNREADABLE)? else {
+            continue;
+        };
+        let target = folder.join(target);
+        links += 1;
+        if links > MAX_LINKS || !is_local(&target) {
+            return Err(NOT_LOCAL);
+        }
+        left.extend(parts(&target));
+        real.clear();
+    }
+    Ok(real)
 }
 
 fn decode_images(
@@ -3304,6 +3479,54 @@ mod tests {
         agent_from_client_name, check_send_at, name_matches, post_subject, text_occurrences,
     };
     use crate::policy::ConversationKind;
+
+    #[test]
+    fn a_link_is_followed_only_while_it_stays_on_this_computer() {
+        use std::path::{Path, PathBuf};
+        let asked = std::cell::RefCell::new(Vec::new());
+        let links = [
+            ("/home/notes", "/data/notes"),
+            ("/data/notes/today.txt", "../old/monday.txt"),
+            ("/home/share", "/server/share"),
+            ("/home/loop", "/home/loop"),
+        ];
+        let resolve = |path: &str| {
+            asked.borrow_mut().clear();
+            super::without_links(
+                Path::new(path),
+                |path| !path.starts_with("/server"),
+                |path| {
+                    asked.borrow_mut().push(path.to_owned());
+                    let link = links.iter().find(|(link, _)| Path::new(link) == path);
+                    Ok(link.map(|(_, target)| PathBuf::from(target)))
+                },
+            )
+        };
+        assert_eq!(resolve("/home/a.txt"), Ok(PathBuf::from("/home/a.txt")));
+        assert_eq!(
+            resolve("/home/notes/today.txt"),
+            Ok(PathBuf::from("/data/old/monday.txt"))
+        );
+        assert_eq!(resolve("/home/share/x/a.txt"), Err(super::NOT_LOCAL));
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|path| !path.starts_with("/server"))
+        );
+        assert_eq!(resolve("/home/loop/a.txt"), Err(super::NOT_LOCAL));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_letter_without_a_local_drive_is_refused() {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let file = format!(r"{system}\a.txt");
+        assert!(super::is_on_local_drive(std::path::Path::new(&file)));
+        assert!(!super::is_on_local_drive(std::path::Path::new(
+            r"\\server\share\a.txt"
+        )));
+    }
 
     #[test]
     fn send_at_keeps_the_composer_limits() {
@@ -3516,5 +3739,57 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(&text[found[0].clone()], "@ADA");
         assert!(text_occurrences(text, "ada", false).is_empty());
+    }
+
+    #[test]
+    fn messages_requires_one_to_three_non_empty_entries_without_extras() {
+        let ok = super::validate_messages(
+            Some(vec![" hi ".into(), "there".into()]),
+            "",
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ok.0, "hi\n\nthere");
+        assert_eq!(ok.1, vec!["hi", "there"]);
+
+        assert!(super::validate_messages(Some(vec![]), "", false, false, false, false).is_err());
+        assert!(
+            super::validate_messages(
+                Some(vec!["1".into(), "2".into(), "3".into(), "4".into()]),
+                "",
+                false,
+                false,
+                false,
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["  ".into()]), "", false, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "also", false, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", true, false, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, true, false, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, false, true, false)
+                .is_err()
+        );
+        assert!(
+            super::validate_messages(Some(vec!["a".into()]), "", false, false, false, true)
+                .is_err()
+        );
     }
 }

@@ -959,11 +959,40 @@ impl Composer {
     }
 
     fn leave_quote(&mut self, caret: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_block_at_end(caret, Draft::leave_quote_at_end, window, cx)
+    }
+
+    fn leave_code_block(
+        &mut self,
+        caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) || !self.on_last_row(caret, cx) {
+            return false;
+        }
+        self.leave_block_at_end(caret, Draft::leave_code_block_at_end, window, cx)
+    }
+
+    /// A long line wraps, and Down goes through all of its rows first.
+    fn on_last_row(&self, caret: usize, cx: &App) -> bool {
+        let input = self.input.read(cx);
+        let top = |at: usize| input.range_to_bounds(&(at..at)).map(|bounds| bounds.top());
+        top(caret) == top(self.draft.text().len())
+    }
+
+    fn leave_block_at_end(
+        &mut self,
+        caret: usize,
+        leave: fn(&mut Draft, usize) -> Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let selection = self.selection(cx);
         if !selection.is_empty() || self.input.read(cx).value().as_ref() != self.draft.text() {
             return false;
         }
-        match self.draft.leave_quote_at_end(caret) {
+        match leave(&mut self.draft, caret) {
             Some(cursor) => {
                 self.commit(Some(cursor), window, cx);
                 true

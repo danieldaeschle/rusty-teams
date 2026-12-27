@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -27,6 +29,17 @@ pub struct PresenceInfo {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+}
+
+/// A calendar of the Outlook mailbox besides the user's own, or one of a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CalendarInfo {
+    pub id: String,
+    pub title: String,
+    /// `mailbox`, `shared` or `group`.
+    pub kind: &'static str,
+    /// Its events are in the calendar of the app.
+    pub shown: bool,
 }
 
 /// What the profile card of a person shows.
@@ -87,7 +100,32 @@ pub struct Meeting {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attendees: Vec<MeetingAttendee>,
+    /// The Teams options of a meeting the user organizes, by the names in [`MEETING_OPTIONS`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
+
+const ON_OFF: &[&str] = &["on", "off"];
+/// What `meeting set --option` can change, with the values each one takes.
+pub const MEETING_OPTIONS: [(&str, &[&str]); 7] = [
+    (
+        "lobby",
+        &[
+            "everyone",
+            "trusted",
+            "org",
+            "org-no-guests",
+            "invited",
+            "me",
+        ],
+    ),
+    ("present", &["everyone", "org", "me"]),
+    ("chat", &["on", "meeting", "off"]),
+    ("mic", ON_OFF),
+    ("camera", ON_OFF),
+    ("reactions", ON_OFF),
+    ("record", ON_OFF),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MeetingAttendee {
@@ -322,6 +360,8 @@ pub struct Invitation {
     /// The user organizes it, so there is nobody to answer.
     pub own: bool,
     pub cancelled: bool,
+    /// It has a Teams link, so it has options.
+    pub online: bool,
     /// Not an appointment of the user alone: deleting it as the organizer cancels it for others.
     pub meeting: bool,
 }
@@ -488,6 +528,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
     }
 
+    /// [`TeamsSource::calendar`] with details, but complete ones only for the meetings at these
+    /// positions: they cost a request each.
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        _detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        self.calendar(start, end, true)
+    }
+
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
         Box::pin(async { Err(SourceError::Unsupported("transcript")) })
     }
@@ -508,6 +559,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _end: DateTime<Utc>,
     ) -> SourceFuture<'_, Vec<PersonAvailability>> {
         Box::pin(async { Err(SourceError::Unsupported("availability")) })
+    }
+
+    /// The GIFs the picker of the message box finds.
+    fn gifs(&self, _query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async { Err(SourceError::Unsupported("gifs")) })
     }
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
@@ -606,6 +662,29 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// The newest first.
     fn call_log(&self) -> SourceFuture<'_, Vec<CallInfo>> {
         Box::pin(async { Err(SourceError::Unsupported("the call list")) })
+    }
+
+    fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
+        Err(SourceError::Unsupported("calendars"))
+    }
+
+    /// The meetings of one of `calendars`, without details.
+    fn other_calendar<'a>(
+        &'a self,
+        _calendar_id: &'a str,
+        _start: DateTime<Utc>,
+        _end: DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<Meeting>> {
+        Box::pin(async { Err(SourceError::Unsupported("calendars")) })
+    }
+
+    /// The colors of a meeting in the user's own calendar. Nobody else sees them.
+    fn set_categories<'a>(
+        &'a self,
+        _meeting_id: &'a str,
+        _names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("categories")) })
     }
 
     /// The same meeting with its details, as `calendar` gives it.

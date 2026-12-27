@@ -260,6 +260,8 @@ settings:
     weekend_detail: 在非工作日的“工作周”视图中选择“今天”时，显示哪一周
     weekend_next: 显示下周
     weekend_this: 显示本周
+    show_week_numbers: 显示周数
+    show_week_numbers_detail: 在月视图和日期选择器中显示，保存在此设备上
     open_expanded: 以完整视图打开会议详细信息
     open_expanded_detail: 单击会议时跳过小卡片
     work_hours_not_saved: 未能将工作时间保存到你的邮箱。
@@ -276,6 +278,8 @@ settings:
     os_sso: "使用 Windows 帐户登录"
     os_sso_detail: "关闭后，Microsoft 会询问使用哪个帐户。从下次登录起生效"
     open_in_background: 在后台打开应用程序
+    teams_links: "在 Rusty Teams 中打开 Teams 链接"
+    teams_links_detail: "其他应用中的会议和聊天链接会在此打开。开启后会打开 Windows 设置，请在其中为 MSTEAMS 链接选择 Rusty Teams"
     reopen_last_view: "从上次离开的位置继续"
     reopen_last_view_detail: "启动时打开上次的聊天、频道或视图。关闭此选项后从“聊天”页启动。仅适用于当前组织"
     show_in_tray: 在托盘中显示图标
@@ -353,6 +357,8 @@ settings:
     flash_taskbar: 收到通知时闪烁任务栏图标
     flash_taskbar_detail: "有新消息时闪烁，直到你打开窗口"
     play_sounds: 播放通知声音
+    use_teams_sound: "通知使用 Teams 声音"
+    use_teams_sound_detail: "关闭：改由系统为桌面通知播放提示音"
     urgent_sounds: 播放紧急通知和优先联系人通知的声音
     call_sounds: "播放来电、加入请求和会议开始通知的声音"
     busy_sounds: "在我忙碌或开会时播放声音"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "请输入 1 到 65535 之间的端口号。更改未保存。"
     removing: "正在移除…"
     organize: "整理我的聊天列表"
-    organize_detail: "\"teams\" 命令可以固定、静音和隐藏对话，更改分区，保存消息，并读写您的草稿。其他人不会察觉"
+    organize_detail: "\"teams\" 命令可以固定、静音和隐藏对话，更改分区，保存消息，并读写您的草稿。它还可以更改您关注的人和快速拨号。其他人不会察觉"
     manage: "更改群组聊天"
     manage_detail: "\"teams\" 命令可以发起聊天、重命名群组聊天、添加和移除人员、置顶消息以及离开聊天。每项更改都由您在应用中的卡片上确认"
     status: "设置我的状态"
     status_detail: "\"teams\" 命令可以设置您的状态、状态消息和工作地点。每项更改都由您在聊天列表上方的卡片上确认"
     calls: "通话"
     calls_detail: "\"teams\" 命令可以读取您的通话列表和正在进行的通话、挂断电话，以及关闭麦克风和摄像头。它无法将其打开。只有在您确认后才会呼叫聊天"
+    runs: "智能体运行"
+    runs_detail: "\"teams\" 命令可以列出您的智能体及其在允许的聊天中的运行、读取运行的回答并停止运行。它无法启动运行"
+    app_settings: "应用设置"
+    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的设置，例如通知、主题、语言、区域和拼写检查。它还可以退出应用和安装更新。它无法更改此处允许的内容"
     review: "发送前审核"
     review_off: "已关闭，智能体会直接以你的身份发送消息和表情回应"
     review_on: "撰写框上方会显示卡片，消息下方会显示提示。由你决定是否发送"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} 失败：%{action}（%{sender} 的消息）"
   agent_finished: "%{agent} 已完成：%{action}（%{sender} 的消息）"
   auto_start_failed: "无法更改自动启动设置：%{error}"
+  teams_links_failed: "无法设置 Teams 链接：%{error}"
   sent_picture: "发送了一张图片"
   ends_current_call: "接听将结束当前通话"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: 麦克风
     speaker: 扬声器
     mute_speaker: "将扬声器静音"
+    unmute_speaker: "取消扬声器静音"
     return_main: 返回主会议
     breakout_room: 分组讨论室
     on_hold: 通话保持中
@@ -1398,6 +1410,20 @@ calendar:
     show_all: 全部显示
     show_fewer: 显示更少
     series: 系列
+  filter:
+    all: "全部"
+    meetings: "会议"
+    private: "私密"
+    title: "筛选器"
+    appointments: "约会"
+    organizer: "我是组织者"
+    attendee: "我是与会者"
+    canceled: "已取消"
+    categories: "类别"
+    recurrence: "重复周期"
+    single: "单次"
+    privacy: "隐私"
+    not_private: "非私密"
   weekday:
     mon: 星期一
     tue: 星期二
@@ -1533,6 +1559,7 @@ agents:
     output: "输出"
     output_claude: "Claude stream-json（实时步骤）"
     output_copilot: "Copilot JSON（实时步骤）"
+    output_opencode: "OpenCode JSON"
     output_hint: "纯文本只显示时间和最后一行。"
     output_text: "纯文本（时间和最后一行）"
     prompt: "提示词"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "这是对话的开头"
   no_posts: "此频道中暂无帖子"
 proposal:
+  no_urgent: "此聊天无法发送紧急消息"
   send_and_allow: 发送并允许免审
   pill_unreact: "移除 %{emoji}"
   pill_delete: "删除这条消息"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} 建议发布帖子"
   proposes_forward: "%{agent} 建议转发一条消息"
   proposes_reply: "%{agent} 建议这样回复"
+  proposes_messages: "%{agent} 提议发送 %{count} 条消息"
+  batch_held_typing: "因 %{name} 正在输入，已暂缓发送 %{count} 条"
+  batch_held_reply: "因收到新消息，已暂缓发送 %{count} 条"
+  batch_held_access: "因写入权限已结束，已暂缓发送 %{count} 条"
   outdated: "你已于 %{time} 回复，%{agent} 的回复建议已过时"
   could_not_send: "无法发送：%{reason}"
   read_only: "只读模式"

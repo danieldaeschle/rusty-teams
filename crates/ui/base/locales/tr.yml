@@ -260,6 +260,8 @@ settings:
     weekend_detail: Bugün iş günü değilse Bugün düğmesinin İş haftası görünümünde ne göstereceği
     weekend_next: Sonraki haftayı göster
     weekend_this: Bu haftayı göster
+    show_week_numbers: Hafta numaralarını göster
+    show_week_numbers_detail: "Ay görünümünde ve tarih seçicide, bu cihazda saklanır"
     open_expanded: Toplantı ayrıntılarını tam görünümde aç
     open_expanded_detail: Bir toplantıya tıklamak küçük kartı atlar
     work_hours_not_saved: Çalışma saatleri posta kutunuza kaydedilmedi.
@@ -276,6 +278,8 @@ settings:
     os_sso: "Windows hesabıyla oturum aç"
     os_sso_detail: "Kapalı: Microsoft hangi hesabın kullanılacağını sorar. Bir sonraki oturum açmada geçerlidir"
     open_in_background: Uygulamayı arka planda aç
+    teams_links: "Teams bağlantılarını Rusty Teams'de aç"
+    teams_links_detail: "Diğer uygulamalardaki toplantı ve sohbet bağlantıları burada açılır. Açtığınızda Windows ayarları açılır; orada MSTEAMS bağlantıları için Rusty Teams'i seçin"
     reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
     show_in_tray: Simgeyi sistem tepsisinde göster
@@ -353,6 +357,8 @@ settings:
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
+    use_teams_sound: "Bildirimler için Teams sesini kullan"
+    use_teams_sound_detail: "Kapalı: masaüstü bildirimlerinde sistemin kendi uyarı sesini çalmasına izin verir"
     urgent_sounds: Acil ve öncelikli kişi bildirimleriyle birlikte ses çal
     call_sounds: Gelen aramalar, katılma istekleri ve toplantı başlangıcı bildirimleriyle birlikte ses çal
     busy_sounds: Meşgulken veya toplantıdayken ses çal
@@ -519,13 +525,17 @@ settings:
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
     removing: Kaldırılıyor...
     organize: "Sohbet listemi düzenle"
-    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Başka kimse fark etmez"
+    organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Kimleri takip ettiğinizi ve hızlı aramanızı da değiştirir. Başka kimse fark etmez"
     manage: "Grup sohbetlerini değiştir"
     manage_detail: "\"teams\" komutu sohbet başlatabilir, grup sohbetlerini yeniden adlandırabilir, kişi ekleyip çıkarabilir, iletileri sabitleyebilir ve sohbetlerden ayrılabilir. Her değişikliği uygulamadaki bir kartta onaylarsınız"
     status: "Durumumu ayarla"
     status_detail: "\"teams\" komutu durumunuzu, durum iletinizi ve çalışma yerinizi ayarlayabilir. Her değişikliği sohbet listesinin üstündeki bir kartta onaylarsınız"
     calls: "Aramalar"
     calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz. Bir sohbeti yalnızca siz onaylayınca arar"
+    runs: "Agent çalıştırmaları"
+    runs_detail: "\"teams\" komutu agent'larınızı ve izin verdiğiniz sohbetlerdeki çalıştırmalarını listeleyebilir, bir çalıştırmanın yanıtını okuyabilir ve onu durdurabilir. Yeni bir çalıştırma başlatamaz"
+    app_settings: "Uygulama ayarları"
+    app_settings_detail: "\"teams\" komutu bu cihazın bildirimler, tema, dil, bölge ve yazım denetimi gibi ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} başarısız oldu: %{sender} için %{action}"
   agent_finished: "%{agent} tamamladı: %{sender} için %{action}"
   auto_start_failed: "Otomatik başlatma değiştirilemedi: %{error}"
+  teams_links_failed: "Teams bağlantıları ayarlanamadı: %{error}"
   sent_picture: Bir resim gönderdi
   ends_current_call: Kabul etmek mevcut aramayı sonlandırır
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Mikrofon
     speaker: Hoparlör
     mute_speaker: "Hoparlörü sessize al"
+    unmute_speaker: "Hoparlörün sesini aç"
     return_main: Ana toplantıya dön
     breakout_room: Çalışma odası
     on_hold: Beklemede
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Tümünü göster
     show_fewer: Daha az göster
     series: Seri
+  filter:
+    all: "Tümü"
+    meetings: "Toplantılar"
+    private: "Özel"
+    title: "Filtre"
+    appointments: "Randevular"
+    organizer: "Düzenleyen benim"
+    attendee: "Katılımcıyım"
+    canceled: "İptal edildi"
+    categories: "Kategoriler"
+    recurrence: "Yinelenme"
+    single: "Tek"
+    privacy: "Gizlilik"
+    not_private: "Özel değil"
   weekday:
     mon: Pazartesi
     tue: Salı
@@ -1533,6 +1559,7 @@ agents:
     output: Çıktı
     output_claude: Claude stream-json - canlı adımlar
     output_copilot: Copilot JSON - canlı adımlar
+    output_opencode: "OpenCode JSON"
     output_hint: Düz metin yalnızca zamanı ve son satırı gösterir.
     output_text: Düz metin - zaman ve son satır
     prompt: İstem
@@ -2063,6 +2090,7 @@ conversation:
   beginning: Konuşmanın başlangıcı burası
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
+  no_urgent: "Bu sohbette acil ileti gönderilemez"
   send_and_allow: Gönder ve şu süre izin ver
   pill_unreact: "%{emoji} tepkisini kaldır"
   pill_delete: "bu mesajı sil"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} bir gönderi öneriyor"
   proposes_forward: "%{agent} bir iletiyi iletmeyi öneriyor"
   proposes_reply: "%{agent} bir yanıt öneriyor"
+  proposes_messages: "%{agent} %{count} ileti öneriyor"
+  batch_held_typing: "%{name} yazdığı için %{count} ileti bekletildi"
+  batch_held_reply: "Yeni ileti geldiği için %{count} ileti bekletildi"
+  batch_held_access: "Yazma izni sona erdiği için %{count} ileti bekletildi"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
   read_only: "salt okunur mod"

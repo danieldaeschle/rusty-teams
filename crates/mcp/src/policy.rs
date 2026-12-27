@@ -49,6 +49,10 @@ pub struct AgentPolicy {
     /// See the call list and the running call, hang up, turn the microphone and camera off, open
     /// the screen before a meeting. Starting a call always has a review.
     pub calls: bool,
+    /// See the agents, their runs and what they answered, and stop a run.
+    pub runs: bool,
+    /// Read and change the settings of the app on this device.
+    pub settings: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -70,6 +74,8 @@ impl Default for AgentPolicy {
             manage: false,
             status: false,
             calls: false,
+            runs: false,
+            settings: false,
             granted: BTreeSet::new(),
         }
     }
@@ -99,9 +105,13 @@ impl AgentPolicy {
             ReviewedChange::Respond(_)
             | ReviewedChange::DeleteMeeting { .. }
             | ReviewedChange::EditMeeting(_)
+            | ReviewedChange::SetMeetingOptions { .. }
             | ReviewedChange::ForwardMeeting(_) => self.can_organize_meetings(),
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
+            }
+            ReviewedChange::AddFiles { channel_id, .. } => {
+                self.can_write(ConversationKind::Channel, channel_id)
             }
             ReviewedChange::NewChat { .. } => self.enabled && self.manage,
             change if change.is_personal() => self.enabled && self.status,
@@ -110,7 +120,7 @@ impl AgentPolicy {
     }
 
     pub fn can_propose_changes(&self) -> bool {
-        self.enabled && (self.manage || self.status || self.meetings || self.calls)
+        self.enabled && (self.manage || self.status || self.meetings || self.calls || self.write)
     }
 
     pub fn can_manage(&self, kind: ConversationKind, conversation_id: &str) -> bool {
@@ -273,6 +283,8 @@ mod tests {
                 && !policy.manage
                 && !policy.status
                 && !policy.calls
+                && !policy.runs
+                && !policy.settings
         );
         assert_eq!(policy.chats, Access::None);
         assert_eq!(policy.channels, Access::None);

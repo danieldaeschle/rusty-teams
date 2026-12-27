@@ -6,6 +6,7 @@
 mod account_session;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod command_control;
 #[cfg(windows)]
 mod console_starter;
 #[cfg(test)]
@@ -52,7 +53,7 @@ use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
     connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
-    notice, org_actions, settings_section, sidebar_model,
+    notice, org_actions, saved_pictures, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -180,7 +181,9 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 input.next();
             }
             // Opened through the remote command, on a cold start too.
-            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
+            app_base::orgs::OPEN_LINK_FLAG | app_base::link_handler::HANDLED_LINK_FLAG => {
+                arguments.open_link = input.next()
+            }
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -298,6 +301,10 @@ fn main() {
         _ => {}
     }
     let words: Vec<String> = std::env::args().skip(1).collect();
+    if app_base::link_handler::is_tampered(&words) {
+        eprintln!("not a Teams link");
+        std::process::exit(2);
+    }
     if command_line::is_command(&words) {
         app_base::shell_console::attach();
         std::process::exit(command_line::run(std::env::args_os()));
@@ -534,6 +541,10 @@ fn main() {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
                 events = session.connect(&mut state);
+                // The demo reads no saved pictures: its account folder may be a real one.
+                if !mode.demo {
+                    state.saved_pictures = saved_pictures::SavedPictures::of(&state.account);
+                }
                 state
             });
             // The home org's cache serves every org and window: the Teams stills are public.
@@ -720,6 +731,8 @@ mod tests {
     fn a_meeting_link_as_the_argument_opens_it() {
         let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
         assert_eq!(parse(&[link]).unwrap().open_link.as_deref(), Some(link));
+        let handled = [app_base::link_handler::HANDLED_LINK_FLAG, link];
+        assert_eq!(parse(&handled).unwrap().open_link.as_deref(), Some(link));
     }
 
     #[test]

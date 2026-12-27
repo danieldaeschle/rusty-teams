@@ -512,6 +512,10 @@ pub struct AgentProposalRecord {
     pub send_at: Option<DateTime<Utc>>,
     /// The message to forward, by conversation and message id. The text is the comment to it.
     pub forward: Option<(String, String)>,
+    /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
+    pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
@@ -520,6 +524,15 @@ pub struct AgentProposalRecord {
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+}
+
+/// A GIF of the picker. A message only has its address.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GifRecord {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

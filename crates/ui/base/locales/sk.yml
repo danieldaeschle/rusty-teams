@@ -260,6 +260,8 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
@@ -276,6 +278,8 @@ settings:
     os_sso: "Prihlásiť sa kontom systému Windows"
     os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
+    teams_links: "Otvárať odkazy Teams v Rusty Teams"
+    teams_links_detail: "Odkazy na schôdze a chaty z iných aplikácií sa otvárajú tu. Po zapnutí sa otvoria nastavenia Windows, kde vyberiete Rusty Teams pre odkazy MSTEAMS"
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."
     show_in_tray: Zobraziť ikonu v systémovej oblasti
@@ -353,6 +357,8 @@ settings:
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
+    use_teams_sound: "Použiť zvuk Teams pre upozornenia"
+    use_teams_sound_detail: "Vypnuté: systém prehrá vlastný zvuk upozornenia pre pracovnú plochu"
     urgent_sounds: Prehrávať zvuky pri naliehavých upozorneniach a upozorneniach od prioritných kontaktov
     call_sounds: "Prehrávať zvuky pri prichádzajúcich hovoroch, žiadostiach o pripojenie a začiatku schôdzok"
     busy_sounds: "Prehrávať zvuky, keď mám stav Zaneprázdnený alebo som na schôdzke"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
     organize: "Usporiadať môj zoznam chatov"
-    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Nikto iný si to nevšimne"
+    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Mení aj to, koho sledujete, a rýchlu voľbu. Nikto iný si to nevšimne"
     manage: "Meniť skupinové chaty"
     manage_detail: "Príkaz „teams“ môže začať chaty, premenovať skupinové chaty, pridávať a odstraňovať ľudí, pripínať správy a opúšťať chaty. Každú zmenu potvrdíte na karte v aplikácii"
     status: "Nastavovať môj stav"
     status_detail: "Príkaz „teams“ môže nastaviť váš stav, správu o stave a miesto práce. Každú zmenu potvrdíte na karte nad zoznamom chatov"
     calls: "Hovory"
     calls_detail: "Príkaz „teams“ môže čítať zoznam hovorov a prebiehajúci hovor, zavesiť a vypnúť mikrofón a kameru. Zapnúť ich nemôže. Do chatu zavolá len po vašom potvrdení"
+    runs: "Spustenia agentov"
+    runs_detail: "Príkaz „teams“ môže vypísať vašich agentov a ich spustenia v povolených chatoch, prečítať odpoveď spustenia a zastaviť ho. Spustiť žiadne nemôže"
+    app_settings: "Nastavenia aplikácie"
+    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia tohto zariadenia, napríklad oznámenia, motív, jazyk, oblasť a kontrolu pravopisu. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "Agent %{agent} zlyhal: %{action} pre používateľa %{sender}"
   agent_finished: "Agent %{agent} dokončil: %{action} pre používateľa %{sender}"
   auto_start_failed: "Automatické spúšťanie sa nepodarilo zmeniť: %{error}"
+  teams_links_failed: "Odkazy Teams sa nepodarilo nastaviť: %{error}"
   sent_picture: "Odoslal obrázok"
   ends_current_call: "Prijatím sa ukončí aktuálny hovor"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Mikrofón
     speaker: Reproduktor
     mute_speaker: "Stlmiť reproduktor"
+    unmute_speaker: "Zrušiť stlmenie reproduktora"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Zobraziť všetko
     show_fewer: Zobraziť menej
     series: Séria
+  filter:
+    all: "Všetko"
+    meetings: "Schôdze"
+    private: "Súkromné"
+    title: "Filtrovať"
+    appointments: "Plánované činnosti"
+    organizer: "Som organizátor"
+    attendee: "Som účastník"
+    canceled: "Zrušené"
+    categories: "Kategórie"
+    recurrence: "Opakovanie"
+    single: "Jednorazové"
+    privacy: "Súkromie"
+    not_private: "Nie súkromné"
   weekday:
     mon: Pondelok
     tue: Utorok
@@ -1533,6 +1559,7 @@ agents:
     output: "Výstup"
     output_claude: "Claude stream-json – priebežné kroky"
     output_copilot: "Copilot JSON – priebežné kroky"
+    output_opencode: "OpenCode JSON"
     output_hint: "Obyčajný text zobrazuje iba čas a posledný riadok."
     output_text: "Obyčajný text – čas a posledný riadok"
     prompt: "Zadanie"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "Toto je začiatok konverzácie"
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
+  no_urgent: "V tomto chate nie je možné posielať naliehavé správy"
   send_and_allow: Odoslať a povoliť na
   pill_unreact: "odstrániť %{emoji}"
   pill_delete: "odstrániť túto správu"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "Agent %{agent} navrhuje príspevok"
   proposes_forward: "%{agent} navrhuje preposlať správu"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
+  proposes_messages: "%{agent} navrhuje %{count} správ"
+  batch_held_typing: "Pozdržané (%{count}), pretože %{name} píše"
+  batch_held_reply: "Pozdržané (%{count}), pretože prišla nová správa"
+  batch_held_access: "Pozdržané (%{count}), pretože prístup na zápis skončil"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"

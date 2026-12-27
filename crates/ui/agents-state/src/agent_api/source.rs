@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, stream};
 use mcp::{
-    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, ConversationKind,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
     Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MeetingEdit, MessageExtras,
     PersonAvailability, PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo,
@@ -23,8 +24,10 @@ use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInp
 
 use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
+use super::meeting_options;
 use crate::activity::{Kind, server::feed_of};
 use crate::backend::Engine;
+use state::call::schedule::options_target;
 use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
 
@@ -101,6 +104,27 @@ impl AppSource {
             SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
         })?;
         (calendar.update_event(&graph_id, patch).await).map_err(failed)
+    }
+
+    async fn set_meeting_options(
+        &self,
+        meeting_id: &str,
+        changes: &BTreeMap<String, String>,
+    ) -> Result<(), SourceError> {
+        let failed = |error: calling::Error| SourceError::Failed(error.to_string());
+        let event = self.chosen_event(meeting_id).await?;
+        let target = event.as_ref().and_then(options_target).ok_or_else(|| {
+            SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
+        })?;
+        let session = self.engine()?.remote().session();
+        let before = calling::meeting_options::fetch(session, &target)
+            .await
+            .map_err(failed)?;
+        let writes = before.changes(&meeting_options::edited(before.clone(), changes));
+        calling::meeting_options::save(session, &target, &writes)
+            .await
+            .map(drop)
+            .map_err(failed)
     }
 
     /// The event with this id, of yesterday or the next two months.
@@ -424,52 +448,90 @@ impl TeamsSource for AppSource {
         end: DateTime<Utc>,
         include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
+        if include_details {
+            return self.calendar_page(start, end, 0..usize::MAX);
+        }
+        Box::pin(async move {
+            let events = (self.calendar_api()?.calendar_view(start, end).await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(events
+                .into_iter()
+                .filter(|event| !event.cancelled)
+                .map(|event| meeting_from_event(event, false))
+                .collect())
+        })
+    }
+
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async move {
             let calendar = self.calendar_api()?;
             let mut events = calendar
                 .calendar_view(start, end)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            if include_details {
-                // Cancelled events also get details: a list payload can omit the iCal UID that
-                // a sync needs to match the deletion.
-                events = stream::iter(events)
-                    .map(|mut event| async {
-                        if let Ok(details) = calendar
-                            .event_details(&event.object_id, event.ical_uid.as_deref())
-                            .await
-                        {
-                            apply_event_details(&mut event, &details);
-                        }
-                        event
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .collect()
-                    .await;
-                let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(&events))
-                    .map(|master| async {
-                        let details = calendar.event_details(&master, None).await.ok()?;
-                        Some((master, agenda_only(&details)))
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .filter_map(|agenda| async { agenda })
-                    .collect()
-                    .await;
-                for event in events.iter_mut().filter(|event| event.body_html.is_none()) {
-                    if let Some(agenda) = event
-                        .series_master_id
-                        .as_ref()
-                        .and_then(|master| agendas.get(master))
-                    {
-                        apply_event_details(event, agenda);
-                    }
+            let count = events.len();
+            let shown = &mut events[detailed.start.min(count)..detailed.end.min(count)];
+            // Cancelled events also get details: a list payload can omit the iCal UID that
+            // a sync needs to match the deletion.
+            let ids: Vec<(String, Option<String>)> = shown
+                .iter()
+                .map(|event| (event.object_id.clone(), event.ical_uid.clone()))
+                .collect();
+            let details: Vec<Option<Value>> = stream::iter(ids)
+                .map(|(id, ical_uid)| {
+                    let calendar = &calendar;
+                    async move { calendar.event_details(&id, ical_uid.as_deref()).await.ok() }
+                })
+                .buffered(DETAIL_REQUESTS)
+                .collect()
+                .await;
+            for (event, details) in shown.iter_mut().zip(&details) {
+                if let Some(details) = details {
+                    apply_event_details(event, details);
                 }
-            } else {
-                events.retain(|event| !event.cancelled);
+            }
+            let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(shown))
+                .map(|master| async {
+                    let details = calendar.event_details(&master, None).await.ok()?;
+                    Some((master, agenda_only(&details)))
+                })
+                .buffered(DETAIL_REQUESTS)
+                .filter_map(|agenda| async { agenda })
+                .collect()
+                .await;
+            for event in shown.iter_mut().filter(|event| event.body_html.is_none()) {
+                if let Some(agenda) = event
+                    .series_master_id
+                    .as_ref()
+                    .and_then(|master| agendas.get(master))
+                {
+                    apply_event_details(event, agenda);
+                }
             }
             Ok(events
                 .into_iter()
-                .map(|event| meeting_from_event(event, include_details))
+                .map(|event| meeting_from_event(event, true))
+                .collect())
+        })
+    }
+
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            let found = self.engine()?.search_gifs(&query).await;
+            let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(found
+                .into_iter()
+                .map(|gif| store::GifRecord {
+                    url: gif.url,
+                    title: gif.title,
+                    width: gif.width,
+                    height: gif.height,
+                })
                 .collect())
         })
     }
@@ -813,6 +875,64 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn set_categories<'a>(
+        &'a self,
+        meeting_id: &'a str,
+        names: Vec<String>,
+    ) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            let change = chatsvc::EventChange::Categories(names);
+            (self.calendar_api()?)
+                .change_event(meeting_id, None, &change)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn calendars(&self) -> Result<Vec<CalendarInfo>, SourceError> {
+        let calendars = store::load_calendar_accounts(&self.store).outlook_calendars;
+        Ok((calendars.into_iter())
+            .map(|calendar| CalendarInfo {
+                kind: match (calendar.group, calendar.shared) {
+                    (true, _) => "group",
+                    (false, true) => "shared",
+                    (false, false) => "mailbox",
+                },
+                id: calendar.id,
+                title: calendar.name,
+                shown: calendar.selected,
+            })
+            .collect())
+    }
+
+    fn other_calendar<'a>(
+        &'a self,
+        calendar_id: &'a str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> SourceFuture<'a, Vec<Meeting>> {
+        Box::pin(async move {
+            let accounts = store::load_calendar_accounts(&self.store);
+            let known = (accounts.outlook_calendars.into_iter())
+                .find(|calendar| calendar.id == calendar_id)
+                .ok_or_else(|| SourceError::Failed("the calendar is gone".to_owned()))?;
+            let calendar = chatsvc::OtherCalendar {
+                id: known.id,
+                name: known.name,
+                group: known.group,
+                owned: !known.shared,
+            };
+            let events = (self.calendar_api()?)
+                .other_calendar_view(&calendar, start, end)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok((events.into_iter())
+                .filter(|event| !event.cancelled)
+                .map(|event| meeting_from_event(event, false))
+                .collect())
+        })
+    }
+
     fn meeting<'a>(&'a self, meeting_id: &'a str) -> SourceFuture<'a, Option<Meeting>> {
         Box::pin(async move {
             let Some(mut event) = self.chosen_event(meeting_id).await? else {
@@ -824,7 +944,23 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             apply_event_details(&mut event, &details);
-            Ok(Some(meeting_from_event(event, true)))
+            let options = match options_target(&event) {
+                Some(target) => {
+                    let session = self.engine()?.remote().session();
+                    match calling::meeting_options::fetch(session, &target).await {
+                        Ok(options) => meeting_options::named(&options),
+                        Err(error) => {
+                            log::warn!("meeting options not read: {error}");
+                            BTreeMap::new()
+                        }
+                    }
+                }
+                None => BTreeMap::new(),
+            };
+            Ok(Some(Meeting {
+                options,
+                ..meeting_from_event(event, true)
+            }))
         })
     }
 
@@ -834,6 +970,7 @@ impl TeamsSource for AppSource {
             Ok(event.map(|event| Invitation {
                 own: event.response == ResponseType::Organizer,
                 meeting: event.is_meeting(),
+                online: event.online,
                 cancelled: event.cancelled,
                 title: event.subject,
                 start: event.start,
@@ -899,6 +1036,7 @@ impl TeamsSource for AppSource {
                     Ok(())
                 }
                 ReviewedChange::Leave => engine.leave_chat(conversation_id).await,
+                ReviewedChange::ClearHistory => engine.remove_chat_history(conversation_id).await,
                 ReviewedChange::PinMessage {
                     message_id,
                     pinned: true,
@@ -935,7 +1073,13 @@ impl TeamsSource for AppSource {
                         .await
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
+                ReviewedChange::AddFiles {
+                    channel_id, files, ..
+                } => add_files(engine.as_ref(), &channel_id, files).await,
                 ReviewedChange::EditMeeting(edit) => return self.edit_meeting(&edit).await,
+                ReviewedChange::SetMeetingOptions { meeting, options } => {
+                    return self.set_meeting_options(&meeting.id, &options).await;
+                }
                 ReviewedChange::ForwardMeeting(forward) => {
                     let people = (forward.to.iter()).map(|address| chatsvc::Attendee {
                         name: address.clone(),
@@ -1382,6 +1526,7 @@ fn meeting_from_event(event: CalendarEvent, include_details: bool) -> Meeting {
         location: include_details.then_some(event.location).flatten(),
         description,
         attendees,
+        options: BTreeMap::new(),
     }
 }
 
@@ -1393,6 +1538,20 @@ fn attendee_response(response: ResponseType) -> &'static str {
         ResponseType::Declined => "declined",
         ResponseType::NotResponded => "none",
     }
+}
+
+async fn add_files(
+    engine: &Engine,
+    channel_id: &str,
+    files: Vec<mcp::ProposalFile>,
+) -> teams_core::Result<()> {
+    let folder = engine.channel_library_root(channel_id).await?.folder();
+    for file in files {
+        engine
+            .upload_to_library(&folder, &file.name, &file.bytes, |_| {})
+            .await?;
+    }
+    Ok(())
 }
 
 /// The pin itself has to be named too, and only Teams knows it.

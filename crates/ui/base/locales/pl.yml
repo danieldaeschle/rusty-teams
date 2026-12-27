@@ -260,6 +260,8 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.
@@ -276,6 +278,8 @@ settings:
     os_sso: "Loguj się kontem systemu Windows"
     os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
+    teams_links: "Otwieraj linki Teams w Rusty Teams"
+    teams_links_detail: "Linki do spotkań i czatów z innych aplikacji otwierają się tutaj. Po włączeniu otworzą się ustawienia Windows, gdzie wybierasz Rusty Teams dla linków MSTEAMS"
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
     show_in_tray: Pokazuj ikonę w zasobniku
@@ -353,6 +357,8 @@ settings:
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
+    use_teams_sound: "Używaj dźwięku Teams dla powiadomień"
+    use_teams_sound_detail: "Wyłączone: system odtwarza własny dźwięk alertu dla powiadomień na pulpicie"
     urgent_sounds: Odtwarzaj dźwięki z pilnymi powiadomieniami i powiadomieniami od kontaktów priorytetowych
     call_sounds: "Odtwarzaj dźwięki przy połączeniach przychodzących, prośbach o dołączenie i powiadomieniach o rozpoczęciu spotkania"
     busy_sounds: "Odtwarzaj dźwięki, gdy mam status Zajęty lub jestem na spotkaniu"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
     removing: "Usuwanie..."
     organize: "Porządkowanie mojej listy czatów"
-    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Nikt inny tego nie widzi"
+    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Zmienia też, kogo obserwujesz, oraz szybkie wybieranie. Nikt inny tego nie widzi"
     manage: "Zmienianie czatów grupowych"
     manage_detail: "Polecenie „teams” może rozpoczynać czaty, zmieniać nazwy czatów grupowych, dodawać i usuwać osoby, przypinać wiadomości oraz opuszczać czaty. Każdą zmianę potwierdzasz na karcie w aplikacji"
     status: "Ustawianie mojego statusu"
     status_detail: "Polecenie „teams” może ustawiać status, komunikat o statusie i miejsce pracy. Każdą zmianę potwierdzasz na karcie nad listą czatów"
     calls: "Połączenia"
     calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Nie może ich włączyć. Dzwoni do czatu tylko po Twoim potwierdzeniu"
+    runs: "Uruchomienia agentów"
+    runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
+    app_settings: "Ustawienia aplikacji"
+    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia tego urządzenia, na przykład powiadomienia, motyw, język, region i sprawdzanie pisowni. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent}: niepowodzenie - %{action} dla %{sender}"
   agent_finished: "%{agent}: gotowe - %{action} dla %{sender}"
   auto_start_failed: "Nie udało się zmienić autostartu: %{error}"
+  teams_links_failed: "Nie udało się skonfigurować linków Teams: %{error}"
   sent_picture: "Wysłano obraz"
   ends_current_call: "Odebranie kończy bieżące połączenie"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Mikrofon
     speaker: Głośnik
     mute_speaker: "Wycisz głośnik"
+    unmute_speaker: "Wyłącz wyciszenie głośnika"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Pokaż wszystkie
     show_fewer: Pokaż mniej
     series: Seria
+  filter:
+    all: "Wszystkie"
+    meetings: "Spotkania"
+    private: "Prywatne"
+    title: "Filtruj"
+    appointments: "Terminy"
+    organizer: "Jestem organizatorem"
+    attendee: "Jestem uczestnikiem"
+    canceled: "Anulowane"
+    categories: "Kategorie"
+    recurrence: "Cykliczność"
+    single: "Pojedyncze"
+    privacy: "Prywatność"
+    not_private: "Nieprywatne"
   weekday:
     mon: Poniedziałek
     tue: Wtorek
@@ -1533,6 +1559,7 @@ agents:
     output: "Wyjście"
     output_claude: "Claude stream-json - kroki na żywo"
     output_copilot: "Copilot JSON - kroki na żywo"
+    output_opencode: "OpenCode JSON"
     output_hint: "Zwykły tekst pokazuje tylko czas i ostatni wiersz."
     output_text: "Zwykły tekst - czas i ostatni wiersz"
     prompt: "Prompt"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "To jest początek rozmowy"
   no_posts: "Brak wpisów w tym kanale"
 proposal:
+  no_urgent: "W tym czacie nie można wysyłać pilnych wiadomości"
   send_and_allow: Wyślij i zezwól na
   pill_unreact: "usuń %{emoji}"
   pill_delete: "usuń tę wiadomość"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} proponuje wpis"
   proposes_forward: "%{agent} proponuje przekazać wiadomość"
   proposes_reply: "%{agent} proponuje odpowiedź"
+  proposes_messages: "%{agent} proponuje %{count} wiadomości"
+  batch_held_typing: "Wstrzymano %{count}, ponieważ %{name} pisze"
+  batch_held_reply: "Wstrzymano %{count}, ponieważ nadeszła nowa wiadomość"
+  batch_held_access: "Wstrzymano %{count}, ponieważ dostęp do zapisu wygasł"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"

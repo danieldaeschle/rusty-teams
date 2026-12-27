@@ -260,6 +260,8 @@ settings:
     weekend_detail: "Ce qu'Aujourd'hui affiche dans Semaine de travail lorsque aujourd'hui n'est pas un jour ouvré"
     weekend_next: Afficher la semaine suivante
     weekend_this: Afficher cette semaine
+    show_week_numbers: Afficher les numéros de semaine
+    show_week_numbers_detail: "Dans la vue mois et le sélecteur de date, enregistré sur cet appareil"
     open_expanded: Ouvrir les détails de la réunion dans la vue complète
     open_expanded_detail: Un clic sur une réunion ignore la petite carte
     work_hours_not_saved: "Les heures de travail n'ont pas été enregistrées dans votre boîte aux lettres."
@@ -276,6 +278,8 @@ settings:
     os_sso: "Se connecter avec le compte Windows"
     os_sso_detail: "Désactivé : Microsoft demande quel compte utiliser. S'applique à la prochaine connexion"
     open_in_background: "Ouvrir l'application en arrière-plan"
+    teams_links: "Ouvrir les liens Teams dans Rusty Teams"
+    teams_links_detail: "Les liens de réunion et de conversation d'autres applications s'ouvrent ici. L'activation ouvre les paramètres Windows, où vous choisissez Rusty Teams pour les liens MSTEAMS"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
@@ -355,6 +359,8 @@ settings:
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
+    use_teams_sound: "Utiliser le son Teams pour les notifications"
+    use_teams_sound_detail: "Désactivé : le système joue son propre son pour les notifications du bureau"
     urgent_sounds: Lire des sons pour les notifications urgentes et les contacts prioritaires
     call_sounds: Lire des sons pour les appels entrants, les demandes de participation et les notifications de début de réunion
     busy_sounds: Lire des sons lorsque je suis occupé ou en réunion
@@ -519,13 +525,17 @@ settings:
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
     removing: "Suppression..."
     organize: "Organiser ma liste de conversations"
-    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Personne d'autre ne le voit"
+    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Elle modifie aussi les personnes que vous suivez et votre numérotation abrégée. Personne d'autre ne le voit"
     manage: "Modifier les conversations de groupe"
     manage_detail: "La commande « teams » peut démarrer des conversations, renommer des conversations de groupe, ajouter et retirer des personnes, épingler des messages et quitter des conversations. Vous confirmez chaque modification sur une carte dans l'application"
     status: "Définir mon statut"
     status_detail: "La commande « teams » peut définir votre statut, votre message de statut et votre lieu de travail. Vous confirmez chaque modification sur une carte au-dessus de la liste des conversations"
     calls: "Appels"
     calls_detail: "La commande « teams » peut lire votre liste d'appels et l'appel en cours, raccrocher et désactiver le micro et la caméra. Elle ne peut pas les activer. Elle n'appelle une conversation qu'après votre confirmation"
+    runs: "Exécutions des agents"
+    runs_detail: "La commande « teams » peut lister vos agents et leurs exécutions dans les conversations autorisées, lire la réponse d'une exécution et l'arrêter. Elle ne peut pas en démarrer"
+    app_settings: "Paramètres de l'application"
+    app_settings_detail: "La commande « teams » peut lire et modifier les paramètres de cet appareil, par exemple les notifications, le thème, la langue, la région et la vérification orthographique. Elle peut aussi quitter l'application et installer les mises à jour. Elle ne peut pas modifier ce qui est autorisé ici"
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} a échoué : %{action} pour %{sender}"
   agent_finished: "%{agent} a terminé : %{action} pour %{sender}"
   auto_start_failed: "Impossible de modifier le démarrage automatique : %{error}"
+  teams_links_failed: "Impossible de configurer les liens Teams : %{error}"
   sent_picture: "A envoyé une image"
   ends_current_call: "Accepter met fin à l'appel en cours"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Microphone
     speaker: Haut-parleur
     mute_speaker: "Désactiver le haut-parleur"
+    unmute_speaker: "Réactiver le haut-parleur"
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Tout afficher
     show_fewer: Afficher moins
     series: Série
+  filter:
+    all: "Tout"
+    meetings: "Réunions"
+    private: "Privé"
+    title: "Filtrer"
+    appointments: "Rendez-vous"
+    organizer: "Je suis l’organisateur"
+    attendee: "Je suis participant"
+    canceled: "Annulé"
+    categories: "Catégories"
+    recurrence: "Périodicité"
+    single: "Unique"
+    privacy: "Confidentialité"
+    not_private: "Non privé"
   weekday:
     mon: Lundi
     tue: Mardi
@@ -1533,6 +1559,7 @@ agents:
     output: "Sortie"
     output_claude: "Claude stream-json - étapes en direct"
     output_copilot: "Copilot JSON - étapes en direct"
+    output_opencode: "OpenCode JSON"
     output_hint: "Le texte brut n'affiche que l'heure et la dernière ligne."
     output_text: "Texte brut - heure et dernière ligne"
     prompt: "Invite"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "Ceci est le début de la conversation"
   no_posts: "Aucune publication dans ce canal pour le moment"
 proposal:
+  no_urgent: "Les messages urgents ne sont pas possibles dans cette conversation"
   send_and_allow: Envoyer et autoriser pendant
   pill_unreact: "retirer %{emoji}"
   pill_delete: "supprimer ce message"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} propose une publication"
   proposes_forward: "%{agent} propose de transférer un message"
   proposes_reply: "%{agent} propose une réponse"
+  proposes_messages: "%{agent} propose %{count} messages"
+  batch_held_typing: "%{count} retenu(s) car %{name} écrit"
+  batch_held_reply: "%{count} retenu(s) car un nouveau message est arrivé"
+  batch_held_access: "%{count} retenu(s) car l'accès en écriture a pris fin"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"

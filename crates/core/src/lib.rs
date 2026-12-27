@@ -28,6 +28,7 @@ mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod copy_restriction;
+mod custom_emoji_catalog;
 mod default_reactions;
 mod download;
 mod draft;
@@ -163,6 +164,7 @@ pub use compose_drafts::{
     scheduled_draft_record,
 };
 pub use copy_restriction::copy_blocked;
+pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
@@ -193,7 +195,7 @@ pub use graph::{
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
     MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
-pub use images::{StoredImage, data_url_image, is_account_image_url};
+pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{

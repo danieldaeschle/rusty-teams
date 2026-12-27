@@ -653,7 +653,9 @@ fn time_zone(entry: &Value) -> Option<String> {
 }
 
 fn sensitivity(entry: &Value) -> Option<String> {
-    text(entry, "sensitivity").map(|value| value.to_ascii_lowercase())
+    text(entry, "sensitivity")
+        .map(|value| value.to_ascii_lowercase())
+        .or_else(|| flag(entry, "isPrivate").then(|| "private".to_owned()))
 }
 
 fn response_type(entry: &Value) -> ResponseType {
@@ -938,7 +940,9 @@ fn series_flag(entry: &Value) -> bool {
         .get("seriesMasterId")
         .and_then(Value::as_str)
         .is_some()
-        || entry.get("recurrence").is_some()
+        || entry
+            .get("recurrence")
+            .is_some_and(|value| !value.is_null())
 }
 
 fn series_master_id(entry: &Value) -> Option<String> {
@@ -1558,6 +1562,34 @@ mod tests {
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
         assert_eq!(events[0].appointment, Some(true));
+    }
+
+    #[test]
+    fn a_teams_private_flag_reads_as_private_sensitivity() {
+        let entry = |id: &str, private: bool| {
+            serde_json::json!({
+                "objectId": id,
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "isPrivate": private
+            })
+        };
+        let body = serde_json::json!({"value": [entry("a", true), entry("b", false)]});
+        let events = parse_calendar_events(&body);
+        assert_eq!(events[0].sensitivity.as_deref(), Some("private"));
+        assert_eq!(events[1].sensitivity, None);
+    }
+
+    #[test]
+    fn a_null_recurrence_is_no_series() {
+        let body = serde_json::json!({"value": [{
+            "objectId": "a",
+            "startTime": "2026-10-12T08:30:00Z",
+            "endTime": "2026-10-12T09:00:00Z",
+            "type": "singleInstance",
+            "recurrence": null
+        }]});
+        assert!(!parse_calendar_events(&body)[0].series);
     }
 
     #[test]

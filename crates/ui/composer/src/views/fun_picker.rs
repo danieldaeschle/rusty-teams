@@ -292,8 +292,7 @@ impl FunPicker {
 
     /// An account without org emoji has no switch for them.
     fn has_custom_emoji(&self, cx: &App) -> bool {
-        let app = self.app.read(cx);
-        !app.custom_emoji.is_empty() || app.custom_emoji_loading()
+        self.app.read(cx).has_custom_emoji_switch()
     }
 
     fn set_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -334,7 +333,7 @@ impl FunPicker {
     }
 
     fn rebuild_emoji_rows(&mut self, cx: &App) {
-        let custom = &self.app.read(cx).custom_emoji;
+        let custom = &self.app.read(cx).offered_custom_emoji();
         self.emoji_rows = if self.custom_only {
             chunked(matching_custom(&self.query, custom))
         } else {
@@ -350,7 +349,7 @@ impl FunPicker {
                 self.rebuild_emoji_rows(cx);
                 cx.notify();
             }
-            AppEvent::Images(_) if !self.app.read(cx).custom_emoji.is_empty() => cx.notify(),
+            AppEvent::Images(_) if self.app.read(cx).has_offered_custom_emoji() => cx.notify(),
             _ => {}
         }
     }

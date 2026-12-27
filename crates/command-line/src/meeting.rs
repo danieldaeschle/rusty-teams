@@ -1,13 +1,31 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Local, NaiveTime, Utc};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::arguments::{Extents, Off, asked, list, word};
+use crate::arguments::{Extents, Off, Switch, asked, list, word};
 use crate::client::Client;
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
 use crate::time;
 use crate::write::{self, Review};
+
+#[derive(Debug, Subcommand)]
+pub enum CalendarVerb {
+    /// Those of your mailbox besides your own, shared ones and those of your groups.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Ticks a calendar in the app or unticks it. Only you see it.
+    Set {
+        /// Its `id` in `calendar list -o json`.
+        calendar: String,
+        #[arg(long, value_name = "on|off")]
+        shown: Switch,
+    },
+}
 
 #[derive(Debug, Subcommand)]
 pub enum MeetingVerb {
@@ -19,6 +37,9 @@ pub enum MeetingVerb {
         /// At most 62 days after --since. +7d is in 7 days.
         #[arg(long, value_name = "T", value_parser = time::parse)]
         until: Option<DateTime<Utc>>,
+        /// Of this calendar, as in `calendar list`, and not of your own.
+        #[arg(long)]
+        calendar: Option<String>,
         #[command(flatten)]
         extents: Extents,
     },
@@ -36,7 +57,8 @@ pub enum MeetingVerb {
         review: Review,
     },
     /// Changes a meeting you organize, of a series only this one. Everybody invited hears of it.
-    /// You confirm it in the app.
+    /// You confirm it in the app. Categories are only yours, so they work for every meeting and
+    /// at once.
     #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
     Set {
         /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
@@ -56,6 +78,13 @@ pub enum MeetingVerb {
         /// Replaces the text of the invitation, or - to read it from the input.
         #[arg(long, value_name = "TEXT", group = "change")]
         description: Option<String>,
+        /// Exactly these categories. "" takes them all away.
+        #[arg(long, value_name = "NAME", num_args = 1.., group = "change")]
+        category: Option<Vec<String>>,
+        /// Teams options of the meeting, of a series for all of them: lobby=me, mic=off.
+        /// `meeting get` shows the names and values. Several at once, but nothing else with them.
+        #[arg(long, value_name = "NAME=VALUE", num_args = 1.., group = "change", value_parser = option)]
+        option: Vec<(String, String)>,
         #[command(flatten)]
         review: Review,
     },
@@ -199,11 +228,13 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
         MeetingVerb::List {
             since,
             until,
+            calendar,
             extents,
         } => {
             let asked = asked([
                 ("since", json!(since.unwrap_or_else(today))),
                 ("until", json!(until)),
+                ("calendar", json!(calendar)),
             ]);
             list(
                 &client,
@@ -261,11 +292,14 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             invite,
             location,
             description,
+            category,
+            option,
             review,
         } => {
             let description = description
                 .map(|text| write::text(Some(text)))
                 .transpose()?;
+            let private = category.is_some();
             let asked = json!({
                 "meeting": meeting,
                 "title": title,
@@ -274,7 +308,13 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
                 "invite": invite,
                 "location": location,
                 "description": description,
+                "categories": category,
+                "options": option.into_iter().collect::<BTreeMap<_, _>>(),
             });
+            if private {
+                let done = client.ask("meeting", "set", &asked).await?;
+                return printer.single(&done, fields);
+            }
             write::run(&client, ["meeting", "set"], &asked, &review, printer).await
         }
         MeetingVerb::Forward {
@@ -304,6 +344,37 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             write::run(&client, ["meeting", "respond"], &asked, &review, printer).await
         }
     }
+}
+
+fn option(text: &str) -> Result<(String, String), String> {
+    let (name, value) = text
+        .split_once('=')
+        .ok_or("an option is written NAME=VALUE, for example lobby=me")?;
+    Ok((name.trim().to_owned(), value.trim().to_owned()))
+}
+
+pub async fn calendar(verb: CalendarVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let extents = match verb {
+        CalendarVerb::List { extents } => extents,
+        CalendarVerb::Set { calendar, shown } => {
+            let asked = json!({"calendar": calendar, "shown": shown == Switch::On});
+            let done = client.ask("calendar", "set", &asked).await?;
+            return printer.single(&done, fields);
+        }
+    };
+    list(
+        &client,
+        ["calendar", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            format!("{}  {}  {}", part("title"), part("kind"), part("id"))
+        },
+    )
+    .await
 }
 
 fn today() -> DateTime<Utc> {

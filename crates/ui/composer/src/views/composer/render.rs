@@ -844,7 +844,9 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(this.selection(cx).start, window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx)
+                    || this.leave_code_block(this.selection(cx).start, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))

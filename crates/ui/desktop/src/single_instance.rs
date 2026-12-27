@@ -109,7 +109,10 @@ fn launch_activation_token() -> Option<String> {
 fn received(message: &[u8]) {
     let message = String::from_utf8_lossy(message);
     if let Some(command) = message.strip_prefix(BACKGROUND_PREFIX) {
-        deliver_in_background(command.trim());
+        let command = command.trim();
+        if !command.is_empty() {
+            deliver_in_background(command);
+        }
         return;
     }
     let (token, command) = decode(&message);
@@ -130,7 +133,8 @@ pub fn deliver(command: &str) {
     WAKER.wake();
 }
 
-/// Send directly: even a probe connection on Unix looks like an empty launch.
+/// Send directly without activating the main window. Unix liveness probes use
+/// the same prefix, so their empty command cannot look like a foreground launch.
 pub fn forward_in_background(name: &str, command: &str) {
     platform::notify_primary(name, &format!("{BACKGROUND_PREFIX}{command}"));
 }
@@ -562,11 +566,24 @@ mod platform {
         bound
     }
 
+    /// Current receivers ignore the empty background command. Older ones may
+    /// wake, but still queue no command or activation. Connect success alone
+    /// decides liveness: a reset during the best-effort write must not make a
+    /// live socket look stale.
+    fn probe(path: &Path) -> bool {
+        let Ok(mut stream) = UnixStream::connect(path) else {
+            return false;
+        };
+        let _ = stream.write_all(super::BACKGROUND_PREFIX.as_bytes());
+        drop(stream);
+        true
+    }
+
     fn listen(path: &PathBuf) -> Bound {
         match UnixListener::bind(path) {
             Ok(listener) => Bound::Listening(listener),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
-                if UnixStream::connect(path).is_ok() {
+                if probe(path) {
                     return Bound::Taken;
                 }
                 let _ = std::fs::remove_file(path);
@@ -595,7 +612,7 @@ mod platform {
 
     pub fn is_running(name: &str) -> bool {
         let path = socket_path(name);
-        trusted_directory(&path) && UnixStream::connect(path).is_ok()
+        trusted_directory(&path) && probe(&path)
     }
 
     pub fn notify_primary(name: &str, command: &str) {
@@ -717,6 +734,38 @@ mod tests {
         assert!(!platform::trusted_directory(&socket));
         mode(0o755);
         assert!(!platform::trusted_directory(&socket));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_probes_do_not_activate_the_running_window() {
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let _forwarding = forwarding();
+        let name = format!("rusty-teams-probe-{}", std::process::id());
+        let _cleanup = Cleanup(platform::socket_path(&name));
+        assert_eq!(claim(&name, false, &Launch::default()), Claim::Primary);
+
+        assert!(is_running(&name));
+        forward_in_background(&name, "status-barrier");
+        assert_eq!(wait_for_commands(), ["status-barrier"]);
+        assert!(!take_activation());
+
+        assert!(!platform::try_become_primary(&name));
+        forward_in_background(&name, "bind-barrier");
+        assert_eq!(wait_for_commands(), ["bind-barrier"]);
+        assert!(!take_activation());
+
+        // A real empty foreground launch still raises the window.
+        platform::notify_primary(&name, "");
+        forward_in_background(&name, "foreground-barrier");
+        assert_eq!(wait_for_commands(), ["foreground-barrier"]);
+        assert!(take_activation());
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddPeople(_) => "state.label.add_people",
         ReviewedChange::RemovePeople(_) => "state.label.remove_from_chat",
         ReviewedChange::Leave => "state.label.leave_chat",
+        ReviewedChange::ClearHistory => "state.label.remove_history",
         ReviewedChange::PinMessage { pinned: true, .. } => "message_menu.pin",
         ReviewedChange::PinMessage { pinned: false, .. } => "message_menu.unpin",
         ReviewedChange::NewChat { .. } => "sidebar.new_chat",
@@ -47,6 +48,8 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::DeleteMeeting { cancels: false, .. } => "common.delete",
         ReviewedChange::ForwardMeeting(_) => "calendar.peek.forward",
         ReviewedChange::EditMeeting(_) => "calls.meeting.edit_title",
+        ReviewedChange::SetMeetingOptions { .. } => "calls.options.title",
+        ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
     })
@@ -56,7 +59,8 @@ pub fn button_label(change: &ReviewedChange) -> String {
     match change {
         ReviewedChange::SetStatus(_)
         | ReviewedChange::SetAbsence(_)
-        | ReviewedChange::ClearAbsence => tr("common.save"),
+        | ReviewedChange::ClearAbsence
+        | ReviewedChange::SetMeetingOptions { .. } => tr("common.save"),
         change => action_label(change),
     }
 }
@@ -231,6 +235,7 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
     match change {
         ReviewedChange::Rename(title) => Some(title.clone()),
         ReviewedChange::PinMessage { preview, .. } => Some(preview.clone()),
+        ReviewedChange::ClearHistory => Some(tr("chat_menu.remove_history_text")),
         ReviewedChange::NewChat { people, title } => {
             let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
             let names = names.join(", ");
@@ -254,6 +259,25 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             Some(meeting_detail(&meeting.title, meeting.start, []))
         }
         ReviewedChange::EditMeeting(edit) => Some(edit_detail(edit)),
+        ReviewedChange::SetMeetingOptions { meeting, options } => {
+            let mut lines = vec![meeting_detail(&meeting.title, meeting.start, [])];
+            lines.extend(super::meeting_options::detail(options));
+            Some(lines.join("\n"))
+        }
+        ReviewedChange::AddFiles { channel, files, .. } => {
+            let size = |file: &mcp::ProposalFile| {
+                app_base::format::file_size_label(file.bytes.len() as u64)
+            };
+            let lines = files
+                .iter()
+                .map(|file| format!("{} ({})", file.name, size(file)));
+            Some(
+                std::iter::once(channel.clone())
+                    .chain(lines)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
         ReviewedChange::ForwardMeeting(forward) => {
             let people = tr_with("forward.to", &[("title", &forward.to.join(", "))]);
             Some(meeting_detail(

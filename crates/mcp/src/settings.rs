@@ -44,10 +44,12 @@ pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalSer
         return Ok(None);
     };
     let policy = parse(&settings);
-    Ok(policy.enabled.then_some(LocalServer {
-        port: policy.port,
-        token,
-    }))
+    Ok(
+        (policy.enabled && !token.is_empty()).then_some(LocalServer {
+            port: policy.port,
+            token,
+        }),
+    )
 }
 
 pub fn save(store: &Store, policy: &AgentPolicy) {
@@ -115,6 +117,8 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("manage", policy.manage.to_string()),
         ("status", policy.status.to_string()),
         ("calls", policy.calls.to_string()),
+        ("runs", policy.runs.to_string()),
+        ("settings", policy.settings.to_string()),
     ]
     .iter()
     .map(|(key, value)| format!("{key}={value}"))
@@ -144,6 +148,8 @@ fn parse(text: &str) -> AgentPolicy {
             "manage" => policy.manage = flag,
             "status" => policy.status = flag,
             "calls" => policy.calls = flag,
+            "runs" => policy.runs = flag,
+            "settings" => policy.settings = flag,
             _ => {}
         }
     }
@@ -179,6 +185,8 @@ mod tests {
             manage: true,
             status: true,
             calls: true,
+            runs: true,
+            settings: true,
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
@@ -249,6 +257,22 @@ mod tests {
             .unwrap();
         assert_eq!(load(&store), AgentPolicy::default());
         assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn a_server_without_a_token_is_not_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let store = Store::open(&path).unwrap();
+        let policy = AgentPolicy {
+            enabled: true,
+            ..AgentPolicy::default()
+        };
+        save(&store, &policy);
+        store.set_meta(TOKEN_KEY, "").unwrap();
+        assert!(local_server(&path).unwrap().is_none());
+        let token = load_or_create_token(&store).unwrap();
+        assert_eq!(local_server(&path).unwrap().unwrap().token, token);
     }
 
     #[test]

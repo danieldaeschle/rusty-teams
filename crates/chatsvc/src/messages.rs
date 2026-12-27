@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use session::{ApiResponse, IC3, Method, Request, Scope, Session};
 
 use crate::error::{Error, Result};
@@ -159,7 +159,8 @@ impl<T: MessageTransport> Messages<T> {
     }
 
     /// `mentions` is the JSON text of the chatsvc mention entries for the spans in `html`.
-    /// The PUT replaces all properties, so subjects and the `qtdMsgs` JSON must be sent again.
+    /// The PUT replaces all properties: what the message has besides these is read first and sent
+    /// again, or its files, cards, links and importance would be gone for everybody.
     pub async fn edit_message_with_mentions(
         &self,
         conversation: &ConversationRef,
@@ -170,7 +171,8 @@ impl<T: MessageTransport> Messages<T> {
         qtd_msgs: Option<&str>,
     ) -> Result<()> {
         let url = self.message_url(conversation, message_id);
-        let mut body = edit_body(message_id, html);
+        let current = self.current_properties(&url).await?;
+        let mut body = edit_body(message_id, html, kept_properties(&current, html));
         if let Some(mentions) = mentions {
             body["properties"]["mentions"] = json!(mentions);
         }
@@ -366,6 +368,17 @@ impl<T: MessageTransport> Messages<T> {
         ensure_success(&answer)
     }
 
+    /// Without them nothing is written: an edit that loses a file is worse than none.
+    async fn current_properties(&self, url: &str) -> Result<Value> {
+        let mut answer = self.transport.send(Request::get(url)).await?;
+        if answer.status == 404 {
+            tokio::time::sleep(self.retry_delay).await;
+            answer = self.transport.send(Request::get(url)).await?;
+        }
+        ensure_success(&answer)?;
+        Ok(answer.body["properties"].take())
+    }
+
     async fn put(&self, url: &str, body: &Value) -> Result<ApiResponse> {
         self.transport
             .send(Request::with_body(Method::Put, url, body.clone()))
@@ -373,14 +386,69 @@ impl<T: MessageTransport> Messages<T> {
     }
 }
 
-fn edit_body(message_id: &str, html: &str) -> Value {
+fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
+    let edited_at = Utc::now().timestamp_millis().to_string();
+    properties.insert("edittime".to_owned(), json!(edited_at));
     json!({
         "id": message_id,
         "content": html,
         "messagetype": "RichText/Html",
         "contenttype": "text",
-        "properties": {"edittime": Utc::now().timestamp_millis().to_string()},
+        "properties": properties,
     })
+}
+
+/// What a client writes into a message. The service makes the others itself, such as the
+/// reactions and the language.
+const KEPT_ON_EDIT: [&str; 8] = [
+    "importance",
+    "subject",
+    "title",
+    "files",
+    "cards",
+    "links",
+    "formatVariant",
+    "crossPostId",
+];
+/// Where a forwarded message comes from. Several have a number behind the name.
+const FORWARD_CONTEXT: &str = "originalMessageContext";
+const MENTION_TYPE: &str = "schema.skype.com/Mention";
+
+fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
+    let kept = |name: &str| {
+        KEPT_ON_EDIT.contains(&name)
+            || name.starts_with(FORWARD_CONTEXT)
+            // For the spans that are still in the text; new ones replace them.
+            || (name == "mentions" && html.contains(MENTION_TYPE))
+    };
+    let current = current.as_object().into_iter().flatten();
+    let mut properties: Map<String, Value> = current
+        .filter(|(name, value)| kept(name) && !value.is_null())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if let Some(links) = properties.get_mut("links") {
+        *links = links_in(links, html);
+    }
+    properties
+}
+
+/// The previews of the links that are still in the text.
+fn links_in(links: &Value, html: &str) -> Value {
+    let listed: Option<Vec<Value>> = match links {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        list => serde_json::from_value(list.clone()).ok(),
+    };
+    let Some(mut listed) = listed else {
+        return links.clone();
+    };
+    listed.retain(|link| {
+        let url = link["url"].as_str().or(link["itemid"].as_str());
+        url.is_none_or(|url| html.contains(url) || html.contains(&url.replace('&', "&amp;")))
+    });
+    match links {
+        Value::String(_) => json!(Value::Array(listed).to_string()),
+        _ => Value::Array(listed),
+    }
 }
 
 pub(crate) fn message_body(

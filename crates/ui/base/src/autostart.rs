@@ -13,6 +13,8 @@ const BUNDLE_ID: &str = "app.rusty-teams.teams";
 pub struct StartupSettings {
     pub auto_start: bool,
     pub open_in_background: bool,
+    /// Offered to Windows as an app for Teams links.
+    pub teams_links: bool,
 }
 
 impl StartupSettings {
@@ -21,6 +23,7 @@ impl StartupSettings {
             auto_start: read_system && is_enabled(&crate::app_name()),
             open_in_background: store.meta(BACKGROUND_META_KEY).ok().flatten().as_deref()
                 == Some("1"),
+            teams_links: read_system && crate::link_handler::is_offered(),
         }
     }
 
@@ -398,6 +401,7 @@ mod tests {
         let settings = StartupSettings {
             auto_start: true,
             open_in_background: true,
+            teams_links: false,
         };
         settings.save_background(&store);
         assert!(StartupSettings::load(&store, false).open_in_background);

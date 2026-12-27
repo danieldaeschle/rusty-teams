@@ -51,6 +51,11 @@ pub fn scan_clis() -> Vec<CliHit> {
             build: AgentProfile::hermes_host,
             cursor: false,
         },
+        Template {
+            names: &["opencode"],
+            build: AgentProfile::opencode_host,
+            cursor: false,
+        },
     ];
     templates
         .into_iter()

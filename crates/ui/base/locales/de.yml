@@ -260,6 +260,8 @@ settings:
     weekend_detail: "Was Heute in der Arbeitswoche zeigt, wenn heute kein Arbeitstag ist"
     weekend_next: Nächste Woche zeigen
     weekend_this: Diese Woche zeigen
+    show_week_numbers: Wochennummern anzeigen
+    show_week_numbers_detail: In der Monatsansicht und der Datumsauswahl, auf diesem Gerät gespeichert
     open_expanded: Besprechungsdetails in der vollen Ansicht öffnen
     open_expanded_detail: Ein Klick auf eine Besprechung überspringt die kleine Karte
     work_hours_not_saved: Die Arbeitszeit wurde nicht im Postfach gespeichert.
@@ -276,6 +278,8 @@ settings:
     os_sso: "Mit dem Windows-Konto anmelden"
     os_sso_detail: "Aus: Microsoft fragt, welches Konto verwendet werden soll. Gilt ab der nächsten Anmeldung"
     open_in_background: Anwendung im Hintergrund starten
+    teams_links: "Teams-Links in Rusty Teams öffnen"
+    teams_links_detail: "Besprechungs- und Chatlinks aus anderen Apps öffnen sich hier. Beim Einschalten öffnen sich die Windows-Einstellungen, dort wählen Sie Rusty Teams für MSTEAMS-Links"
     reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
     reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
     show_in_tray: Symbol im Infobereich anzeigen
@@ -355,6 +359,8 @@ settings:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
+    use_teams_sound: "Teams-Ton für Benachrichtigungen verwenden"
+    use_teams_sound_detail: "Aus: Das System spielt seinen eigenen Hinweiston für Desktop-Benachrichtigungen ab"
     urgent_sounds: Töne bei dringenden und Prioritätskontakt-Benachrichtigungen
     call_sounds: "Töne bei eingehenden Anrufen, Beitrittsanfragen und Besprechungsstarts"
     busy_sounds: "Töne abspielen, wenn ich beschäftigt bin oder in einer Besprechung"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."
     removing: "Wird entfernt..."
     organize: "Meine Chatliste ordnen"
-    organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Niemand sonst merkt es"
+    organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Er ändert auch, wem Sie folgen, und Ihre Kurzwahl. Niemand sonst merkt es"
     manage: "Gruppenchats ändern"
     manage_detail: "Der Befehl «teams» kann Chats starten, Gruppenchats umbenennen, Personen hinzufügen und entfernen, Nachrichten anheften und Chats verlassen. Sie bestätigen jede Änderung auf einer Karte in der App"
     status: "Meinen Status setzen"
     status_detail: "Der Befehl «teams» kann Ihren Status, Ihre Statusmeldung und Ihren Arbeitsort setzen. Sie bestätigen jede Änderung auf einer Karte über der Chatliste"
     calls: "Anrufe"
     calls_detail: "Der Befehl «teams» kann Ihre Anrufliste und den laufenden Anruf lesen, auflegen und Mikrofon und Kamera ausschalten. Einschalten kann er sie nicht. Einen Chat ruft er nur an, wenn Sie es bestätigen"
+    runs: "Agent-Ausführungen"
+    runs_detail: "Der Befehl «teams» kann Ihre Agents und deren Ausführungen in den erlaubten Chats auflisten, die Antwort einer Ausführung lesen und sie stoppen. Starten kann er keine"
+    app_settings: "App-Einstellungen"
+    app_settings_detail: "Der Befehl «teams» kann Einstellungen dieses Geräts lesen und ändern, zum Beispiel Benachrichtigungen, Design, Sprache, Region und Rechtschreibprüfung. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
     review: "Vor dem Senden prüfen"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} fehlgeschlagen: %{action} für %{sender}"
   agent_finished: "%{agent} abgeschlossen: %{action} für %{sender}"
   auto_start_failed: "Autostart konnte nicht geändert werden: %{error}"
+  teams_links_failed: "Teams-Links konnten nicht eingerichtet werden: %{error}"
   sent_picture: "Hat ein Bild gesendet"
   ends_current_call: "Annehmen beendet den laufenden Anruf"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Mikrofon
     speaker: Lautsprecher
     mute_speaker: "Lautsprecher stummschalten"
+    unmute_speaker: "Stummschaltung des Lautsprechers aufheben"
     return_main: Zur Hauptbesprechung zurück
     breakout_room: Breakout-Raum
     on_hold: Gehalten
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
     series: Serie
+  filter:
+    all: "Alle"
+    meetings: "Besprechungen"
+    private: "Privat"
+    title: "Filtern"
+    appointments: "Termine"
+    organizer: "Ich bin Organisator"
+    attendee: "Ich bin Teilnehmer"
+    canceled: "Abgesagt"
+    categories: "Kategorien"
+    recurrence: "Serientyp"
+    single: "Einzeln"
+    privacy: "Datenschutz"
+    not_private: "Nicht privat"
   weekday:
     mon: Montag
     tue: Dienstag
@@ -1533,6 +1559,7 @@ agents:
     output: "Ausgabe"
     output_claude: "Claude stream-json - Live-Schritte"
     output_copilot: "Copilot JSON - Live-Schritte"
+    output_opencode: "OpenCode JSON"
     output_hint: "Klartext zeigt nur die Zeit und die letzte Zeile."
     output_text: "Klartext - Zeit und letzte Zeile"
     prompt: "Prompt"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "Dies ist der Anfang der Unterhaltung"
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
+  no_urgent: "In diesem Chat sind keine dringenden Nachrichten möglich"
   send_and_allow: Senden und erlauben für
   pill_unreact: "%{emoji} entfernen"
   pill_delete: "diese Nachricht löschen"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_forward: "%{agent} schlägt vor, eine Nachricht weiterzuleiten"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
+  proposes_messages: "%{agent} schlägt %{count} Nachrichten vor"
+  batch_held_typing: "%{count} zurückgehalten, da %{name} schreibt"
+  batch_held_reply: "%{count} zurückgehalten, da eine neue Nachricht eingegangen ist"
+  batch_held_access: "%{count} zurückgehalten, da der Schreibzugriff beendet wurde"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   read_only: "schreibgeschützter Modus"

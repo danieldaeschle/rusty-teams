@@ -389,7 +389,7 @@ fn to_calendar_event(
         is_series_master: false,
         last_modified: None,
         time_zone: None,
-        sensitivity: None,
+        sensitivity: parsed.private.then(|| "private".to_owned()),
         response,
         show_as: if parsed.transparent {
             ShowAs::Free
@@ -531,6 +531,15 @@ pub fn href_from_object_id(object_id: &str) -> &str {
 mod object_id_tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_private_class_is_read_as_private_sensitivity() {
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261111T090000Z\r\n\
+                   CLASS:PRIVATE\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let parsed = &crate::ical::parse_calendar(ics)[0];
+        let event = super::to_calendar_event(parsed, "acc", "cal", None);
+        assert_eq!(event.sensitivity.as_deref(), Some("private"));
+    }
 
     #[test]
     fn series_occurrences_get_distinct_ids() {

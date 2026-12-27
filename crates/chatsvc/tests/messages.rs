@@ -10,6 +10,8 @@ use session::{ApiResponse, Method, Request};
 struct Mock {
     answers: Mutex<VecDeque<u16>>,
     requests: Mutex<Vec<Request>>,
+    /// What a read of a message answers.
+    message: Value,
 }
 
 impl Mock {
@@ -17,6 +19,7 @@ impl Mock {
         Mock {
             answers: Mutex::new(statuses.iter().copied().collect()),
             requests: Mutex::new(Vec::new()),
+            message: Value::Null,
         }
     }
 
@@ -27,6 +30,7 @@ impl Mock {
 
 impl chatsvc::messages::MessageTransport for &Mock {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        let read = request.method == Method::Get;
         self.requests.lock().unwrap().push(request);
         Ok(ApiResponse {
             status: self
@@ -35,7 +39,11 @@ impl chatsvc::messages::MessageTransport for &Mock {
                 .unwrap()
                 .pop_front()
                 .expect("mock exhausted"),
-            body: Value::Null,
+            body: if read {
+                self.message.clone()
+            } else {
+                Value::Null
+            },
             retry_after: None,
         })
     }
@@ -49,19 +57,21 @@ const BASE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/c
 
 #[tokio::test]
 async fn edit_chat_puts_the_message_object() {
-    let mock = Mock::new(&[200]);
+    let mock = Mock::new(&[200, 200]);
     messages(&mock)
         .edit_message(&ConversationRef::chat("19:a@thread.v2"), "m1", "<p>hi</p>")
         .await
         .unwrap();
     let requests = mock.requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].method, Method::Put);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, Method::Get);
+    assert_eq!(requests[0].url, requests[1].url);
+    assert_eq!(requests[1].method, Method::Put);
     assert_eq!(
         requests[0].url,
         format!("{BASE}/19%3Aa%40thread.v2/messages/m1")
     );
-    let body = requests[0].body.as_ref().unwrap();
+    let body = requests[1].body.as_ref().unwrap();
     assert_eq!(body["id"], "m1");
     assert_eq!(body["content"], "<p>hi</p>");
     assert_eq!(body["messagetype"], "RichText/Html");
@@ -78,7 +88,7 @@ async fn edit_chat_puts_the_message_object() {
 
 #[tokio::test]
 async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_subject() {
-    let mock = Mock::new(&[200]);
+    let mock = Mock::new(&[200, 200]);
     let quoted = r#"[{"messageId":"42","sender":"8:orgid:ada","time":42}]"#;
     messages(&mock)
         .edit_message_with_mentions(
@@ -92,8 +102,8 @@ async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_s
         .await
         .unwrap();
     let requests = mock.requests();
-    let properties = &requests[0].body.as_ref().unwrap()["properties"];
-    assert_eq!(requests[0].method, Method::Put);
+    let properties = &requests[1].body.as_ref().unwrap()["properties"];
+    assert_eq!(requests[1].method, Method::Put);
     assert_eq!(properties["qtdMsgs"], quoted);
     assert_eq!(properties["mentions"], "[]");
     assert_eq!(properties["subject"], "Plan");
@@ -101,7 +111,7 @@ async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_s
 
 #[tokio::test]
 async fn personal_messages_edit_put_keeps_the_quote_property() {
-    let mock = Mock::new(&[200]);
+    let mock = Mock::new(&[200, 200]);
     let quoted = r#"[{"messageId":"42","sender":"8:live:ada","time":42}]"#;
     let html =
         r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"></blockquote>answer"#;
@@ -115,20 +125,20 @@ async fn personal_messages_edit_put_keeps_the_quote_property() {
     .await
     .unwrap();
     let requests = mock.requests();
-    assert_eq!(requests[0].method, Method::Put);
+    assert_eq!(requests[1].method, Method::Put);
     assert!(
-        requests[0]
+        requests[1]
             .url
             .starts_with("https://teams.live.com/api/chatsvc/consumer/")
     );
-    let body = requests[0].body.as_ref().unwrap();
+    let body = requests[1].body.as_ref().unwrap();
     assert_eq!(body["content"], html);
     assert_eq!(body["properties"]["qtdMsgs"], quoted);
 }
 
 #[tokio::test]
 async fn channel_reply_encodes_the_messageid_suffix() {
-    let mock = Mock::new(&[200]);
+    let mock = Mock::new(&[200, 200]);
     messages(&mock)
         .edit_message(
             &ConversationRef::channel_reply("19:c@thread.tacv2", "root1"),
@@ -138,14 +148,14 @@ async fn channel_reply_encodes_the_messageid_suffix() {
         .await
         .unwrap();
     assert_eq!(
-        mock.requests()[0].url,
+        mock.requests()[1].url,
         format!("{BASE}/19%3Ac%40thread.tacv2%3Bmessageid%3Droot1/messages/r1")
     );
 }
 
 #[tokio::test]
 async fn channel_root_uses_the_channel_id() {
-    let mock = Mock::new(&[200]);
+    let mock = Mock::new(&[200, 200]);
     messages(&mock)
         .edit_message(
             &ConversationRef::channel_root("19:c@thread.tacv2"),
@@ -155,9 +165,88 @@ async fn channel_root_uses_the_channel_id() {
         .await
         .unwrap();
     assert_eq!(
-        mock.requests()[0].url,
+        mock.requests()[1].url,
         format!("{BASE}/19%3Ac%40thread.tacv2/messages/m1")
     );
+}
+
+#[tokio::test]
+async fn an_edit_sends_again_what_the_message_has() {
+    let preview = |url: &str| serde_json::json!({"url": url, "previewenabled": true});
+    let links = Value::Array(vec![
+        preview("https://a.example/?x=1&y=2"),
+        preview("https://gone.example/"),
+    ]);
+    let context = serde_json::json!({"messageId": 42});
+    let mut mock = Mock::new(&[200, 200]);
+    mock.message = serde_json::json!({"properties": {
+        "importance": "high",
+        "subject": "Plan",
+        "files": "[{\"itemid\":\"f1\"}]",
+        "cards": "[{\"cardClientId\":\"c1\"}]",
+        "links": links.to_string(),
+        "formatVariant": "TEAMS",
+        "originalMessageContext": context,
+        "originalMessageContext1": context,
+        "mentions": "[{\"itemid\":0}]",
+        "edittime": "1",
+        "emotions": [],
+        "languageStamp": "languages=en:99",
+        "deletetime": null,
+    }});
+    messages(&mock)
+        .edit_message(
+            &ConversationRef::chat("19:a"),
+            "m1",
+            "<a href=\"https://a.example/?x=1&amp;y=2\">link</a>",
+        )
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let mut properties = requests[1].body.as_ref().unwrap()["properties"].clone();
+    let edited_at = properties.as_object_mut().unwrap().remove("edittime");
+    assert_ne!(edited_at, Some(serde_json::json!("1")));
+    let expected = serde_json::json!({
+        "importance": "high",
+        "subject": "Plan",
+        "files": "[{\"itemid\":\"f1\"}]",
+        "cards": "[{\"cardClientId\":\"c1\"}]",
+        "links": Value::Array(vec![preview("https://a.example/?x=1&y=2")]).to_string(),
+        "formatVariant": "TEAMS",
+        "originalMessageContext": context,
+        "originalMessageContext1": context,
+    });
+    assert_eq!(properties, expected);
+}
+
+#[tokio::test]
+async fn an_edit_keeps_the_mentions_that_are_still_in_the_text() {
+    let mut mock = Mock::new(&[200, 200, 200, 200]);
+    mock.message = serde_json::json!({"properties": {"mentions": "[{\"itemid\":0}]"}});
+    let html = "<span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">Ada</span> hi";
+    let chat = ConversationRef::chat("19:a");
+    let new = "[{\"itemid\":0,\"mri\":\"8:orgid:ada\"}]";
+    for mentions in [None, Some(new)] {
+        messages(&mock)
+            .edit_message_with_mentions(&chat, "m1", html, mentions, None, None)
+            .await
+            .unwrap();
+    }
+    let sent = |index: usize| {
+        mock.requests()[index].body.as_ref().unwrap()["properties"]["mentions"].clone()
+    };
+    assert_eq!(sent(1), "[{\"itemid\":0}]");
+    assert_eq!(sent(3), new);
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_be_read_is_not_edited() {
+    let mock = Mock::new(&[500]);
+    let edited = messages(&mock)
+        .edit_message(&ConversationRef::chat("19:a"), "m1", "x")
+        .await;
+    assert!(edited.is_err());
+    assert_eq!(mock.requests().len(), 1, "nothing was written");
 }
 
 #[tokio::test]
@@ -198,19 +287,19 @@ async fn undelete_clears_the_delete_time_property_like_teams() {
 
 #[tokio::test]
 async fn edit_retries_once_on_404() {
-    let mock = Mock::new(&[404, 200]);
+    let mock = Mock::new(&[404, 200, 404, 200]);
     messages(&mock)
         .edit_message(&ConversationRef::chat("19:a"), "m1", "x")
         .await
         .unwrap();
     let requests = mock.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].url, requests[1].url);
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[2].url, requests[3].url);
 }
 
 #[tokio::test]
 async fn edit_gives_up_after_the_second_404() {
-    let mock = Mock::new(&[404, 404]);
+    let mock = Mock::new(&[200, 404, 404]);
     let error = messages(&mock)
         .edit_message(&ConversationRef::chat("19:a"), "m1", "x")
         .await
@@ -219,7 +308,7 @@ async fn edit_gives_up_after_the_second_404() {
         error,
         Error::Session(session::Error::Api { status: 404, .. })
     ));
-    assert_eq!(mock.requests().len(), 2);
+    assert_eq!(mock.requests().len(), 3);
 }
 
 #[tokio::test]

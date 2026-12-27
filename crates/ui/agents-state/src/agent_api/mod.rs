@@ -1,11 +1,14 @@
+mod agent_runs;
+mod app_requests;
+mod app_settings;
 pub mod body;
 pub mod bridge;
-mod calls;
 pub mod changes;
 mod demo;
 pub mod extras;
 pub mod files;
 pub mod image_scale;
+mod meeting_options;
 pub mod meetings;
 mod new_chat;
 pub mod pending;
@@ -26,6 +29,7 @@ use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
+pub use app_requests::AppControl;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
@@ -57,6 +61,7 @@ pub struct ProposalPicture {
 pub struct ProposalEntry {
     pub proposal: Proposal,
     pub body: Arc<Vec<crate::render::Block>>,
+    pub message_bodies: Vec<Arc<Vec<crate::render::Block>>>,
     pub mention_labels: Vec<String>,
     pub images: Vec<ProposalPicture>,
     pub status: ProposalStatus,
@@ -165,6 +170,7 @@ pub fn describe_server_error(error: &mcp::ServerError) -> String {
             "agent_api.cannot_start_server",
             &[("port", &port.to_string()), ("error", &source.to_string())],
         ),
+        mcp::ServerError::NoToken => error.to_string(),
     }
 }
 
@@ -548,6 +554,31 @@ pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
     })
 }
 
+/// Right before a draft goes out: resolves it as sent. False when the user took the right to
+/// write without a review away meanwhile; then it stays as a draft that waits for them.
+pub fn take_for_sending(proposal: &Proposal, target: store::OutboxTarget, cx: &mut App) -> bool {
+    if !proposal.direct {
+        resolve_proposal(&proposal.conversation_id, Outcome::Sent, cx);
+        return true;
+    }
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            let taken = api.hub.take_direct(proposal, target);
+            let conversation_id = &proposal.conversation_id;
+            let current = (api.proposals.get_mut(conversation_id))
+                .filter(|entry| entry.proposal.id == proposal.id);
+            if let Some(entry) = current {
+                entry.proposal.direct = false;
+                if taken {
+                    api.proposals.remove(conversation_id);
+                }
+            }
+            cx.notify();
+            taken
+        })
+    })
+}
+
 pub fn begin_upload(proposal: &Proposal, cx: &mut App) -> Option<Arc<AgentHub>> {
     handle(cx)?.update(cx, |api, cx| {
         let entry = api.proposals.get_mut(&proposal.conversation_id)?;
@@ -720,6 +751,25 @@ pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.settle_delivery(outbox_id, result);
     }
+}
+
+pub fn report_message_batch(
+    proposal_id: &str,
+    conversation_id: &str,
+    sent: Vec<String>,
+    held: Vec<String>,
+    reason: Option<String>,
+    cx: &App,
+) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .report_message_batch(proposal_id, conversation_id, sent, held, reason);
+    }
+}
+
+pub fn may_continue_direct(proposal: &Proposal, target: store::OutboxTarget, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.may_continue_direct(proposal, target))
 }
 
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
@@ -1070,10 +1120,10 @@ impl AgentApi {
             self.hub.new_chat_answered(&id, answer);
             return;
         }
-        if let mcp::UiEvent::CallAsked { id, request } = event {
+        if let mcp::UiEvent::AppAsked { id, request } = event {
             // The answer reads the app state, which can be reading this entity.
             let hub = self.hub.clone();
-            cx.defer(move |cx| hub.call_answered(id, calls::answer(request, cx)));
+            cx.defer(move |cx| hub.app_answered(id, app_requests::answer(request, cx)));
             return;
         }
         if matches!(event, mcp::UiEvent::TypedDraftChanged) {
@@ -1181,6 +1231,10 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
+        if self.token.is_empty() {
+            // It could not be read or saved when the app started.
+            self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
+        }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
         let port = self.hub.policy().port;
         self.status = ServerStatus::Starting;

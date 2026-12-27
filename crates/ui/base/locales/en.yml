@@ -260,6 +260,8 @@ settings:
     weekend_detail: What Today shows in Work week when today is not a work day
     weekend_next: Show next week
     weekend_this: Show this week
+    show_week_numbers: Show week numbers
+    show_week_numbers_detail: In the month view and the date picker, saved on this device
     open_expanded: Open meeting details in the full view
     open_expanded_detail: A click on a meeting skips the small card
     work_hours_not_saved: Work hours were not saved to your mailbox.
@@ -276,6 +278,8 @@ settings:
     os_sso: "Sign in with the Windows account"
     os_sso_detail: "Off: Microsoft asks which account to use. Applies to the next sign-in"
     open_in_background: Open application in background
+    teams_links: "Open Teams links in Rusty Teams"
+    teams_links_detail: "Meeting and chat links from other apps open here. Turning this on opens the Windows settings, where you pick Rusty Teams for MSTEAMS links"
     reopen_last_view: "Reopen where you left off"
     reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
     show_in_tray: Show icon in the tray
@@ -355,6 +359,8 @@ settings:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
+    use_teams_sound: Use Teams sound for notifications
+    use_teams_sound_detail: "Off: let the system play its alert sound for desktop notifications"
     urgent_sounds: Play sounds with urgent and priority contact notifications
     call_sounds: "Play sounds with incoming calls, requests to join, and meeting start notifications"
     busy_sounds: "Play sounds when I'm busy or in a meeting"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
     removing: "Removing..."
     organize: "Organize my chat list"
-    organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. Nobody else notices"
+    organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. It also changes whom you follow and your speed dial. Nobody else notices"
     manage: "Change group chats"
     manage_detail: "The \"teams\" command can start chats, rename group chats, add and remove people, pin messages and leave chats. You confirm every change on a card in the app"
     status: "Set my status"
     status_detail: "The \"teams\" command can set your status, status message and work location. You confirm every change on a card above the chat list"
     calls: "Calls"
     calls_detail: "The \"teams\" command can read your call list and the running call, hang up, and turn the microphone and camera off. It cannot turn them on. It calls a chat only after you confirm it"
+    runs: "Agent runs"
+    runs_detail: "The \"teams\" command can list your agents and their runs in the chats you allowed, read what a run answered, and stop it. It cannot start one"
+    app_settings: "App settings"
+    app_settings_detail: "The \"teams\" command can read and change settings of this device, such as notifications, theme, language, region and spell check. It can also quit the app and install updates. It cannot change what is allowed here"
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} failed: %{action} for %{sender}"
   agent_finished: "%{agent} finished: %{action} for %{sender}"
   auto_start_failed: "Auto-start could not be changed: %{error}"
+  teams_links_failed: "Teams links could not be set up: %{error}"
   sent_picture: "Sent a picture"
   ends_current_call: "Accept ends current call"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: Microphone
     speaker: Speaker
     mute_speaker: "Mute speaker"
+    unmute_speaker: "Unmute speaker"
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold
@@ -1398,6 +1410,20 @@ calendar:
     show_all: Show all
     show_fewer: Show fewer
     series: Series
+  filter:
+    all: "All"
+    meetings: "Meetings"
+    private: "Private"
+    title: "Filter"
+    appointments: "Appointments"
+    organizer: "I'm the organizer"
+    attendee: "I'm an attendee"
+    canceled: "Canceled"
+    categories: "Categories"
+    recurrence: "Recurrence"
+    single: "Single"
+    privacy: "Privacy"
+    not_private: "Not private"
   weekday:
     mon: Monday
     tue: Tuesday
@@ -1533,6 +1559,7 @@ agents:
     output: "Output"
     output_claude: "Claude stream-json - live steps"
     output_copilot: "Copilot JSON - live steps"
+    output_opencode: "OpenCode JSON"
     output_hint: "Plain text shows only the time and the last line."
     output_text: "Plain text - time and last line"
     prompt: "Prompt"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "This is the beginning of the conversation"
   no_posts: "No posts in this channel yet"
 proposal:
+  no_urgent: "This chat cannot take urgent messages"
   send_and_allow: Send and allow for
   pill_unreact: "remove %{emoji}"
   pill_delete: "delete this message"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} proposes a post"
   proposes_forward: "%{agent} proposes to forward a message"
   proposes_reply: "%{agent} proposes a reply"
+  proposes_messages: "%{agent} proposes %{count} messages"
+  batch_held_typing: "%{count} held back because %{name} is writing"
+  batch_held_reply: "%{count} held back because a new message arrived"
+  batch_held_access: "%{count} held back because write access ended"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
   read_only: "read-only mode"

@@ -17,7 +17,7 @@ mod tools;
 
 pub use command::COMMAND_ROUTE;
 pub use hub::{
-    AbsenceChange, AgentHub, AppSession, CallAnswer, CallNow, CallRequest, CaptionLine,
+    AbsenceChange, AgentHub, AppAnswer, AppRequest, AppSession, CallNow, CaptionLine,
     ChangeOutcome, ChangeProposal, ChosenMeeting, DeliveryResult, DraftPerson, Event, EventKind,
     FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingAnswer, MeetingEdit,
     MeetingForward, MeetingOutcome, MeetingProposal, MeetingResponse, MessageAction, NewChatDraft,
@@ -34,14 +34,14 @@ pub use settings::{
     save as save_policy,
 };
 pub use source::{
-    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CallInfo, CreatedMeeting, DirectoryPerson,
-    DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo, ImageInfo,
-    ImageKind, Invitation, LinkInfo, ListChange, Meeting, MeetingAttendee, MeetingDraft,
-    MentionInfo, MessageExtras, PersonAvailability, PersonDetails, PresenceInfo, QuoteInfo,
-    ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo,
-    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, CreatedMeeting,
+    DirectoryPerson, DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo,
+    ImageInfo, ImageKind, Invitation, LinkInfo, ListChange, MEETING_OPTIONS, Meeting,
+    MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PersonDetails,
+    PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
+    SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
-pub use tools::without_hidden_characters;
+pub use tools::{mentioned_at, without_hidden_characters};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {

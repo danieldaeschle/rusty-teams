@@ -160,6 +160,8 @@ pub struct CalendarWeek {
     /// The span the user had before an event from Activity forced the full week; it comes back
     /// when the user moves on.
     span_before_peek: Option<CalendarSpan>,
+    /// First date, months moved and the start that gave: a month back retraces a month forward.
+    month_step: Option<(NaiveDate, i32, NaiveDate)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,15 +351,23 @@ impl CalendarState {
         let span = self.calendar_week.span;
         let layout = self.calendar_layout();
         let start = self.calendar_start();
-        let moved = shift_months(start, steps);
-        self.calendar_week.start = Some(match span {
+        let (first, months) = match self.calendar_week.month_step {
+            Some((first, months, shown)) if shown == start => (first, months + steps),
+            _ => (start, steps),
+        };
+        let moved = shift_months(first, months);
+        let next = match span {
             CalendarSpan::Month => span.shifted(start, steps, &layout),
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
                 crate::call::week_grid::week_start(moved, layout.first_day)
             }
             CalendarSpan::Day => moved,
-        });
+        };
+        self.calendar_week.start = Some(next);
         self.request_calendar_scroll_to_now(cx);
+        // After the call above: it forgets the step, as for any other navigation.
+        self.calendar_week.month_step =
+            (span != CalendarSpan::Month).then_some((first, months, next));
         self.load_calendar_week(cx);
     }
 
@@ -398,6 +408,7 @@ impl CalendarState {
     pub fn request_calendar_scroll_to_now(&mut self, cx: &mut Context<Self>) {
         // Every navigation lands here: the mini month follows the grid again.
         self.calendar_mini_month = None;
+        self.calendar_week.month_step = None;
         if !crate::call::calendar_now::shows_hour_grid(self.calendar_week.span) {
             self.calendar_changed(cx);
             return;
@@ -428,6 +439,7 @@ impl CalendarState {
             self.calendar_week.span_before_peek.get_or_insert(previous);
         }
         self.calendar_week.start = Some(self.calendar_span_start(date));
+        self.calendar_week.month_step = None;
         self.calendar_week.peek_target = Some(PeekTarget {
             start,
             subjects,
@@ -1408,6 +1420,53 @@ mod tests {
             source,
             ..Default::default()
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_month_back_returns_to_where_a_month_forward_left(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (_app_state, app) = calendar_with(store, mode, cx);
+        use crate::call::week_grid::CalendarSpan;
+        let date = |month, day| chrono::NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                for (span, from) in [
+                    (CalendarSpan::Week, date(3, 9)),
+                    (CalendarSpan::WorkWeek, date(3, 30)),
+                    (CalendarSpan::Day, date(1, 31)),
+                ] {
+                    state.set_calendar_span(span, cx);
+                    state.show_calendar_date(from, cx);
+                    let from = state.calendar_start();
+                    state.shift_calendar_by_months(1, cx);
+                    state.shift_calendar_by_months(1, cx);
+                    state.shift_calendar_by_months(-1, cx);
+                    state.shift_calendar_by_months(-1, cx);
+                    assert_eq!(state.calendar_start(), from, "{span:?}");
+                }
+                let month_before = |day: chrono::NaiveDate| {
+                    day.checked_sub_months(chrono::Months::new(1)).unwrap()
+                };
+                state.set_calendar_span(CalendarSpan::Week, cx);
+                state.show_calendar_date(date(3, 9), cx);
+                state.shift_calendar_by_months(1, cx);
+                state.show_calendar_date(date(4, 6), cx);
+                let expected = state.calendar_span_start(month_before(state.calendar_start()));
+                state.shift_calendar_by_months(-1, cx);
+                assert_eq!(state.calendar_start(), expected, "after a picked date");
+                state.show_calendar_date(date(3, 9), cx);
+                state.shift_calendar_by_months(1, cx);
+                state.set_calendar_span(CalendarSpan::Day, cx);
+                let expected = month_before(state.calendar_start());
+                state.shift_calendar_by_months(-1, cx);
+                assert_eq!(state.calendar_start(), expected, "after another view");
+            })
+        });
     }
 
     /// The order of a click in Activity: the event is chosen while the calendar is closed,

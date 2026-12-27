@@ -15,7 +15,9 @@ use serde_json::Value;
 
 pub(crate) const MAX_CONTENT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MAX_CHUNK_BYTES: usize = 1024 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// Without a byte for this long a download is stuck. A limit on the whole request would end a
+/// large file on a slow line; the archive has its own deadline.
+const STALLED_AFTER: Duration = Duration::from_secs(60);
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 
 /// Errors deliberately contain no URL, token, body or raw transport error.
@@ -41,9 +43,13 @@ pub(crate) fn current(session: &Session, key: (u64, u64), stopped: &AtomicBool) 
 }
 
 pub(crate) fn client() -> Option<reqwest::Client> {
+    client_with(STALLED_AFTER)
+}
+
+fn client_with(stalled_after: Duration) -> Option<reqwest::Client> {
     crate::native::ensure_crypto_provider();
     reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
+        .read_timeout(stalled_after)
         .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
@@ -491,6 +497,55 @@ mod tests {
             String::from_utf8(request).unwrap()
         });
         (format!("http://{addr}/test"), task)
+    }
+
+    /// Answers with `chunks` single bytes, one every `gap`, then keeps quiet with the line open.
+    async fn dripping(chunks: usize, gap: Duration, expected: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf).await.unwrap();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {expected}\r\n\r\n");
+            stream.write_all(head.as_bytes()).await.unwrap();
+            for _ in 0..chunks {
+                tokio::time::sleep(gap).await;
+                stream.write_all(b"a").await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        format!("http://{addr}/test")
+    }
+
+    #[tokio::test]
+    async fn a_slow_download_goes_on_and_a_stuck_one_ends() {
+        const STALLED: Duration = Duration::from_millis(1000);
+        let session = session().await;
+        let stopped = AtomicBool::new(false);
+        let read = async |url: String| {
+            let mut stream = open_to(
+                client_with(STALLED).unwrap(),
+                &session,
+                session.cache_key(),
+                &url,
+                8,
+                "synthetic-token",
+                &stopped,
+            )
+            .await?;
+            read_all(&mut stream, &session, &stopped).await
+        };
+        let started = std::time::Instant::now();
+        let slow = dripping(8, Duration::from_millis(200), 8).await;
+        assert_eq!(read(slow).await.unwrap(), b"aaaaaaaa");
+        assert!(started.elapsed() > STALLED);
+
+        let stuck = dripping(2, Duration::ZERO, 8).await;
+        assert!(matches!(
+            read(stuck).await,
+            Err(GraphContentError::Unavailable)
+        ));
     }
 
     async fn open_fixture(

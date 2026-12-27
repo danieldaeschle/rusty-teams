@@ -260,6 +260,8 @@ settings:
     weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
     weekend_next: 顯示下週
     weekend_this: 顯示本週
+    show_week_numbers: 顯示週數
+    show_week_numbers_detail: 在月檢視和日期選擇器中顯示，儲存在此裝置上
     open_expanded: 在完整檢視中開啟會議詳細資料
     open_expanded_detail: 點按會議時略過小型資訊卡
     work_hours_not_saved: 無法將工作時間儲存至您的信箱。
@@ -276,6 +278,8 @@ settings:
     os_sso: "使用 Windows 帳戶登入"
     os_sso_detail: "關閉後，Microsoft 會詢問要使用哪個帳戶。從下次登入起生效"
     open_in_background: 在背景中開啟應用程式
+    teams_links: "在 Rusty Teams 中開啟 Teams 連結"
+    teams_links_detail: "其他應用程式中的會議和聊天連結會在此開啟。開啟後會顯示 Windows 設定，請在其中為 MSTEAMS 連結選擇 Rusty Teams"
     reopen_last_view: "重新開啟上次停留的位置"
     reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
     show_in_tray: 在系統匣顯示圖示
@@ -353,6 +357,8 @@ settings:
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
+    use_teams_sound: 通知使用 Teams 音效
+    use_teams_sound_detail: "關閉：改由系統為桌面通知播放預設提示音"
     urgent_sounds: 收到緊急與優先聯絡人通知時播放音效
     call_sounds: "收到來電、加入要求及會議開始通知時播放音效"
     busy_sounds: "當我忙碌或正在會議中時仍播放音效"
@@ -519,13 +525,17 @@ settings:
     port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
     removing: "正在移除..."
     organize: "整理我的聊天清單"
-    organize_detail: "\"teams\" 命令可以釘選、靜音及隱藏對話，變更區段，儲存訊息，並讀寫您的草稿。其他人不會察覺"
+    organize_detail: "\"teams\" 命令可以釘選、靜音及隱藏對話，變更區段，儲存訊息，並讀寫您的草稿。它也可以變更您追蹤的人員和快速撥號。其他人不會察覺"
     manage: "變更群組聊天"
     manage_detail: "\"teams\" 命令可以開始聊天、重新命名群組聊天、新增和移除人員、釘選訊息以及離開聊天。每項變更都由您在應用程式中的卡片上確認"
     status: "設定我的狀態"
     status_detail: "\"teams\" 命令可以設定您的狀態、狀態訊息和工作地點。每項變更都由您在聊天清單上方的卡片上確認"
     calls: "通話"
     calls_detail: "\"teams\" 命令可以讀取您的通話清單和進行中的通話、掛斷電話，以及關閉麥克風和相機。它無法將其開啟。只有在您確認後才會呼叫聊天"
+    runs: "代理程式執行紀錄"
+    runs_detail: "\"teams\" 命令可以列出您的代理程式及其在允許的聊天中的執行、讀取執行的回答並停止執行。它無法啟動執行"
+    app_settings: "應用程式設定"
+    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的設定，例如通知、佈景主題、語言、地區和拼字檢查。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
@@ -652,6 +662,7 @@ notify:
   agent_failed: "%{agent} 失敗：%{action}（%{sender}）"
   agent_finished: "%{agent} 已完成：%{action}（%{sender}）"
   auto_start_failed: "無法變更自動啟動設定：%{error}"
+  teams_links_failed: "無法設定 Teams 連結：%{error}"
   sent_picture: "傳送了一張圖片"
   ends_current_call: "接受會結束目前的通話"
 install:
@@ -858,6 +869,7 @@ calls:
     microphone: 麥克風
     speaker: 喇叭
     mute_speaker: "將喇叭靜音"
+    unmute_speaker: "取消喇叭靜音"
     return_main: 返回主會議
     breakout_room: 分組討論室
     on_hold: 保留中
@@ -1398,6 +1410,20 @@ calendar:
     show_all: 全部顯示
     show_fewer: 顯示較少
     series: 週期性事件
+  filter:
+    all: "全部"
+    meetings: "會議"
+    private: "私人"
+    title: "篩選"
+    appointments: "約會"
+    organizer: "我是召集人"
+    attendee: "我是出席者"
+    canceled: "已取消"
+    categories: "類別"
+    recurrence: "週期"
+    single: "單次"
+    privacy: "隱私權"
+    not_private: "非私人"
   weekday:
     mon: 星期一
     tue: 星期二
@@ -1533,6 +1559,7 @@ agents:
     output: "輸出格式"
     output_claude: "Claude stream-json - 即時步驟"
     output_copilot: "Copilot JSON - 即時步驟"
+    output_opencode: "OpenCode JSON"
     output_hint: "純文字格式只會顯示時間與最後一行。"
     output_text: "純文字 - 時間與最後一行"
     prompt: "提示詞"
@@ -2063,6 +2090,7 @@ conversation:
   beginning: "這是對話的開端"
   no_posts: "這個頻道還沒有貼文"
 proposal:
+  no_urgent: "此聊天無法傳送緊急訊息"
   send_and_allow: 傳送並允許期間為
   pill_unreact: "移除 %{emoji}"
   pill_delete: "刪除這則訊息"
@@ -2082,6 +2110,10 @@ proposal:
   proposes_post: "%{agent} 建議發佈一則貼文"
   proposes_forward: "%{agent} 建議轉寄一則訊息"
   proposes_reply: "%{agent} 建議回覆"
+  proposes_messages: "%{agent} 提議傳送 %{count} 則訊息"
+  batch_held_typing: "因 %{name} 正在輸入，已暫緩傳送 %{count} 則"
+  batch_held_reply: "因收到新訊息，已暫緩傳送 %{count} 則"
+  batch_held_access: "因寫入權限已結束，已暫緩傳送 %{count} 則"
   outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
   could_not_send: "無法傳送 - %{reason}"
   read_only: "唯讀模式"

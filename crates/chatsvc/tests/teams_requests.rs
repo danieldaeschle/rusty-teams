@@ -1,6 +1,8 @@
 //! Our writes against what Teams web sends, see `fixtures/teams_requests.json`. Everything others
 //! see must look the same (GUARDRAILS.md): a refactor that changes a request fails here.
 
+mod contract;
+
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -20,6 +22,7 @@ const CHAT: &str = "19:chat@thread.v2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
+const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
 
 #[derive(Default)]
 struct Recorder {
@@ -70,47 +73,6 @@ fn decoded(text: &str) -> String {
         .into_owned()
 }
 
-/// Adds what is wrong in `sent` to `wrong`, with the path of the field.
-fn compare(path: &str, expected: &Value, sent: &Value, wrong: &mut Vec<String>) {
-    let fits = match (expected, sent) {
-        (Value::Object(fields), Value::Object(sent)) => {
-            let at = |key: &str| format!("{path}.{key}").trim_matches('.').to_owned();
-            for (key, value) in fields {
-                let name = key.trim_end_matches('?');
-                match sent.get(name) {
-                    Some(sent) => compare(&at(name), value, sent, wrong),
-                    None if key.ends_with('?') => {}
-                    None => wrong.push(format!("{} is missing", at(name))),
-                }
-            }
-            let known =
-                |key: &String| fields.contains_key(key) || fields.contains_key(&format!("{key}?"));
-            let extra = sent.keys().filter(|key| !known(key));
-            wrong.extend(extra.map(|key| format!("{} is not sent by Teams", at(key))));
-            true
-        }
-        (Value::Array(items), Value::Array(sent)) => {
-            for item in sent {
-                compare(&format!("{path}[]"), &items[0], item, wrong);
-            }
-            !sent.is_empty()
-        }
-        (Value::String(kind), sent) if kind.starts_with('<') => match kind.as_str() {
-            "<string>" => sent.is_string(),
-            "<number>" => sent.is_number(),
-            "<boolean>" => sent.is_boolean(),
-            "<array>" => sent.is_array(),
-            "<object>" => sent.is_object(),
-            "<null>" => sent.is_null(),
-            other => panic!("unknown kind {other} in the fixture"),
-        },
-        (expected, sent) => expected == sent,
-    };
-    if !fits {
-        wrong.push(format!("{path}: expected {expected}, sent {sent}"));
-    }
-}
-
 fn check(name: &str, request: &Request) {
     let fixtures: Value =
         serde_json::from_str(include_str!("fixtures/teams_requests.json")).unwrap();
@@ -127,25 +89,16 @@ fn check(name: &str, request: &Request) {
         .replace("{person}", &format!("8:orgid:{PERSON}"));
     let service = match expected["service"].as_str() {
         Some("presence") => PRESENCE_SERVICE,
+        Some("personal") => PERSONAL_SERVICE,
         _ => SERVICE,
     };
     let sent = decoded(request.url.strip_prefix(service).expect("another service"));
     assert_eq!(sent, path, "{name}");
-    let mut wrong = Vec::new();
-    compare(
-        "",
-        &expected["body"],
+    contract::check_body(
+        name,
+        expected,
         request.body.as_ref().unwrap_or(&Value::Null),
-        &mut wrong,
     );
-    if let Some(differs) = expected["differs"].as_object() {
-        wrong.retain(|line| {
-            !differs
-                .keys()
-                .any(|field| *line == format!("{field} is not sent by Teams"))
-        });
-    }
-    assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
 
 #[tokio::test]
@@ -172,14 +125,20 @@ async fn messages_are_written_as_teams_does() {
     ));
     check("send a message", &request);
     let quiet = Recorder::default;
-    let request = sent!(quiet(), |messages| messages.edit_message_with_mentions(
-        &chat,
-        "42",
-        "<p>hi</p>",
-        Some("[]"),
-        Some("Plan"),
-        Some("[]")
-    ));
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .edit_message_with_mentions(
+            &chat,
+            "42",
+            "<p>hi</p>",
+            Some("[]"),
+            Some("Plan"),
+            Some("[]"),
+        )
+        .await
+        .unwrap();
+    // The first request reads what the message has, so the edit keeps it.
+    let request = recorder.requests.lock().unwrap().pop().unwrap();
     check("edit a message", &request);
     let request = sent!(quiet(), |messages| messages
         .soft_delete_message(&chat, "42"));
@@ -196,6 +155,30 @@ async fn messages_are_written_as_teams_does() {
     let request = sent!(Recorder::answering(forwarded), |messages| messages
         .forward_messages(CHAT, "19:other@thread.v2", &["42".to_owned()], ""));
     check("forward messages", &request);
+}
+
+#[tokio::test]
+async fn personal_reactions_are_written_as_teams_does() {
+    let recorder = Recorder::default();
+    let messages = Messages::for_personal(&recorder);
+    chatsvc::personal::set_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    check("react on a personal account", &recorder.only());
+
+    chatsvc::personal::unset_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    let removals = recorder.requests.lock().unwrap();
+    for request in removals.iter() {
+        check("take a reaction back on a personal account", request);
+    }
+    // The glyph is the key this app stored a reaction under before.
+    let keys: Vec<_> = removals
+        .iter()
+        .map(|request| request.body.as_ref().unwrap()["emotions"]["key"].clone())
+        .collect();
+    assert_eq!(keys, ["fire", "\u{1F525}"]);
 }
 
 #[tokio::test]
@@ -316,21 +299,4 @@ async fn the_status_is_set_as_teams_does() {
     check("register this device", &recorder.only());
     presence.unregister_endpoint("device").await.unwrap();
     check("remove this device", &recorder.only());
-}
-
-#[test]
-fn a_changed_request_is_noticed() {
-    let expected = json!({"id": "<string>", "text?": "<string>", "kind": "a"});
-    let wrong = |sent: Value| {
-        let mut wrong = Vec::new();
-        compare("", &expected, &sent, &mut wrong);
-        wrong
-    };
-    assert!(wrong(json!({"id": "1", "kind": "a"})).is_empty());
-    assert_eq!(wrong(json!({"kind": "a"})), ["id is missing"]);
-    assert_eq!(
-        wrong(json!({"id": "1", "kind": "a", "client": "rusty"})),
-        ["client is not sent by Teams"]
-    );
-    assert_eq!(wrong(json!({"id": 1, "kind": "b"})).len(), 2);
 }
