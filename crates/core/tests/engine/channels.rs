@@ -644,6 +644,40 @@ async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
     );
 }
 #[tokio::test]
+async fn create_team_sends_the_trimmed_name_and_refreshes_the_list() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    let mut events = engine.subscribe();
+    let created = engine
+        .create_team(
+            "  Planning ",
+            " Roadmap ",
+            chatsvc::TeamPrivacy::Public,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        created,
+        chatsvc::CreateTeamOutcome::Created { .. }
+    ));
+    assert_eq!(
+        source.calls.lock().unwrap()[0],
+        "create team Planning 'Roadmap' Public true"
+    );
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| event == CoreEvent::SidebarChanged)
+    );
+    assert!(
+        engine
+            .create_team("   ", "", chatsvc::TeamPrivacy::Private, false)
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
 async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description() {
     let fake = Arc::new(Fake::default());
     let source = FakeFolders::new();

@@ -1730,6 +1730,7 @@ sidebar:
   delete_section_title: "Eliminare la sezione \"%{name}\"?"
   delete_section_detail: Le chat contenute tornano in Chat.
   new_channel: Nuovo canale
+  create_team: "Crea team"
   join_team: "Partecipa a un team"
   new_message: Nuovo messaggio
   new_items: Nuovi elementi
@@ -2839,6 +2840,21 @@ card:
   more_actions: Altre azioni
   not_supported: Non supportato in questa app
   add_app_unavailable: "L'aggiunta di app non è supportata"
+team_dialog:
+  creating: "Creazione del team..."
+  title: "Crea un team"
+  name: "Nome del team"
+  name_placeholder: "Assegna un nome al team"
+  kind: "Che tipo di team sarà?"
+  private: "Privato: per partecipare serve un'autorizzazione"
+  public: "Pubblico: chiunque nell'organizzazione può partecipare"
+  name_length: "Il nome di un team può contenere fino a 256 caratteri."
+  name_link: "I link non sono consentiti nel nome del team"
+  failed: "Si è verificato un problema durante la creazione del team. Riprova."
+  not_allowed: "Non hai l'autorizzazione per creare un team"
+  name_refused: "Impossibile creare il team con il nome scelto. Riprova con un nome diverso."
+  limit_reached: "Il team non è stato creato perché hai già raggiunto il numero massimo di team consentiti."
+  created_soon: "Il team %{team} è stato creato. A breve comparirà nell'elenco."
 channel_dialog:
   channel_name: Nome del canale
   choose_type: Scegli un tipo di canale
