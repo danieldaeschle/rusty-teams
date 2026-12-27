@@ -233,12 +233,14 @@ impl Composer {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
+                let at = event.position();
                 options_toggle
                     .update(cx, |this, cx| {
                         let open = [this.code_options_menu, this.menus_at_press.code_options]
                             .contains(&Some(line));
                         this.code_options_menu = (!open).then_some(line);
+                        this.code_options_at = at;
                         if this.code_options_menu.is_some() {
                             this.code_language_menu = None;
                         }
@@ -266,23 +268,20 @@ impl Composer {
 
     pub(super) fn render_code_options_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = self.code_options_menu?;
-        let at = self.draft.line_ranges().get(line)?.start;
         let LineKind::Code(_) = self.draft.lines().get(line)? else {
             return None;
         };
-        let header = self.input.read(cx).range_to_bounds(&(at..at))?;
         let enabled = self.auto_detect_code_language(cx);
-        let left = header.left() - px(CODE_INDENT);
         Some(
             deferred(
                 anchored()
-                    .position(point(left, header.top()))
-                    .anchor(Anchor::BottomLeft)
+                    .position(self.code_options_at)
+                    .anchor(Anchor::BottomRight)
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         v_flex()
                             .id("code-options-menu")
-                            .mb(px(4.))
+                            .mb(px(12.))
                             .min_w(px(MENU_WIDTH))
                             .p(px(4.))
                             .rounded(px(10.))

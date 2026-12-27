@@ -336,6 +336,7 @@ pub struct Composer {
     code_language_menu: Option<usize>,
     /// The first line of the code block whose "..." options menu is open.
     code_options_menu: Option<usize>,
+    code_options_at: Point<Pixels>,
     /// Code block header token IDs whose language was chosen by the user.
     manual_code_headers: HashSet<String>,
     /// The next headers are of a loaded draft, which does not say who chose the language.
@@ -507,6 +508,7 @@ impl Composer {
             table_menu: None,
             code_language_menu: None,
             code_options_menu: None,
+            code_options_at: Point::default(),
             manual_code_headers: HashSet::new(),
             code_headers_loaded: false,
             format_popup: None,
