@@ -110,20 +110,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     );
     let file_notice = active_appearance::file_state(cx).and_then(|state| {
         let path = state.path?.display().to_string();
-        let args = std::collections::HashMap::from([("path".to_owned(), path)]);
-        if state.read_only {
-            Some(crate::i18n::tr_args(
-                "settings.appearance.settings_file_read_only",
-                &args,
-            ))
-        } else if state.parse_error.is_some() || !state.invalid_keys.is_empty() {
-            Some(crate::i18n::tr_args(
-                "settings.appearance.settings_file_invalid",
-                &args,
-            ))
+        let keys = state.invalid_keys.join(", ");
+        let text = if state.parse_error.is_some() {
+            "settings.appearance.settings_file_unreadable"
+        } else if !keys.is_empty() {
+            "settings.appearance.settings_file_invalid"
+        } else if state.read_only {
+            "settings.appearance.settings_file_read_only"
         } else {
-            None
-        }
+            return None;
+        };
+        Some(crate::i18n::tr_with(
+            text,
+            &[("path", &path), ("keys", &keys)],
+        ))
     });
     v_flex()
         .w_full()

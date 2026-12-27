@@ -395,7 +395,8 @@ settings:
     app_bar_auto_collapse: "Автоматично згортати панель програм"
     app_bar_auto_collapse_detail: "Панель програм згортається після вибору програми. Її відкриває кнопка меню вгорі ліворуч."
     settings_file_read_only: "Файл налаштувань %{path} лише для читання; зміни діють до перезапуску."
-    settings_file_invalid: "Деякі значення в %{path} були недійсними й повернулися до типових."
+    settings_file_invalid: "Недійсне в %{path}, тому діє типове значення: %{keys}"
+    settings_file_unreadable: "Не вдалося прочитати %{path}. Поки файл не виправлено, діють останні налаштування."
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"

@@ -395,7 +395,8 @@ settings:
     app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
     app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
     settings_file_read_only: "Le fichier de paramètres %{path} est en lecture seule ; les modifications restent actives jusqu’au redémarrage."
-    settings_file_invalid: "Certaines valeurs dans %{path} étaient invalides et ont repris les valeurs par défaut."
+    settings_file_invalid: "Non valide dans %{path}, la valeur par défaut est utilisée : %{keys}"
+    settings_file_unreadable: "Impossible de lire %{path}. Les derniers paramètres restent utilisés jusqu'à sa correction."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"

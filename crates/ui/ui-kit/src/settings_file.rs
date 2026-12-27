@@ -1,19 +1,16 @@
-//! Local appearance settings stored in `settings.toml` in the platform config folder.
+//! Appearance settings in `settings.toml`, one file for all accounts of this computer.
 //!
-//! Only values that differ from the built-in defaults are written. Edits re-read the file first
-//! so concurrent accounts do not clobber each other, preserve comments and key order, and write
-//! through symlinks instead of replacing them.
+//! Every change reads the file again first, because another account may have written it, changes
+//! only its own value and leaves comments and order as they are.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use store::Store;
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
-use crate::appearance::{
-    self, AppIcon, AppearanceSettings, FontChoice, ThemeChoice, nearest_zoom_step,
-};
+use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice, nearest_zoom_step};
 use crate::theme;
 
 const SETTINGS_FILE_ENV: &str = "RUSTY_TEAMS_SETTINGS_FILE";
@@ -36,6 +33,8 @@ fn parse_theme_toml(raw: &str) -> Option<ThemeChoice> {
     }
 }
 
+const ZOOM_PERCENT: std::ops::RangeInclusive<i64> = 50..=400;
+
 fn zoom_percent(zoom: f32) -> i64 {
     (zoom * 100.0).round() as i64
 }
@@ -46,7 +45,6 @@ pub enum SettingKey {
     Theme,
     Font,
     Zoom,
-    AppIcon,
 }
 
 impl SettingKey {
@@ -56,7 +54,6 @@ impl SettingKey {
             SettingKey::Theme => "theme",
             SettingKey::Font => "font",
             SettingKey::Zoom => "zoom",
-            SettingKey::AppIcon => "app_icon",
         }
     }
 }
@@ -123,43 +120,45 @@ pub fn load_or_migrate_at(
     path: &Path,
     account: Option<&str>,
 ) -> (AppearanceSettings, SettingsFileState) {
-    if path.exists() {
-        let (mut settings, mut state) = read_at(path, account);
-        if state.parse_error.is_some() {
-            return (appearance::load(store), state);
-        }
-        if let Some(acct) = account
-            && store.meta(COLOR_MIGRATED_KEY).ok().flatten().as_deref() != Some("1")
-        {
-            let stored = appearance::load(store);
-            if stored.color_scheme.id != settings.color_scheme.id
-                || stored.pending_scheme != settings.pending_scheme
-            {
-                if update_document(path, |doc| {
-                    set_account_color_scheme(doc, acct, &stored, &AppearanceSettings::default());
-                })
-                .is_err()
-                {
-                    state.read_only = true;
-                } else {
-                    settings.color_scheme = stored.color_scheme;
-                    settings.pending_scheme = stored.pending_scheme;
-                }
-            }
-            let _ = store.set_meta(COLOR_MIGRATED_KEY, "1");
-        }
+    let exists = path.exists();
+    let (mut settings, mut state) = read_at(path, account);
+    if state.parse_error.is_some() {
+        return (appearance::load(store), state);
+    }
+    if exists && store.meta(COLOR_MIGRATED_KEY).ok().flatten().is_some() {
         return (settings, state);
     }
-    let settings = appearance::load(store);
-    let mut state = SettingsFileState {
-        path: Some(path.to_owned()),
-        ..Default::default()
-    };
-    if settings != AppearanceSettings::default() {
-        state.read_only = write_non_default_at(path, &settings, account).is_err();
+    if let Some(saved) = appearance::saved(store) {
+        let written = update_document(path, |doc| {
+            if !exists {
+                settings = saved;
+                for key in [SettingKey::Theme, SettingKey::Font, SettingKey::Zoom] {
+                    set_top_level_key(doc, key, &saved);
+                }
+            }
+            if takes_over_colors(doc, account) {
+                settings.color_scheme = saved.color_scheme;
+                settings.pending_scheme = saved.pending_scheme;
+                set_color_scheme(doc, account, &saved);
+            }
+        });
+        if written.is_err() {
+            state.read_only = true;
+            return (settings, state);
+        }
     }
     let _ = store.set_meta(COLOR_MIGRATED_KEY, "1");
     (settings, state)
+}
+
+/// Whether the file says nothing yet about the colours of this account. Each account had its
+/// own before, and people tell their accounts apart by them.
+fn takes_over_colors(doc: &DocumentMut, account: Option<&str>) -> bool {
+    let of_account = |name| doc.get("accounts")?.get(name)?.get("color_scheme");
+    match account {
+        Some(name) => of_account(name).is_none(),
+        None => !doc.contains_key("color_scheme"),
+    }
 }
 
 pub fn read_at(path: &Path, account: Option<&str>) -> (AppearanceSettings, SettingsFileState) {
@@ -167,6 +166,7 @@ pub fn read_at(path: &Path, account: Option<&str>) -> (AppearanceSettings, Setti
         path: Some(path.to_owned()),
         ..Default::default()
     };
+    state.read_only = is_read_only(path);
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -201,7 +201,7 @@ pub fn parse_toml(
     for (key, item) in doc.as_table().iter() {
         match key {
             "accounts" => continue,
-            "color_scheme" | "theme" | "font" | "zoom" | "app_icon" => {
+            "color_scheme" | "theme" | "font" | "zoom" => {
                 apply_item(key, item, &mut settings, &mut invalid_keys);
             }
             other => {
@@ -272,29 +272,12 @@ fn apply_item(
             };
             settings.font = raw;
         }
-        "zoom" => {
-            let zoom_val = item
-                .as_integer()
-                .map(|v| {
-                    if v >= 10 {
-                        (v as f32) / 100.0
-                    } else {
-                        v as f32
-                    }
-                })
-                .or_else(|| item.as_float().map(|v| v as f32));
-            match zoom_val {
-                Some(z) if z.is_finite() && z > 0. => settings.zoom = nearest_zoom_step(z),
-                _ => invalid_keys.push(key.to_owned()),
+        "zoom" => match item.as_integer() {
+            Some(percent) if ZOOM_PERCENT.contains(&percent) => {
+                settings.zoom = nearest_zoom_step(percent as f32 / 100.);
             }
-        }
-        "app_icon" => {
-            let Some(icon) = item.as_str().and_then(AppIcon::from_key) else {
-                invalid_keys.push(key.to_owned());
-                return;
-            };
-            settings.app_icon = icon;
-        }
+            _ => invalid_keys.push(key.to_owned()),
+        },
         _ => {}
     }
 }
@@ -313,129 +296,81 @@ pub fn save_setting(
     settings: &AppearanceSettings,
     account: Option<&str>,
 ) -> Result<(), SaveError> {
-    let defaults = AppearanceSettings::default();
-    update_document(path, |doc| {
-        if key == SettingKey::ColorScheme
-            && let Some(acct) = account
-            && doc
-                .get("accounts")
-                .and_then(Item::as_table_like)
-                .and_then(|t| t.get(acct))
-                .and_then(Item::as_table_like)
-                .and_then(|t| t.get("color_scheme"))
-                .is_some()
-        {
-            set_account_color_scheme(doc, acct, settings, &defaults);
-            return;
-        }
-        set_top_level_key(doc, key, settings, &defaults);
+    update_document(path, |doc| match key {
+        SettingKey::ColorScheme => set_color_scheme(doc, account, settings),
+        _ => set_top_level_key(doc, key, settings),
     })
 }
 
-fn set_top_level_key(
-    doc: &mut DocumentMut,
-    key: SettingKey,
-    settings: &AppearanceSettings,
-    defaults: &AppearanceSettings,
-) {
-    let table = doc.as_table_mut();
-    match key {
+fn set_top_level_key(doc: &mut DocumentMut, key: SettingKey, settings: &AppearanceSettings) {
+    let defaults = AppearanceSettings::default();
+    let (new, is_default) = match key {
         SettingKey::ColorScheme => {
-            let id = settings.pending_scheme.unwrap_or(settings.color_scheme.id);
-            if id == defaults.color_scheme.id && settings.pending_scheme.is_none() {
-                table.remove("color_scheme");
-            } else {
-                table.insert("color_scheme", value(id));
-            }
+            let id = scheme_id(settings);
+            (Value::from(id), id == scheme_id(&defaults))
         }
-        SettingKey::Theme => {
-            if settings.theme == defaults.theme {
-                table.remove("theme");
-            } else {
-                table.insert("theme", value(theme_toml_key(settings.theme)));
-            }
+        SettingKey::Theme => (
+            Value::from(theme_toml_key(settings.theme)),
+            settings.theme == defaults.theme,
+        ),
+        SettingKey::Font => (
+            Value::from(settings.font.key()),
+            settings.font == defaults.font,
+        ),
+        SettingKey::Zoom => (
+            Value::from(zoom_percent(settings.zoom)),
+            zoom_percent(settings.zoom) == zoom_percent(defaults.zoom),
+        ),
+    };
+    let table = doc.as_table_mut();
+    if !is_default || table.contains_key(key.name()) {
+        put(table, key.name(), new);
+    }
+}
+
+fn scheme_id(settings: &AppearanceSettings) -> &'static str {
+    settings.pending_scheme.unwrap_or(settings.color_scheme.id)
+}
+
+/// Changes a value in place. `insert` and `remove` of the table would drop the comments above and
+/// beside it.
+fn put(table: &mut dyn TableLike, key: &str, mut new: Value) {
+    match table.get_mut(key) {
+        Some(Item::Value(old)) => {
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
         }
-        SettingKey::Font => {
-            if settings.font == defaults.font {
-                table.remove("font");
-            } else {
-                table.insert("font", value(settings.font.key()));
-            }
-        }
-        SettingKey::Zoom => {
-            if (settings.zoom - defaults.zoom).abs() < f32::EPSILON {
-                table.remove("zoom");
-            } else {
-                table.insert("zoom", value(zoom_percent(settings.zoom)));
-            }
-        }
-        SettingKey::AppIcon => {
-            if settings.app_icon == defaults.app_icon {
-                table.remove("app_icon");
-            } else {
-                table.insert("app_icon", value(settings.app_icon.key()));
-            }
+        _ => {
+            table.insert(key, Item::Value(new));
         }
     }
 }
 
-fn set_account_color_scheme(
-    doc: &mut DocumentMut,
-    account_id: &str,
-    settings: &AppearanceSettings,
-    defaults: &AppearanceSettings,
-) {
-    let id = settings.pending_scheme.unwrap_or(settings.color_scheme.id);
-    let top_level_is_non_default = doc
-        .get("color_scheme")
-        .and_then(Item::as_str)
-        .is_some_and(|top| top != defaults.color_scheme.id);
-    if !doc.contains_key("accounts") {
-        doc.insert("accounts", Item::Table(Table::new()));
-    }
-    if let Some(accounts) = doc.get_mut("accounts").and_then(Item::as_table_mut) {
-        if id == defaults.color_scheme.id
-            && settings.pending_scheme.is_none()
-            && !top_level_is_non_default
-        {
-            if let Some(acct) = accounts.get_mut(account_id).and_then(Item::as_table_mut) {
-                acct.remove("color_scheme");
-                if acct.is_empty() {
-                    accounts.remove(account_id);
-                }
-            }
-            if accounts.is_empty() {
-                doc.as_table_mut().remove("accounts");
-            }
-            return;
-        }
-        if !accounts.contains_key(account_id) {
-            accounts.insert(account_id, Item::Table(Table::new()));
-        }
-        if let Some(acct) = accounts.get_mut(account_id).and_then(Item::as_table_mut) {
-            acct.insert("color_scheme", value(id));
-        }
+/// An account with a name keeps its colours in a table of its own, also the default ones: the
+/// values at the top belong to the account without a name.
+fn set_color_scheme(doc: &mut DocumentMut, account: Option<&str>, settings: &AppearanceSettings) {
+    let Some(account) = account else {
+        set_top_level_key(doc, SettingKey::ColorScheme, settings);
+        return;
+    };
+    let mut accounts = Table::new();
+    accounts.set_implicit(true);
+    let accounts = doc.entry("accounts").or_insert(Item::Table(accounts));
+    let Some(accounts) = accounts.as_table_like_mut() else {
+        return;
+    };
+    let table = accounts.entry(account).or_insert(Item::Table(Table::new()));
+    if let Some(table) = table.as_table_like_mut() {
+        put(
+            table,
+            SettingKey::ColorScheme.name(),
+            scheme_id(settings).into(),
+        );
     }
 }
 
-fn write_non_default_at(
-    path: &Path,
-    settings: &AppearanceSettings,
-    account: Option<&str>,
-) -> Result<(), SaveError> {
-    let defaults = AppearanceSettings::default();
-    update_document(path, |doc| {
-        for key in [
-            SettingKey::ColorScheme,
-            SettingKey::Theme,
-            SettingKey::Font,
-            SettingKey::Zoom,
-            SettingKey::AppIcon,
-        ] {
-            set_top_level_key(doc, key, settings, &defaults);
-        }
-        let _ = account;
-    })
+fn is_read_only(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly())
 }
 
 fn resolve_target(path: &Path) -> PathBuf {
@@ -481,7 +416,7 @@ fn update_document(path: &Path, mutate: impl FnOnce(&mut DocumentMut)) -> Result
 }
 
 fn write_atomic_or_in_place(target: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    if fs::metadata(target).is_ok_and(|meta| meta.permissions().readonly()) {
+    if is_read_only(target) {
         return Err(SaveError::ReadOnly);
     }
     if let Some(parent) = target.parent() {
@@ -498,7 +433,11 @@ fn write_atomic_or_in_place(target: &Path, bytes: &[u8]) -> Result<(), SaveError
         let seq = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = dir.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
         if let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            if file.write_all(bytes).is_ok()
+            let same_rights = fs::metadata(target).map_or(true, |meta| {
+                fs::set_permissions(&tmp, meta.permissions()).is_ok()
+            });
+            if same_rights
+                && file.write_all(bytes).is_ok()
                 && file.sync_all().is_ok()
                 && fs::rename(&tmp, target).is_ok()
             {
@@ -523,32 +462,50 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn themed(theme: ThemeChoice) -> AppearanceSettings {
+        AppearanceSettings {
+            theme,
+            ..AppearanceSettings::default()
+        }
+    }
+
+    fn colored(id: &str) -> AppearanceSettings {
+        AppearanceSettings {
+            color_scheme: theme::scheme_by_id(id).unwrap(),
+            ..AppearanceSettings::default()
+        }
+    }
+
     #[test]
-    fn defaults_are_omitted_and_comments_are_preserved() {
+    fn a_change_keeps_every_comment_and_leaves_defaults_out() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.toml");
-        fs::write(&path, "# My appearance setup\ntheme = \"light\"\n").unwrap();
+        let text = "# At night\ntheme = \"dark\" # easier to read\n\n# Big screen\nzoom = 125\n";
+        fs::write(&path, text).unwrap();
+        let mut settings = AppearanceSettings {
+            zoom: 1.1,
+            ..themed(ThemeChoice::Light)
+        };
+        for key in [SettingKey::Theme, SettingKey::Zoom, SettingKey::Font] {
+            save_setting(&path, key, &settings, None).unwrap();
+        }
+        let expected = text.replace("dark", "light").replace("125", "110");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(read_at(&path, None).0, settings);
 
-        let mut settings = AppearanceSettings::default();
-        settings.theme = ThemeChoice::Light;
-        settings.zoom = 1.1;
-
-        assert!(save_setting(&path, SettingKey::Zoom, &settings, None).is_ok());
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("# My appearance setup"));
-        assert!(text.contains("theme = \"light\""));
-        assert!(text.contains("zoom = 110"));
-        let (reloaded, _, err) = parse_toml(&text, None);
-        assert!(err.is_none());
-        assert_eq!(reloaded.zoom, 1.1);
-
-        // Resetting zoom back to default removes the key while keeping comments and theme.
+        // Back to the default: a value that is there stays with its comment.
         settings.zoom = AppearanceSettings::default().zoom;
-        assert!(save_setting(&path, SettingKey::Zoom, &settings, None).is_ok());
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("# My appearance setup"));
-        assert!(text.contains("theme = \"light\""));
-        assert!(!text.contains("zoom"));
+        save_setting(&path, SettingKey::Zoom, &settings, None).unwrap();
+        let expected = expected.replace("110", "100");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn every_zoom_step_survives_the_file() {
+        for zoom in appearance::ZOOM_STEPS {
+            let text = format!("zoom = {}", zoom_percent(zoom));
+            assert_eq!(parse_toml(&text, None).0.zoom, zoom);
+        }
     }
 
     #[test]
@@ -615,98 +572,118 @@ mod tests {
 
     #[test]
     fn invalid_values_fall_back_and_unknown_keys_are_ignored() {
-        let toml = r#"
-unknown_key = "ignored"
-theme = "sepia"
-zoom = 1.3
-"#;
-        let (settings, invalid, err) = parse_toml(toml, None);
-        assert!(err.is_none());
-        assert_eq!(invalid, vec!["theme"]);
-        assert_eq!(settings.theme, AppearanceSettings::default().theme);
-        assert_eq!(settings.zoom, 1.25);
+        for zoom in ["1.25", "5", "9000", "\"110\""] {
+            let text = format!("unknown = 1\ntheme = \"sepia\"\nfont = 3\nzoom = {zoom}\n");
+            let (settings, invalid, error) = parse_toml(&text, None);
+            assert!(error.is_none());
+            assert_eq!(invalid, ["theme", "font", "zoom"]);
+            assert_eq!(settings, AppearanceSettings::default());
+        }
     }
 
     #[test]
-    fn migrates_from_store_only_when_file_missing_and_file_wins_once_present() {
+    fn each_account_keeps_its_colors_in_whatever_order_they_start() {
+        for order in [[None, Some("work")], [Some("work"), None]] {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("settings.toml");
+            let stores = order.map(|account| {
+                let store = Store::open_in_memory().unwrap();
+                let id = if account.is_some() {
+                    "teams"
+                } else {
+                    "rusty-teams"
+                };
+                appearance::save(&store, &colored(id));
+                (store, account, id)
+            });
+            for _ in 0..2 {
+                for (store, account, id) in &stores {
+                    let (settings, state) = load_or_migrate_at(store, &path, *account);
+                    assert_eq!(settings.color_scheme.id, *id, "{order:?} {account:?}");
+                    assert!(!state.read_only);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_file_wins_and_a_new_account_follows_it() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         let store = Store::open_in_memory().unwrap();
-        let mut stored = AppearanceSettings::default();
-        stored.theme = ThemeChoice::Light;
-        appearance::save(&store, &stored);
+        appearance::save(&store, &themed(ThemeChoice::Light));
+        let (settings, _) = load_or_migrate_at(&store, &path, None);
+        assert_eq!(settings.theme, ThemeChoice::Light);
 
-        let (loaded, state) = load_or_migrate_at(&store, &path, None);
-        assert_eq!(loaded.theme, ThemeChoice::Light);
-        assert!(!state.read_only);
-        assert!(path.exists());
-
-        // Now file wins over store.
-        fs::write(&path, "theme = \"contrast\"\n").unwrap();
-        let (loaded2, _) = load_or_migrate_at(&store, &path, None);
-        assert_eq!(loaded2.theme, ThemeChoice::HighContrast);
+        let text = "theme = \"contrast\"\ncolor_scheme = \"teams\"\n";
+        fs::write(&path, text).unwrap();
+        let (settings, _) = load_or_migrate_at(&store, &path, None);
+        assert_eq!(settings.theme, ThemeChoice::HighContrast);
+        let fresh = Store::open_in_memory().unwrap();
+        let (settings, _) = load_or_migrate_at(&fresh, &path, Some("work"));
+        assert_eq!(settings.color_scheme.id, "teams");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
-    fn per_account_color_scheme_overrides_global_in_shared_file() {
-        let toml = r#"
-color_scheme = "teams"
-
-[accounts.work]
-color_scheme = "rusty-teams"
-"#;
-        let (work, invalid, err) = parse_toml(toml, Some("work"));
-        assert!(err.is_none());
-        assert!(invalid.is_empty());
-        assert_eq!(work.color_scheme.id, "rusty-teams");
-
-        let (default_acct, _, _) = parse_toml(toml, None);
-        assert_eq!(default_acct.color_scheme.id, "teams");
-
-        // Resetting work's account override back to default keeps explicit override when global is non-default.
+    fn a_named_account_changes_only_its_own_colors_also_in_an_inline_table() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.toml");
-        fs::write(&path, toml).unwrap();
-        let mut work_default = AppearanceSettings::default();
-        work_default.color_scheme = theme::default_scheme();
-        assert!(save_setting(&path, SettingKey::ColorScheme, &work_default, Some("work")).is_ok());
-        let (reloaded, _, _) = parse_toml(&fs::read_to_string(&path).unwrap(), Some("work"));
-        assert_eq!(reloaded.color_scheme.id, "rusty-teams");
+        for (before, after) in [
+            (
+                "color_scheme = \"teams\"\n",
+                "color_scheme = \"teams\"\n\n[accounts.work]\ncolor_scheme = \"rusty-teams\"\n",
+            ),
+            (
+                "[accounts]\nwork = { color_scheme = \"teams\" } # office\n",
+                "[accounts]\nwork = { color_scheme = \"rusty-teams\" } # office\n",
+            ),
+        ] {
+            fs::write(&path, before).unwrap();
+            let settings = colored("rusty-teams");
+            save_setting(&path, SettingKey::ColorScheme, &settings, Some("work")).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), after);
+            let (settings, _) = read_at(&path, Some("work"));
+            assert_eq!(settings.color_scheme.id, "rusty-teams");
+        }
     }
 
     #[test]
-    fn second_account_migrates_distinct_color_scheme_and_parse_error_keeps_store() {
+    fn a_broken_file_leaves_the_last_settings_and_is_not_touched() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.toml");
-
-        let primary_store = Store::open_in_memory().unwrap();
-        let mut primary = AppearanceSettings::default();
-        primary.theme = ThemeChoice::Light;
-        appearance::save(&primary_store, &primary);
-        let _ = load_or_migrate_at(&primary_store, &path, None);
-
-        // Second named account has its own color scheme in its store.
-        let other_scheme = theme::schemes()
-            .into_iter()
-            .find(|s| s.id != theme::default_scheme().id)
-            .unwrap();
-        let work_store = Store::open_in_memory().unwrap();
-        let mut work = AppearanceSettings::default();
-        work.color_scheme = other_scheme;
-        appearance::save(&work_store, &work);
-
-        let (loaded, state) = load_or_migrate_at(&work_store, &path, Some("work"));
-        assert!(state.parse_error.is_none());
-        assert_eq!(loaded.theme, ThemeChoice::Light);
-        assert_eq!(loaded.color_scheme.id, other_scheme.id);
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("[accounts.work]"));
-        assert!(text.contains(other_scheme.id));
-
-        // Corrupt file at startup falls back to the account's stored settings and reports parse_error.
         fs::write(&path, "theme = [unclosed\n").unwrap();
-        let (fallback, bad_state) = load_or_migrate_at(&work_store, &path, Some("work"));
-        assert!(bad_state.parse_error.is_some());
-        assert_eq!(fallback.color_scheme.id, other_scheme.id);
+        let store = Store::open_in_memory().unwrap();
+        appearance::save(&store, &themed(ThemeChoice::Light));
+        let (settings, state) = load_or_migrate_at(&store, &path, None);
+        assert_eq!(settings.theme, ThemeChoice::Light);
+        assert!(state.parse_error.is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theme = [unclosed\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_is_told_at_once_and_taken_over_when_it_can_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "theme = \"light\"\n").unwrap();
+        let rights = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        rights(0o444);
+        let store = Store::open_in_memory().unwrap();
+        appearance::save(&store, &colored("teams"));
+        let (settings, state) = load_or_migrate_at(&store, &path, Some("work"));
+        assert!(state.read_only);
+        assert_eq!(settings.color_scheme.id, "teams");
+        rights(0o600);
+        let (_, state) = load_or_migrate_at(&store, &path, Some("work"));
+        assert!(!state.read_only);
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("[accounts.work]")
+        );
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

@@ -395,7 +395,8 @@ settings:
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
     settings_file_read_only: "設定檔 %{path} 為唯讀；此處的變更在重新啟動前有效。"
-    settings_file_invalid: "%{path} 中的部分值無效，已恢復為預設值。"
+    settings_file_invalid: "%{path} 中的下列值無效，已使用預設值：%{keys}"
+    settings_file_unreadable: "無法讀取 %{path}。在檔案更正之前，會繼續使用上次的設定。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"

@@ -45,6 +45,11 @@ pub fn install_with_options(
     // Before the settings load: the saved scheme may be a custom one.
     theme::custom::apply_sources(theme::custom::read_sources());
     let (settings, file_state) = settings_file::load_or_migrate(store, account, use_settings_file);
+    // The last settings that could be read, for a start with a broken file.
+    if file_state.parse_error.is_none() && appearance::saved(store).is_some_and(|it| it != settings)
+    {
+        appearance::save(store, &settings);
+    }
     let system = system_theme(cx.window_appearance());
     theme::activate_scheme(settings.color_scheme);
     theme::set_active_shade(settings.theme.shade(system));
@@ -184,6 +189,8 @@ pub fn watch_theme_files(cx: &mut App) {
 pub fn watch_settings_file(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut watcher = theme::watch::ThemeWatcher::new();
+        let text = || settings_file::settings_path().and_then(|path| std::fs::read(path).ok());
+        let mut seen = text();
         loop {
             watcher.retarget(settings_file::watch_targets());
             if !watcher.changed().await {
@@ -191,6 +198,13 @@ pub fn watch_settings_file(cx: &mut App) {
             }
             cx.background_executor().timer(THEME_FILE_SETTLE).await;
             watcher.settle();
+            // Another file in the folder changed, or this one is gone: what somebody chose since,
+            // and could not be saved, stays.
+            let now = text();
+            if now.is_none() || now == seen {
+                continue;
+            }
+            seen = now;
             let account = cx.update(|cx| {
                 cx.try_global::<ActiveAppearance>()
                     .and_then(|active| active.account.clone())
