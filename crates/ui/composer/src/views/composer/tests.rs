@@ -3991,6 +3991,41 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_chat_subject_shows_with_the_format_bar_that_is_shown_not_one_that_is_only_set(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let app = typist.cx.update(|cx| composer.read(cx).app.clone());
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_chat_subject(Some(subject), cx);
+                composer.set_format_bar(false, cx);
+            });
+        });
+        let shown = |typist: &mut Typist<'_>| {
+            let composer = typist.composer.clone();
+            typist.cx.update(|cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.render_chat_subject(cx).is_some()
+                })
+            })
+        };
+        // The bar is closed: the empty line stays out of the way.
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| composer.update(cx, |composer, cx| composer.set_format_bar(true, cx)));
+        assert!(shown(&mut typist));
+        // Markdown mode hides the bar, so a bar that is only set must not reveal the line.
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = true));
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = false));
+        assert!(shown(&mut typist));
+    }
+
+    #[gpui_kit::test]
     fn ctrl_shift_x_opens_the_format_bar_per_conversation(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

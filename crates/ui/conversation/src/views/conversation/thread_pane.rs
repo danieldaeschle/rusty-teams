@@ -1029,20 +1029,16 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn escape_cancels_a_new_post_before_it_closes_the_pane(cx: &mut TestAppContext) {
+    fn escape_closes_the_pane_because_a_threads_channel_has_no_post_card_to_cancel(
+        cx: &mut TestAppContext,
+    ) {
         let s = setup(cx);
         let root = s.answered.clone();
         cx.update_window(s.window, |_, window, cx| {
             s.view.update(cx, |view, cx| {
                 view.open_new_post(window, cx);
                 view.open_thread(root, window, cx);
-                assert!(view.new_post_open);
-                assert!(view.on_escape(window, cx));
                 assert!(!view.new_post_open);
-                assert!(
-                    view.thread_pane.is_some(),
-                    "the pane waits for the next Esc"
-                );
                 assert!(view.on_escape(window, cx));
                 assert!(view.thread_pane.is_none());
             });

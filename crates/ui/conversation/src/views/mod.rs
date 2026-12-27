@@ -1,4 +1,6 @@
 pub mod attachments;
+#[cfg(test)]
+mod bottom_scroller_tests;
 pub mod call_card;
 pub mod call_controls;
 pub mod call_notice;
