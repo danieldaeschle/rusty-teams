@@ -155,6 +155,9 @@ struct Fold {
     fixed_leading: f32,
     /// The stored widths belong to these accounts: their labels and unread.
     signature: Vec<(String, usize)>,
+    /// The expanded setting the widths belong to: a flip changes what the full tabs measure,
+    /// so the fold starts over.
+    expanded_on: bool,
 }
 
 impl Fold {
@@ -169,6 +172,7 @@ impl Fold {
             expanded: Vec::new(),
             fixed_leading: 0.,
             signature: signature(tabs),
+            expanded_on: expanded,
         }
     }
 
@@ -281,7 +285,24 @@ fn overflow_plan(count: usize, shown: usize, budget: f32) -> (Vec<usize>, Vec<us
 /// the fixed leading controls, the trailing ones and the row's gaps, generously rounded. A
 /// finite guess keeps the ladder walking down — an unbounded room would keep the full tabs
 /// rendering, and an overflowing row never delivers the measurement that would end it.
+///
+/// Invariant: the guess must exceed the real chrome (fixed leading + trailing + the row's two
+/// gaps), or the first frames would degrade tabs that would actually fit. The real chrome is
+/// ~120–150 px of leading plus ~90–240 px of trailing today; if the leading chrome ever grows
+/// past this constant, the guess itself overflows the row and the deadlock this constant
+/// exists to break comes back. `assert_measured_chrome` watches the measured side of it.
 const UNMEASURED_CHROME: f32 = 400.;
+
+/// The measured fixed leading chrome must stay under the unmeasured guess: a leading chrome
+/// wider than [`UNMEASURED_CHROME`] would make the guess smaller than the real room, and the
+/// bar would fold tabs on its first frames that the title bar actually has room for.
+fn assert_measured_chrome(fixed_leading: f32) {
+    debug_assert!(
+        fixed_leading < UNMEASURED_CHROME,
+        "the fixed leading chrome {fixed_leading} px outgrew the {UNMEASURED_CHROME} px \
+         unmeasured guess; raise UNMEASURED_CHROME"
+    );
+}
 
 /// The room the title bar leaves the tab row: from the bar's own start — the fixed leading
 /// chrome ends where the bar begins, overflow or not — to the trailing controls, with the
@@ -403,6 +424,7 @@ impl AccountTabsBar {
         };
         let fixed_leading = f32::from(first.left());
         let mut moved = (self.fold.fixed_leading - fixed_leading).abs() > 0.5;
+        assert_measured_chrome(fixed_leading);
         self.fold.fixed_leading = fixed_leading;
         if let Some(widths) = self.fold.measured_at(level) {
             let measured: Vec<f32> = children
@@ -430,7 +452,11 @@ impl Render for AccountTabsBar {
         self.watch_homes(cx);
         let tabs = snapshot(cx);
         let expanded = expanded_tabs_on(cx);
-        if self.fold.signature != signature(&tabs) {
+        // A changed account or a flipped expanded setting invalidates the stored widths: the
+        // fold starts over at the widest level the setting allows. Without the reset a
+        // mid-session toggle-on could never climb back to the expanded tabs, because their
+        // widths from the slim paints do not exist.
+        if self.fold.signature != signature(&tabs) || self.fold.expanded_on != expanded {
             self.fold = Fold::new(&tabs, expanded);
         }
         let room = budget(window, &self.metrics, self.fold.fixed_leading);

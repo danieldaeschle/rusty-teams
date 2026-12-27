@@ -848,3 +848,81 @@ fn a_pick_in_the_overflow_menu_shows_its_account(cx: &mut TestAppContext) {
         assert!(target.read(cx).shown, "the picked account is shown");
     });
 }
+
+#[gpui_kit::test]
+fn toggling_the_expanded_tabs_on_mid_session_shows_the_module_icons(cx: &mut TestAppContext) {
+    let (_accounts, first, _second) = tests::two_accounts(cx);
+    let mut visual = context(main_window(&first, cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    settle(&mut visual, 4);
+    assert!(
+        visual.debug_bounds(module_selector(0, "chat")).is_none(),
+        "slim shows no module icons before the toggle"
+    );
+
+    cx.update(|cx| loaded_accounts::set_expanded_tabs(true, cx));
+    visual.run_until_parked();
+    settle(&mut visual, 6);
+    assert!(
+        (f32::from(tab_bounds(&mut visual, 0).size.height) - 80.).abs() < 0.5,
+        "the toggle-on tab is an expanded tab, not a slim one in the tall chrome"
+    );
+    assert!(
+        visual.debug_bounds(module_selector(0, "chat")).is_some(),
+        "the mid-session toggle-on reaches the expanded tabs with their module icons"
+    );
+}
+
+#[gpui_kit::test]
+fn the_tabs_fold_to_icons_right_at_the_slim_budget_boundary(cx: &mut TestAppContext) {
+    let (_accounts, homes) = tests::demo_accounts("tabs-fold-boundary", cx);
+    let mut visual = context(main_window(&homes[0], cx), cx);
+    cx.update(|cx| loaded_accounts::set_account_tabs(true, cx));
+    visual.run_until_parked();
+    std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)));
+    settle(&mut visual, 4);
+    // The four demo labels are long, so every slim tab clamps to the 160 px cap and the slim
+    // row takes 4 * 160 + 3 * 4 gaps: 652 px. The row gets the window minus the bar's leading,
+    // the test shell's trailing (the search is expanded here) and the two 12 px row gaps:
+    // 311 px, so the SlimFull → Icons threshold sits at exactly 963. Pin the ladder one pixel
+    // either side of it, where an off-by-one flips the whole row.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(963.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    assert_eq!(tab_count(&mut visual), 4, "every account keeps its tab");
+    let width = f32::from(tab_bounds(&mut visual, 0).size.width);
+    assert!(
+        (width - 160.).abs() < 0.5,
+        "at 963 the slim tabs still fit: {width}"
+    );
+    assert!(
+        visual.debug_bounds(OVERFLOW_TAG).is_none(),
+        "no entry while the slim tabs fit"
+    );
+
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(962.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    assert_eq!(tab_count(&mut visual), 4, "every account keeps its tab");
+    let width = f32::from(tab_bounds(&mut visual, 0).size.width);
+    assert!(width < 60., "at 962 the slim tabs no longer fit: {width}");
+    assert!(
+        visual.debug_bounds(OVERFLOW_TAG).is_none(),
+        "the icons fit without an entry"
+    );
+    assert!(
+        visual.debug_bounds(OVERFLOW_TAG).is_none(),
+        "no entry while the slim tabs fit"
+    );
+
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(800.)));
+    settle(&mut visual, 8);
+    assert_eq!(tab_count(&mut visual), 4, "every account keeps its tab");
+    let width = f32::from(tab_bounds(&mut visual, 0).size.width);
+    assert!(width < 60., "at 900 the slim tabs no longer fit: {width}");
+    assert!(
+        visual.debug_bounds(OVERFLOW_TAG).is_none(),
+        "the icons fit without an entry"
+    );
+}
