@@ -3869,6 +3869,52 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }
+    for asked in [
+        json!({"people": ["8:orgid:a"], "muted": false}),
+        json!({"people": ["8:orgid:a"], "hand": true}),
+        json!({"people": ["8:orgid:a"]}),
+        json!({"everyone": false}),
+    ] {
+        let (status, _) = command(&harness, "participant/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+}
+
+#[tokio::test]
+async fn outdated_call_participant_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallParticipants {
+                call_id: 41,
+                call_title: "Standup".to_owned(),
+                action: mcp::CallParticipantAction::Set {
+                    people: vec![mcp::ProposalMention {
+                        user_id: "8:orgid:ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                    everyone: false,
+                    muted: Some(true),
+                    hand: None,
+                    spotlight: None,
+                    role: None,
+                },
+            },
+            None,
+        )
+        .unwrap();
+    // Another call is active (42 != 41): card must become stale without acting.
+    harness.hub.expire_stale_call_changes(Some(42));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
 }
 
 #[tokio::test]

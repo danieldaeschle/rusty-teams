@@ -260,6 +260,7 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
+        AppEvent::Call => expire_call_changes(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
@@ -294,6 +295,14 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
         api.personal_messages
             .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
     });
+}
+
+fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    let active_call_id = app.read(cx).active_call_id();
+    api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
 
 fn session_ready(app: &Entity<AppState>, cx: &mut App) {

@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, RecordingVerb,
-    TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
+    RecordingVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -147,6 +147,11 @@ pub enum Noun {
     Call {
         #[command(subcommand)]
         verb: CallVerb,
+    },
+    /// People in the call that runs now.
+    Participant {
+        #[command(subcommand)]
+        verb: ParticipantVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -1713,5 +1718,26 @@ mod tests {
         assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+    }
+
+    #[test]
+    fn parses_participant_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams participant list"));
+        assert!(parses("teams participant add 8:orgid:a 8:orgid:b"));
+        assert!(!parses("teams participant add"));
+        assert!(parses("teams participant remove 8:orgid:a"));
+        assert!(!parses("teams participant remove"));
+        assert!(parses(
+            "teams participant set 8:orgid:a --muted on --hand off --spotlight on --role presenter"
+        ));
+        assert!(parses("teams participant set --everyone --muted on"));
+        assert!(!parses("teams participant set 8:orgid:a --muted off"));
+        assert!(!parses("teams participant set 8:orgid:a --hand on"));
+        assert!(!parses("teams participant set 8:orgid:a"));
+        assert!(parses("teams participant admit --everyone"));
+        assert!(parses("teams participant admit 8:orgid:g"));
+        assert!(parses("teams participant deny 8:orgid:g"));
+        assert!(!parses("teams participant deny"));
     }
 }

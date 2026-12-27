@@ -1,9 +1,36 @@
 //! The running call in plain words, for the `teams` command.
 
-use calling::{CallCommand, CallState, HoldState, MuteCommand};
+use calling::{CallCommand, CallState, HoldState, MeetingRole, MuteCommand};
 use gpui_kit::Context;
 
+use super::model::TileState;
 use crate::app_state::AppState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantSummary {
+    pub id: String,
+    pub user_id: Option<String>,
+    pub name: String,
+    /// "in_call", "in_lobby", or "invited".
+    pub state: &'static str,
+    pub role: Option<&'static str>,
+    pub muted: bool,
+    pub hand_raised: bool,
+    pub spotlighted: bool,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantsSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_invite: bool,
+    pub can_manage: bool,
+    pub can_lower_hands: bool,
+    pub can_admit: bool,
+    pub can_change_roles: bool,
+    pub participants: Vec<CallParticipantSummary>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
@@ -39,6 +66,54 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+        })
+    }
+
+    pub fn active_call_id(&self) -> Option<u64> {
+        let call = self.call.as_ref()?;
+        (!matches!(call.model.state, CallState::Ended { .. })).then_some(call.id)
+    }
+
+    pub fn call_participants_snapshot(&self) -> Option<CallParticipantsSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        let model = &call.model;
+        let participants = model
+            .tiles
+            .iter()
+            .filter(|tile| tile.state != TileState::Left)
+            .map(|tile| CallParticipantSummary {
+                id: tile.mri.clone(),
+                user_id: tile.user_id.clone(),
+                name: tile.name.clone(),
+                state: match tile.state {
+                    TileState::Present => "in_call",
+                    TileState::InLobby => "in_lobby",
+                    TileState::Invited => "invited",
+                    TileState::Left => "left",
+                },
+                role: tile.role.map(|role| match role {
+                    MeetingRole::Organizer => "organizer",
+                    MeetingRole::Presenter => "presenter",
+                    MeetingRole::Attendee => "attendee",
+                }),
+                muted: tile.muted,
+                hand_raised: tile.hand.is_some(),
+                spotlighted: tile.spotlight.is_some(),
+                is_self: model.own_mri.as_deref() == Some(tile.mri.as_str()),
+            })
+            .collect();
+        Some(CallParticipantsSnapshot {
+            call_id: call.id,
+            title: model.title.clone(),
+            can_invite: model.can_invite(),
+            can_manage: model.can_manage(),
+            can_lower_hands: model.can_lower_hands(),
+            can_admit: model.can_admit(),
+            can_change_roles: model.organizes_meeting(),
+            participants,
         })
     }
 

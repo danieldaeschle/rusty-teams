@@ -6,12 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_base::ui_locale::{tr, tr_with};
+use calling::{CallState, MeetingRole};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use mcp::{
-    AbsenceChange, ChangeOutcome, ChangeProposal, MeetingAnswer, ReviewedChange, StatusChange,
-    StatusChoice, TeamsSource,
+    AbsenceChange, CallParticipantAction, CallParticipantRole, ChangeOutcome, ChangeProposal,
+    MeetingAnswer, ReviewedChange, StatusChange, StatusChoice, TeamsSource,
 };
+use state::call::features::TransferCandidate;
+use state::call::model::TileState;
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
@@ -52,6 +55,13 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
+        ReviewedChange::CallParticipants { action, .. } => match action {
+            CallParticipantAction::Add { .. } => "state.label.add_people",
+            CallParticipantAction::Remove { .. } => "common.remove",
+            CallParticipantAction::Admit { .. } => "common.admit",
+            CallParticipantAction::Deny { .. } => "common.deny",
+            CallParticipantAction::Set { .. } => "common.save",
+        },
     })
 }
 
@@ -290,6 +300,9 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         | ReviewedChange::ResetStatus
         | ReviewedChange::ClearAbsence
         | ReviewedChange::Call { .. } => None,
+        ReviewedChange::CallParticipants {
+            call_title, action, ..
+        } => Some(call_participants_detail(call_title, action)),
     }
 }
 
@@ -410,6 +423,24 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, None);
         return;
     }
+    if let ReviewedChange::CallParticipants {
+        call_id, action, ..
+    } = change
+    {
+        let applied = app.update(cx, |state, cx| {
+            apply_call_participants(state, call_id, &action, cx)
+        });
+        let (outcome, feedback) = if applied {
+            (ChangeOutcome::Done, None)
+        } else {
+            (
+                ChangeOutcome::Stale,
+                Some("the call or participants changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
     let Some(engine) = engine else {
         hub.resolve_change(&id, ChangeOutcome::Done, None);
         return;
@@ -478,6 +509,307 @@ fn run(
     })
 }
 
+fn mention_names(people: &[mcp::ProposalMention]) -> String {
+    people
+        .iter()
+        .map(|person| person.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn call_participants_detail(call_title: &str, action: &CallParticipantAction) -> String {
+    let mut lines = Vec::new();
+    if !call_title.is_empty() {
+        lines.push(call_title.to_owned());
+    }
+    match action {
+        CallParticipantAction::Add { people }
+        | CallParticipantAction::Remove { people }
+        | CallParticipantAction::Deny { people } => lines.push(mention_names(people)),
+        CallParticipantAction::Admit { people, everyone } => {
+            lines.push(if *everyone {
+                "Everyone in lobby".to_owned()
+            } else {
+                mention_names(people)
+            });
+        }
+        CallParticipantAction::Set {
+            people,
+            everyone,
+            muted,
+            hand,
+            spotlight,
+            role,
+        } => {
+            lines.push(if *everyone {
+                "Everyone in call".to_owned()
+            } else {
+                mention_names(people)
+            });
+            let mut changes = Vec::new();
+            if *muted == Some(true) {
+                changes.push("mute");
+            }
+            if *hand == Some(false) {
+                changes.push("lower hand");
+            }
+            if let Some(spot) = spotlight {
+                changes.push(if *spot {
+                    "spotlight on"
+                } else {
+                    "spotlight off"
+                });
+            }
+            if let Some(role) = role {
+                changes.push(match role {
+                    CallParticipantRole::Presenter => "role: presenter",
+                    CallParticipantRole::Attendee => "role: attendee",
+                });
+            }
+            if !changes.is_empty() {
+                lines.push(changes.join(", "));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+fn resolve_call_mri(
+    tiles: &[state::call::model::Tile],
+    id: &str,
+    expected: TileState,
+) -> Option<String> {
+    tiles
+        .iter()
+        .find(|tile| {
+            tile.state == expected && (tile.mri == id || tile.user_id.as_deref() == Some(id))
+        })
+        .map(|tile| tile.mri.clone())
+}
+
+fn apply_call_participants(
+    state: &mut AppState,
+    call_id: u64,
+    action: &CallParticipantAction,
+    cx: &mut Context<AppState>,
+) -> bool {
+    let Some(call) = state
+        .call
+        .as_ref()
+        .filter(|call| call.id == call_id && !matches!(call.model.state, CallState::Ended { .. }))
+    else {
+        return false;
+    };
+    let model = &call.model;
+    match action {
+        CallParticipantAction::Add { people } => {
+            if !model.can_invite() || people.is_empty() {
+                return false;
+            }
+            let candidates: Vec<TransferCandidate> = people
+                .iter()
+                .map(|person| {
+                    let mri = if person.user_id.starts_with("8:") {
+                        person.user_id.clone()
+                    } else {
+                        format!("8:orgid:{}", person.user_id)
+                    };
+                    let user_id = person
+                        .user_id
+                        .strip_prefix("8:orgid:")
+                        .unwrap_or(&person.user_id)
+                        .to_owned();
+                    TransferCandidate {
+                        mri,
+                        name: person.name.clone(),
+                        user_id: Some(user_id),
+                        chat_id: String::new(),
+                    }
+                })
+                .collect();
+            let already_here = candidates.iter().any(|candidate| {
+                model.tiles.iter().any(|tile| {
+                    tile.state != TileState::Left
+                        && (tile.mri == candidate.mri
+                            || tile.user_id.as_deref() == candidate.user_id.as_deref())
+                })
+            });
+            if already_here {
+                return false;
+            }
+            for candidate in candidates {
+                state.invite_call_person(candidate, cx);
+            }
+            true
+        }
+        CallParticipantAction::Remove { people } => {
+            if !model.can_manage() || people.is_empty() {
+                return false;
+            }
+            let mut mris = Vec::with_capacity(people.len());
+            for person in people {
+                let Some(mri) = resolve_call_mri(&model.tiles, &person.user_id, TileState::Present)
+                else {
+                    return false;
+                };
+                if model.own_mri.as_deref() == Some(mri.as_str()) {
+                    return false;
+                }
+                mris.push(mri);
+            }
+            for mri in mris {
+                state.remove_call_participant(mri, cx);
+            }
+            true
+        }
+        CallParticipantAction::Set {
+            people,
+            everyone,
+            muted,
+            hand,
+            spotlight,
+            role,
+        } => {
+            if (muted.is_some() || spotlight.is_some()) && !model.can_manage() {
+                return false;
+            }
+            if spotlight.is_some() && !model.is_active() {
+                return false;
+            }
+            if hand.is_some() && !model.can_lower_hands() {
+                return false;
+            }
+            if role.is_some() && !model.organizes_meeting() {
+                return false;
+            }
+            if *everyone {
+                let others: Vec<(String, bool)> = model
+                    .tiles
+                    .iter()
+                    .filter(|tile| {
+                        tile.state == TileState::Present
+                            && model.own_mri.as_deref() != Some(tile.mri.as_str())
+                    })
+                    .map(|tile| (tile.mri.clone(), tile.spotlight.is_some()))
+                    .collect();
+                if others.is_empty() {
+                    return false;
+                }
+                if *muted == Some(true) {
+                    state.mute_all_call(cx);
+                }
+                if *hand == Some(false) {
+                    state.lower_all_call_hands(cx);
+                }
+                for (mri, is_spotlit) in others {
+                    if let Some(spot) = spotlight
+                        && is_spotlit != *spot
+                    {
+                        state.toggle_call_spotlight(mri.clone(), cx);
+                    }
+                    if let Some(role) = role {
+                        state.set_call_role(
+                            mri,
+                            match role {
+                                CallParticipantRole::Presenter => MeetingRole::Presenter,
+                                CallParticipantRole::Attendee => MeetingRole::Attendee,
+                            },
+                            cx,
+                        );
+                    }
+                }
+                return true;
+            }
+            if people.is_empty() {
+                return false;
+            }
+            let mut targets = Vec::with_capacity(people.len());
+            for person in people {
+                let Some(mri) = resolve_call_mri(&model.tiles, &person.user_id, TileState::Present)
+                else {
+                    return false;
+                };
+                if muted.is_some() && model.own_mri.as_deref() == Some(mri.as_str()) {
+                    return false;
+                }
+                if role.is_some() && !model.can_change_roles(&mri) {
+                    return false;
+                }
+                let spotlit = model.is_spotlighted(&mri);
+                targets.push((mri, spotlit));
+            }
+            for (mri, is_spotlit) in targets {
+                if *muted == Some(true) {
+                    state.mute_call_participant(mri.clone(), cx);
+                }
+                if *hand == Some(false) {
+                    state.lower_call_hand(mri.clone(), cx);
+                }
+                if let Some(spot) = spotlight
+                    && is_spotlit != *spot
+                {
+                    state.toggle_call_spotlight(mri.clone(), cx);
+                }
+                if let Some(role) = role {
+                    state.set_call_role(
+                        mri,
+                        match role {
+                            CallParticipantRole::Presenter => MeetingRole::Presenter,
+                            CallParticipantRole::Attendee => MeetingRole::Attendee,
+                        },
+                        cx,
+                    );
+                }
+            }
+            true
+        }
+        CallParticipantAction::Admit { people, everyone } => {
+            if !model.can_admit() {
+                return false;
+            }
+            if *everyone {
+                if model.lobby_guests().is_empty() {
+                    return false;
+                }
+                state.admit_all_call_guests(cx);
+                return true;
+            }
+            if people.is_empty() {
+                return false;
+            }
+            let mut mris = Vec::with_capacity(people.len());
+            for person in people {
+                let Some(mri) = resolve_call_mri(&model.tiles, &person.user_id, TileState::InLobby)
+                else {
+                    return false;
+                };
+                mris.push(mri);
+            }
+            for mri in mris {
+                state.admit_call_guest(mri, cx);
+            }
+            true
+        }
+        CallParticipantAction::Deny { people } => {
+            if !model.can_admit() || people.is_empty() {
+                return false;
+            }
+            let mut mris = Vec::with_capacity(people.len());
+            for person in people {
+                let Some(mri) = resolve_call_mri(&model.tiles, &person.user_id, TileState::InLobby)
+                else {
+                    return false;
+                };
+                mris.push(mri);
+            }
+            for mri in mris {
+                state.deny_call_guest(mri, cx);
+            }
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mcp::{ProposalMention, ReviewedChange, StatusChange, StatusChoice};
@@ -528,5 +860,100 @@ mod tests {
         assert_eq!(off.internal_message, "Away");
         let text = detail(&ReviewedChange::SetAbsence(change)).unwrap();
         assert!(text.starts_with("Away\n"), "{text}");
+    }
+
+    #[gpui_kit::test]
+    fn outdated_call_participant_card_does_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use calling::{CallCommand, CallState, CallUpdate, MeetingRole, RosterEntry, call_channel};
+        use gpui_kit::AppContext as _;
+        use state::app_state::{AppState, Mode};
+        use state::call::{ActiveCall, CallModel};
+        use std::sync::Arc;
+        use store::Store;
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        model.own_mri = Some("8:orgid:me".to_owned());
+        model.apply(CallUpdate::Roster(vec![
+            RosterEntry {
+                mri: "8:orgid:me".to_owned(),
+                display_name: "Me".to_owned(),
+                organizer: true,
+                role: Some(MeetingRole::Organizer),
+                ..Default::default()
+            },
+            RosterEntry {
+                mri: "8:orgid:ada".to_owned(),
+                display_name: "Ada".to_owned(),
+                role: Some(MeetingRole::Attendee),
+                ..Default::default()
+            },
+        ]));
+        app.update(cx, |state, _| {
+            state.call = Some(ActiveCall::new(
+                41,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+        });
+
+        let mute_ada = mcp::CallParticipantAction::Set {
+            people: vec![mcp::ProposalMention {
+                user_id: "8:orgid:ada".to_owned(),
+                name: "Ada".to_owned(),
+            }],
+            everyone: false,
+            muted: Some(true),
+            hand: None,
+            spotlight: None,
+            role: None,
+        };
+
+        // Wrong call_id (another call is active): must do nothing and return false.
+        let wrong_call = app.update(cx, |state, cx| {
+            super::apply_call_participants(state, 99, &mute_ada, cx)
+        });
+        assert!(!wrong_call);
+        assert!(control.try_recv_command().is_none());
+
+        // Right call_id, Ada present: must send MuteParticipant and return true.
+        let ok = app.update(cx, |state, cx| {
+            super::apply_call_participants(state, 41, &mute_ada, cx)
+        });
+        assert!(ok);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::MuteParticipant {
+                mri: "8:orgid:ada".to_owned()
+            })
+        );
+
+        // Ada leaves the call: repeating the card must do nothing.
+        app.update(cx, |state, _| {
+            state
+                .call
+                .as_mut()
+                .unwrap()
+                .model
+                .apply(CallUpdate::Roster(vec![RosterEntry {
+                    mri: "8:orgid:me".to_owned(),
+                    display_name: "Me".to_owned(),
+                    organizer: true,
+                    role: Some(MeetingRole::Organizer),
+                    ..Default::default()
+                }]));
+        });
+        let after_leave = app.update(cx, |state, cx| {
+            super::apply_call_participants(state, 41, &mute_ada, cx)
+        });
+        assert!(!after_leave);
+        assert!(control.try_recv_command().is_none());
     }
 }
