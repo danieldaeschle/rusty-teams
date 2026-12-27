@@ -18,19 +18,21 @@ fn parse_gpu_video_env(value: Option<&str>) -> bool {
     value != Some("0")
 }
 
+/// Whether the window converts YUV on the graphics card. Until it says so, frames are converted
+/// here: without a graphics card that is the cheaper way.
+static WINDOW_TAKES_YUV: AtomicBool = AtomicBool::new(false);
+
+pub fn set_window_takes_yuv(takes: bool) {
+    WINDOW_TAKES_YUV.store(takes, Ordering::Relaxed);
+}
+
 pub fn gpu_video_enabled() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        static ENABLED: OnceLock<bool> = OnceLock::new();
-        *ENABLED.get_or_init(|| {
+    static ALLOWED: OnceLock<bool> = OnceLock::new();
+    WINDOW_TAKES_YUV.load(Ordering::Relaxed)
+        && *ALLOWED.get_or_init(|| {
             let value = std::env::var(GPU_VIDEO_ENV).ok();
             parse_gpu_video_env(value.as_deref())
         })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
 }
 
 pub const PERSON_FPS: u32 = 30;
@@ -971,10 +973,11 @@ mod tests {
     fn surface_from_frame_captures_raw_yuv_and_roundtrips_to_bgra() {
         use libwebrtc::video_frame::{VideoFrame, VideoRotation};
 
+        set_window_takes_yuv(true);
+
         let nv12 = red_nv12(32, 24, 48, 48);
         let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12));
         let surface = surface_from_frame(frame, 16).expect("nv12 surface");
-        #[cfg(target_os = "linux")]
         if gpu_video_enabled() {
             match &surface {
                 VideoSurface::Yuv(yuv) => {
@@ -1052,7 +1055,6 @@ mod tests {
         v.fill(240);
         let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i444));
         let surface = surface_from_frame(frame, 16).expect("i444 fallback surface");
-        #[cfg(target_os = "linux")]
         if gpu_video_enabled() {
             assert!(matches!(
                 surface,

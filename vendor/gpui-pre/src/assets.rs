@@ -8,7 +8,7 @@ use std::{
     hash::Hash,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
 };
 
@@ -157,6 +157,27 @@ impl YuvImage {
     }
 }
 
+impl ImageId {
+    /// The atlas finds the tiles of every image by this number, so all kinds count together.
+    fn next() -> Self {
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+        ImageId(NEXT_ID.fetch_add(1, SeqCst))
+    }
+}
+
+static YUV_ON_GPU: AtomicBool = AtomicBool::new(false);
+
+/// Whether the renderer converts YUV images on a real graphics card. Otherwise BGRA images are
+/// cheaper: the fallback here is slow and runs while the window draws.
+pub fn yuv_on_gpu() -> bool {
+    YUV_ON_GPU.load(SeqCst)
+}
+
+/// Set by the renderer when it opens or loses its device.
+pub fn set_yuv_on_gpu(on: bool) {
+    YUV_ON_GPU.store(on, SeqCst);
+}
+
 enum RenderImageData {
     Frames(SmallVec<[Frame; 1]>),
     Yuv {
@@ -185,10 +206,8 @@ impl Eq for RenderImage {}
 impl RenderImage {
     /// Create a new image from the given data.
     pub fn new(data: impl Into<SmallVec<[Frame; 1]>>) -> Self {
-        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-
         Self {
-            id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
+            id: ImageId::next(),
             scale_factor: 1.0,
             data: RenderImageData::Frames(data.into()),
         }
@@ -197,10 +216,12 @@ impl RenderImage {
     /// Create a single-frame image backed by raw 4:2:0 YUV planes for GPU conversion and scaling.
     /// Platforms or drivers without GPU YUV atlas support lazily fall back to CPU BGRA conversion.
     pub fn from_yuv(yuv: YuvImage) -> Self {
-        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-
+        if !yuv.is_valid() {
+            // One transparent pixel, and its size says so.
+            return Self::new([Frame::new(RgbaImage::new(1, 1))]);
+        }
         Self {
-            id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
+            id: ImageId::next(),
             scale_factor: 1.0,
             data: RenderImageData::Yuv {
                 yuv,
@@ -277,9 +298,6 @@ impl RenderImage {
 /// CPU fallback converting `YuvImage` to a tightly packed BGRA `Frame` when the GPU atlas path
 /// is unavailable (headless tests, non-wgpu backends, or `CALLING_GPU_VIDEO=0`).
 fn yuv_to_bgra_frame(yuv: &YuvImage) -> Frame {
-    if !yuv.is_valid() {
-        return Frame::new(RgbaImage::new(1, 1));
-    }
     let p = &yuv.0;
     let dst_w = p.target_width as usize;
     let dst_h = p.target_height as usize;
@@ -292,25 +310,39 @@ fn yuv_to_bgra_frame(yuv: &YuvImage) -> Frame {
     let v_stride = p.v_stride as usize;
     let mut bgra = vec![0u8; dst_w * dst_h * 4];
 
+    // The mean of the source pixels that one pixel of the picture covers, as the GPU filters too.
+    // `step` and `first` pick U or V out of a plane that holds both.
+    let mean = |plane: &[u8],
+                stride: usize,
+                (step, first): (usize, usize),
+                columns: &std::ops::Range<usize>,
+                rows: &std::ops::Range<usize>| {
+        let sum: u32 = rows
+            .clone()
+            .flat_map(|row| columns.clone().map(move |column| row * stride + column * step + first))
+            .map(|index| u32::from(plane[index]))
+            .sum();
+        sum as f32 / (rows.len() * columns.len()) as f32 / 255.0
+    };
+    let covered = |at: usize, target: usize, source: usize| {
+        let start = (at * source / target).min(source - 1);
+        start..((at + 1) * source / target).clamp(start + 1, source)
+    };
     for dy in 0..dst_h {
-        let sy = ((dy * src_h) / dst_h).min(src_h - 1);
-        let cy = (sy / 2).min(ch - 1);
-        let y_row = sy * y_stride;
-        let uv_row = cy * uv_stride;
-        let v_row = cy * v_stride;
+        let (rows, chroma_rows) = (covered(dy, dst_h, src_h), covered(dy, dst_h, ch));
         for dx in 0..dst_w {
             let sample_dx = if p.flip_horizontal { dst_w - 1 - dx } else { dx };
-            let sx = ((sample_dx * src_w) / dst_w).min(src_w - 1);
-            let cx = (sx / 2).min(cw - 1);
-            let y_val = f32::from(p.y_plane[y_row + sx]) / 255.0;
+            let columns = covered(sample_dx, dst_w, src_w);
+            let chroma = covered(sample_dx, dst_w, cw);
+            let y_val = mean(&p.y_plane, y_stride, (1, 0), &columns, &rows);
             let (u_val, v_val) = match p.format {
                 YuvFormat::I420 => (
-                    f32::from(p.u_or_uv_plane[uv_row + cx]) / 255.0,
-                    f32::from(p.v_plane[v_row + cx]) / 255.0,
+                    mean(&p.u_or_uv_plane, uv_stride, (1, 0), &chroma, &chroma_rows),
+                    mean(&p.v_plane, v_stride, (1, 0), &chroma, &chroma_rows),
                 ),
                 YuvFormat::Nv12 => (
-                    f32::from(p.u_or_uv_plane[uv_row + cx * 2]) / 255.0,
-                    f32::from(p.u_or_uv_plane[uv_row + cx * 2 + 1]) / 255.0,
+                    mean(&p.u_or_uv_plane, uv_stride, (2, 0), &chroma, &chroma_rows),
+                    mean(&p.u_or_uv_plane, uv_stride, (2, 1), &chroma, &chroma_rows),
                 ),
             };
             let (r, g, b) = match p.color_space {

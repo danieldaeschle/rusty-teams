@@ -91,12 +91,20 @@ impl WgpuAtlas {
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
-        Self::new_with_yuv(
+        let atlas = Self::new_with_yuv(
             context.device.clone(),
             context.queue.clone(),
             context.color_texture_format(),
             context.supports_yuv_render_target(),
-        )
+        );
+        atlas.announce_yuv(context);
+        atlas
+    }
+
+    /// A software renderer can convert too, but slower than the caller does it.
+    fn announce_yuv(&self, context: &WgpuContext) {
+        let enabled = self.0.lock().backend.yuv_enabled;
+        gpui::set_yuv_on_gpu(enabled && !context.is_software());
     }
 
     pub fn before_frame(&self) {
@@ -145,6 +153,7 @@ impl WgpuAtlas {
                     wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
                 );
         });
+        self.announce_yuv(context);
     }
 
     /// Reads back tightly packed 4-byte-per-pixel bytes of `tile` for GPU verification tests.

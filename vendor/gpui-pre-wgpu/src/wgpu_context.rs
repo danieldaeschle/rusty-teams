@@ -763,6 +763,11 @@ impl WgpuContext {
                 .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
     }
 
+    /// A renderer on the processor, as on a virtual machine without a graphics card.
+    pub fn is_software(&self) -> bool {
+        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+    }
+
     pub fn supports_yuv_render_target(&self) -> bool {
         self.yuv_render_target
     }

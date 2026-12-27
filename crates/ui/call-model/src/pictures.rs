@@ -57,6 +57,8 @@ fn render_surface(surface: VideoSurface) -> Option<Arc<RenderImage>> {
 impl CallPictures {
     /// Takes the waiting pictures; false when there was none.
     pub fn apply(&mut self, hub: &VideoHub, cx: &mut App) -> bool {
+        // The window may have opened, or lost its graphics card, since the last pictures.
+        calling::video_frame::set_window_takes_yuv(yuv_on_gpu());
         let now = Instant::now();
         let mut changed = false;
         for (key, surface) in hub.drain_surfaces() {
@@ -120,6 +122,9 @@ impl CallPictures {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gpui_kit::{RenderImage, YuvColorSpace, YuvFormat, YuvImage, YuvPlanes, size};
+    use image::{Frame, RgbaImage};
+
     use std::sync::Arc;
 
     use super::{render_surface, render_yuv_image};
@@ -131,6 +136,11 @@ mod tests {
     use gpui_wgpu::{WgpuAtlas, wgpu};
 
     fn gpu_device_and_queue() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>, String)> {
+        calling::video_frame::set_window_takes_yuv(true);
+        // Switched off by hand with `CALLING_GPU_VIDEO=0`.
+        if !calling::video_frame::gpu_video_enabled() {
+            return None;
+        }
         let rt = tokio::runtime::Builder::new_current_thread().build().ok()?;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = rt
@@ -216,6 +226,7 @@ mod tests {
 
     #[test]
     fn gpu_yuv_atlas_matches_libyuv_bt601_on_demo_pattern_frames() {
+        calling::video_frame::set_window_takes_yuv(true);
         let Some((device, queue, adapter_name)) = gpu_device_and_queue() else {
             return;
         };
@@ -230,7 +241,7 @@ mod tests {
             let i420_gpu = pattern_frame(kind, 0);
             let surface = surface_from_i420(i420_gpu, 2560, false).expect("gpu surface");
             let VideoSurface::Yuv(yuv) = surface else {
-                return;
+                panic!("a raw frame");
             };
             let image = render_yuv_image(yuv).expect("valid yuv render image");
             let yuv_handle = image.yuv_image(0).expect("yuv image");
@@ -395,13 +406,66 @@ mod tests {
         );
     }
 
+    fn striped(width: u32, height: u32, target: (u32, u32)) -> YuvPlanes {
+        let y_plane = (0..width * height)
+            .map(|index| if index % width % 2 == 0 { 16 } else { 235 })
+            .collect();
+        let chroma = (width.div_ceil(2) * height.div_ceil(2)) as usize;
+        YuvPlanes {
+            format: YuvFormat::I420,
+            color_space: YuvColorSpace::Bt601Limited,
+            src_width: width,
+            src_height: height,
+            target_width: target.0,
+            target_height: target.1,
+            y_stride: width,
+            uv_stride: width.div_ceil(2),
+            v_stride: width.div_ceil(2),
+            y_plane,
+            u_or_uv_plane: vec![128; chroma],
+            v_plane: vec![128; chroma],
+            flip_horizontal: false,
+        }
+    }
+
+    #[test]
+    fn a_smaller_picture_without_the_graphics_card_keeps_fine_stripes_as_their_mean() {
+        let image = RenderImage::from_yuv(YuvImage::new(striped(16, 16, (8, 8))));
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 8 * 8 * 4);
+        assert!(
+            bytes.chunks(4).all(|pixel| (126..=129).contains(&pixel[0])),
+            "{:?}",
+            &bytes[..8]
+        );
+    }
+
+    #[test]
+    fn a_broken_frame_is_one_pixel_and_says_so() {
+        let mut planes = striped(16, 16, (16, 16));
+        planes.y_plane.truncate(10);
+        let image = RenderImage::from_yuv(YuvImage::new(planes));
+        assert_eq!(image.size(0), size(1.into(), 1.into()));
+        assert_eq!(image.as_bytes(0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn video_and_other_pictures_never_share_a_number() {
+        let video = RenderImage::from_yuv(YuvImage::new(striped(16, 16, (16, 16))));
+        let picture = RenderImage::new(vec![Frame::new(RgbaImage::new(1, 1))]);
+        let next = RenderImage::from_yuv(YuvImage::new(striped(16, 16, (16, 16))));
+        assert!(video.id < picture.id && picture.id < next.id);
+    }
+
     #[test]
     fn render_yuv_image_cpu_fallback_matches_libyuv() {
+        calling::video_frame::set_window_takes_yuv(true);
         let i420_cpu = pattern_frame(PatternKind::Camera, 0);
         let cpu_pic = picture_from_i420(i420_cpu, 2560).expect("cpu picture");
         let i420_yuv = pattern_frame(PatternKind::Camera, 0);
         let surface = surface_from_i420(i420_yuv, 2560, false).expect("yuv surface");
         let VideoSurface::Yuv(yuv) = surface else {
+            assert!(!calling::video_frame::gpu_video_enabled());
             return;
         };
         let image = render_yuv_image(yuv).expect("valid yuv render image");
