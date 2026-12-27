@@ -32,17 +32,23 @@ pub struct AuthState {
     pub port: u16,
     pub token: String,
     pub hub: Arc<AgentHub>,
+    /// Whether requests for the host of the user's own proxy may pass, too.
+    pub through_proxy: bool,
 }
 
 impl AuthState {
+    fn proxy_host(&self) -> Option<String> {
+        self.through_proxy
+            .then(|| self.hub.policy().allowed_host)
+            .flatten()
+    }
+
     pub fn allowed_hosts(&self) -> Vec<String> {
         let mut hosts: Vec<String> = LOOPBACK_HOSTS
             .iter()
             .map(|host| format!("{host}:{}", self.port))
             .collect();
-        if let Some(extra) = self.hub.policy().allowed_host {
-            hosts.push(extra);
-        }
+        hosts.extend(self.proxy_host());
         hosts
     }
 
@@ -51,10 +57,7 @@ impl AuthState {
             .iter()
             .map(|host| format!("http://{host}:{}", self.port))
             .collect();
-        if let Some(extra) = self.hub.policy().allowed_host {
-            origins.push(format!("https://{extra}"));
-            origins.push(format!("http://{extra}"));
-        }
+        origins.extend(self.proxy_host().map(|host| format!("https://{host}")));
         origins
     }
 
@@ -131,6 +134,7 @@ mod tests {
                 crate::policy::AgentPolicy::default(),
                 tokio::sync::mpsc::unbounded_channel().0,
             ),
+            through_proxy: true,
         }
     }
 
@@ -215,6 +219,7 @@ mod tests {
         assert!(!state.host_allowed(&headers(&[(HOST, "other.example.com")])));
         assert!(!state.host_allowed(&headers(&[(HOST, "teams.example.com.evil.test")])));
         assert!(!state.origin_allowed(&headers(&[(ORIGIN, "https://evil.example")])));
+        assert!(!state.origin_allowed(&headers(&[(ORIGIN, "http://teams.example.com")])));
         assert!(!state.token_valid(&HeaderMap::new()));
     }
 }

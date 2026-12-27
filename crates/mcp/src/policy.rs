@@ -94,13 +94,13 @@ pub fn normalize_allowed_host(raw: &str) -> Option<String> {
         .or_else(|| lower.strip_prefix("http://"))
         .unwrap_or(&lower);
     let host = without_scheme.trim_end_matches('/');
-    if host.is_empty()
-        || host.contains(['*', '/', '?', '#', '@'])
-        || host.chars().any(|ch| ch.is_whitespace() || ch.is_control())
-    {
+    if host.contains(['*', '/', '?', '#', '@']) {
         return None;
     }
-    Some(host.to_owned())
+    let authority = host.parse::<axum::http::uri::Authority>().ok()?;
+    let port_is_valid =
+        authority.host() == host || authority.port_u16().is_some_and(|port| port > 0);
+    (!authority.host().is_empty() && port_is_valid).then(|| host.to_owned())
 }
 
 impl AgentPolicy {
@@ -339,5 +339,12 @@ mod tests {
         );
         assert_eq!(normalize_allowed_host("user@teams.example.com"), None);
         assert_eq!(normalize_allowed_host("teams.example.com?a=1"), None);
+        for port in ["abc", "99999", "0", ""] {
+            assert_eq!(
+                normalize_allowed_host(&format!("teams.example.com:{port}")),
+                None
+            );
+        }
+        assert_eq!(normalize_allowed_host("two hosts"), None);
     }
 }

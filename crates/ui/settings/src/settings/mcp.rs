@@ -632,7 +632,11 @@ impl McpView {
             }))
             .child(control_row(
                 tr("settings.mcp.port"),
-                tr("settings.mcp.port_detail"),
+                tr(if policy.allowed_host.is_some() {
+                    "settings.mcp.port_detail_proxy"
+                } else {
+                    "settings.mcp.port_detail"
+                }),
                 div()
                     .w(px(PORT_WIDTH))
                     .flex_none()
