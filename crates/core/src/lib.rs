@@ -23,11 +23,13 @@ mod chat_paging;
 mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
+mod code_detect;
 mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod copy_restriction;
+mod custom_emoji_catalog;
 mod default_reactions;
 mod download;
 mod draft;
@@ -157,16 +159,20 @@ pub use chatsvc::{
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
+pub use code_detect::detect_code_language;
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{
-    ComposeContent, compose_content, compose_draft_record, scheduled_draft_record,
+    ComposeContent, compose_content, compose_content_with_files, compose_draft_record,
+    scheduled_draft_record,
 };
 pub use copy_restriction::copy_blocked;
+pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
     store_account_default_reactions,
 };
 pub use download::LibraryFile;
+pub use draft::is_explicit_plain_fence;
 pub use draft::{
     CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, FONT_COLORS, FormatState,
     HIGHLIGHT_COLORS, INDENT_PIXELS, LineKind, MAX_DEPTH, MAX_INDENT, Mark, MarkKind, OBJECT_MARK,
@@ -192,7 +198,7 @@ pub use graph::{
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
     MentionTarget, MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
-pub use images::{StoredImage, data_url_image, is_account_image_url};
+pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{
@@ -227,7 +233,7 @@ pub use preview::{
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
-pub use scheduled::NOTES_CHAT_ID;
+pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
 pub use server_search::needs_email_lookup;
 pub use session::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,

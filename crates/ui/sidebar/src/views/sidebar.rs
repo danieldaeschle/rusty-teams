@@ -2899,6 +2899,10 @@ impl ChannelWindow {
     }
 }
 
+/// The changes that belong to no chat.
+const OWN_STATUS: &str = "";
+const STATUS_CARD_MARGIN: f32 = 8.;
+
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.forget_ended_chat_drop(cx);
@@ -2956,6 +2960,11 @@ impl Render for SidebarView {
             .rounded(px(10.))
             .overflow_hidden()
             .children(header)
+            .children(app_widgets::views::change_card::change_cards(
+                OWN_STATUS,
+                (STATUS_CARD_MARGIN, STATUS_CARD_MARGIN),
+                cx,
+            ))
             .child(body)
     }
 }

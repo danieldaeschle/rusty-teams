@@ -162,6 +162,23 @@ async fn create_without_a_found_id_still_succeeds_with_an_empty_id() {
 }
 
 #[tokio::test]
+async fn create_succeeds_when_only_the_lookup_fails() {
+    let mock = Mock::new(vec![
+        (201, json!({})),
+        (500, json!({})),
+        (200, json!(ECHO_LIST)),
+    ]);
+    let created = drafts(&mock)
+        .create("19:a@thread.v2", "<p>hi</p>", &json!({}), send_at(), "Me")
+        .await
+        .unwrap();
+    assert_eq!(created.id, "d1");
+    let posts = mock.requests();
+    let posts = posts.iter().filter(|it| it.method == Method::Post);
+    assert_eq!(posts.count(), 1);
+}
+
+#[tokio::test]
 async fn list_keeps_scheduled_drafts_and_drops_tombstones() {
     let mock = Mock::new(vec![(
         200,

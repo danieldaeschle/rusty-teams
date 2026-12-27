@@ -471,6 +471,14 @@ impl Draft {
                 .count();
         Some(start..end)
     }
+    /// The plain code text of the code block at `cursor`, without header marks.
+    pub fn code_block_text(&self, cursor: usize) -> Option<String> {
+        let block = self.code_block_at(cursor)?;
+        let ranges = self.line_ranges();
+        let start = ranges[block.start].start;
+        let end = ranges[block.end - 1].end;
+        Some(self.text[start..end].replace(CODE_HEADER_MARK, ""))
+    }
     /// Only the header marks change: a block that now matches the next one merges with it.
     pub fn set_code_language(&mut self, cursor: usize, language: Option<String>) {
         if let Some(block) = self.code_block_at(cursor) {
@@ -580,6 +588,21 @@ impl Draft {
         let end = self.text.len();
         let last = self.lines.len() - 1;
         if cursor != end || !self.lines[last].is_quoted() {
+            return None;
+        }
+        self.splice(end..end, "\n", &[]);
+        self.lines[last + 1] = LineKind::Text;
+        Some(end + 1)
+    }
+    /// Down on the last line of a code block that ends the draft: a text line below it.
+    pub fn leave_code_block_at_end(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let end = self.text.len();
+        let last = self.lines.len().checked_sub(1)?;
+        if cursor > end
+            || !matches!(self.lines[last], LineKind::Code(_))
+            || self.line_at(cursor) != last
+        {
             return None;
         }
         self.splice(end..end, "\n", &[]);

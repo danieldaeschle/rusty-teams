@@ -49,7 +49,7 @@ pub async fn run(
         decided["not_mentioned"] = started["not_mentioned"].clone();
     }
     let state = decided["state"].as_str().unwrap_or_default();
-    if matches!(state, "sent" | "edited" | "accepted" | "created") {
+    if matches!(state, "sent" | "edited" | "accepted" | "created" | "done") {
         return printer.single(&decided, fields);
     }
     // A script reads the state and the feedback from the output, a person the message.
@@ -103,8 +103,7 @@ fn not_done(state: &str) -> &'static str {
         "revision_requested" => "changes requested in the review",
         "superseded" => "replaced by a newer draft",
         "stale" => "outdated, the conversation went on",
-        "failed" => "Teams did not create it",
-        "not_sent" => "Teams did not take it, look in Rusty Teams",
+        "failed" | "not_sent" => "Teams did not take it, look in Rusty Teams",
         _ => "not done",
     }
 }

@@ -156,6 +156,19 @@ impl Store {
         Ok(store)
     }
 
+    /// For a look from outside while the app may be closed: changes nothing, not even the schema.
+    /// `None` when an older version wrote it and only the app can bring it up to date.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        let connection = open_reader(path)?;
+        let found: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let supported = migrations::latest_version();
+        match found.cmp(&supported) {
+            std::cmp::Ordering::Less => Ok(None),
+            std::cmp::Ordering::Equal => Ok(Some(Self::with_connection(connection))),
+            std::cmp::Ordering::Greater => Err(Error::SchemaTooNew { found, supported }),
+        }
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?)
     }
@@ -168,14 +181,18 @@ impl Store {
         connection.pragma_update(None, "cache_size", WRITER_CACHE_SIZE_KIB)?;
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         migrations::migrate(&mut connection)?;
-        Ok(Store {
+        Ok(Self::with_connection(connection))
+    }
+
+    fn with_connection(connection: Connection) -> Self {
+        Store {
             connection: Mutex::new(connection),
             readers: None,
             google_tokens: Mutex::new(HashMap::new()),
             google_token_read_failures: Mutex::new(HashMap::new()),
             calendar_accounts_write: Mutex::new(()),
             app_settings: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     pub fn schema_version(&self) -> Result<i64> {

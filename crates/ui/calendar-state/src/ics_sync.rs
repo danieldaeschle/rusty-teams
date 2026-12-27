@@ -8,16 +8,14 @@ use store::{CalendarAccounts, IcsSubscription};
 use uuid::Uuid;
 
 use chatsvc::{
-    CalendarEvent, CalendarSource, ExpansionBudget, expand_events, object_id_for, parse_calendar,
+    CalendarEvent, CalendarSource, ExpansionBudget, ShowAs, expand_events, object_id_for,
+    parse_calendar,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-pub async fn add_ics_subscription(
-    accounts: &mut CalendarAccounts,
-    url: &str,
-    summary: &str,
-) -> Result<String, String> {
+/// Checks the address. The caller stores the subscription.
+pub async fn new_ics_subscription(url: &str, summary: &str) -> Result<IcsSubscription, String> {
     let url = normalize_ics_url(url)?;
     // Smoke-fetch once so a bad URL fails at connect time.
     let _ = fetch_one(
@@ -28,9 +26,8 @@ pub async fn add_ics_subscription(
         Utc::now() + chrono::Duration::days(1),
     )
     .await?;
-    let id = Uuid::new_v4().to_string();
-    accounts.ics_subscriptions.push(IcsSubscription {
-        id: id.clone(),
+    Ok(IcsSubscription {
+        id: Uuid::new_v4().to_string(),
         url,
         summary: if summary.trim().is_empty() {
             "ICS".into()
@@ -38,8 +35,7 @@ pub async fn add_ics_subscription(
             summary.to_owned()
         },
         selected: true,
-    });
-    Ok(id)
+    })
 }
 
 /// Events plus per-subscription failure messages.
@@ -134,6 +130,12 @@ async fn fetch_one(
                 end: item.end,
                 all_day: item.all_day,
                 cancelled: item.cancelled,
+                sensitivity: item.private.then(|| "private".to_owned()),
+                show_as: if item.transparent {
+                    ShowAs::Free
+                } else {
+                    ShowAs::Busy
+                },
                 online: item.join_url.is_some(),
                 join_url: item.join_url,
                 ical_uid: Some(item.uid),

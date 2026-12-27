@@ -346,6 +346,7 @@ dependencies = [
  "app-base",
  "app-state",
  "app-ui-kit",
+ "calling",
  "chatsvc",
  "chrono",
  "futures-util",
@@ -629,6 +630,7 @@ version = "0.12.0"
 dependencies = [
  "app-agents-state",
  "app-base",
+ "app-calendar-state",
  "app-desktop",
  "app-state",
  "app-ui-kit",
@@ -730,8 +732,11 @@ dependencies = [
  "image",
  "keyring",
  "log",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "regex",
  "reqwest 0.13.5",
+ "rusqlite",
  "serde",
  "serde_json",
  "session",
@@ -767,6 +772,7 @@ dependencies = [
  "store",
  "teams-core",
  "tempfile",
+ "toml_edit 0.22.27",
  "unicode-bidi",
  "unicode-segmentation",
  "windows 0.62.2",
@@ -1639,6 +1645,7 @@ name = "calling"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
+ "cc",
  "chatsvc",
  "chrono",
  "cpal",
@@ -1657,6 +1664,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "ort",
+ "pkg-config",
  "pollster 0.2.5",
  "realfft",
  "serde",
@@ -1940,20 +1948,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
-name = "cli"
-version = "0.12.0"
-dependencies = [
- "chatsvc",
- "chrono",
- "clap",
- "graph",
- "session",
- "store",
- "teams-core",
- "tokio",
-]
-
-[[package]]
 name = "clipboard-win"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2089,6 +2083,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde_json",
  "store",
+ "teams-core",
  "tempfile",
  "tokio",
 ]
@@ -6184,6 +6179,7 @@ dependencies = [
  "sha2 0.10.9",
  "store",
  "subtle",
+ "teams-core",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

@@ -184,7 +184,7 @@ pub(crate) mod frames {
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
-    use crate::views::call_speaker::SPEAKER_VOLUME_TAG;
+    use crate::views::call_speaker::{SPEAKER_PERCENT_TAG, SPEAKER_VOLUME_TAG};
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -307,8 +307,9 @@ pub(crate) mod frames {
         CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
-        CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
-        CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG, PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
+        CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
+        CALENDAR_NEW_MEETING_TAG, CALENDAR_PANELS_TAG, CALENDAR_SPAN_BUTTON_TAG,
+        PEOPLE_LOADING_TAG, PEOPLE_NOTICE_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -710,6 +711,7 @@ pub(crate) mod frames {
                 &AGENTS_LIST,
                 &CALENDAR,
                 &CALENDAR_HEADER_TAG,
+                &CALENDAR_FILTER_TAG,
                 &CALENDAR_DAY_HEADERS_TAG,
                 &CALENDAR_NEW_MEETING_TAG,
                 &CALENDAR_PANE_TAG,
@@ -1483,6 +1485,7 @@ pub(crate) mod frames {
                         });
                         expected.push(CALENDAR);
                         expected.extend([CALENDAR_HEADER_TAG, CALENDAR_DAY_HEADERS_TAG]);
+                        expected.push(CALENDAR_FILTER_TAG);
                         // The calendar list pane hides on narrow windows.
                         if width >= crate::views::calendar_view::COMPACT_HEADER_WIDTH {
                             expected.extend([CALENDAR_PANE_TAG, MINI_MONTH_TAG]);
@@ -3813,9 +3816,10 @@ pub(crate) mod frames {
             .count();
         assert!(above >= 4, "the level row sits under the microphones");
         assert!(found.is_empty(), "{}", found.join("\n"));
-        // First key: the label. Then Default device, the two microphones,
-        // and past the level row the automatic sensitivity switch.
-        for _ in 0..5 {
+        // The first key stops at the speaker label, the later ones pass over labels: Default
+        // device, the headset, the volume, Default device, the two microphones, and past the
+        // level row the automatic sensitivity switch.
+        for _ in 0..8 {
             call_visual.simulate_keystrokes("down");
         }
         // The pointer resting on the level row does not take the pick away.
@@ -5949,6 +5953,60 @@ pub(crate) mod frames {
         visual.run_until_parked();
         assert_eq!(stored(&mut visual), kept);
         assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
+    }
+
+    /// Both are off by default, so the general check never lays them out.
+    #[gpui_kit::test]
+    fn week_numbers_and_a_second_time_zone_fit_into_the_calendar(cx: &mut TestAppContext) {
+        use app_calendar::views::calendar_month::MONTH_GRID_TAG;
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let first_day = visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_behaviour(
+                    |prefs| {
+                        prefs.show_week_numbers = true;
+                        prefs.secondary_time_zone = Some("India Standard Time".to_owned());
+                        prefs.show_secondary_time_zone = true;
+                    },
+                    cx,
+                );
+                state.calendar_layout().first_day
+            })
+        });
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let pane = bounds(&mut visual, CALENDAR_PANE_TAG);
+        let today = chrono::Local::now().date_naive();
+        let start = app_base::month_grid::month_grid_start(today, first_day);
+        for day in [start, start + chrono::Duration::days(6)] {
+            let tag: &'static str = format!("calendar-mini-{day}").leak();
+            let cell = bounds(&mut visual, tag);
+            assert!(
+                cell.left() >= pane.left() && cell.right() <= pane.right(),
+                "{day}: {cell:?} in {pane:?}"
+            );
+        }
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        calendar_keys(&mut visual, "alt-shift-4");
+        let month = bounds(&mut visual, MONTH_GRID_TAG);
+        let island = bounds(&mut visual, CALENDAR);
+        assert!(
+            month.left() >= pane.right() && month.right() <= island.right() + px(TOLERANCE),
+            "{month:?} in {island:?}"
+        );
     }
 
     /// A list of people that did not load says so in the calendar list, also when there is no
@@ -8527,7 +8585,7 @@ pub(crate) mod frames {
             .debug_bounds(SPEAKER_VOLUME_TAG)
             .expect("speaker volume row rendered");
         let level =
-            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker);
+            |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).call_speaker());
         let glyph = point(row.left() + px(8.), row.center().y);
         call_window.simulate_click(glyph, Default::default());
         assert_eq!(level(&mut call_window).heard(), 0);
@@ -8536,6 +8594,12 @@ pub(crate) mod frames {
         call_window.simulate_click(row.center(), Default::default());
         let volume = level(&mut call_window);
         assert!((30..80).contains(&volume.heard()), "{volume:?}");
+        call_window.simulate_mouse_move(row.center(), None, Default::default());
+        collect(&mut call_window, None);
+        let percent = call_window
+            .debug_bounds(SPEAKER_PERCENT_TAG)
+            .expect("the volume shows above the thumb");
+        assert!(percent.bottom() <= row.center().y, "{percent:?} {row:?}");
         assert!(call_window.debug_bounds(SPEAKER_VOLUME_TAG).is_some());
         assert!(menu_item(&mut call_window, "Mute speaker").is_some());
     }
@@ -8727,7 +8791,7 @@ pub(crate) mod frames {
             point(mic.right() - px(8.), mic.center().y),
             Default::default(),
         );
-        assert_device_menu_scrolls_to(&mut call_window, "Guard Speaker 29");
+        assert_device_menu_scrolls_to(&mut call_window, "Guard Microphone 29");
     }
 
     /// A blocked noise switch gets no highlight under the pointer and reads
@@ -9185,6 +9249,201 @@ pub(crate) mod frames {
         assert!(!scheduled_saved.1);
         assert_eq!(scheduled_saved.2, None);
     }
+
+    /// Draws until the start screen is gone, then presses `keys`.
+    fn calendar_keys(visual: &mut VisualTestContext, keys: &str) {
+        for _ in 0..3 {
+            visual.executor().advance_clock(Duration::from_secs(2));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        visual.simulate_keystrokes(keys);
+        visual.run_until_parked();
+    }
+
+    fn calendar_span(
+        state: &Entity<AppState>,
+        visual: &mut VisualTestContext,
+    ) -> crate::call::week_grid::CalendarSpan {
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(state, cx)
+                .read(cx)
+                .calendar_week
+                .span
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_start_dialog_of_an_agent_is_not_behind_the_settings(cx: &mut TestAppContext) {
+        use crate::agents::runs::{AgentRunsEvent, StartRequest};
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "escape");
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::Mcp, cx)
+            })
+        });
+        collect(&mut visual, Some("settings"));
+        assert!(visual.debug_bounds("settings").is_some());
+        visual.update(|_, cx| {
+            let runs = crate::agents::runs_handle(cx).expect("agents");
+            let request = StartRequest {
+                action_id: "answer-this".into(),
+                conversation_id: "demo-chat-release".into(),
+                message_id: "m1".into(),
+            };
+            runs.update(cx, |_, cx| cx.emit(AgentRunsEvent::StartRequested(request)));
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some("agent-dialog-card"));
+        assert!(visual.debug_bounds("agent-dialog-card").is_some());
+        assert!(visual.debug_bounds("settings").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn calendar_keys_work_in_month_view_after_a_click_in_the_week_grid(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let grid = visual
+            .debug_bounds("shell/islands/calendar/panels")
+            .expect("week grid");
+        click_at(&mut visual, grid.center());
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn calendar_keys_leave_the_view_alone_while_the_date_picker_is_open(cx: &mut TestAppContext) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-3");
+        click_control(&mut visual, "calendar-date-title");
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert!(
+            visual
+                .debug_bounds("shell/islands/calendar/date-picker")
+                .is_some()
+        );
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Week);
+        calendar_keys(&mut visual, "escape");
+        calendar_keys(&mut visual, "alt-shift-1");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn calendar_month_and_mini_month_with_week_numbers_fit_a_narrow_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(&state, cx).update(cx, |cal, cx| {
+                cal.update_calendar_behaviour(|prefs| prefs.show_week_numbers = true, cx)
+            });
+        });
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+
+        // Narrow window where the calendar pane and mini month are still shown.
+        let width = crate::views::calendar_view::COMPACT_HEADER_WIDTH.max(800.);
+        visual.simulate_resize(size(px(width), px(640.)));
+        visual.run_until_parked();
+        let tags = collect(&mut visual, None);
+        let found = violations(
+            &tags,
+            rectangle(0., 0., width, 640.),
+            &[
+                CALENDAR,
+                CALENDAR_HEADER_TAG,
+                CALENDAR_PANE_TAG,
+                MINI_MONTH_TAG,
+            ],
+        );
+        assert!(
+            found.is_empty(),
+            "narrow month with week numbers: {found:#?}"
+        );
+        let month = visual
+            .debug_bounds("shell/islands/calendar/month")
+            .expect("month grid");
+        assert!(
+            month.size.width > px(0.) && month.origin.x + month.size.width <= px(width),
+            "month grid out of bounds: {month:?}"
+        );
+
+        // Minimum window width with the toolbar date picker open.
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.run_until_parked();
+        click_control(&mut visual, "calendar-date-title");
+        let tags = collect(&mut visual, None);
+        let picker = visual
+            .debug_bounds("shell/islands/calendar/date-picker")
+            .expect("date picker");
+        assert!(
+            picker.size.width > px(0.) && picker.origin.x + picker.size.width <= px(640.),
+            "date picker out of bounds: {picker:?}"
+        );
+        let found = violations(
+            &tags,
+            rectangle(0., 0., 640., 480.),
+            &[CALENDAR, CALENDAR_HEADER_TAG],
+        );
+        assert!(
+            found.is_empty(),
+            "date picker with week numbers: {found:#?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_open_downloads_focused(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "escape");
+        visual.dispatch_action(OpenChatsTab);
+        visual.run_until_parked();
+        open_downloads_popover(&mut visual, &state);
+        let in_popover = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("Popover"))
+            })
+        };
+        assert!(in_popover(&mut visual), "the open list has the keys");
+        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.run_until_parked();
+        assert!(in_popover(&mut visual));
+    }
+
+    #[gpui_kit::test]
+    fn opening_the_calendar_leaves_the_search_field_focused(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-e");
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        let in_field = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("Input"))
+        });
+        assert!(in_field);
+    }
 }
 
 #[test]
@@ -9356,6 +9615,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "views/adaptive_card.rs",
         "border)",
         "message content drawn as Teams renders it",
+    ),
+    (
+        "views/hand_badge.rs",
+        "theme::amber()",
+        "state signal (raised hand), the yellow outline Teams draws around the tile",
     ),
     (
         "views/share_bar.rs",

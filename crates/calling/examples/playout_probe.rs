@@ -102,12 +102,14 @@ mod probe {
         let mut baseline = handles();
         for round in 1..=reopenings {
             factory.stop_playout();
+            factory.set_adm_playout_gain((round % 2) as f32);
             reopened &= select_output(&factory, &choice);
             tokio::time::sleep(Duration::from_millis(100)).await;
             if round == WARM_UP {
                 baseline = handles();
             }
         }
+        factory.set_adm_playout_gain(1.0);
         if reopenings > 0 {
             let now = handles();
             println!("reopened {reopenings} times: {reopened}, handles {baseline} -> {now}");

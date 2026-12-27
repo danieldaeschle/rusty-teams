@@ -225,6 +225,7 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
+            self.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&self.store);
             self.reload_chat_settings(cx);
             self.refresh_caption_attribution(cx);
             self.reload_spellcheck_settings(cx);

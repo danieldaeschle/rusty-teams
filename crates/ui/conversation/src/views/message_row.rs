@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::adaptive_card::cards_view;
 use super::announcement_banner::announcement_banner;
 use super::attachments::{
-    FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
+    FileActions, ImageActions, attachments_view, message_body_with_table_layouts, table_image_width,
 };
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
@@ -33,7 +33,7 @@ use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::{Block, table_preferred_width};
+use crate::render::{Block, TableLayout, measure_table};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
@@ -348,34 +348,45 @@ fn bubble_max_width(
     compact: bool,
     directory: &Directory,
     cx: &App,
-) -> Length {
-    let image_width = |url: &str| {
-        table_image_width(
-            url,
-            &row.images,
-            &row.local_images,
-            &row.sent_previews,
-            directory,
-        )
-    };
-    let table_width = row
+) -> (Length, Vec<Option<TableLayout>>) {
+    let has_table = row
         .blocks
         .iter()
-        .filter_map(|block| match block {
-            Block::Table { header, rows } => {
-                Some(table_preferred_width(*header, rows, cx, &image_width))
-            }
-            _ => None,
-        })
-        .reduce(f32::max);
+        .any(|block| matches!(block, Block::Table { .. }));
     let Some(bounds) = timeline.get() else {
-        let ratio = if table_width.is_some() {
+        let ratio = if has_table {
             TABLE_WIDTH_RATIO
         } else {
             MAX_WIDTH_RATIO
         };
-        return relative(ratio).into();
+        return (relative(ratio).into(), Vec::new());
     };
+    let mut table_layouts = Vec::new();
+    let mut table_width: Option<f32> = None;
+    if has_table {
+        let image_width = |url: &str| {
+            table_image_width(
+                url,
+                &row.images,
+                &row.local_images,
+                &row.sent_previews,
+                directory,
+            )
+        };
+        table_layouts = row
+            .blocks
+            .iter()
+            .map(|block| match block {
+                Block::Table { header, rows } => {
+                    let layout = measure_table(*header, rows, cx, &image_width);
+                    let preferred = layout.preferred_width();
+                    table_width = Some(table_width.map_or(preferred, |max| max.max(preferred)));
+                    Some(layout)
+                }
+                _ => None,
+            })
+            .collect();
+    }
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
     let mut width = row_width * MAX_WIDTH_RATIO;
@@ -390,7 +401,10 @@ fn bubble_max_width(
     } else {
         0.
     };
-    px((bubble_width + mark_width).min(row_width)).into()
+    (
+        px((bubble_width + mark_width).min(row_width)).into(),
+        table_layouts,
+    )
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -406,6 +420,7 @@ fn bubble(
     index: usize,
     own: bool,
     directory: &Directory,
+    table_layouts: &[Option<TableLayout>],
     extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
@@ -470,7 +485,7 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
-    content = content.children(importance_header(row, extras.compact));
+    content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
             .as_ref()
@@ -523,7 +538,7 @@ fn bubble(
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
-        content = content.children(message_body_with_trailing_room(
+        content = content.children(message_body_with_table_layouts(
             &row.blocks,
             &row.images,
             &row.local_images,
@@ -531,6 +546,7 @@ fn bubble(
             &format!("message-{index}"),
             own,
             trailing_room,
+            table_layouts,
             directory,
             extras.open_image.as_ref(),
             cx,
@@ -671,8 +687,11 @@ fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
-pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> {
-    let label = importance_label(row.importance)?;
+pub(super) fn importance_header(
+    importance: store::MessageImportance,
+    compact: bool,
+) -> Option<Div> {
+    let label = importance_label(importance)?;
     Some(
         div()
             .debug_selector(|| IMPORTANCE_LABEL_TAG.into())
@@ -831,11 +850,14 @@ fn bubble_meta(
         })
 }
 
+const PULSE_FPS: f32 = 12.;
+
 fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> AnimationElement<E> {
     element.with_animation(
         id,
         Animation::new(PULSE_PERIOD)
             .repeat_synced()
+            .with_max_fps(PULSE_FPS)
             .with_easing(pulsating_between(0.35, 1.)),
         |element, opacity| element.opacity(opacity),
     )
@@ -1028,18 +1050,19 @@ fn left_row(
     let first = !row.series.has_prev;
     let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
+    let (max_width, table_layouts) = bubble_max_width(
+        row,
+        &extras.timeline,
+        AVATAR_SIZE + AVATAR_GAP,
+        extras.compact,
+        directory,
+        cx,
+    );
     let mut column = v_flex()
         .gap(px(if extras.compact { 1. } else { 2. }))
         .flex_1()
         .min_w_0()
-        .max_w(bubble_max_width(
-            row,
-            &extras.timeline,
-            AVATAR_SIZE + AVATAR_GAP,
-            extras.compact,
-            directory,
-            cx,
-        ))
+        .max_w(max_width)
         .items_start();
     if first {
         column = column.child(
@@ -1056,7 +1079,7 @@ fn left_row(
         );
     }
     let compact = extras.compact;
-    let bubble = bubble(row, index, own, directory, extras, cx);
+    let bubble = bubble(row, index, own, directory, &table_layouts, extras, cx);
     column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
@@ -1110,21 +1133,19 @@ fn own_row(
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
-    column = column.child(
-        h_flex().w_full().justify_end().child(
-            div()
-                .min_w_0()
-                .max_w(bubble_max_width(
-                    row,
-                    &extras.timeline,
-                    0.,
-                    extras.compact,
-                    directory,
-                    cx,
-                ))
-                .child(bubble(row, index, true, directory, extras, cx)),
-        ),
-    );
+    let (max_width, table_layouts) =
+        bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
+    column = column.child(h_flex().w_full().justify_end().child(
+        div().min_w_0().max_w(max_width).child(bubble(
+            row,
+            index,
+            true,
+            directory,
+            &table_layouts,
+            extras,
+            cx,
+        )),
+    ));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));

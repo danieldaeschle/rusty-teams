@@ -1,6 +1,9 @@
+use std::time::Instant;
+
 use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState};
 use gpui_kit::*;
 
+use super::alone::AloneStep;
 use super::background::BackgroundPick;
 use super::demo::DemoCall;
 use super::health::HealthBanner;
@@ -22,19 +25,20 @@ pub struct TransferCandidate {
 
 pub fn room_closed_move(call: &ActiveCall, reason: &EndReason) -> Option<PendingMove> {
     let room = call.model.breakout.as_ref()?;
-    if *reason != EndReason::Remote(EndKind::RoomClosed) {
+    if call.pending_leave || *reason != EndReason::Remote(EndKind::RoomClosed) {
         return None;
     }
-    Some(return_move(room, call.explicit_join_url.clone()))
+    return_move(room, call.explicit_join_url.clone())
 }
 
-fn return_move(room: &BreakoutState, explicit_join_url: Option<String>) -> PendingMove {
-    PendingMove {
-        target: room.main.clone().expect("a room with a way back"),
+/// `None` when the way back to the main meeting is not known.
+fn return_move(room: &BreakoutState, explicit_join_url: Option<String>) -> Option<PendingMove> {
+    Some(PendingMove {
+        target: room.main.clone()?,
         title: room.main_title.clone(),
         breakout: None,
         explicit_join_url,
-    }
+    })
 }
 
 impl AppState {
@@ -291,6 +295,49 @@ impl AppState {
         }
     }
 
+    /// Asks who is the only one left in a meeting whether to stay, and leaves without an answer.
+    pub fn check_alone_in_meeting(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &call.model;
+        let in_room = model
+            .breakout
+            .as_ref()
+            .is_some_and(|room| room.main.is_some());
+        let applies = model.kind == CallKind::Meeting
+            && model.is_live()
+            && !model.lobby
+            && model.hold == HoldState::Active
+            && !in_room
+            && !call.pending_leave;
+        let step = if applies {
+            let others = model.present_others() > 0;
+            call.alone_watch.step(others, now)
+        } else {
+            call.alone_watch.pause();
+            AloneStep::Wait
+        };
+        let minutes = match step {
+            AloneStep::Ask(minutes) => Some(minutes),
+            AloneStep::Wait | AloneStep::Leave => None,
+        };
+        if std::mem::replace(&mut call.alone_minutes, minutes) != minutes {
+            cx.notify();
+        }
+        if step == AloneStep::Leave {
+            self.leave_call(cx);
+        }
+    }
+
+    pub fn stay_alone_in_meeting(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.alone_watch.stay();
+            call.alone_minutes = None;
+            cx.notify();
+        }
+    }
+
     pub fn transfer_candidates(&self) -> Vec<TransferCandidate> {
         let peer = self
             .call
@@ -363,7 +410,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.pending_move.is_none())
+            .filter(|call| call.pending_move.is_none() && !call.pending_leave)
         else {
             return;
         };
@@ -414,7 +461,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.pending_move.is_none())
+            .filter(|call| call.pending_move.is_none() && !call.pending_leave)
         else {
             return;
         };
@@ -427,7 +474,7 @@ impl AppState {
             return;
         };
         let explicit_join_url = call.explicit_join_url.clone();
-        call.pending_move = Some(return_move(room, explicit_join_url));
+        call.pending_move = return_move(room, explicit_join_url);
         self.send_call_command(CallCommand::Hangup);
     }
 
@@ -480,6 +527,66 @@ mod tests {
     use crate::app_state::{AppEvent, AppState, Mode};
     use crate::call::CallModel;
 
+    fn target(thread: &str) -> calling::MeetingTarget {
+        calling::MeetingTarget {
+            organizer_id: "org-1".into(),
+            tenant_id: "tenant-1".into(),
+            thread_id: thread.into(),
+            message_id: Some("0".into()),
+            meeting_data: None,
+        }
+    }
+
+    fn to_room() -> calling::BreakoutMove {
+        calling::BreakoutMove {
+            target: target("19:room@thread.v2"),
+            room_name: "Room 1".into(),
+            returning: false,
+        }
+    }
+
+    const ROOM_CLOSED: calling::EndReason =
+        calling::EndReason::Remote(calling::EndKind::RoomClosed);
+
+    #[gpui_kit::test]
+    fn leaving_a_breakout_room_joins_no_other_meeting(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, cx| {
+            let room = crate::call::model::BreakoutState {
+                room_name: "Room 1".into(),
+                main: Some(target("19:main@thread.v2")),
+                main_title: "Main".into(),
+            };
+            state.call.as_mut().unwrap().model.breakout = Some(room);
+            let call = state.call.as_ref().unwrap();
+            let back = super::room_closed_move(call, &ROOM_CLOSED).unwrap();
+            assert_eq!(back.target, target("19:main@thread.v2"));
+
+            state.begin_breakout_move(to_room(), cx);
+            assert!(state.call.as_ref().unwrap().pending_move.is_some());
+            state.leave_call(cx);
+            state.begin_breakout_move(to_room(), cx);
+            state.return_to_main_meeting(cx);
+            let call = state.call.as_ref().unwrap();
+            assert!(call.pending_move.is_none());
+            assert!(super::room_closed_move(call, &ROOM_CLOSED).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_room_without_a_known_main_meeting_just_ends(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, _| {
+            let call = state.call.as_mut().unwrap();
+            call.model.breakout = Some(crate::call::model::BreakoutState {
+                room_name: "Room 1".into(),
+                main: None,
+                main_title: "Main".into(),
+            });
+            assert!(super::room_closed_move(call, &ROOM_CLOSED).is_none());
+        });
+    }
+
     fn connected_meeting_app(cx: &mut TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(store::Store::open_in_memory().unwrap());
@@ -523,6 +630,47 @@ mod tests {
             state.set_meeting_timer_draft(90_000, cx);
             state.start_meeting_timer(cx);
             assert!(!state.call.as_ref().unwrap().timer_setup_open);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn who_is_left_alone_in_a_meeting_is_asked_and_leaves_without_an_answer(
+        cx: &mut TestAppContext,
+    ) {
+        let app = connected_meeting_app(cx);
+        let start = std::time::Instant::now();
+        let minute = |count: u64| start + std::time::Duration::from_secs(count * 60);
+        app.update(cx, |state, cx| {
+            let minutes = |state: &AppState| state.call.as_ref().unwrap().alone_minutes;
+            let guest = calling::RosterEntry {
+                mri: "8:orgid:guest".into(),
+                display_name: "Guest".into(),
+                ..Default::default()
+            };
+            let roster = |state: &mut AppState, people| {
+                let model = &mut state.call.as_mut().unwrap().model;
+                model.apply(CallUpdate::Roster(people));
+            };
+            roster(state, vec![guest.clone()]);
+            state.check_alone_in_meeting(start, cx);
+            roster(state, Vec::new());
+            state.check_alone_in_meeting(start, cx);
+            state.check_alone_in_meeting(minute(9), cx);
+            assert_eq!(minutes(state), None);
+            state.check_alone_in_meeting(minute(11), cx);
+            assert_eq!(minutes(state), Some(2));
+            state.stay_alone_in_meeting(cx);
+            state.check_alone_in_meeting(minute(60), cx);
+            assert_eq!(minutes(state), None);
+            assert!(!state.call.as_ref().unwrap().pending_leave);
+
+            roster(state, vec![guest]);
+            state.check_alone_in_meeting(minute(61), cx);
+            roster(state, Vec::new());
+            state.check_alone_in_meeting(minute(62), cx);
+            state.check_alone_in_meeting(minute(75), cx);
+            assert_eq!(minutes(state), None);
+            assert!(state.call.as_ref().unwrap().pending_leave);
         });
     }
 

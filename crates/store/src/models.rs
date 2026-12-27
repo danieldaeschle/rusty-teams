@@ -33,6 +33,10 @@ pub struct ChatRecord {
     pub unread: bool,
     pub muted: bool,
     pub members: Vec<MemberRecord>,
+    /// Agents and bots in the chat, kept beside the people so counts, titles,
+    /// presence and read receipts only ever see people. A 1:1 bot chat keeps its
+    /// bot in `members`, as before.
+    pub bots: Vec<MemberRecord>,
     pub last_message_preview: Option<String>,
     pub last_message_sender_id: Option<String>,
     pub last_message_sender_name: Option<String>,
@@ -508,6 +512,14 @@ pub struct AgentProposalRecord {
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
     pub text: String,
+    /// When Teams should send it; None sends as soon as the user accepts.
+    pub send_at: Option<DateTime<Utc>>,
+    /// The message to forward, by conversation and message id. The text is the comment to it.
+    pub forward: Option<(String, String)>,
+    /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
+    pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
@@ -516,6 +528,15 @@ pub struct AgentProposalRecord {
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+}
+
+/// A GIF of the picker. A message only has its address.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GifRecord {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

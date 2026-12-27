@@ -8,7 +8,7 @@ pub const MEETINGS_DISABLED: &str =
     "organizing meetings is turned off (enable it in rusty-teams Settings > MCP and CLI)";
 const MAX_AVAILABILITY_PEOPLE: usize = 20;
 const MAX_AVAILABILITY_DAYS: i64 = 14;
-const MAX_ATTENDEES: usize = 50;
+pub(crate) const MAX_ATTENDEES: usize = 50;
 const MAX_SUBJECT_CHARACTERS: usize = 255;
 const MAX_DESCRIPTION_CHARACTERS: usize = 20_000;
 const MAX_MEETING_HOURS: i64 = 24;
@@ -40,7 +40,7 @@ pub struct CreateMeetingParams {
     pub session_id: Option<String>,
 }
 
-fn valid_email(address: &str) -> bool {
+pub(crate) fn valid_email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };
@@ -53,7 +53,7 @@ fn valid_email(address: &str) -> bool {
             .any(|character| character.is_whitespace() || character == ',')
 }
 
-fn clean_emails(addresses: &[String], limit: usize) -> Result<Vec<String>, String> {
+pub(crate) fn clean_emails(addresses: &[String], limit: usize) -> Result<Vec<String>, String> {
     let mut cleaned: Vec<String> = Vec::new();
     for address in addresses {
         let address = address.trim().to_lowercase();
@@ -88,11 +88,8 @@ pub fn availability_request(
     Ok((emails, params.start, params.end))
 }
 
-pub fn meeting_draft(
-    params: &CreateMeetingParams,
-    now: DateTime<Utc>,
-) -> Result<MeetingDraft, String> {
-    let subject = params.subject.trim();
+pub(crate) fn clean_subject(subject: &str) -> Result<String, String> {
+    let subject = subject.trim();
     if subject.is_empty() {
         return Err("subject is empty".to_owned());
     }
@@ -101,25 +98,47 @@ pub fn meeting_draft(
             "subject is longer than {MAX_SUBJECT_CHARACTERS} characters"
         ));
     }
-    if params.end <= params.start {
+    Ok(subject.to_owned())
+}
+
+pub(crate) fn check_times(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    if end <= start {
         return Err("end must be after start".to_owned());
     }
-    if params.end - params.start > Duration::hours(MAX_MEETING_HOURS) {
+    if end - start > Duration::hours(MAX_MEETING_HOURS) {
         return Err(format!(
             "a meeting may last at most {MAX_MEETING_HOURS} hours"
         ));
     }
-    if params.start < now - Duration::minutes(PAST_TOLERANCE_MINUTES) {
+    if start < now - Duration::minutes(PAST_TOLERANCE_MINUTES) {
         return Err("start lies in the past".to_owned());
     }
-    let description = params.description.clone().unwrap_or_default();
+    Ok(())
+}
+
+pub(crate) fn check_description(description: &str) -> Result<(), String> {
     if description.chars().count() > MAX_DESCRIPTION_CHARACTERS {
         return Err(format!(
             "description is longer than {MAX_DESCRIPTION_CHARACTERS} characters"
         ));
     }
+    Ok(())
+}
+
+pub fn meeting_draft(
+    params: &CreateMeetingParams,
+    now: DateTime<Utc>,
+) -> Result<MeetingDraft, String> {
+    let subject = clean_subject(&params.subject)?;
+    check_times(params.start, params.end, now)?;
+    let description = params.description.clone().unwrap_or_default();
+    check_description(&description)?;
     Ok(MeetingDraft {
-        subject: subject.to_owned(),
+        subject,
         start: params.start,
         end: params.end,
         attendees: clean_emails(&params.attendees, MAX_ATTENDEES)?,

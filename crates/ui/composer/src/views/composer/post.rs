@@ -52,6 +52,8 @@ const SUBHEADING_GAP: f32 = 8.;
 
 pub(super) struct AnnouncementDraft {
     pub(super) headline: Entity<InputState>,
+    #[cfg(target_os = "macos")]
+    previous_headline: String,
     color: &'static str,
     image: Option<String>,
     _changes: Subscription,
@@ -86,9 +88,33 @@ impl Composer {
             self.announcement = None;
         }
         if changed {
+            #[cfg(target_os = "macos")]
+            {
+                self.previous_subject = self
+                    .post_subject
+                    .as_ref()
+                    .map(|input| input.read(cx).value().to_string())
+                    .unwrap_or_default();
+            }
             self.schedule_draft_save(cx);
             cx.notify();
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn apply_macos_subject_typing_aid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(subject) = self.post_subject.clone() else {
+            return;
+        };
+        let app = self.app.clone();
+        let mut previous = std::mem::take(&mut self.previous_subject);
+        super::spelling::apply_macos_input_typing_aid(&subject, &mut previous, &app, window, cx);
+        self.previous_subject = previous;
+    }
+
+    /// `Some` while a loaded post draft still waits for its card.
+    pub fn take_restored_subject(&mut self) -> Option<Option<String>> {
+        self.restored_subject.take()
     }
 
     pub(super) fn post_layout(&self) -> bool {
@@ -147,8 +173,13 @@ impl Composer {
     }
 
     /// Saves the draft with its post subject and banner before the post card closes.
-    pub fn leave_conversation(&mut self, next_conversation_id: &str, cx: &mut Context<Self>) {
-        if self.conversation_id.as_deref() != Some(next_conversation_id) {
+    pub fn leave_conversation(
+        &mut self,
+        next_conversation_id: &str,
+        next_thread_root: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_in(next_conversation_id, next_thread_root) {
             self.save_draft_now(cx);
             self.conversation_id = None;
         }
@@ -192,6 +223,10 @@ impl Composer {
                         draft.image = Some(path.clone());
                     }
                     let title = banner.title.clone();
+                    #[cfg(target_os = "macos")]
+                    {
+                        draft.previous_headline = title.clone();
+                    }
                     draft
                         .headline
                         .update(cx, |input, cx| input.set_value(title, window, cx));
@@ -228,13 +263,40 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let headline = localized_input(|| tr(HEADLINE_PLACEHOLDER), window, cx);
-        let changes = cx.subscribe(&headline, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.schedule_draft_save(cx);
-            }
-        });
+        let changes = cx.subscribe_in(
+            &headline,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    #[cfg(target_os = "macos")]
+                    if let Some((headline, mut previous, app)) =
+                        this.announcement.as_mut().map(|draft| {
+                            (
+                                draft.headline.clone(),
+                                std::mem::take(&mut draft.previous_headline),
+                                this.app.clone(),
+                            )
+                        })
+                    {
+                        super::spelling::apply_macos_input_typing_aid(
+                            &headline,
+                            &mut previous,
+                            &app,
+                            window,
+                            cx,
+                        );
+                        if let Some(draft) = this.announcement.as_mut() {
+                            draft.previous_headline = previous;
+                        }
+                    }
+                    this.schedule_draft_save(cx);
+                }
+            },
+        );
         self.announcement = Some(AnnouncementDraft {
             headline,
+            #[cfg(target_os = "macos")]
+            previous_headline: String::new(),
             color,
             image: None,
             _changes: changes,

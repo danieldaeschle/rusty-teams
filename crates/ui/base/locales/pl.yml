@@ -96,6 +96,8 @@ settings:
     agent_runs: "Uruchomienia agentów"
   devices:
     auto_gain: "Automatycznie dostosowuj czułość mikrofonu"
+    headset_buttons: "Synchronizuj przyciski urządzenia"
+    headset_buttons_detail: "Przycisk wyciszenia zestawu słuchawkowego USB wycisza połączenie. Wyłącz, jeśli stan połączenia i zestawu się różni"
     noise_suppression: "Tłumienie szumów"
     noise_suppression_detail: "Usuwa szum tła z mikrofonu"
     off_in_music_mode: "Wyłączone, gdy tryb muzyki jest włączony"
@@ -258,6 +260,13 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    secondary_time_zone: "Inna strefa czasowa"
+    secondary_time_zone_detail: "Pokazuje drugą kolumnę godzin obok czasu lokalnego w widoku dnia i tygodnia"
+    secondary_time_zone_none: "Brak"
+    show_secondary_time_zone: "Pokaż w kalendarzu"
+    show_secondary_time_zone_detail: "Pokazuje drugą strefę czasową obok godzin w kalendarzu"
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.
@@ -274,6 +283,8 @@ settings:
     os_sso: "Loguj się kontem systemu Windows"
     os_sso_detail: "Wyłączone: Microsoft pyta, którego konta użyć. Dotyczy następnego logowania"
     open_in_background: Otwieraj aplikację w tle
+    teams_links: "Otwieraj linki Teams w Rusty Teams"
+    teams_links_detail: "Linki do spotkań i czatów z innych aplikacji otwierają się tutaj. Po włączeniu otworzą się ustawienia Windows, gdzie wybierasz Rusty Teams dla linków MSTEAMS"
     reopen_last_view: "Wracaj do ostatniego miejsca"
     reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
     show_in_tray: Pokazuj ikonę w zasobniku
@@ -351,6 +362,8 @@ settings:
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
+    use_teams_sound: "Używaj dźwięku Teams dla powiadomień"
+    use_teams_sound_detail: "Wyłączone: system odtwarza własny dźwięk alertu dla powiadomień na pulpicie"
     urgent_sounds: Odtwarzaj dźwięki z pilnymi powiadomieniami i powiadomieniami od kontaktów priorytetowych
     call_sounds: "Odtwarzaj dźwięki przy połączeniach przychodzących, prośbach o dołączenie i powiadomieniach o rozpoczęciu spotkania"
     busy_sounds: "Odtwarzaj dźwięki, gdy mam status Zajęty lub jestem na spotkaniu"
@@ -381,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
+    settings_file_read_only: "Plik ustawień %{path} jest tylko do odczytu; zmiany działają do ponownego uruchomienia."
+    settings_file_invalid: "Nieprawidłowe w %{path}, użyto wartości domyślnej: %{keys}"
+    settings_file_unreadable: "Nie można odczytać %{path}. Do czasu poprawienia pliku obowiązują ostatnie ustawienia."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
@@ -513,9 +529,25 @@ settings:
     out_of_date: "Nieaktualne - zaktualizuj"
     port: "Port"
     port_detail: "Połączyć się może tylko ten komputer"
+    port_detail_proxy: "Mogą się łączyć ten komputer i Twoje proxy"
     port_in_use: "Port %{port} jest używany przez inny program. Wybierz inny port, a potem naciśnij Zainstaluj ponownie dla każdego agenta."
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
+    proxy_host: "Host odwrotnego proxy"
+    proxy_host_detail: "Opcjonalnie: dokładna nazwa hosta własnego proxy, tylko dla MCP. Każdy, kto ma token, może wtedy z zewnątrz korzystać ze wszystkiego, co jest tu dozwolone"
+    proxy_host_invalid: "Wpisz jedną nazwę hosta bez symboli wieloznacznych, ścieżek i spacji. Nic nie zostało zapisane."
     removing: "Usuwanie..."
+    organize: "Porządkowanie mojej listy czatów"
+    organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Zmienia też, kogo obserwujesz, oraz szybkie wybieranie. Nikt inny tego nie widzi"
+    manage: "Zmienianie czatów grupowych"
+    manage_detail: "Polecenie „teams” może rozpoczynać czaty, zmieniać nazwy czatów grupowych, dodawać i usuwać osoby, przypinać wiadomości oraz opuszczać czaty. Każdą zmianę potwierdzasz na karcie w aplikacji"
+    status: "Ustawianie mojego statusu"
+    status_detail: "Polecenie „teams” może ustawiać status, komunikat o statusie i miejsce pracy. Każdą zmianę potwierdzasz na karcie nad listą czatów"
+    calls: "Połączenia"
+    calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Nie może ich włączyć. Dzwoni do czatu tylko po Twoim potwierdzeniu"
+    runs: "Uruchomienia agentów"
+    runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
+    app_settings: "Ustawienia aplikacji"
+    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia tego urządzenia, na przykład powiadomienia, motyw, język, region i sprawdzanie pisowni. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"
@@ -599,6 +631,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  upcoming_events: "Nadchodzące wydarzenia"
+  all_events: "Wszystkie wydarzenia"
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania
@@ -642,6 +676,7 @@ notify:
   agent_failed: "%{agent}: niepowodzenie - %{action} dla %{sender}"
   agent_finished: "%{agent}: gotowe - %{action} dla %{sender}"
   auto_start_failed: "Nie udało się zmienić autostartu: %{error}"
+  teams_links_failed: "Nie udało się skonfigurować linków Teams: %{error}"
   sent_picture: "Wysłano obraz"
   ends_current_call: "Odebranie kończy bieżące połączenie"
 install:
@@ -685,7 +720,9 @@ install:
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
   download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
+  camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
+    card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
@@ -847,6 +884,7 @@ calls:
     microphone: Mikrofon
     speaker: Głośnik
     mute_speaker: "Wycisz głośnik"
+    unmute_speaker: "Wyłącz wyciszenie głośnika"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone
@@ -1141,6 +1179,11 @@ calls:
     turn_off_effects: "Wyłącz efekty"
     turn_off_incoming: "Wyłącz przychodzące wideo"
     video: "Wideo"
+  alone:
+    title: "Tylko Ty jesteś na tym spotkaniu"
+    detail: "Bez odpowiedzi opuścisz spotkanie automatycznie za %{minutes} min."
+    detail_one: "Bez odpowiedzi opuścisz spotkanie automatycznie w ciągu minuty."
+    stay: "Zostań"
   hold:
     local_detail: "%{name} nie słyszy Cię, a Ty nie słyszysz tej osoby."
     remote_detail: "%{name} wstrzymuje połączenie."
@@ -1382,6 +1425,20 @@ calendar:
     show_all: Pokaż wszystkie
     show_fewer: Pokaż mniej
     series: Seria
+  filter:
+    all: "Wszystkie"
+    meetings: "Spotkania"
+    private: "Prywatne"
+    title: "Filtruj"
+    appointments: "Terminy"
+    organizer: "Jestem organizatorem"
+    attendee: "Jestem uczestnikiem"
+    canceled: "Anulowane"
+    categories: "Kategorie"
+    recurrence: "Cykliczność"
+    single: "Pojedyncze"
+    privacy: "Prywatność"
+    not_private: "Nieprywatne"
   weekday:
     mon: Poniedziałek
     tue: Wtorek
@@ -1460,6 +1517,8 @@ agents:
     empty: Brak uruchomień agentów. Wskaż wiadomość i kliknij przycisk z robotem.
     running: Uruchomione
     show: Pokaż
+    cancel_follow_up: "Anuluj przypomnienie"
+    follow_ups: "Przypomnienia"
   settings:
     note: "Agenci dostają wiadomość, jej nadawcę i do 20 wcześniejszych wiadomości. Bez Twojej zgody nic nie trafia do Teams."
     on_this_computer: NA TYM KOMPUTERZE
@@ -1515,6 +1574,7 @@ agents:
     output: "Wyjście"
     output_claude: "Claude stream-json - kroki na żywo"
     output_copilot: "Copilot JSON - kroki na żywo"
+    output_opencode: "OpenCode JSON"
     output_hint: "Zwykły tekst pokazuje tylko czas i ostatni wiersz."
     output_text: "Zwykły tekst - czas i ostatni wiersz"
     prompt: "Prompt"
@@ -2045,6 +2105,7 @@ conversation:
   beginning: "To jest początek rozmowy"
   no_posts: "Brak wpisów w tym kanale"
 proposal:
+  no_urgent: "W tym czacie nie można wysyłać pilnych wiadomości"
   send_and_allow: Wyślij i zezwól na
   pill_unreact: "usuń %{emoji}"
   pill_delete: "usuń tę wiadomość"
@@ -2062,7 +2123,12 @@ proposal:
   return_to_posts: "Wróć do wpisów kanału, aby edytować tę wersję roboczą."
   composer_busy: "Dokończ lub wyczyść bieżącą wersję roboczą, zanim zaczniesz edytować tę."
   proposes_post: "%{agent} proponuje wpis"
+  proposes_forward: "%{agent} proponuje przekazać wiadomość"
   proposes_reply: "%{agent} proponuje odpowiedź"
+  proposes_messages: "%{agent} proponuje %{count} wiadomości"
+  batch_held_typing: "Wstrzymano %{count}, ponieważ %{name} pisze"
+  batch_held_reply: "Wstrzymano %{count}, ponieważ nadeszła nowa wiadomość"
+  batch_held_access: "Wstrzymano %{count}, ponieważ dostęp do zapisu wygasł"
   outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
   could_not_send: "Nie udało się wysłać - %{reason}"
   read_only: "tryb tylko do odczytu"
@@ -2189,6 +2255,7 @@ composer:
     style_heading_3: "Nagłówek 3"
   mention:
     add_someone: "Dodaj kogoś do czatu"
+    share_contact: "Udostępnij czyjeś informacje kontaktowe"
     channel: "Kanał"
     everyone: "Powiadom wszystkich na czacie"
     not_in_chat: "Nie ma w tym czacie"
@@ -2239,7 +2306,7 @@ composer:
     bad_time: "Wpisz godzinę, np. 14:30."
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_editing: "Nie można planować podczas edycji"
-    blocked_files: "Nie można jeszcze planować wiadomości z obrazami lub plikami"
+    blocked_upload: "Jeden z plików nie został jeszcze przekazany"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
@@ -2287,6 +2354,7 @@ composer:
     delete_column: "Usuń kolumnę"
     delete_table: "Usuń tabelę"
   code_plain_text: "Zwykły tekst"
+  code_auto_detect_language: "Wykryj język automatycznie"
 fun_picker:
   popular: Popularne
   recent: Ostatnio używane
@@ -2712,6 +2780,10 @@ activity:
   replied_to_message: "%{names} odpowiada na wiadomość"
   replied_to_post: "%{names} odpowiada na Twój wpis"
   voicemail_from: "Poczta głosowa od: %{actor}"
+share_contact:
+  info: "Ta osoba nie zostanie @wzmiankowana ani powiadomiona"
+  share: "Udostępnij"
+  title: "Udostępnij czyjeś informacje kontaktowe w wiadomości"
 add_people:
   all_history: "Dołącz całą historię czatu"
   no_history: "Nie dołączaj historii czatu"
@@ -2852,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "Dodaj osoby"
   people_count: "Osoby (%{count})"
+  participants: "Uczestnicy"
+  participants_count: "Uczestnicy (%{count})"
+  agents_count: "Agenci (%{count})"
+  agent: "Agent"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
@@ -3017,6 +3093,11 @@ shared_tab:
   refresh: "Odśwież folder"
   sort_ascending: "Rosnąco"
   sort_descending: "Malejąco"
+  upload_conflict_title: "%{name} już istnieje"
+  upload_conflict_body: "W tym folderze istnieje już plik o tej nazwie. Zastąpić go czy przekazać kopię?"
+  upload_conflict_folder_body: "W tym folderze istnieje już folder o nazwie \"%{name}\". Przekazać kopię pod inną nazwą?"
+  replace: "Zastąp"
+  upload_a_copy: "Przekaż kopię"
   change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
   delete_title: "Usunąć „%{name}”?"
@@ -3150,6 +3231,10 @@ agent_run:
   wakes_up: "Wznowi pracę o %{time} - %{reason}"
   revision_requested: "Poproszono o zmiany - %{feedback}"
   woke_up: "Wznowiono pracę - %{reason}"
+  follows_up: "Przypomni o %{time}, jeśli nikt nie odpowie"
+  followed_up: "Przypomniano - nikt nie odpowiedział"
+  follow_up_replied: "Przypomnienie porzucone - ktoś odpowiedział"
+  follow_up_unreadable: "Przypomnienie porzucone - czat nieczytelny"
   age_now: "teraz"
   age_minutes: "%{n} min"
   age_hours: "%{n} godz."
@@ -3166,7 +3251,9 @@ agent_api:
   not_valid: "%{path} jest nieprawidłowy: %{message}"
   cannot_start_server: "nie można uruchomić serwera MCP na porcie %{port}: %{error}"
   could_not_update: "Nie udało się zaktualizować %{target}: %{error}"
+  proposes_change: "%{agent} proponuje: %{action}"
   proposes_meeting: "%{agent} proponuje spotkanie: %{subject}"
+  proposes_new_chat: "%{agent} przygotowuje nowy czat z: %{people}"
   meetings_off: "Organizowanie spotkań jest wyłączone - nie utworzono: %{subject}"
   could_not_create: "Nie udało się utworzyć: %{subject}: %{reason}"
   proposes_reply: "%{agent} proponuje odpowiedź"
@@ -3178,6 +3265,8 @@ agent_api:
   reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams działa na tym komputerze bez okna. Najpierw zakończ go (teams app quit), a potem uruchom ponownie."
   gifs_disabled: "GIF-y są wyłączone przez organizację"
   core:
     cannot_write: "nie można zapisać pliku: %{error}"
@@ -3261,6 +3350,7 @@ errors:
     delivery_failed: "dostarczanie nie powiodło się: %{error}"
     exited_with_code: "zakończono z kodem %{code}"
   browser:
+    no_window: "to uruchomienie nie otwiera okna logowania. Uruchom raz Rusty Teams z oknem"
     no_browser: "brak przeglądarki pod %{endpoint}"
     chrome_not_found: "nie znaleziono Chrome: %{error}"
     environment: "nie można odczytać środowiska Windows: %{error}"
@@ -3277,6 +3367,7 @@ errors:
 out_of_office:
   title: "Poza biurem"
   turn_on: "Włącz odpowiedzi automatyczne"
+  turn_off: "Wyłącz odpowiedzi automatyczne"
   intro: "Ustaw wiadomość, aby poinformować innych, że jesteś na urlopie lub nie możesz odpowiedzieć. Twój status poza biurem będzie też synchronizowany z kalendarzem Outlook."
   message_label: "Wiadomość o nieobecności"
   message_info: "Twoja wiadomość pojawi się, gdy ktoś skontaktuje się z Tobą w Teams lub otworzy Twój profil. Zostanie też wysłana jako automatyczna odpowiedź w Outlooku."

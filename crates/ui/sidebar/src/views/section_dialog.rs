@@ -199,7 +199,7 @@ impl SectionNameForm {
     }
 
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
-        let custom = &self.state.read(cx).custom_emoji;
+        let custom = &self.state.read(cx).offered_custom_emoji();
         self.custom_tab &= !custom.is_empty();
         let choices = icon_choices(&self.query.read(cx).value(), custom, self.custom_tab);
         self.rows = emoji_rows(choices);
@@ -374,7 +374,7 @@ impl SectionNameForm {
             .trim()
             .trim_matches(':')
             .is_empty()
-            && !self.state.read(cx).custom_emoji.is_empty();
+            && self.state.read(cx).has_offered_custom_emoji();
         let tab = |custom: bool, cx: &mut Context<Self>| {
             div()
                 .id(("section-emoji-tab", usize::from(custom)))
@@ -637,7 +637,12 @@ mod tests {
     fn a_picked_org_emoji_is_stored_under_its_key_and_shows(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let app = cx.new(|_| {
+            let mut state = AppState::new(store.clone(), Mode::default());
+            // Online: offline offers only the org emoji whose picture is saved.
+            state.engine = Some(crate::app_state::test_engine(store));
+            state
+        });
         let target = SectionNameTarget::Rename {
             folder_id: "folder".into(),
             name: "Work".into(),

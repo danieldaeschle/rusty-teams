@@ -148,6 +148,11 @@ impl AppState {
         }
         #[cfg(windows)]
         {
+            if !self.headset_buttons {
+                // Dropping the watch also turns the lights of the headset off.
+                self.system_mic.headset = None;
+                return;
+            }
             let Some((call_id, muted)) = self.call.as_ref().map(|call| (call.id, call.model.muted))
             else {
                 return;

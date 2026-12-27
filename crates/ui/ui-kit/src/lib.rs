@@ -18,6 +18,7 @@ pub mod render;
 pub mod scroll_edge;
 pub mod search_filters;
 pub mod settings_controls;
+pub mod settings_file;
 pub mod settings_rows;
 pub mod settings_search;
 pub mod spinner;

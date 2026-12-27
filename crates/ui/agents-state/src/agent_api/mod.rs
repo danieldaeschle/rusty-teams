@@ -1,10 +1,15 @@
+mod agent_runs;
+mod app_requests;
+mod app_settings;
 pub mod body;
 pub mod bridge;
+pub mod changes;
 mod demo;
-pub mod extras;
 pub mod files;
 pub mod image_scale;
+mod meeting_options;
 pub mod meetings;
+mod new_chat;
 pub mod pending;
 pub mod source;
 
@@ -23,6 +28,7 @@ use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
+pub use app_requests::AppControl;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
@@ -54,6 +60,7 @@ pub struct ProposalPicture {
 pub struct ProposalEntry {
     pub proposal: Proposal,
     pub body: Arc<Vec<crate::render::Block>>,
+    pub message_bodies: Vec<Arc<Vec<crate::render::Block>>>,
     pub mention_labels: Vec<String>,
     pub images: Vec<ProposalPicture>,
     pub status: ProposalStatus,
@@ -79,13 +86,20 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
+    running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
     demo: bool,
     announced_meetings: HashSet<String>,
+    announced_changes: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
     personal_messages: bridge::PersonalMessages,
 }
+
+/// The command wrote or removed a draft in the store of the home org.
+pub struct TypedDraftChanged;
+
+impl EventEmitter<TypedDraftChanged> for AgentApi {}
 
 struct AgentApiHandle(Entity<AgentApi>);
 
@@ -156,6 +170,7 @@ pub fn describe_server_error(error: &mcp::ServerError) -> String {
             "agent_api.cannot_start_server",
             &[("port", &port.to_string()), ("error", &source.to_string())],
         ),
+        mcp::ServerError::NoToken => error.to_string(),
     }
 }
 
@@ -169,6 +184,26 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
         Some("command-line") => "CLI",
         _ => "Agent",
     }
+}
+
+pub use mcp::normalize_allowed_host;
+
+/// Tells the hub what this start can do and whether Teams wants a new sign-in.
+pub fn follow_state(state: &Entity<AppState>, cx: &mut App) {
+    let Some(hub) = cx
+        .try_global::<AgentApiHandle>()
+        .map(|api| api.0.read(cx).hub.clone())
+    else {
+        return;
+    };
+    hub.set_headless(state.read(cx).mode.no_window);
+    let tell = move |state: &AppState| {
+        let needed = state.connection == crate::backend::ConnectionState::LoginRequired;
+        hub.set_sign_in_needed(needed);
+    };
+    tell(state.read(cx));
+    cx.observe(state, move |state, cx| tell(state.read(cx)))
+        .detach();
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
@@ -195,10 +230,12 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
+        running_host: None,
         generation: 0,
         reinstall_note: None,
         demo,
         announced_meetings: HashSet::new(),
+        announced_changes: HashSet::new(),
         revision_watchers: HashMap::new(),
         personal_messages: bridge::PersonalMessages::from_now(),
     });
@@ -223,10 +260,25 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
+        AppEvent::Call => expire_call_changes(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
+    })
+    .detach();
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    let app = app.downgrade();
+    cx.subscribe(&api, move |api, _: &TypedDraftChanged, cx| {
+        let store = api.read(cx).store.clone();
+        app.update(cx, |state, cx| {
+            if Arc::ptr_eq(&state.store, &store) {
+                state.stored_drafts_changed(cx);
+            }
+        })
+        .ok();
     })
     .detach();
 }
@@ -243,6 +295,18 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
         api.personal_messages
             .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
     });
+}
+
+fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    // The hub belongs to the home org; a guest org has calls of its own.
+    if !Arc::ptr_eq(&api.read(cx).store, &app.read(cx).store) {
+        return;
+    }
+    let active_call_id = app.read(cx).active_call_id();
+    api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
 
 fn session_ready(app: &Entity<AppState>, cx: &mut App) {
@@ -329,6 +393,34 @@ pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
     let policy = api.hub.policy();
     policy.can_read_any_kind(conversation_id)
         && (policy.write || policy.granted.contains(conversation_id))
+}
+
+pub fn me_id(cx: &App) -> Option<String> {
+    let api = handle(cx)?;
+    mcp::TeamsSource::me_id(api.read(cx).source.as_ref())
+}
+
+/// Gets what was written there meanwhile, for example while the app was closed. None in the demo.
+pub fn fetch_newest(conversation_id: &str, cx: &App) -> Option<Task<bool>> {
+    let api = handle(cx)?.read(cx);
+    if api.demo {
+        return None;
+    }
+    let source = api.source.clone();
+    let ids = vec![conversation_id.to_owned()];
+    let receiver = runtime::spawn(async move {
+        mcp::TeamsSource::refresh_recent(source.as_ref(), ids)
+            .await
+            .is_ok()
+    });
+    Some(cx.background_spawn(async move { receiver.await.unwrap_or(false) }))
+}
+
+pub fn conversation_readable(conversation_id: &str, cx: &App) -> bool {
+    let Some(api) = handle(cx) else {
+        return false;
+    };
+    api.read(cx).hub.conversation_authorized(conversation_id)
 }
 
 pub fn allow_chat(conversation_id: &str, cx: &mut App) {
@@ -478,6 +570,45 @@ pub fn take_for_edit(proposal: &Proposal, cx: &mut App) -> bool {
             api.proposals.remove(&proposal.conversation_id);
             cx.notify();
             true
+        })
+    })
+}
+
+/// Teams has taken the message of this draft. False when the draft is gone meanwhile.
+pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            if !api.hub.resolve(&proposal.id, Outcome::Sent) {
+                return false;
+            }
+            api.proposals.remove(&proposal.conversation_id);
+            cx.notify();
+            true
+        })
+    })
+}
+
+/// Right before a draft goes out: resolves it as sent. False when the user took the right to
+/// write without a review away meanwhile; then it stays as a draft that waits for them.
+pub fn take_for_sending(proposal: &Proposal, target: store::OutboxTarget, cx: &mut App) -> bool {
+    if !proposal.direct {
+        resolve_proposal(&proposal.conversation_id, Outcome::Sent, cx);
+        return true;
+    }
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            let taken = api.hub.take_direct(proposal, target);
+            let conversation_id = &proposal.conversation_id;
+            let current = (api.proposals.get_mut(conversation_id))
+                .filter(|entry| entry.proposal.id == proposal.id);
+            if let Some(entry) = current {
+                entry.proposal.direct = false;
+                if taken {
+                    api.proposals.remove(conversation_id);
+                }
+            }
+            cx.notify();
+            taken
         })
     })
 }
@@ -656,6 +787,25 @@ pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
     }
 }
 
+pub fn report_message_batch(
+    proposal_id: &str,
+    conversation_id: &str,
+    sent: Vec<String>,
+    held: Vec<String>,
+    reason: Option<String>,
+    cx: &App,
+) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .report_message_batch(proposal_id, conversation_id, sent, held, reason);
+    }
+}
+
+pub fn may_continue_direct(proposal: &Proposal, target: store::OutboxTarget, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.may_continue_direct(proposal, target))
+}
+
 pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| api.resolve(conversation_id, outcome, cx));
@@ -670,7 +820,11 @@ pub fn request_revision(conversation_id: &str, proposal_id: &str, feedback: &str
         let Some(entry) = api.proposals.get(conversation_id) else {
             return;
         };
-        if entry.proposal.id != proposal_id || matches!(entry.status, ProposalStatus::Stale { .. })
+        if entry.proposal.id != proposal_id
+            || matches!(
+                entry.status,
+                ProposalStatus::Stale { .. } | ProposalStatus::Uploading
+            )
         {
             return;
         }
@@ -777,8 +931,14 @@ fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<A
     if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
         return;
     }
+    let keep_send_at = revision.send_at.map_or_else(String::new, |send_at| {
+        format!(
+            " Keep send_at {} unless the feedback says otherwise.",
+            send_at.to_rfc3339()
+        )
+    });
     let prompt = format!(
-        "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.",
+        "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.{keep_send_at}",
         revision.conversation_id, revision.proposal_id, revision.feedback
     );
     let step = tr_with(
@@ -956,6 +1116,70 @@ impl AgentApi {
             }
             return;
         }
+        if let mcp::UiEvent::FollowUpScheduled(follow_up) = event {
+            if let Some(runs) = crate::agents::runs_handle(cx) {
+                cx.defer(move |cx| {
+                    runs.update(cx, |runs, cx| runs.schedule_follow_up(follow_up, cx))
+                });
+            }
+            return;
+        }
+        if let mcp::UiEvent::MessageArrived {
+            conversation_id,
+            sender_is_me,
+            created_at,
+        } = event
+        {
+            if let Some(runs) = crate::agents::runs_handle(cx) {
+                cx.defer(move |cx| {
+                    runs.update(cx, |runs, cx| {
+                        runs.message_arrived(&conversation_id, sender_is_me, created_at, cx)
+                    })
+                });
+            }
+            return;
+        }
+        if let mcp::UiEvent::NewChatDrafted(draft) = event {
+            let id = draft.id.clone();
+            if !self.hub.new_chat_waits(&id) {
+                return;
+            }
+            let policy = self.hub.policy();
+            // The addresses were looked up since the first check.
+            let answer = if policy.enabled && policy.write {
+                new_chat::offer(draft, cx).map_err(|refused| new_chat::refusal(refused, &policy))
+            } else {
+                Err("writing is turned off".to_owned())
+            };
+            self.hub.new_chat_answered(&id, answer);
+            return;
+        }
+        if let mcp::UiEvent::AppAsked { id, request } = event {
+            // The answer reads the app state, which can be reading this entity.
+            let hub = self.hub.clone();
+            cx.defer(move |cx| hub.app_answered(id, app_requests::answer(request, cx)));
+            return;
+        }
+        if matches!(event, mcp::UiEvent::TypedDraftChanged) {
+            cx.emit(TypedDraftChanged);
+            return;
+        }
+        if matches!(event, mcp::UiEvent::ChangeProposalsChanged) {
+            // The notice reads this entity.
+            cx.defer(|cx| {
+                let Some(api) = handle(cx) else {
+                    return;
+                };
+                let (pending, mut announced) = api.update(cx, |api, _| {
+                    let announced = std::mem::take(&mut api.announced_changes);
+                    (api.hub.pending_changes(), announced)
+                });
+                changes::announce(&mut announced, pending, cx);
+                api.update(cx, |api, _| api.announced_changes = announced);
+            });
+            cx.notify();
+            return;
+        }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {
             let pending = self.hub.pending_meetings();
             for proposal in meetings::unannounced(&self.announced_meetings, &pending) {
@@ -1023,7 +1247,8 @@ impl AgentApi {
         match (wanted, &self.status) {
             (false, ServerStatus::Off) => {}
             (false, _) => self.stop_server(cx),
-            (true, ServerStatus::Running(port)) if *port == policy.port => {}
+            (true, ServerStatus::Running(port))
+                if *port == policy.port && self.running_host == policy.allowed_host => {}
             (true, _) => self.start_server(cx),
         }
     }
@@ -1033,6 +1258,7 @@ impl AgentApi {
         if let Some(server) = self.server.take() {
             drop(runtime::spawn(server.shutdown()));
         }
+        self.running_host = None;
         self.status = ServerStatus::Off;
         cx.notify();
     }
@@ -1041,8 +1267,14 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
+        if self.token.is_empty() {
+            // It could not be read or saved when the app started.
+            self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
+        }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
-        let port = self.hub.policy().port;
+        let policy = self.hub.policy();
+        let port = policy.port;
+        let host = policy.allowed_host;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
@@ -1055,7 +1287,7 @@ impl AgentApi {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.finish_start(generation, port, result, cx)
+                this.finish_start(generation, port, host, result, cx)
             })
             .ok();
         })
@@ -1067,6 +1299,7 @@ impl AgentApi {
         &mut self,
         generation: u64,
         port: u16,
+        host: Option<String>,
         result: Result<ServerHandle, mcp::ServerError>,
         cx: &mut Context<Self>,
     ) {
@@ -1082,6 +1315,7 @@ impl AgentApi {
                     println!("mcp: {} token={}", endpoint_url(port), self.token);
                 }
                 self.server = Some(server);
+                self.running_host = host;
                 self.status = ServerStatus::Running(port);
             }
             Err(mcp::ServerError::PortInUse { port }) => {
@@ -1169,6 +1403,24 @@ mod tests {
             assert!(begin_upload(&draft, cx).is_some());
             upload_failed(&draft, "offline".into(), cx);
             assert!(take_for_edit(&draft, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_scheduled_draft_stays_until_teams_took_it(cx: &mut TestAppContext) {
+        let draft = propose_file(cx);
+        cx.update(|cx| {
+            assert!(begin_upload(&draft, cx).is_some());
+            super::user_sent("c1", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            upload_failed(&draft, "offline".into(), cx);
+            assert!(proposal("c1", cx).is_some());
+            assert!(begin_upload(&draft, cx).is_some());
+            assert!(super::take_sent(&draft, cx));
+            assert!(proposal("c1", cx).is_none());
+            assert!(!super::take_sent(&draft, cx), "discarded meanwhile");
         });
     }
 

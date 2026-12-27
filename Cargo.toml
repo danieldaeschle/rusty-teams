@@ -5,7 +5,6 @@ members = [
     "crates/browser",
     "crates/calling",
     "crates/chatsvc",
-    "crates/cli",
     "crates/command-line",
     "crates/core",
     "crates/graph",

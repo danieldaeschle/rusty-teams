@@ -4,7 +4,7 @@ use calling::{TileDetail, VideoWant};
 
 use crate::model::{ActiveCall, CallModel, Focus, Tile};
 use crate::stage_layout::{
-    Filmstrip, GalleryGrid, contain_size, filmstrip, focus_stage_size, gallery_grid,
+    Filmstrip, GalleryGrid, contain_size, filmstrip, focus_stage_size, gallery_cells, gallery_grid,
     gallery_page_range, gallery_pages,
 };
 use crate::view_settings::CallLayout;
@@ -55,9 +55,9 @@ pub fn gallery_page(model: &CallModel) -> GalleryPage<'_> {
     let others = model.layout_tiles();
     let own_on_top = model.own_cells() > 0 && others.len() == 1 && model.visible_tiles().len() == 1;
     let own_cells = if own_on_top { 0 } else { model.own_cells() };
-    let pages = gallery_pages(others.len(), own_cells);
+    let pages = gallery_pages(others.len(), own_cells, model.gallery_cells);
     let page = model.gallery_page.min(pages - 1);
-    let range = gallery_page_range(others.len(), own_cells, page);
+    let range = gallery_page_range(others.len(), own_cells, model.gallery_cells, page);
     GalleryPage {
         tiles: others[range].to_vec(),
         own: own_cells > 0 && page == 0,
@@ -65,6 +65,15 @@ pub fn gallery_page(model: &CallModel) -> GalleryPage<'_> {
         page,
         pages,
     }
+}
+
+/// How many people a gallery page of this stage holds, with room for the pager.
+pub fn stage_gallery_cells(stage: (f32, f32)) -> usize {
+    gallery_cells(
+        stage.0 - 2. * GRID_PADDING,
+        stage.1 - 2. * GRID_PADDING - PAGER_HEIGHT - TILE_GAP,
+        TILE_GAP,
+    )
 }
 
 /// The own picture on top of the other person's.
@@ -324,7 +333,7 @@ mod tests {
         FILMSTRIP_TILE_MAX, GRID_PADDING, STRIP_GAP, TILE_GAP, speaker_split, strip_split,
     };
     use crate::model::CallModel;
-    use crate::stage_layout::{filmstrip, first_page_size};
+    use crate::stage_layout::{GALLERY_MAX, filmstrip, first_page_size};
     use crate::view_settings::CallLayout;
 
     const STAGE: (f32, f32) = (1400., 800.);
@@ -586,7 +595,7 @@ mod tests {
     fn a_big_gallery_asks_for_small_pictures_and_skips_the_other_pages() {
         let model = crowd(14);
         let wants = video_wants(&model, STAGE, Some(1.), &[]);
-        assert_eq!(wants.len(), first_page_size(14, 1));
+        assert_eq!(wants.len(), first_page_size(14, 1, GALLERY_MAX));
         assert!(
             details(&wants)
                 .iter()

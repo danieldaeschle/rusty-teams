@@ -1013,11 +1013,8 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
-        self.record(format!(
-            "typing {} {active}",
-            conversation.conversation_id()
-        ));
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
+        self.record(format!("typing {}", conversation.conversation_id()));
         Ok(())
     }
 
@@ -1494,6 +1491,11 @@ impl Remote for Handle {
             properties: properties.clone(),
             delivery_state: None,
         })
+    }
+
+    async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
+        self.record(format!("cancel scheduled {draft_id}"));
+        Ok(())
     }
 
     async fn update_scheduled(

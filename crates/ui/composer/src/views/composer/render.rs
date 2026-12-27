@@ -844,7 +844,9 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(this.selection(cx).start, window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx)
+                    || this.leave_code_block(this.selection(cx).start, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -978,6 +980,7 @@ impl Render for Composer {
                     || this.table_menu.take().is_some()
                     || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
+                    || this.code_options_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
                     cx.notify();
@@ -1042,6 +1045,7 @@ impl Render for Composer {
                     .children(self.render_emoji_popup(window, cx))
                     .children(self.render_toolbar(focused, cx))
                     .children(self.render_code_language_menu(cx))
+                    .children(self.render_code_options_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))
                     .children(self.render_plus_menu(cx))

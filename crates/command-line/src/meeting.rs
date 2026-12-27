@@ -1,13 +1,31 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Local, NaiveTime, Utc};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::arguments::{Extents, asked, list};
+use crate::arguments::{Extents, Off, Switch, asked, list, word};
 use crate::client::Client;
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
 use crate::time;
 use crate::write::{self, Review};
+
+#[derive(Debug, Subcommand)]
+pub enum CalendarVerb {
+    /// Those of your mailbox besides your own, shared ones and those of your groups.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Ticks a calendar in the app or unticks it. Only you see it.
+    Set {
+        /// Its `id` in `calendar list -o json`.
+        calendar: String,
+        #[arg(long, value_name = "on|off")]
+        shown: Switch,
+    },
+}
 
 #[derive(Debug, Subcommand)]
 pub enum MeetingVerb {
@@ -19,8 +37,68 @@ pub enum MeetingVerb {
         /// At most 62 days after --since. +7d is in 7 days.
         #[arg(long, value_name = "T", value_parser = time::parse)]
         until: Option<DateTime<Utc>>,
+        /// Of this calendar, as in `calendar list`, and not of your own.
+        #[arg(long)]
+        calendar: Option<String>,
         #[command(flatten)]
         extents: Extents,
+    },
+    /// One meeting with its people and its text. Needs the Calendar details setting.
+    Get {
+        /// Its `id` in `meeting list -o json`.
+        meeting: String,
+    },
+    /// Removes a meeting from your calendar. One you organize is cancelled for everybody. You
+    /// confirm it in the app.
+    Delete {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Changes a meeting you organize, of a series only this one. Everybody invited hears of it.
+    /// You confirm it in the app. Categories are only yours, so they work for every meeting and
+    /// at once.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[arg(long, value_name = "TEXT", group = "change")]
+        title: Option<String>,
+        /// Without --end the meeting stays as long as it was.
+        #[arg(long, value_name = "T", value_parser = time::parse, group = "change")]
+        start: Option<DateTime<Utc>>,
+        #[arg(long, value_name = "T", value_parser = time::parse, group = "change")]
+        end: Option<DateTime<Utc>>,
+        /// Invites more people, whoever is invited stays.
+        #[arg(long, value_name = "EMAIL", num_args = 1.., group = "change")]
+        invite: Vec<String>,
+        #[arg(long, value_name = "TEXT", group = "change")]
+        location: Option<String>,
+        /// Replaces the text of the invitation, or - to read it from the input.
+        #[arg(long, value_name = "TEXT", group = "change")]
+        description: Option<String>,
+        /// Exactly these categories. "" takes them all away.
+        #[arg(long, value_name = "NAME", num_args = 1.., group = "change")]
+        category: Option<Vec<String>>,
+        /// Teams options of the meeting, of a series for all of them: lobby=me, mic=off.
+        /// `meeting get` shows the names and values. Several at once, but nothing else with them.
+        #[arg(long, value_name = "NAME=VALUE", num_args = 1.., group = "change", value_parser = option)]
+        option: Vec<(String, String)>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Sends an invitation on to more people. They get a mail. You confirm it in the app.
+    Forward {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        #[arg(long, value_name = "EMAIL", required = true, num_args = 1..)]
+        to: Vec<String>,
+        /// A message for them.
+        #[arg(long, value_name = "TEXT")]
+        comment: Option<String>,
+        #[command(flatten)]
+        review: Review,
     },
     /// Creates a Teams meeting in your calendar and invites people.
     Create {
@@ -39,6 +117,24 @@ pub enum MeetingVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Answers an invitation. The organizer gets a mail. You confirm it in the app.
+    Respond {
+        /// Its `id` in `meeting list -o json`, which needs the Calendar details setting.
+        meeting: String,
+        answer: MeetingAnswer,
+        /// A message for the organizer.
+        #[arg(long, value_name = "TEXT")]
+        comment: Option<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MeetingAnswer {
+    Yes,
+    No,
+    Maybe,
 }
 
 #[derive(Debug, Subcommand)]
@@ -52,6 +148,150 @@ pub enum AvailabilityVerb {
         /// At most 14 days after --since.
         #[arg(long, value_name = "T", value_parser = time::parse)]
         until: DateTime<Utc>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CallVerb {
+    /// The newest first.
+    List {
+        #[arg(long)]
+        missed: bool,
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// The call that runs now.
+    Get,
+    /// Hangs up.
+    Leave,
+    /// Refuses the call that rings.
+    Decline,
+    /// Opens the screen before a meeting in the app, where you join.
+    Join {
+        /// The link of a meeting, or a meeting chat.
+        target: String,
+    },
+    /// Calls the people of a chat, with your microphone off. You confirm it in the app.
+    Start {
+        conversation: String,
+        /// Also with your camera.
+        #[arg(long)]
+        video: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Turns the microphone or the camera off. On is only possible in the app.
+    #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
+    Set {
+        #[arg(long, value_name = "off", group = "part")]
+        mic: Option<Off>,
+        #[arg(long, value_name = "off", group = "part")]
+        camera: Option<Off>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum On {
+    On,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ParticipantRole {
+    Presenter,
+    Attendee,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ShareVerb {
+    /// The screens and windows you can share in the call.
+    List,
+    /// Shares one of them. You confirm it in the app.
+    Start {
+        /// Its `id` in `share list`.
+        source: String,
+        /// With the sound of the computer, only for this share.
+        #[arg(long)]
+        sound: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Stops sharing.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ParticipantVerb {
+    /// People in the call that runs now, or waiting in its lobby.
+    List,
+    /// Invites people into the active call. You confirm it in the app.
+    Add {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Removes people from the active call. You confirm it in the app.
+    Remove {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Changes participants in the active call. You confirm it in the app.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        people: Vec<String>,
+        /// Apply to everybody else in the call.
+        #[arg(long)]
+        everyone: bool,
+        /// Mute participants; unmuting is only possible by each person themselves.
+        #[arg(long, value_name = "on", group = "change")]
+        muted: Option<On>,
+        /// Lower raised hands.
+        #[arg(long, value_name = "off", group = "change")]
+        hand: Option<Off>,
+        #[arg(long, value_name = "on|off", group = "change")]
+        spotlight: Option<Switch>,
+        #[arg(long, value_name = "presenter|attendee", group = "change")]
+        role: Option<ParticipantRole>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Admits people waiting in the lobby. You confirm it in the app.
+    Admit {
+        people: Vec<String>,
+        /// Admit everyone waiting in the lobby.
+        #[arg(long)]
+        everyone: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Denies people waiting in the lobby. You confirm it in the app.
+    Deny {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RecordingVerb {
+    /// The newest first, as far as the app has the messages of the chat.
+    List {
+        /// The meeting chat, as in `meeting list`.
+        conversation: String,
+        #[command(flatten)]
+        extents: Extents,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AttendanceVerb {
+    /// Of the newest meeting in this chat.
+    Get {
+        /// The meeting chat, as in `meeting list`.
+        conversation: String,
     },
 }
 
@@ -73,11 +313,13 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
         MeetingVerb::List {
             since,
             until,
+            calendar,
             extents,
         } => {
             let asked = asked([
                 ("since", json!(since.unwrap_or_else(today))),
                 ("until", json!(until)),
+                ("calendar", json!(calendar)),
             ]);
             list(
                 &client,
@@ -118,7 +360,106 @@ pub async fn meeting(verb: MeetingVerb, printer: &mut Printer) -> Result<(), Fai
             let asked = Value::Object(asked);
             write::run(&client, ["meeting", "create"], &asked, &review, printer).await
         }
+        MeetingVerb::Get { meeting } => {
+            let asked = json!({"meeting": meeting});
+            let item = client.ask("meeting", "get", &asked).await?;
+            printer.single(&item, fields)
+        }
+        MeetingVerb::Delete { meeting, review } => {
+            let asked = json!({"meeting": meeting});
+            write::run(&client, ["meeting", "delete"], &asked, &review, printer).await
+        }
+        MeetingVerb::Set {
+            meeting,
+            title,
+            start,
+            end,
+            invite,
+            location,
+            description,
+            category,
+            option,
+            review,
+        } => {
+            let description = description
+                .map(|text| write::text(Some(text)))
+                .transpose()?;
+            let private = category.is_some();
+            let asked = json!({
+                "meeting": meeting,
+                "title": title,
+                "start": start,
+                "end": end,
+                "invite": invite,
+                "location": location,
+                "description": description,
+                "categories": category,
+                "options": option.into_iter().collect::<BTreeMap<_, _>>(),
+            });
+            if private {
+                let done = client.ask("meeting", "set", &asked).await?;
+                return printer.single(&done, fields);
+            }
+            write::run(&client, ["meeting", "set"], &asked, &review, printer).await
+        }
+        MeetingVerb::Forward {
+            meeting,
+            to,
+            comment,
+            review,
+        } => {
+            let asked = json!({
+                "meeting": meeting,
+                "to": to,
+                "comment": comment.unwrap_or_default(),
+            });
+            write::run(&client, ["meeting", "forward"], &asked, &review, printer).await
+        }
+        MeetingVerb::Respond {
+            meeting,
+            answer,
+            comment,
+            review,
+        } => {
+            let asked = json!({
+                "meeting": meeting,
+                "answer": word(answer),
+                "comment": comment.unwrap_or_default(),
+            });
+            write::run(&client, ["meeting", "respond"], &asked, &review, printer).await
+        }
     }
+}
+
+fn option(text: &str) -> Result<(String, String), String> {
+    let (name, value) = text
+        .split_once('=')
+        .ok_or("an option is written NAME=VALUE, for example lobby=me")?;
+    Ok((name.trim().to_owned(), value.trim().to_owned()))
+}
+
+pub async fn calendar(verb: CalendarVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let extents = match verb {
+        CalendarVerb::List { extents } => extents,
+        CalendarVerb::Set { calendar, shown } => {
+            let asked = json!({"calendar": calendar, "shown": shown == Switch::On});
+            let done = client.ask("calendar", "set", &asked).await?;
+            return printer.single(&done, fields);
+        }
+    };
+    list(
+        &client,
+        ["calendar", "list"],
+        asked([]),
+        &extents,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            format!("{}  {}  {}", part("title"), part("kind"), part("id"))
+        },
+    )
+    .await
 }
 
 fn today() -> DateTime<Utc> {
@@ -159,6 +500,225 @@ pub async fn availability(verb: AvailabilityVerb, printer: &mut Printer) -> Resu
         lines.join("\n")
     })?;
     printer.end(None)
+}
+
+pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    let (verb, request) = match verb {
+        CallVerb::List { missed, extents } => {
+            return calls(&client, missed, &extents, printer).await;
+        }
+        CallVerb::Get => ("get", json!({})),
+        CallVerb::Leave => ("leave", json!({})),
+        CallVerb::Decline => ("decline", json!({})),
+        CallVerb::Join { target } => ("join", json!({"target": target})),
+        CallVerb::Start {
+            conversation,
+            video,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "video": video});
+            return write::run(&client, ["call", "start"], &asked, &review, printer).await;
+        }
+        CallVerb::Set { mic, camera } => {
+            let off = |part: Option<Off>| part.map(|Off::Off| false);
+            ("set", json!({"mic": off(mic), "camera": off(camera)}))
+        }
+    };
+    let call = client.ask("call", verb, &request).await?;
+    printer.single(&call, fields)
+}
+
+pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ShareVerb::List => {
+            let mut answer = client.ask("share", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                format!("{}  {}", text_of(item, "id"), text_of(item, "title"))
+            })?;
+            printer.end(None)
+        }
+        ShareVerb::Start {
+            source,
+            sound,
+            review,
+        } => {
+            let asked = json!({"source": source, "sound": sound});
+            write::run(&client, ["share", "start"], &asked, &review, printer).await
+        }
+        ShareVerb::Stop => {
+            let answer = client.ask("share", "stop", &json!({})).await?;
+            printer.single(&answer, fields)
+        }
+    }
+}
+
+pub async fn participant(verb: ParticipantVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ParticipantVerb::List => {
+            let mut answer = client.ask("participant", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                let mut tags = Vec::new();
+                if item["self"] == true {
+                    tags.push("you".to_owned());
+                }
+                if let Some(role) = item["role"].as_str() {
+                    tags.push(role.to_owned());
+                }
+                if item["muted"] == true {
+                    tags.push("muted".to_owned());
+                }
+                if item["hand_raised"] == true {
+                    tags.push("hand".to_owned());
+                }
+                if item["spotlighted"] == true {
+                    tags.push("spotlight".to_owned());
+                }
+                let details = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", tags.join(", "))
+                };
+                format!(
+                    "{}  {}  {}{details}",
+                    text_of(item, "id"),
+                    text_of(item, "state"),
+                    text_of(item, "name")
+                )
+            })?;
+            printer.end(None)
+        }
+        ParticipantVerb::Add { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "add"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Remove { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "remove"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Set {
+            people,
+            everyone,
+            muted,
+            hand,
+            spotlight,
+            role,
+            review,
+        } => {
+            if !everyone && people.is_empty() {
+                return Err(Failure::argument("name a person or pass --everyone"));
+            }
+            if everyone && !people.is_empty() {
+                return Err(Failure::argument("pass people or --everyone, not both"));
+            }
+            let asked = json!({
+                "people": people,
+                "everyone": everyone,
+                "muted": muted.map(|On::On| true),
+                "hand": hand.map(|Off::Off| false),
+                "spotlight": spotlight.map(|switch| matches!(switch, Switch::On)),
+                "role": role.map(|role| match role {
+                    ParticipantRole::Presenter => "presenter",
+                    ParticipantRole::Attendee => "attendee",
+                }),
+            });
+            write::run(&client, ["participant", "set"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Admit {
+            people,
+            everyone,
+            review,
+        } => {
+            if !everyone && people.is_empty() {
+                return Err(Failure::argument("name a person or pass --everyone"));
+            }
+            if everyone && !people.is_empty() {
+                return Err(Failure::argument("pass people or --everyone, not both"));
+            }
+            let asked = json!({
+                "people": people,
+                "everyone": everyone,
+            });
+            write::run(&client, ["participant", "admit"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Deny { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "deny"], &asked, &review, printer).await
+        }
+    }
+}
+
+async fn calls(
+    client: &Client,
+    missed: bool,
+    extents: &Extents,
+    printer: &mut Printer,
+) -> Result<(), Failure> {
+    let asked = asked([("missed", json!(missed))]);
+    list(client, ["call", "list"], asked, extents, printer, |item| {
+        let part = |field| text_of(item, field);
+        let way = if item["incoming"] == true {
+            "in"
+        } else {
+            "out"
+        };
+        format!(
+            "{}  {way}  {}  {}",
+            part("time"),
+            part("outcome"),
+            part("person")
+        )
+    })
+    .await
+}
+
+pub async fn recording(verb: RecordingVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let RecordingVerb::List {
+        conversation,
+        extents,
+    } = verb;
+    let client = Client::new()?;
+    let asked = asked([("conversation", json!(conversation))]);
+    list(
+        &client,
+        ["recording", "list"],
+        asked,
+        &extents,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            format!("{}  {}  {}", part("start"), part("name"), part("id"))
+        },
+    )
+    .await
+}
+
+pub async fn attendance(verb: AttendanceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let AttendanceVerb::Get { conversation } = verb;
+    let client = Client::new()?;
+    let everybody = Extents::everything();
+    let asked = asked([("conversation", json!(conversation))]);
+    list(
+        &client,
+        ["attendance", "get"],
+        asked,
+        &everybody,
+        printer,
+        |item| {
+            let part = |field| text_of(item, field);
+            let minutes = item["duration_seconds"].as_u64().unwrap_or_default() / 60;
+            format!("{}  {minutes} min  {}", part("joined_at"), part("name"))
+        },
+    )
+    .await
 }
 
 pub async fn transcript(verb: TranscriptVerb, printer: &mut Printer) -> Result<(), Failure> {

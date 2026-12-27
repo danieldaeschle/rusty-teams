@@ -96,6 +96,8 @@ settings:
     agent_runs: "تنفيذات الوكلاء"
   devices:
     auto_gain: "ضبط حساسية الميكروفون تلقائياً"
+    headset_buttons: "مزامنة أزرار الجهاز"
+    headset_buttons_detail: "يكتم زر كتم الصوت في سماعة USB المكالمة. أوقف تشغيله إذا اختلفت حالة المكالمة عن السماعة"
     noise_suppression: "كبت الضوضاء"
     noise_suppression_detail: "يزيل الضوضاء الخلفية من الميكروفون"
     off_in_music_mode: "معطّل أثناء تفعيل وضع الموسيقى"
@@ -258,6 +260,13 @@ settings:
     weekend_detail: ما يعرضه اليوم في أسبوع العمل عندما لا يكون اليوم الحالي يوم عمل
     weekend_next: عرض الأسبوع القادم
     weekend_this: عرض هذا الأسبوع
+    secondary_time_zone: "منطقة زمنية أخرى"
+    secondary_time_zone_detail: "يعرض عمود ساعات ثانيًا بجانب وقتك المحلي في عرضي اليوم والأسبوع"
+    secondary_time_zone_none: "بلا"
+    show_secondary_time_zone: "العرض في التقويم"
+    show_secondary_time_zone_detail: "يعرض المنطقة الزمنية الثانية بجانب الساعات في التقويم"
+    show_week_numbers: إظهار أرقام الأسابيع
+    show_week_numbers_detail: "في عرض الشهر ومنتقي التاريخ، محفوظة على هذا الجهاز"
     open_expanded: فتح تفاصيل الاجتماع في العرض الكامل
     open_expanded_detail: النقر على اجتماع يتخطى البطاقة الصغيرة
     work_hours_not_saved: لم يتم حفظ ساعات العمل في صندوق بريدك.
@@ -274,6 +283,8 @@ settings:
     os_sso: "تسجيل الدخول بحساب Windows"
     os_sso_detail: "عند الإيقاف، يسأل Microsoft عن الحساب المطلوب استخدامه. يسري من تسجيل الدخول التالي"
     open_in_background: فتح التطبيق في الخلفية
+    teams_links: "فتح روابط Teams في Rusty Teams"
+    teams_links_detail: "تُفتح هنا روابط الاجتماعات والدردشات من التطبيقات الأخرى. عند التشغيل تُفتح إعدادات Windows، حيث تختار Rusty Teams لروابط MSTEAMS"
     reopen_last_view: "إعادة الفتح من حيث توقفت"
     reopen_last_view_detail: "يفتح آخر دردشة أو قناة أو عرض عند بدء التطبيق. عند التعطيل يبدأ على الدردشة. ينطبق على هذه المنظمة فقط"
     show_in_tray: عرض الأيقونة في صينية النظام
@@ -351,6 +362,8 @@ settings:
     flash_taskbar: "وميض شريط المهام عند وصول الإشعارات"
     flash_taskbar_detail: "عند الرسائل الجديدة، حتى تفتح النافذة"
     play_sounds: شغّل أصواتاً مع الإشعارات
+    use_teams_sound: "استخدام صوت Teams للإشعارات"
+    use_teams_sound_detail: "عند الإيقاف: يتيح للنظام تشغيل صوت التنبيه الخاص به لإشعارات سطح المكتب"
     urgent_sounds: "شغّل أصواتاً مع الإشعارات العاجلة وإشعارات جهات الاتصال ذات الأولوية"
     call_sounds: "شغّل أصواتاً مع المكالمات الواردة، وطلبات الانضمام، وإشعارات بدء الاجتماعات"
     busy_sounds: "شغّل أصواتاً عندما أكون مشغولاً أو في اجتماع"
@@ -381,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
     app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
+    settings_file_read_only: "ملف الإعدادات %{path} للقراءة فقط؛ التغييرات هنا تستمر حتى إعادة التشغيل."
+    settings_file_invalid: "قيم غير صالحة في %{path}، لذلك تُستخدم القيم الافتراضية: %{keys}"
+    settings_file_unreadable: "تتعذر قراءة %{path}. تبقى آخر الإعدادات مستخدمة حتى يتم تصحيح الملف."
     color_scheme: مخطط الألوان
     color_scheme_detail: الألوان المستخدمة لـ Rusty Teams
     color_scheme_detail_custom: "الألوان المستخدمة لـ Rusty Teams. أضف ألوانك الخاصة كملفات .toml في %{path}"
@@ -513,9 +529,25 @@ settings:
     out_of_date: "قديم - تحديث"
     port: "منفذ"
     port_detail: "يمكن لهذا الحاسوب فقط الاتصال"
+    port_detail_proxy: "يمكن لهذا الكمبيوتر والوكيل الخاص بك الاتصال"
     port_in_use: "المنفذ %{port} قيد الاستخدام من قبل برنامج آخر. اختر منفذاً آخر، ثم اضغط تثبيت مرة أخرى لكل وكيل."
     port_invalid: "أدخل منفذاً من 1 إلى 65535. لم يتم حفظ أي شيء."
+    proxy_host: "اسم المضيف للوكيل العكسي"
+    proxy_host_detail: "اختياري: اسم المضيف الدقيق للوكيل الخاص بك، لـ MCP فقط. يمكن عندئذ لأي شخص لديه الرمز استخدام كل ما هو مسموح به هنا من الخارج"
+    proxy_host_invalid: "أدخل اسم مضيف واحدا بدون أحرف بدل أو مسارات أو مسافات. لم يتم حفظ أي شيء."
     removing: "جارٍ الإزالة..."
+    organize: "تنظيم قائمة الدردشات الخاصة بي"
+    organize_detail: "يمكن للأمر \"teams\" تثبيت المحادثات وكتمها وإخفاؤها، وتغيير الأقسام وحفظ الرسائل وقراءة مسوداتك وكتابتها. كما يغيّر الأشخاص الذين تتابعهم والاتصال السريع. لا يلاحظ ذلك أي شخص آخر"
+    manage: "تغيير الدردشات الجماعية"
+    manage_detail: "يمكن للأمر \"teams\" بدء الدردشات وإعادة تسمية الدردشات الجماعية وإضافة أشخاص وإزالتهم وتثبيت الرسائل ومغادرة الدردشات. تؤكد كل تغيير على بطاقة في التطبيق"
+    status: "تعيين حالتي"
+    status_detail: "يمكن للأمر \"teams\" تعيين حالتك ورسالة الحالة ومكان العمل. تؤكد كل تغيير على بطاقة أعلى قائمة الدردشات"
+    calls: "المكالمات"
+    calls_detail: "يمكن للأمر \"teams\" قراءة قائمة مكالماتك والمكالمة الجارية وإنهاء المكالمة وإيقاف الميكروفون والكاميرا. لا يمكنه تشغيلهما. ولا يتصل بدردشة إلا بعد تأكيدك"
+    runs: "تنفيذات الوكلاء"
+    runs_detail: "يمكن للأمر \"teams\" عرض وكلائك وتنفيذاتهم في الدردشات التي سمحت بها، وقراءة إجابة التنفيذ وإيقافه. لا يمكنه بدء تنفيذ"
+    app_settings: "إعدادات التطبيق"
+    app_settings_detail: "يمكن للأمر \"teams\" قراءة إعدادات هذا الجهاز وتغييرها، مثل الإشعارات والسمة واللغة والمنطقة والتدقيق الإملائي. ويمكنه أيضًا إنهاء التطبيق وتثبيت التحديثات. لا يمكنه تغيير ما هو مسموح به هنا"
     review: "مراجعة قبل الإرسال"
     review_off: "معطّل: يرسل الوكلاء ويتفاعلون فوراً باسمك"
     review_on: "بطاقة فوق المحرر، ملاحظة تحت رسالة. أنت تقرر"
@@ -599,6 +631,8 @@ quit:
   always_ask: اسأل دائمًا قبل الإنهاء
   hang_up_and_quit: إنهاء المكالمة وإنهاء التطبيق
 tray:
+  upcoming_events: "الأحداث القادمة"
+  all_events: "كل الأحداث"
   up_next: "التالي"
   now: "الآن"
   back_to_meeting: العودة إلى الاجتماع
@@ -642,6 +676,7 @@ notify:
   agent_failed: "فشل %{agent}: %{action} لـ %{sender}"
   agent_finished: "انتهى %{agent}: %{action} لـ %{sender}"
   auto_start_failed: "تعذّر تغيير بدء التشغيل التلقائي: %{error}"
+  teams_links_failed: "تعذّر إعداد روابط Teams: %{error}"
   sent_picture: "أرسل صورة"
   ends_current_call: "القبول ينهي المكالمة الحالية"
 install:
@@ -685,7 +720,9 @@ install:
   nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
   nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
+  camera_blocked_by_windows: "يحظر Windows الكاميرا على تطبيقات سطح المكتب. اسمح بها في إعدادات Windows ضمن الخصوصية والأمان > الكاميرا."
   notice:
+    card_outdated: "هذه البطاقة قديمة. لم يتم تنفيذ أي شيء."
     not_connected: لم يتم الاتصال بـ Teams بعد
     already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
@@ -847,6 +884,7 @@ calls:
     microphone: ميكروفون
     speaker: مكبر صوت
     mute_speaker: "كتم مكبر الصوت"
+    unmute_speaker: "إلغاء كتم مكبر الصوت"
     return_main: العودة إلى الاجتماع الرئيسي
     breakout_room: غرفة فرعية
     on_hold: في وضع الانتظار
@@ -1141,6 +1179,11 @@ calls:
     turn_off_effects: "إيقاف التأثيرات"
     turn_off_incoming: "إيقاف الفيديو الوارد"
     video: "الفيديو"
+  alone:
+    title: "أنت الوحيد المتبقي في هذا الاجتماع"
+    detail: "إذا لم تُجب، فستغادر تلقائيًا خلال %{minutes} دقائق."
+    detail_one: "إذا لم تُجب، فستغادر تلقائيًا خلال دقيقة."
+    stay: "البقاء"
   hold:
     local_detail: "%{name} لا يستطيع سماعك وأنت لا تستطيع سماعه."
     remote_detail: "%{name} وضع المكالمة في وضع الانتظار."
@@ -1382,6 +1425,20 @@ calendar:
     show_all: إظهار الكل
     show_fewer: إظهار أقل
     series: سلسلة
+  filter:
+    all: "الكل"
+    meetings: "الاجتماعات"
+    private: "خاص"
+    title: "تصفية"
+    appointments: "المواعيد"
+    organizer: "أنا المنظم"
+    attendee: "أنا أحد الحضور"
+    canceled: "تم الإلغاء"
+    categories: "الفئات"
+    recurrence: "التكرار"
+    single: "فردي"
+    privacy: "الخصوصية"
+    not_private: "غير خاص"
   weekday:
     mon: الاثنين
     tue: الثلاثاء
@@ -1460,6 +1517,8 @@ agents:
     empty: "لا توجد عمليات تشغيل للوكلاء بعد. مرّر المؤشر فوق رسالة وانقر زر الروبوت."
     running: قيد التشغيل
     show: إظهار
+    cancel_follow_up: "إلغاء المتابعة"
+    follow_ups: "المتابعات"
   settings:
     note: "يتلقى الوكلاء الرسالة ومُرسِلها وما يصل إلى 20 رسالة سابقة. لا يُرسَل أي شيء إلى Teams دون موافقتك."
     on_this_computer: على هذا الكمبيوتر
@@ -1515,6 +1574,7 @@ agents:
     output: "المخرجات"
     output_claude: "Claude stream-json - خطوات حية"
     output_copilot: "Copilot JSON - خطوات حية"
+    output_opencode: "OpenCode JSON"
     output_hint: "النص العادي يعرض الوقت والسطر الأخير فقط."
     output_text: "نص عادي - الوقت والسطر الأخير"
     prompt: "الطلب"
@@ -2045,6 +2105,7 @@ conversation:
   beginning: "هذه بداية المحادثة"
   no_posts: "لا توجد منشورات في هذه القناة بعد"
 proposal:
+  no_urgent: "لا يمكن إرسال رسائل عاجلة في هذه المحادثة"
   send_and_allow: "إرسال والسماح لمدة"
   pill_unreact: "إزالة %{emoji}"
   pill_delete: "حذف هذه الرسالة"
@@ -2062,7 +2123,12 @@ proposal:
   return_to_posts: "ارجع إلى منشورات القناة لتعديل هذه المسودة."
   composer_busy: "أكمل المسودة الحالية أو امسحها قبل تعديل هذه."
   proposes_post: "يقترح %{agent} منشورًا"
+  proposes_forward: "%{agent} يقترح إعادة توجيه رسالة"
   proposes_reply: "يقترح %{agent} ردًا"
+  proposes_messages: "%{agent} يقترح %{count} رسائل"
+  batch_held_typing: "تم تأجيل %{count} لأن %{name} يكتب"
+  batch_held_reply: "تم تأجيل %{count} لوصول رسالة جديدة"
+  batch_held_access: "تم تأجيل %{count} لانتهاء صلاحية الكتابة"
   outdated: "رد %{agent} قديم - أجبت في %{time}"
   could_not_send: "تعذّر الإرسال - %{reason}"
   read_only: "وضع القراءة فقط"
@@ -2189,6 +2255,7 @@ composer:
     style_heading_3: "عنوان 3"
   mention:
     add_someone: "أضف شخصًا إلى المحادثة"
+    share_contact: "مشاركة معلومات جهة اتصال شخص ما"
     channel: "قناة"
     everyone: "إشعار الجميع في المحادثة"
     not_in_chat: "ليس في هذه المحادثة"
@@ -2239,7 +2306,7 @@ composer:
     bad_time: "أدخل وقتًا مثل 14:30."
     blocked_blank: "لا يوجد شيء لجدولته بعد"
     blocked_editing: "لا يمكن الجدولة أثناء التعديل"
-    blocked_files: "لا يمكن جدولة رسائل تحتوي على صور أو ملفات بعد"
+    blocked_upload: "لم يتم تحميل أحد الملفات بعد"
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"
     blocked_notes: "غير متاح في ملاحظاتك"
     blocked_read_only: "وضع القراءة فقط"
@@ -2287,6 +2354,7 @@ composer:
     delete_column: "حذف عمود"
     delete_table: "حذف جدول"
   code_plain_text: "نص عادي"
+  code_auto_detect_language: "الكشف التلقائي عن اللغة"
 fun_picker:
   popular: شائع
   recent: مستخدم مؤخرًا
@@ -2712,6 +2780,10 @@ activity:
   replied_to_message: "ردّ %{names} على الرسالة"
   replied_to_post: "ردّ %{names} على منشورك"
   voicemail_from: "رسالة صوتية من %{actor}"
+share_contact:
+  info: "لن تتم الإشارة إلى هذا الشخص أو إعلامه"
+  share: "مشاركة"
+  title: "مشاركة معلومات جهة اتصال شخص ما في الرسالة"
 add_people:
   all_history: "تضمين كل سجل الدردشة"
   no_history: "عدم تضمين سجل الدردشة"
@@ -2852,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "إضافة أشخاص"
   people_count: "أشخاص (%{count})"
+  participants: "المشاركون"
+  participants_count: "المشاركون (%{count})"
+  agents_count: "الوكلاء (%{count})"
+  agent: "وكيل"
   remove_detail: "سيظل لديهم وصول إلى سجل المحادثة."
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
@@ -3017,6 +3093,11 @@ shared_tab:
   refresh: "تحديث المجلد"
   sort_ascending: "تصاعدي"
   sort_descending: "تنازلي"
+  upload_conflict_title: "%{name} موجود بالفعل"
+  upload_conflict_body: "يوجد ملف بهذا الاسم في هذا المجلد. هل تريد استبدال الملف الموجود أم تحميل نسخة؟"
+  upload_conflict_folder_body: "يوجد مجلد باسم \"%{name}\" في هذا المجلد. هل تريد تحميل نسخة باسم آخر؟"
+  replace: "استبدال"
+  upload_a_copy: "تحميل نسخة"
   change_running: "تغيير آخر قيد التنفيذ، حاول مرة أخرى بعد لحظات"
   rename: "إعادة تسمية"
   delete_title: "هل تريد حذف \"%{name}\"؟"
@@ -3150,6 +3231,10 @@ agent_run:
   wakes_up: "يستيقظ في %{time} - %{reason}"
   revision_requested: "تم طلب تغييرات - %{feedback}"
   woke_up: "استيقظ - %{reason}"
+  follows_up: "يتابع في %{time} إذا لم يرد أحد"
+  followed_up: "تمت المتابعة - لم يرد أحد"
+  follow_up_replied: "أُلغيت المتابعة - رد شخص ما"
+  follow_up_unreadable: "أُلغيت المتابعة - لم تعد المحادثة قابلة للقراءة"
   age_now: "الآن"
   age_minutes: "%{n}د"
   age_hours: "%{n}س"
@@ -3166,7 +3251,9 @@ agent_api:
   not_valid: "%{path} غير صالح: %{message}"
   cannot_start_server: "لا يمكن بدء خادم MCP على المنفذ %{port}: %{error}"
   could_not_update: "تعذر تحديث %{target}: %{error}"
+  proposes_change: "%{agent} يقترح: %{action}"
   proposes_meeting: "%{agent} يقترح اجتماعًا: %{subject}"
+  proposes_new_chat: "أعد %{agent} محادثة جديدة مع %{people}"
   meetings_off: "تنظيم الاجتماعات متوقف - لم يتم إنشاء %{subject}"
   could_not_create: "تعذر إنشاء %{subject}: %{reason}"
   proposes_reply: "%{agent} يقترح ردًا"
@@ -3178,6 +3265,8 @@ agent_api:
   reaction_to: "%{glyph} إلى: %{excerpt}"
   not_in_contacts: "%{name} (غير موجود في جهات اتصالك)"
 errors:
+  app:
+    runs_without_window: "يعمل Rusty Teams على هذا الكمبيوتر بدون نافذة. أغلقه أولاً (teams app quit) ثم أعد تشغيله."
   gifs_disabled: "تم تعطيل ملفات GIF بواسطة المنظمة"
   core:
     cannot_write: "لا يمكن كتابة الملف: %{error}"
@@ -3261,6 +3350,7 @@ errors:
     delivery_failed: "فشل التسليم: %{error}"
     exited_with_code: "خرج بكود %{code}"
   browser:
+    no_window: "لا يفتح هذا التشغيل نافذة لتسجيل الدخول. شغّل Rusty Teams مرة واحدة بنافذة"
     no_browser: "لا يوجد متصفح على %{endpoint}"
     chrome_not_found: "لم يتم العثور على chrome: %{error}"
     environment: "لا يمكن قراءة بيئة Windows: %{error}"
@@ -3277,6 +3367,7 @@ errors:
 out_of_office:
   title: "خارج المكتب"
   turn_on: "تشغيل الردود التلقائية"
+  turn_off: "إيقاف تشغيل الردود التلقائية"
   intro: "قم بإعداد رسالة لإبلاغ الآخرين بأنك في إجازة أو غير متاح للرد. ستتم أيضًا مزامنة حالة خارج المكتب مع تقويم Outlook."
   message_label: "رسالة خارج المكتب"
   message_info: "ستظهر رسالتك عندما يتواصل معك الأشخاص في Teams أو يفتحون ملفك الشخصي. كما سيتم إرسالها كرد تلقائي في Outlook."

@@ -58,9 +58,16 @@ impl ConversationView {
         self.stop_reply_typing(cx);
         self.leave_reply_editor(cx);
         let next_conversation_id = selection.conversation_id().to_owned();
-        self.composer.update(cx, |composer, cx| {
-            composer.leave_conversation(&next_conversation_id, cx)
-        });
+        let next_thread_root = self
+            .pinned_thread
+            .clone()
+            .filter(|_| matches!(selection, Selection::Channel(_)));
+        self.leave_composer_place(
+            &next_conversation_id,
+            next_thread_root.as_deref(),
+            window,
+            cx,
+        );
         self.leave_thread_pane(cx);
         self.close_new_post(cx);
         self.feed_stash = None;
@@ -147,14 +154,15 @@ impl ConversationView {
             self.app
                 .update(cx, |state, cx| state.refresh_pins(&conversation_id, cx));
         }
-        let conversation_id = self
-            .current
-            .as_ref()
-            .map(|current| current.selection.conversation_id().to_owned())
-            .unwrap_or_default();
         self.composer.update(cx, |composer, cx| {
-            composer.set_conversation(&conversation_id, window, cx);
+            composer.set_conversation_thread(
+                &next_conversation_id,
+                next_thread_root.as_deref(),
+                window,
+                cx,
+            );
         });
+        self.show_unfinished_post(cx);
         self.return_to_reply_editor(cx);
         if self.in_feed() {
             window.focus(&self.focus_handle, cx);
@@ -283,6 +291,9 @@ impl ConversationView {
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
             self.leave_thread_pane(cx);
+            self.leave_composer_place("", None, window, cx);
+            self.close_new_post(cx);
+            self.restore_subject(None, window, cx);
             self.draft_active = true;
             self.current = None;
             self.clear_pending();
@@ -486,7 +497,8 @@ impl ConversationView {
         });
         cx.notify();
     }
-    /// Opens `selection` in a pinned conversation view and jumps to the saved message.
+    /// Opens `selection` in a pinned conversation view and jumps to the saved message. A draft of
+    /// a chat or a post has no message to jump to.
     pub(crate) fn show_saved_message(
         &mut self,
         selection: Selection,
@@ -500,6 +512,21 @@ impl ConversationView {
             .current
             .as_ref()
             .is_none_or(|current| current.selection != selection);
+        if message_id.is_empty() {
+            self.saved_jump = None;
+            if switching {
+                self.open(selection, window, cx);
+            } else {
+                self.select_pane(ChannelPane::Posts, cx);
+                self.channel_details_open = false;
+                if self.mode_thread_root().is_some() {
+                    self.back_to_threads(cx);
+                } else {
+                    self.show_unfinished_post(cx);
+                }
+            }
+            return;
+        }
         if switching || self.is_opening() {
             self.saved_jump = Some((
                 selection.clone(),
@@ -647,6 +674,7 @@ impl ConversationView {
             self.loading_post = None;
             self.select_pane(ChannelPane::Posts, cx);
             self.enter_feed_mode();
+            self.move_composer_soon(cx);
             self.stop_typing(cx);
             self.reload_pending(cx);
             self.rebuild(true, cx);

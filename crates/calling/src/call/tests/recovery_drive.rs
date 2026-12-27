@@ -4075,6 +4075,17 @@ async fn a_late_resume_answer_does_not_open_a_call_parked_for_a_switch() {
 
 #[tokio::test]
 async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
+    hold_and_resume_before_remote_set(CallCommand::HoldForSwitch).await;
+}
+
+#[tokio::test]
+async fn direct_hold_before_remote_set_waits_until_it_is_resumed() {
+    hold_and_resume_before_remote_set(CallCommand::Hold(true)).await;
+}
+
+async fn hold_and_resume_before_remote_set(hold: CallCommand) {
+    let for_switch = matches!(hold, CallCommand::HoldForSwitch);
+    let mut hold = Some(hold);
     let tab = Arc::new(MeetingTab::default());
     let session = Session::with_transport(
         tab,
@@ -4134,20 +4145,27 @@ async fn direct_hold_for_switch_cancel_before_remote_set_clears_hold() {
             0 => {
                 make_direct(s);
                 s.remote_set = false;
-                commands.send(CallCommand::HoldForSwitch).unwrap();
+                commands.send(hold.take().unwrap()).unwrap();
+                // Handled after the hold, so its answer shows that the hold is through.
+                commands.send(CallCommand::Mute(MuteCommand::Mute)).unwrap();
                 phase = 1;
             }
-            1 if updates.contains(&CallUpdate::HeldForSwitch) => {
+            1 if updates
+                .iter()
+                .any(|update| matches!(update, CallUpdate::Muted(true))) =>
+            {
                 assert!(!s.remote_set);
-                assert!(s.switch_held);
+                assert_eq!(s.switch_held, for_switch);
+                assert_eq!(updates.contains(&CallUpdate::HeldForSwitch), for_switch);
+                assert!(!updates.contains(&CallUpdate::Hold(HoldState::Active)));
                 assert_eq!(s.hold_requested, Some(true));
                 commands.send(CallCommand::Hold(false)).unwrap();
                 phase = 2;
             }
-            2 if !s.switch_held => {
+            2 if updates.contains(&CallUpdate::Hold(HoldState::Active)) => {
                 assert!(!s.remote_set);
                 assert_eq!(s.hold_requested, None);
-                assert!(updates.contains(&CallUpdate::Hold(HoldState::Active)));
+                assert!(!s.switch_held);
                 finished = true;
                 let _ = commands.send(CallCommand::Hangup);
             }

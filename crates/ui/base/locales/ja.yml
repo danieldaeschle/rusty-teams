@@ -88,6 +88,8 @@ settings:
     agent_runs: "エージェントの実行"
   devices:
     auto_gain: "マイクの感度を自動調整する"
+    headset_buttons: "デバイスのボタンを同期する"
+    headset_buttons_detail: "USB ヘッドセットのミュート ボタンで通話をミュートします。通話とヘッドセットの状態が合わない場合はオフにしてください"
     noise_suppression: "ノイズ抑制"
     noise_suppression_detail: "マイクの背景ノイズを除去します"
     off_in_music_mode: "音楽モードがオンの間はオフ"
@@ -259,6 +261,8 @@ settings:
   general:
     auto_start: Teams を自動起動する
     open_in_background: アプリケーションをバックグラウンドで開く
+    teams_links: "Teams のリンクを Rusty Teams で開く"
+    teams_links_detail: "他のアプリの会議やチャットのリンクがここで開きます。オンにすると Windows の設定が開くので、MSTEAMS リンクに Rusty Teams を選んでください"
     reopen_last_view: "前回の続きから開く"
     reopen_last_view_detail: "アプリの起動時に前回のチャット、チャネル、ビューを開きます。オフにするとチャットから始まります。この組織にのみ適用されます"
     show_in_tray: トレイにアイコンを表示する
@@ -325,6 +329,9 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の無効な値には既定値を使用します: %{keys}"
+    settings_file_unreadable: "%{path} を読み取れません。修正されるまで最後の設定を使用します。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ
@@ -442,6 +449,18 @@ settings:
     port_in_use: "ポート %{port} は別のプログラムが使用中です。別のポートを選んでから、エージェントごとにもう一度 [インストール] を押してください。"
     port_invalid: "1 から 65535 のポートを入力してください。何も保存されていません。"
     removing: "削除中..."
+    organize: "自分のチャット一覧を整理"
+    organize_detail: "\"teams\" コマンドで会話のピン留め、ミュート、非表示、セクションの変更、メッセージの保存、下書きの読み書きができます。フォローするユーザーと短縮ダイヤルも変更できます。他の人には分かりません"
+    manage: "グループ チャットの変更"
+    manage_detail: "\"teams\" コマンドでチャットの開始、グループ チャットの名前変更、ユーザーの追加と削除、メッセージのピン留め、チャットからの退出ができます。変更のたびにアプリ内のカードで確認します"
+    status: "自分の状態の設定"
+    status_detail: "\"teams\" コマンドで状態、ステータス メッセージ、勤務場所を設定できます。変更のたびにチャット一覧の上のカードで確認します"
+    calls: "通話"
+    calls_detail: "\"teams\" コマンドで通話履歴と進行中の通話の確認、通話の終了、マイクとカメラのオフができます。オンにすることはできません。チャットへの発信は確認後にのみ行われます"
+    runs: "エージェントの実行"
+    runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
+    app_settings: "アプリの設定"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
@@ -567,6 +586,7 @@ notify:
   agent_failed: "%{agent} が失敗しました: %{action} (%{sender})"
   agent_finished: "%{agent} が完了しました: %{action} (%{sender})"
   auto_start_failed: "自動起動を変更できませんでした: %{error}"
+  teams_links_failed: "Teams のリンクを設定できませんでした: %{error}"
   sent_picture: "画像を送信しました"
   ends_current_call: "承諾すると現在の通話が終了します"
 install:
@@ -607,6 +627,7 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
     not_connected: まだ Teams に接続していません
     already_in_call: "すでに通話中です"
@@ -753,6 +774,7 @@ calls:
     microphone: マイク
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -998,6 +1020,11 @@ calls:
     title: "通話の正常性"
     turn_off_effects: "効果をオフにする"
     turn_off_incoming: "受信ビデオをオフにする"
+  alone:
+    title: "この会議に残っているのはあなただけです"
+    detail: "応答がない場合、%{minutes} 分後に自動的に退出します。"
+    detail_one: "応答がない場合、1 分以内に自動的に退出します。"
+    stay: "残る"
   hold:
     local_detail: "%{name} にはあなたの声が聞こえず、あなたにも相手の声は聞こえません。"
     remote_detail: "%{name} が通話を保留にしました。"
@@ -1223,6 +1250,20 @@ calendar:
     show_all: すべて表示
     show_fewer: 表示を減らす
     series: 定期的な予定
+  filter:
+    all: "すべて"
+    meetings: "会議"
+    private: "非公開"
+    title: "フィルター"
+    appointments: "予定"
+    organizer: "自分が開催者"
+    attendee: "自分が出席者"
+    canceled: "キャンセル済み"
+    categories: "分類項目"
+    recurrence: "繰り返し"
+    single: "単発"
+    privacy: "プライバシー"
+    not_private: "非公開でない"
   weekday:
     mon: 月曜日
     tue: 火曜日
@@ -1329,6 +1370,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"
@@ -1782,6 +1824,7 @@ conversation:
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今
@@ -1789,7 +1832,12 @@ proposal:
   hours_ago: "%{count} 時間前"
   days_ago: "%{count} 日前"
   proposes_post: "%{agent} が投稿を提案しています"
+  proposes_forward: "%{agent} がメッセージの転送を提案しています"
   proposes_reply: "%{agent} が返信を提案しています"
+  proposes_messages: "%{agent} が %{count} 件のメッセージを提案しています"
+  batch_held_typing: "%{name} が入力中のため %{count} 件を保留しました"
+  batch_held_reply: "新しいメッセージが届いたため %{count} 件を保留しました"
+  batch_held_access: "書き込み権限が終了したため %{count} 件を保留しました"
   outdated: "%{agent} の返信は古くなっています - あなたは %{time} に返信済みです"
   could_not_send: "送信できませんでした - %{reason}"
   mentions: "メンション: %{names}"
@@ -1898,6 +1946,7 @@ composer:
     style_heading_3: "見出し 3"
   mention:
     add_someone: "チャットにユーザーを追加"
+    share_contact: "他のユーザーの連絡先情報を共有"
     channel: "チャネル"
     everyone: "チャットの全員に通知"
     not_in_chat: "このチャットにいません"
@@ -1947,7 +1996,7 @@ composer:
     bad_time: "14:30 のように時刻を入力してください。"
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
-    blocked_files: "画像やファイルを含むメッセージはまだスケジュールできません"
+    blocked_upload: "まだアップロードされていないファイルがあります"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
     blocked_read_only: "読み取り専用モード"
@@ -1993,6 +2042,7 @@ composer:
     delete_column: "列を削除"
     delete_table: "表を削除"
   code_plain_text: "プレーン テキスト"
+  code_auto_detect_language: "言語を自動検出する"
 fun_picker:
   popular: 人気
   recent: 最近使用したもの
@@ -2398,6 +2448,10 @@ activity:
   replied_to_message: "%{names} がメッセージに返信しました"
   replied_to_post: "%{names} があなたの投稿に返信しました"
   voicemail_from: "%{actor} からのボイスメール"
+share_contact:
+  info: "@メンションも通知もされません"
+  share: "共有"
+  title: "メッセージで他のユーザーの連絡先情報を共有"
 add_people:
   all_history: "すべてのチャット履歴を含める"
   no_history: "チャット履歴を含めない"
@@ -2532,6 +2586,10 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
+  participants: "参加者"
+  participants_count: "参加者 (%{count})"
+  agents_count: "エージェント (%{count})"
+  agent: "エージェント"
   remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
@@ -2803,7 +2861,9 @@ agent_api:
   not_valid: "%{path} は無効です: %{message}"
   cannot_start_server: "ポート %{port} で MCP サーバーを起動できません: %{error}"
   could_not_update: "%{target} を更新できませんでした: %{error}"
+  proposes_change: "%{agent} の提案: %{action}"
   proposes_meeting: "%{agent} が会議を提案しています: %{subject}"
+  proposes_new_chat: "%{agent} が %{people} との新しいチャットを用意しました"
   meetings_off: "会議の開催はオフです - %{subject} は作成されませんでした"
   could_not_create: "%{subject} を作成できませんでした: %{reason}"
   proposes_reply: "%{agent} が返信を提案しています"
