@@ -1,3 +1,4 @@
+mod channel_feed;
 mod channels;
 mod chats;
 mod folders;
@@ -10,6 +11,7 @@ pub(crate) mod transport;
 
 use session::Session;
 
+pub use channel_feed::parse_shared_reply_ids;
 pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::{ChatPinbar, PinnedMessage};
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};

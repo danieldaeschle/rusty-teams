@@ -9,7 +9,7 @@ try {
     method: 'POST',
     headers: {...auth, 'Content-Type': 'application/json', Accept: 'application/json'},
     body: JSON.stringify({
-      type: 'pish/image',
+      type: args.object,
       permissions: {[args.conversationId]: ['read']},
       sharingMode: 'Inline',
       filename: args.filename,
@@ -19,7 +19,7 @@ try {
   if (!created.ok) return {status: created.status, body: 'create_' + (await created.text()).slice(0, 300)};
   const id = (await created.json()).id;
   const bytes = Uint8Array.from(atob(args.base64), (character) => character.charCodeAt(0));
-  const stored = await fetch(objects + encodeURIComponent(id) + '/content/imgpsh', {
+  const stored = await fetch(objects + encodeURIComponent(id) + '/content/' + args.content, {
     method: 'PUT',
     headers: {...auth, 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes 0-${bytes.length - 1}/${bytes.length}`},
     body: bytes,

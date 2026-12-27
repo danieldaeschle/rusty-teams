@@ -1077,6 +1077,8 @@ impl TeamsSource for AppSource {
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
                 ReviewedChange::Call { .. }
+                | ReviewedChange::CallShare { .. }
+                | ReviewedChange::CallParticipants { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)
@@ -1532,7 +1534,7 @@ async fn add_files(
     let folder = engine.channel_library_root(channel_id).await?.folder();
     for file in files {
         engine
-            .upload_to_library(&folder, &file.name, &file.bytes, |_| {})
+            .upload_to_library(&folder, &file.name, &file.bytes, true, |_| {})
             .await?;
     }
     Ok(())

@@ -465,6 +465,7 @@ impl Render for Composer {
             .children(table_remove)
             .children(fun)
             .children(attach)
+            .children(self.render_voice_button(cx))
             .children(self.render_rewrite_button(cx))
             .children(self.render_plus_button(cx));
         // Teams gives a code block the full width and keeps the actions right, beside Send.
@@ -980,6 +981,7 @@ impl Render for Composer {
                     || this.table_menu.take().is_some()
                     || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
+                    || this.code_options_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
                     cx.notify();
@@ -1044,6 +1046,7 @@ impl Render for Composer {
                     .children(self.render_emoji_popup(window, cx))
                     .children(self.render_toolbar(focused, cx))
                     .children(self.render_code_language_menu(cx))
+                    .children(self.render_code_options_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))
                     .children(self.render_plus_menu(cx))
@@ -1083,6 +1086,7 @@ impl Render for Composer {
                             )
                             .children(post_header)
                             .children(format_bar)
+                            .children(self.render_chat_subject(cx))
                             .children(self.render_importance_label(cx))
                             .children(tray)
                             .child(

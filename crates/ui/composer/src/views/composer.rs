@@ -33,6 +33,8 @@ mod menu_press;
 pub mod plus_menu;
 mod post;
 pub mod rewrite;
+#[cfg(any(test, feature = "test-support"))]
+pub use post::CHAT_SUBJECT_TAG;
 pub use post::SUBJECT_PLACEHOLDER;
 #[cfg(any(test, feature = "test-support"))]
 pub use post::{
@@ -52,6 +54,7 @@ mod spelling;
 mod tests;
 mod toolbar;
 mod upload;
+pub mod voice;
 use history::step_kind;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
@@ -238,6 +241,7 @@ struct HistoryStep {
     selection: Range<usize>,
     /// The table cell last used when the step was made.
     cell: Option<(String, teams_core::Cell)>,
+    manual_code_headers: HashSet<String>,
     kind: StepKind,
 }
 
@@ -313,6 +317,10 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
+    voice: Option<voice::Voice>,
+    voice_task: Option<Task<()>>,
+    voice_turn: u64,
+    unsent_voice: HashMap<String, std::sync::Arc<state::voice_messages::VoiceClip>>,
     /// What is on its way to Teams.
     scheduling: Option<schedule::ScheduledContent>,
     /// The uploaded files of that message, by tray item. Teams may already point at them, so
@@ -333,10 +341,19 @@ pub struct Composer {
     table_menu: Option<TableMenu>,
     /// The first line of the code block whose language menu is open.
     code_language_menu: Option<usize>,
+    /// The first line of the code block whose "..." options menu is open.
+    code_options_menu: Option<usize>,
+    code_options_at: Point<Pixels>,
+    /// Code block header token IDs whose language was chosen by the user.
+    manual_code_headers: HashSet<String>,
+    /// The next headers are of a loaded draft, which does not say who chose the language.
+    code_headers_loaded: bool,
     format_popup: Option<FormatPopup>,
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
+    /// The subject line of a chat-style channel composer: it shows under the format bar, or while it has text.
+    chat_subject: Option<Entity<InputState>>,
     #[cfg(target_os = "macos")]
     previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
@@ -460,6 +477,7 @@ impl Composer {
                 tokens: Vec::new(),
                 selection: 0..0,
                 cell: None,
+                manual_code_headers: HashSet::new(),
                 kind: StepKind::Other,
             }],
             history_index: 0,
@@ -484,6 +502,10 @@ impl Composer {
             synced_draft: None,
             synced_at: None,
             schedule: None,
+            voice: None,
+            voice_task: None,
+            voice_turn: 0,
+            unsent_voice: HashMap::new(),
             scheduling: None,
             scheduled_files: Vec::new(),
             scheduling_for: None,
@@ -498,10 +520,15 @@ impl Composer {
             table_picker: None,
             table_menu: None,
             code_language_menu: None,
+            code_options_menu: None,
+            code_options_at: Point::default(),
+            manual_code_headers: HashSet::new(),
+            code_headers_loaded: false,
             format_popup: None,
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
+            chat_subject: None,
             #[cfg(target_os = "macos")]
             previous_subject: String::new(),
             announcement: None,
@@ -599,6 +626,7 @@ impl Composer {
             }
             // The menu names its block by line, which an edit can move.
             self.code_language_menu = None;
+            self.code_options_menu = None;
             let (start, old_end, new_end) = changed_span(&previous, &value);
             self.shift_anchors(start, old_end, new_end);
         }
@@ -667,11 +695,23 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         let before = self.draft.clone();
+        let fence_line = before.line_at(cursor.saturating_sub(1));
+        let explicit_plain_fence = before
+            .line_ranges()
+            .get(fence_line)
+            .and_then(|range| before.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         let Some((cursor, style)) = self.draft.convert_typed(cursor) else {
             self.draft.take_edits();
             return false;
         };
         self.finish_conversion(before, cursor, window, cx);
+        if explicit_plain_fence && let Some(token_id) = self.code_header_token_at(cursor, cx) {
+            self.manual_code_headers.insert(token_id);
+            if let Some(last) = self.history.last_mut() {
+                last.manual_code_headers = self.manual_code_headers.clone();
+            }
+        }
         self.pending_style = (!style.is_empty()).then_some(style);
         true
     }
@@ -863,6 +903,9 @@ impl Composer {
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
+        self.code_options_menu = None;
+        self.manual_code_headers.clear();
+        self.code_headers_loaded = true;
         self.pending_style = None;
         self.conversion = None;
         self.pasted_markdown = None;
@@ -912,10 +955,25 @@ impl Composer {
         if !selection.is_empty() {
             return false;
         }
+        let line = self.draft.line_at(selection.start);
+        let explicit_plain_fence = self
+            .draft
+            .line_ranges()
+            .get(line)
+            .and_then(|range| self.draft.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         match self.draft.break_line(selection.start, shift) {
             Some(cursor) => {
                 self.draft.link_word_ending_at(selection.start);
                 self.commit(Some(cursor), window, cx);
+                if explicit_plain_fence
+                    && let Some(token_id) = self.code_header_token_at(cursor, cx)
+                {
+                    self.manual_code_headers.insert(token_id);
+                    if let Some(last) = self.history.last_mut() {
+                        last.manual_code_headers = self.manual_code_headers.clone();
+                    }
+                }
                 true
             }
             None => false,
@@ -1353,6 +1411,7 @@ impl Composer {
             self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
+            self.move_voice(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.draft_thread = thread_root.map(str::to_owned);
             self.restored_subject = None;
@@ -1569,7 +1628,7 @@ impl Composer {
             replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
-                post: edit.post && self.post_layout(),
+                post: edit.post && self.subject_applies(),
                 ..edit
             }),
             link_preview: self.link.shown().filter(|_| attachments_apply).cloned(),

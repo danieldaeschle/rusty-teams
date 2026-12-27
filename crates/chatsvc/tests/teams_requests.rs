@@ -7,8 +7,10 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chatsvc::cards::CardTransport;
+use chatsvc::cards::{CardActions, CardTransport};
+use chatsvc::followed_people::FollowedPeople;
 use chatsvc::messages::{ConversationRef, MessageTransport, Messages};
+use chatsvc::pins::CsaTransport;
 use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
     WorkLocationKind,
@@ -16,12 +18,13 @@ use chatsvc::presence::{
 use chatsvc::{Conversations, HistoryShare, Result, ScheduledDrafts, ThreadMembers};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use session::{ApiResponse, Request, Scope};
+use session::{ApiResponse, Method, Request, Scope};
 
 const CHAT: &str = "19:chat@thread.v2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
+const MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea/";
 const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
 
 #[derive(Default)]
@@ -42,7 +45,21 @@ impl CardTransport for &Recorder {
     }
 }
 
+impl CsaTransport for &Recorder {
+    async fn send(&self, request: Request) -> Result<ApiResponse> {
+        Ok(self.record(request))
+    }
+}
+
 impl Recorder {
+    /// The one write, after the reads that come before it.
+    fn write(&self) -> Request {
+        let mut requests = self.requests.lock().unwrap();
+        requests.retain(|request| request.method != Method::Get);
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        requests.pop().unwrap()
+    }
+
     fn answering(answer: Value) -> Recorder {
         Recorder {
             answers: Mutex::new(VecDeque::from([answer])),
@@ -85,11 +102,13 @@ fn check(name: &str, request: &Request) {
         .replace("{conversation}", CHAT)
         .replace("{message}", "42")
         .replace("{draft}", "42")
+        .replace("{app}", "app")
         .replace("{endpoint}", "device")
         .replace("{person}", &format!("8:orgid:{PERSON}"));
     let service = match expected["service"].as_str() {
         Some("presence") => PRESENCE_SERVICE,
         Some("personal") => PERSONAL_SERVICE,
+        Some("middle tier") => MIDDLE_TIER,
         _ => SERVICE,
     };
     let sent = decoded(request.url.strip_prefix(service).expect("another service"));
@@ -299,4 +318,29 @@ async fn the_status_is_set_as_teams_does() {
     check("register this device", &recorder.only());
     presence.unregister_endpoint("device").await.unwrap();
     check("remove this device", &recorder.only());
+}
+
+#[tokio::test]
+async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
+    let recorder = Recorder::answering(json!({"value": {
+        "definitions": [{"id": "app", "bots": [{"id": "28:helper"}]}],
+        "entitlements": [{"id": "app", "state": "Installed"}],
+    }}));
+    let cards = CardActions::with_transport(&recorder, "emea", "emea");
+    cards.remove_bot_app(CHAT, "28:helper").await.unwrap();
+    check("remove an agent from a chat", &recorder.write());
+
+    let contact = json!({"value": [{
+        "id": "contact", "mri": format!("8:orgid:{PERSON}"), "defaultEmail": "ada@example.com",
+        "systemTags": [{"displayName": "SfbFavorites"}],
+    }]});
+    let recorder = Recorder::answering(contact);
+    let people = FollowedPeople::with_transport(&recorder, "emea");
+    people.follow(PERSON, "tenant").await.unwrap();
+    check("follow the status of a contact", &recorder.write());
+
+    let recorder = Recorder::answering(json!({"value": []}));
+    let people = FollowedPeople::with_transport(&recorder, "emea");
+    people.follow(PERSON, "tenant").await.unwrap();
+    check("follow the status of somebody new", &recorder.write());
 }

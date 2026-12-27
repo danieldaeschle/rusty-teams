@@ -103,6 +103,38 @@ async fn first_image_upload_only_targets_the_provisioned_one_on_one() {
 }
 
 #[tokio::test]
+async fn a_reply_in_a_chat_thread_goes_to_the_thread() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let sent = engine
+        .send_message(CHAT, "yes", Some("1700"))
+        .await
+        .unwrap();
+    assert_eq!(sent.reply_to_id.as_deref(), Some("1700"));
+    assert_eq!(sent.conversation_id, CHAT);
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts[0].0, format!("{CHAT};messageid=1700"));
+}
+
+#[tokio::test]
+async fn a_first_voice_message_makes_the_chat_before_the_upload() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let old = engine.create_one_on_one("user-ada").await.unwrap();
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let sent = engine.send_voice_note(&old, &[1, 2], 4).await.unwrap();
+    assert_eq!(sent.conversation_id, new);
+    assert!(fake.calls().ends_with(&[
+        format!("ams voice {new} voice_message.m4a 2"),
+        format!("chatsvc post {new}"),
+    ]));
+    let cards = fake.chatsvc_posts.lock().unwrap()[0].3["cards"].clone();
+    assert!(cards.as_str().unwrap().contains("PT4S"), "{cards}");
+    assert_eq!(engine.open_conversation(&new).unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn unknown_one_on_one_sends_and_caches_under_the_canonical_id() {
     let old = format!("19:{ME}_user-ada@unq.gbl.spaces");
     let new = format!("19:user-ada_{ME}@unq.gbl.spaces");

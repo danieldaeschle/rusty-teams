@@ -33,6 +33,10 @@ pub struct ChatRecord {
     pub unread: bool,
     pub muted: bool,
     pub members: Vec<MemberRecord>,
+    /// Agents and bots in the chat, kept beside the people so counts, titles,
+    /// presence and read receipts only ever see people. A 1:1 bot chat keeps its
+    /// bot in `members`, as before.
+    pub bots: Vec<MemberRecord>,
     pub last_message_preview: Option<String>,
     pub last_message_sender_id: Option<String>,
     pub last_message_sender_name: Option<String>,
@@ -47,6 +51,9 @@ pub struct ChatRecord {
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
+    /// is stored stays.
+    pub threaded: Option<bool>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.

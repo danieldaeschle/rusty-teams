@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
+    card_outdated: "This card is outdated. Nothing was done."
     not_connected: Not connected to Teams yet
     already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} is not connected: %{feedback}"
   write_myself: "Write it myself"
 composer:
+  voice:
+    record: "Record a voice message"
+    send: "Send voice message"
+    sending: "Sending voice message"
+    discard: "Discard recording"
+    not_recorded: "The recording failed: %{detail}"
+    not_sent: "The voice message was not sent: %{detail}"
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
   message_to: "Message %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Delete column"
     delete_table: "Delete table"
   code_plain_text: "Plain Text"
+  code_auto_detect_language: "Auto-detect language"
 fun_picker:
   popular: Popular
   recent: Recently used
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} reply"
     count_other: "%{count} replies"
     last_reply: "Last reply %{time}"
+    replied_in_thread: "Replied in thread:"
     from_one: "%{count} reply from %{people}"
     from_other: "%{count} replies from %{people}"
     two: "%{first} and %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Now available"
     now_offline: "Now offline"
     following: "You are now following the presence of %{name}"
+    follow_limit: "You can follow at most %{count} people."
+    unfollow_failed: "You still follow %{name}, turning it off failed. Try again."
     unfollowing: "You are no longer following the presence of %{name}"
     out_of_office: "Out of office"
     in_call: "In a call"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Add people"
   people_count: "People (%{count})"
+  participants: "Participants"
+  participants_count: "Participants (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
   remove_detail: "They'll still have access to the chat history."
+  remove_agent_detail: "The agent's app is removed from this chat."
   remove_from_chat: "Remove from chat"
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Refresh folder"
   sort_ascending: "Ascending"
   sort_descending: "Descending"
+  upload_conflict_title: "%{name} already exists"
+  upload_conflict_body: "A file with this name already exists in this folder. Replace the existing file or upload a copy?"
+  upload_conflict_folder_body: "A folder named \"%{name}\" already exists in this folder. Upload a copy with a different name?"
+  replace: "Replace"
+  upload_a_copy: "Upload a copy"
   change_running: "Another change is still running, try again in a moment"
   rename: "Rename"
   delete_title: "Delete \"%{name}\"?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Open in SharePoint ↗"
   saved: "Saved"
   size: "Size"
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "You can move files only within the same library. Copy them instead."
+  transfer_empty: "No subfolders here"
+  other_channels: "Channels"
+  moved_count: "Moved: %{count}"
+  copied_count: "Copied: %{count}"
+  transfer_partial: "Done: %{succeeded}, failed: %{failed}. %{reason}"
+  transfer_items: "%{count} items"
 switcher:
   created_by: "Created by %{author}"
   find_in_this_channel: "Find in this channel"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "the picture cannot be made small enough"
     posted_without_banner: "posted without the banner"
     stale_older_link: "the older chat history link is no longer usable"
+    no_agent_entitlement: "this agent has no app in the chat to remove"
   chatsvc:
     unexpected_answer: "unexpected service answer: %{error}"
     stale_link: "older page link no longer usable: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Saving..."
   save_failed: "Couldn't save out of office settings"
   conflict: "Out of office settings changed in Outlook. Reloaded the latest settings."
+voice_note:
+  play: "Play voice message"
+  pause: "Pause"
+  loading: "Loading voice message"
+  retry: "Try again"
+  failed: "The voice message can't be played"
+  position: "Position in the voice message"

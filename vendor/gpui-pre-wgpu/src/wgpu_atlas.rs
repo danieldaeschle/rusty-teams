@@ -2,12 +2,13 @@ use anyhow::{Context as _, Result};
 use etagere::{BucketedAtlasAllocator, size2};
 use gpui::{
     AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, YuvImage,
 };
 use parking_lot::Mutex;
 use std::{borrow::Cow, ops, sync::Arc};
 
 use crate::WgpuContext;
+use crate::yuv_upload::{YuvConverter, gpu_video_enabled_by_env};
 
 fn device_size_to_etagere(size: Size<DevicePixels>) -> etagere::Size {
     size2(size.width.0, size.height.0)
@@ -28,6 +29,12 @@ struct PendingUpload {
     data: Vec<u8>,
 }
 
+struct PendingYuvUpload {
+    id: AtlasTextureId,
+    bounds: Bounds<DevicePixels>,
+    yuv: YuvImage,
+}
+
 struct WgpuAtlasTextures {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -35,6 +42,9 @@ struct WgpuAtlasTextures {
     color_texture_format: wgpu::TextureFormat,
     storage: WgpuAtlasStorage,
     pending_uploads: Vec<PendingUpload>,
+    pending_yuv_uploads: Vec<PendingYuvUpload>,
+    yuv_converter: Option<YuvConverter>,
+    yuv_enabled: bool,
     next_texture_generation: u64,
 }
 
@@ -50,7 +60,22 @@ impl WgpuAtlas {
         queue: Arc<wgpu::Queue>,
         color_texture_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::new_with_yuv(device, queue, color_texture_format, true)
+    }
+
+    fn new_with_yuv(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        color_texture_format: wgpu::TextureFormat,
+        adapter_supports_yuv: bool,
+    ) -> Self {
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        let yuv_enabled = adapter_supports_yuv
+            && gpu_video_enabled_by_env()
+            && matches!(
+                color_texture_format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            );
         WgpuAtlas(Mutex::new(AtlasState::new(WgpuAtlasTextures {
             device,
             queue,
@@ -58,16 +83,28 @@ impl WgpuAtlas {
             color_texture_format,
             storage: WgpuAtlasStorage::default(),
             pending_uploads: Vec::new(),
+            pending_yuv_uploads: Vec::new(),
+            yuv_converter: None,
+            yuv_enabled,
             next_texture_generation: 0,
         })))
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
-        Self::new(
+        let atlas = Self::new_with_yuv(
             context.device.clone(),
             context.queue.clone(),
             context.color_texture_format(),
-        )
+            context.supports_yuv_render_target(),
+        );
+        atlas.announce_yuv(context);
+        atlas
+    }
+
+    /// A software renderer can convert too, but slower than the caller does it.
+    fn announce_yuv(&self, context: &WgpuContext) {
+        let enabled = self.0.lock().backend.yuv_enabled;
+        gpui::set_yuv_on_gpu(enabled && !context.is_software());
     }
 
     pub fn before_frame(&self) {
@@ -94,6 +131,7 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            textures.pending_yuv_uploads.clear();
         });
     }
 
@@ -103,10 +141,93 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
+            textures.max_texture_size = context.device.limits().max_texture_dimension_2d;
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            textures.pending_yuv_uploads.clear();
+            textures.yuv_converter = None;
+            textures.yuv_enabled = context.supports_yuv_render_target()
+                && gpu_video_enabled_by_env()
+                && matches!(
+                    textures.color_texture_format,
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                );
         });
+        self.announce_yuv(context);
+    }
+
+    /// Reads back tightly packed 4-byte-per-pixel bytes of `tile` for GPU verification tests.
+    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
+    pub fn read_tile_bytes(&self, tile: AtlasTile) -> Vec<u8> {
+        let width = tile.bounds.size.width.0 as u32;
+        let height = tile.bounds.size.height.0 as u32;
+        let padded_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let (device, queue, readback, submission) = {
+            let lock = self.0.lock();
+            let device = lock.backend.device.clone();
+            let queue = lock.backend.queue.clone();
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("atlas_tile_readback"),
+                size: u64::from(padded_row) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let tex = lock
+                .backend
+                .storage
+                .get(tile.texture_id)
+                .expect("atlas texture must exist");
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: tile.bounds.origin.x.0 as u32,
+                        y: tile.bounds.origin.y.0 as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_row),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let submission = queue.submit(std::iter::once(encoder.finish()));
+            (device, queue, readback, submission)
+        };
+        let _ = queue;
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        });
+        rx.recv()
+            .expect("readback channel closed")
+            .expect("readback map failed");
+        let mapped = readback.slice(..).get_mapped_range();
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for row in 0..height as usize {
+            let start = row * padded_row as usize;
+            out.extend_from_slice(&mapped[start..start + width as usize * 4]);
+        }
+        drop(mapped);
+        readback.unmap();
+        out
     }
 }
 
@@ -117,6 +238,10 @@ impl PlatformAtlas for WgpuAtlas {
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
         self.0.lock().get_or_insert_with(key, build)
+    }
+
+    fn get_or_insert_yuv(&self, key: AtlasKey, yuv: &YuvImage) -> Result<Option<AtlasTile>> {
+        self.0.lock().get_or_insert_yuv(key, yuv)
     }
 
     fn remove(&self, key: &AtlasKey) {
@@ -136,6 +261,37 @@ impl AtlasBackend for WgpuAtlasTextures {
         Ok(tile)
     }
 
+    fn insert_yuv(
+        &mut self,
+        kind: AtlasTextureKind,
+        yuv: &YuvImage,
+    ) -> Result<Option<AtlasTile>> {
+        if !self.yuv_enabled || kind != AtlasTextureKind::Polychrome || !yuv.is_valid() {
+            return Ok(None);
+        }
+        let p = &yuv.0;
+        if p.src_width > self.max_texture_size
+            || p.src_height > self.max_texture_size
+            || p.target_width > self.max_texture_size
+            || p.target_height > self.max_texture_size
+        {
+            return Ok(None);
+        }
+        let size = Size {
+            width: DevicePixels(p.target_width as i32),
+            height: DevicePixels(p.target_height as i32),
+        };
+        let Some(tile) = self.allocate(size, kind) else {
+            return Ok(None);
+        };
+        self.pending_yuv_uploads.push(PendingYuvUpload {
+            id: tile.texture_id,
+            bounds: tile.bounds,
+            yuv: yuv.clone(),
+        });
+        Ok(Some(tile))
+    }
+
     fn remove(&mut self, tile: AtlasTile) {
         let id = tile.texture_id;
         let Some(texture_slot) = self.storage[id.kind].textures.get_mut(id.index as usize) else {
@@ -145,8 +301,12 @@ impl AtlasBackend for WgpuAtlasTextures {
         if let Some(mut texture) = texture_slot.take() {
             texture.allocator.deallocate(tile.tile_id.into());
             texture.decrement_ref_count();
+            self.pending_yuv_uploads
+                .retain(|upload| upload.id != id || upload.bounds != tile.bounds);
             if texture.is_unreferenced() {
                 self.pending_uploads
+                    .retain(|upload| upload.id != texture.id);
+                self.pending_yuv_uploads
                     .retain(|upload| upload.id != texture.id);
                 self.storage[id.kind]
                     .free_list
@@ -201,6 +361,14 @@ impl WgpuAtlasTextures {
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
         };
 
+        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        if kind == AtlasTextureKind::Polychrome && self.yuv_enabled {
+            usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atlas"),
             size: wgpu::Extent3d {
@@ -212,7 +380,7 @@ impl WgpuAtlasTextures {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage,
             view_formats: &[],
         });
 
@@ -294,6 +462,39 @@ impl WgpuAtlasTextures {
                     depth_or_array_layers: 1,
                 },
             );
+        }
+
+        if !self.pending_yuv_uploads.is_empty() {
+            let converter = self
+                .yuv_converter
+                .get_or_insert_with(|| YuvConverter::new(&self.device, self.color_texture_format));
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("yuv_atlas_upload_encoder"),
+                });
+            let mut encoded_any = false;
+            let mut slot_index = 0usize;
+            for upload in self.pending_yuv_uploads.drain(..) {
+                let Some(texture) = self.storage.get(upload.id) else {
+                    continue;
+                };
+                converter.encode_upload(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    slot_index,
+                    &texture.view,
+                    upload.bounds,
+                    &upload.yuv,
+                );
+                slot_index += 1;
+                encoded_any = true;
+            }
+            if encoded_any {
+                self.queue.submit(std::iter::once(encoder.finish()));
+            }
+            converter.trim_excess_slots();
         }
     }
 }

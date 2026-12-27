@@ -43,6 +43,11 @@ pub trait Launcher: Send + Sync {
         None
     }
 
+    /// The PID and the `.app` of the pipe browser this launcher started, on macOS.
+    fn app_bundle(&self) -> Option<(u32, std::path::PathBuf)> {
+        None
+    }
+
     /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
     fn stop_pid(
         &self,
@@ -577,6 +582,14 @@ fn start_chrome_first(executable: &Path, headless: bool) {
     });
 }
 
+/// The `.app` an executable on macOS lies in.
+fn bundle_of(executable: &Path) -> Option<&Path> {
+    let macos = executable.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    (macos.ends_with("Contents/MacOS") && bundle.extension()? == "app").then_some(bundle)
+}
+
 /// The `.app` of a Firefox-family session browser. Launch Services treats every process from
 /// that bundle as the same app, so a headless start would otherwise own the Dock icon (#897).
 #[cfg(any(test, target_os = "macos"))]
@@ -836,6 +849,12 @@ impl Launcher for SystemLauncher {
         crate::process::browser_pid(self.config.platform, port)
     }
 
+    fn app_bundle(&self) -> Option<(u32, std::path::PathBuf)> {
+        let pid = self.pipe_child().filter(|child| child.alive())?.pid();
+        let executable = self.config.executable().ok()?;
+        Some((pid, bundle_of(&executable)?.to_owned()))
+    }
+
     fn window_pid(&self, port: u16) -> Option<u32> {
         if self.config.uses_pipe() {
             return self
@@ -970,6 +989,14 @@ fn detach(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_app_of_a_mac_browser_is_its_bundle() {
+        let bundle = Path::new("/Applications/Brave Browser.app");
+        let executable = bundle.join("Contents/MacOS/Brave Browser");
+        assert_eq!(super::bundle_of(&executable), Some(bundle));
+        assert_eq!(super::bundle_of(Path::new("/usr/bin/chromium")), None);
+        assert_eq!(super::bundle_of(Path::new("/opt/a.app/bin/x")), None);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
