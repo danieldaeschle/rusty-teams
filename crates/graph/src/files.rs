@@ -257,27 +257,29 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
 }
 
 impl Graph {
+    /// How often the name is taken already.
     /// conflictBehavior=rename was not honored on upload sessions: a same-named upload replaced the file.
-    async fn free_name(
+    async fn free_number(
         &self,
         session: &Session,
         destination: &UploadDestination,
         file_name: &str,
-    ) -> Result<String> {
+    ) -> Result<usize> {
         for number in 0..MAX_NAME_ATTEMPTS {
-            let candidate = numbered_name(file_name, number);
             let url = match destination {
-                UploadDestination::ChatFiles => urls::chat_files_item(&candidate),
-                UploadDestination::Folder(folder) => {
-                    urls::folder_item(&folder.drive_id, &folder.item_id, &candidate)
-                }
+                UploadDestination::ChatFiles => urls::chat_files_item(file_name, number),
+                UploadDestination::Folder(folder) => urls::folder_item(
+                    &folder.drive_id,
+                    &folder.item_id,
+                    &numbered_name(file_name, number),
+                ),
             };
             match session
                 .request(Method::Get, &url, &Scope::graph(FILES_SCOPE), None)
                 .await
             {
                 Ok(_) => continue,
-                Err(session::Error::Api { status: 404, .. }) => return Ok(candidate),
+                Err(session::Error::Api { status: 404, .. }) => return Ok(number),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -428,17 +430,18 @@ impl Graph {
         let home_drive =
             matches!(destination, UploadDestination::ChatFiles) && self.has_home_drive();
         let session = self.drive_session(home_drive)?;
-        let shown_name = file_name;
-        let resolved_name = if rename_on_conflict {
-            self.free_name(session, destination, file_name).await?
+        let number = if rename_on_conflict {
+            self.free_number(session, destination, file_name).await?
         } else {
-            file_name.to_owned()
+            0
         };
         let session_url = match destination {
-            UploadDestination::ChatFiles => urls::chat_files_upload_session(&resolved_name),
-            UploadDestination::Folder(folder) => {
-                urls::folder_upload_session(&folder.drive_id, &folder.item_id, &resolved_name)
-            }
+            UploadDestination::ChatFiles => urls::chat_files_upload_session(file_name, number),
+            UploadDestination::Folder(folder) => urls::folder_upload_session(
+                &folder.drive_id,
+                &folder.item_id,
+                &numbered_name(file_name, number),
+            ),
         };
         let created = session
             .request(
@@ -455,7 +458,7 @@ impl Graph {
             .ok_or_else(|| Error::Upload("no upload URL in the answer".into()))?
             .to_owned();
         upload_chunks_to_session(
-            session, &scope, upload_url, shown_name, home_drive, bytes, progress,
+            session, &scope, upload_url, file_name, home_drive, bytes, progress,
         )
         .await
     }

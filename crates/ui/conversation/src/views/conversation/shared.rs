@@ -2241,6 +2241,9 @@ impl ConversationView {
                     this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
                     match outcome {
                         UploadOutcome::Conflict(conflict) => {
+                            if this.shared.uploads_running == 0 {
+                                this.finish_change(&folder, Ok(()), "", cx);
+                            }
                             this.queue_upload_conflict(conflict, window, cx);
                         }
                         UploadOutcome::Done(result) => {
@@ -2281,19 +2284,8 @@ impl ConversationView {
         if self.shared.upload_conflict_open || self.app.read(cx).mode.read_only {
             return;
         }
-        let current_folder = self.shared.path.as_ref().map(|path| path.current().clone());
-        let Some(current_folder) = current_folder else {
-            self.shared.pending_upload_conflicts.clear();
-            return;
-        };
-        let mut next = None;
-        while let Some(candidate) = self.shared.pending_upload_conflicts.pop_front() {
-            if candidate.folder == current_folder {
-                next = Some(candidate);
-                break;
-            }
-        }
-        let Some(conflict) = next else {
+        // Also after the user went to another folder: the file is not uploaded without an answer.
+        let Some(conflict) = self.shared.pending_upload_conflicts.pop_front() else {
             return;
         };
         self.shared.upload_conflict_open = true;
@@ -2308,12 +2300,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.shared.upload_conflict_open = false;
-        let still_current = self
-            .shared
-            .path
-            .as_ref()
-            .is_some_and(|path| path.current() == &conflict.folder);
-        if !still_current || self.app.read(cx).mode.read_only {
+        if self.app.read(cx).mode.read_only {
             self.open_next_upload_conflict(window, cx);
             return;
         }
