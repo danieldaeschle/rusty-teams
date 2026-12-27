@@ -521,6 +521,9 @@ settings:
     port_detail: Yalnızca bu bilgisayar bağlanabilir
     port_in_use: "%{port} numaralı bağlantı noktası başka bir program tarafından kullanılıyor. Başka bir bağlantı noktası seçin, ardından her agent için yeniden Yükle'ye basın."
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
+    proxy_host: "Ters proxy ana bilgisayarı"
+    proxy_host_detail: "Kendi proxy sunucunuz için isteğe bağlı tam ana bilgisayar adı. Belirtece sahip herkes izin verilen sohbetleri dışarıdan okuyabilir"
+    proxy_host_invalid: "Joker karakter, yol veya boşluk olmadan tek bir ana bilgisayar adı girin. Hiçbir şey kaydedilmedi."
     removing: Kaldırılıyor...
     organize: "Sohbet listemi düzenle"
     organize_detail: "\"teams\" komutu konuşmaları sabitleyebilir, sessize alabilir, gizleyebilir, bölümleri değiştirebilir, iletileri kaydedebilir, taslaklarınızı okuyabilir ve yazabilir. Kimleri takip ettiğinizi ve hızlı aramanızı da değiştirir. Başka kimse fark etmez"

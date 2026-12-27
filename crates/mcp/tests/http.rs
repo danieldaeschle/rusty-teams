@@ -6573,3 +6573,84 @@ async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
     assert!(error);
     assert!(text.contains("writing is turned off"), "{text}");
 }
+
+#[tokio::test]
+async fn proxy_host_allows_exact_host_and_rejects_lookalikes_foreign_origin_and_missing_token() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        allowed_host: Some("teams.example.com".to_owned()),
+        ..policy
+    });
+    // Restart server by reading port & testing auth middleware on a fresh server with allowed_host.
+    let hub = harness.hub.clone();
+    let source = Arc::new(FakeSource {
+        store: harness.store.clone(),
+        older_pages: Default::default(),
+        calendar_limit: None,
+        files: tempfile::tempdir().unwrap(),
+        during_request: Default::default(),
+        receipts: Default::default(),
+        list_changes: Default::default(),
+        saved_changes: Default::default(),
+        detailed: Default::default(),
+    });
+    let server = mcp::start(hub, source, 0, "proxy-secret".to_owned())
+        .await
+        .expect("server");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}{}/app/status",
+        server.addr.port(),
+        mcp::COMMAND_ROUTE
+    );
+
+    // Exact proxy host + valid bearer token -> 200.
+    let ok = client
+        .post(&url)
+        .header("Host", "teams.example.com")
+        .header("Origin", "https://teams.example.com")
+        .bearer_auth("proxy-secret")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+
+    // Missing token -> 401.
+    let no_token = client
+        .post(&url)
+        .header("Host", "teams.example.com")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_token.status(), 401);
+
+    // Wrong host & lookalike host -> 403.
+    for bad_host in ["wrong.example.com", "teams.example.com.evil.test"] {
+        let resp = client
+            .post(&url)
+            .header("Host", bad_host)
+            .bearer_auth("proxy-secret")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 403, "{bad_host}");
+    }
+
+    // Foreign Origin -> 403.
+    let foreign_origin = client
+        .post(&url)
+        .header("Host", "teams.example.com")
+        .header("Origin", "https://evil.example")
+        .bearer_auth("proxy-secret")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_origin.status(), 403);
+
+    server.shutdown().await;
+}
