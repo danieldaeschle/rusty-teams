@@ -74,7 +74,7 @@ struct Host {
 }
 
 fn describe_browser_error(error: &browser::BrowserError) -> String {
-    use crate::i18n::tr_with;
+    use crate::i18n::{tr, tr_with};
     use browser::BrowserError;
     let number = |value: &dyn std::fmt::Display| value.to_string();
     match error {
