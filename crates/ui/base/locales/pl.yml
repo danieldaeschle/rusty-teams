@@ -2010,6 +2010,7 @@ conversation:
     threads: "Wątki"
     new: "Nowy wątek"
     send_to: "Wyślij do: tylko wątek"
+    send_to_both: "Wyślij do: wątek i czat"
     close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału

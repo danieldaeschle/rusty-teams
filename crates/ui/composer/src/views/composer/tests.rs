@@ -151,6 +151,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             },
         }],
         importance: Default::default(),
+        share_in_main: false,
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -196,6 +197,7 @@ fn outgoing_with(
         images,
         files: Vec::new(),
         importance: Default::default(),
+        share_in_main: false,
     }
 }
 
@@ -5190,6 +5192,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -5244,6 +5247,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -5295,6 +5299,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -5919,6 +5924,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -6585,6 +6591,7 @@ two https://c.d"
             images: Vec::new(),
             files: Vec::new(),
             importance: Default::default(),
+            share_in_main: false,
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {

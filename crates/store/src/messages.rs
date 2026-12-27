@@ -8,6 +8,7 @@ use crate::models::{
     MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
 };
 use crate::search::index_message;
+use crate::shared_replies::MARK_SHARED_REPLY;
 use crate::store::Store;
 use crate::sync_state::{read_sync_state, write_sync_state};
 use crate::text::plain_text;
@@ -762,6 +763,7 @@ fn upsert_messages_in_tx<'a>(
             OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
          RETURNING {MESSAGE_COLUMNS}"
     ))?;
+    let mut mark_shared = transaction.prepare_cached(MARK_SHARED_REPLY)?;
     for (message, body) in messages.iter().zip(plain_bodies) {
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(
@@ -811,7 +813,10 @@ fn upsert_messages_in_tx<'a>(
                 message_from_row,
             )
             .optional()?;
-        if let Some(record) = committed {
+        let newly_shared = message.shared_in_main
+            && message.reply_to_id.is_some()
+            && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
+        if let Some(record) = committed.or_else(|| newly_shared.then(|| message.clone())) {
             let key = (
                 message.conversation_id.as_str(),
                 message.message_id.as_str(),
@@ -853,6 +858,7 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
         subject: row.get(14)?,
         call_event_json: row.get(15)?,
         importance: MessageImportance::from_stored(row.get::<_, Option<String>>(16)?.as_deref()),
+        shared_in_main: false,
     })
 }
 
@@ -885,6 +891,7 @@ mod tests {
             subject: None,
             call_event_json: None,
             importance: MessageImportance::Normal,
+            shared_in_main: false,
         }
     }
 

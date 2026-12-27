@@ -658,15 +658,18 @@ impl ConversationView {
                     .map(|position| all.len() - position)
             })
             .unwrap_or_default();
+        let shows = |key: &str| self.rows.borrow().iter().any(|row| row.key() == key);
+        // A reply that was sent to the chat as well stands there itself.
         let row_key = record
             .reply_to_id
             .clone()
+            .filter(|_| !(self.in_chat() && shows(message_id)))
             .unwrap_or_else(|| message_id.to_owned());
         // A thread of a Threads channel shows in the pane, beside the posts.
         let in_chat_thread = self.in_chat()
             && self.pinned_thread.is_none()
-            && record.reply_to_id.is_some()
-            && self.rows.borrow().iter().any(|row| row.key() == row_key);
+            && row_key != message_id
+            && shows(&row_key);
         if in_chat_thread {
             self.jump_into_pane(row_key, message_id.to_owned(), refresh_replies, cx);
             return;

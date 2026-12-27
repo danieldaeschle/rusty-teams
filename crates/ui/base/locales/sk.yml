@@ -2010,6 +2010,7 @@ conversation:
     threads: "Vlákna"
     new: "Nové vlákno"
     send_to: "Odoslať do: iba vlákno"
+    send_to_both: "Odoslať do: vlákno a chat"
     close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál

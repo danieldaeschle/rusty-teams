@@ -70,7 +70,7 @@ mod shared;
 mod thread_pane;
 mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
-pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
+pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG};
 mod unsent;
 
 pub use unsent::any_unsent_message;
@@ -100,7 +100,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
-use super::thread_post::{render_thread_post, with_thread_footer};
+use super::thread_post::{render_thread_post, replied_in, with_thread_footer};
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::active_locale::ActiveLocale;
@@ -509,8 +509,8 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
             .messages(&plan.conversation_id, None, plan.limit)
             .unwrap_or_default(),
     };
-    let shared_replies = if plan.channel_kind == ChannelKind::Threads && plan.thread_root.is_none()
-    {
+    let shows_shared = plan.is_chat || plan.channel_kind == ChannelKind::Threads;
+    let shared_replies = if shows_shared && plan.thread_root.is_none() {
         store
             .shared_reply_ids(&plan.conversation_id)
             .unwrap_or_default()
@@ -546,14 +546,15 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
     let (rows, has_older) = match &plan.mode {
         ViewMode::Flat => match plan.window {
             Some((_, _, has_older_window, has_newer_window)) => {
-                let mut rows = chat_rows(records, context, has_older_window);
+                let mut rows =
+                    chat_rows(records, &loaded.shared_replies, context, has_older_window);
                 if has_newer_window {
                     rows.push(Row::LoadNewer);
                 }
                 (rows, has_older_window)
             }
             None => {
-                let mut rows = chat_rows(records, context, has_older);
+                let mut rows = chat_rows(records, &loaded.shared_replies, context, has_older);
                 if !has_older && let Some(start) = plan.start.clone() {
                     rows.insert(0, Row::Start(start));
                 }
@@ -2013,11 +2014,7 @@ impl ConversationView {
         let pinned = pin_conversation_id
             .as_deref()
             .is_some_and(|conversation_id| state.is_pinned(conversation_id, key));
-        let has_threads = !self.in_pane
-            && chat_id.as_deref().is_some_and(|chat_id| {
-                let mut chats = state.sidebar.chats.iter();
-                chats.any(|chat| chat.id == chat_id && chat.threaded == Some(true))
-            });
+        let has_threads = !self.in_pane && self.chat_has_threads(cx);
         // A reply that stands in the chat, because its message is not loaded, starts none.
         let starts_thread = has_threads
             && message.reply_root.is_none()
@@ -2327,7 +2324,12 @@ impl Render for ConversationView {
                     let rows = rows.borrow();
                     let row = match rows.get(index) {
                         Some(Row::Message(message)) => {
-                            let actions = env.message_actions(message, window, cx);
+                            let mut actions = env.message_actions(message, window, cx);
+                            actions.under_author = message.replied_in.as_deref().map(|replied| {
+                                let open = env
+                                    .open_thread_at(replied.root_id.clone(), message.key.clone());
+                                replied_in(replied, index, Some(open)).into_any_element()
+                            });
                             if !message.series.has_prev
                                 && message.call.is_none()
                                 && actions.bot.is_none()
@@ -2677,7 +2679,7 @@ impl Render for ConversationView {
                                     })
                                     .flatten(),
                             )
-                            .children(self.render_pane_send_to())
+                            .children(self.render_pane_send_to(cx))
                             .child(self.composer.clone()),
                         comfy,
                     )),

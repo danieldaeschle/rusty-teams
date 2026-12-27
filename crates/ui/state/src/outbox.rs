@@ -962,6 +962,7 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             banner: None,
+            share_in_main: false,
         }
     }
 

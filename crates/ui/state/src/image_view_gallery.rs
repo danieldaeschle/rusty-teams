@@ -193,6 +193,7 @@ mod tests {
             subject: None,
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 
