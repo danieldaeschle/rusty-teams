@@ -9287,6 +9287,72 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn calendar_month_and_mini_month_with_week_numbers_fit_a_narrow_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(&state, cx).update(cx, |cal, cx| {
+                cal.update_calendar_behaviour(|prefs| prefs.show_week_numbers = true, cx)
+            });
+        });
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+
+        // Narrow window where the calendar pane and mini month are still shown.
+        let width = crate::views::calendar_view::COMPACT_HEADER_WIDTH.max(800.);
+        visual.simulate_resize(size(px(width), px(640.)));
+        visual.run_until_parked();
+        let tags = collect(&mut visual, None);
+        let found = violations(
+            &tags,
+            rectangle(0., 0., width, 640.),
+            &[
+                CALENDAR,
+                CALENDAR_HEADER_TAG,
+                CALENDAR_PANE_TAG,
+                MINI_MONTH_TAG,
+            ],
+        );
+        assert!(
+            found.is_empty(),
+            "narrow month with week numbers: {found:#?}"
+        );
+        let month = visual
+            .debug_bounds("shell/islands/calendar/month")
+            .expect("month grid");
+        assert!(
+            month.size.width > px(0.) && month.origin.x + month.size.width <= px(width),
+            "month grid out of bounds: {month:?}"
+        );
+
+        // Minimum window width with the toolbar date picker open.
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.run_until_parked();
+        click_control(&mut visual, "calendar-date-title");
+        let tags = collect(&mut visual, None);
+        let picker = visual
+            .debug_bounds("shell/islands/calendar/date-picker")
+            .expect("date picker");
+        assert!(
+            picker.size.width > px(0.) && picker.origin.x + picker.size.width <= px(640.),
+            "date picker out of bounds: {picker:?}"
+        );
+        let found = violations(
+            &tags,
+            rectangle(0., 0., 640., 480.),
+            &[CALENDAR, CALENDAR_HEADER_TAG],
+        );
+        assert!(
+            found.is_empty(),
+            "date picker with week numbers: {found:#?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn opening_the_calendar_leaves_the_open_downloads_focused(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

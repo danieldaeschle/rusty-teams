@@ -260,6 +260,8 @@ settings:
     weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
     weekend_next: 顯示下週
     weekend_this: 顯示本週
+    show_week_numbers: 顯示週數
+    show_week_numbers_detail: 在月檢視和日期選擇器中顯示，儲存在此裝置上
     open_expanded: 在完整檢視中開啟會議詳細資料
     open_expanded_detail: 點按會議時略過小型資訊卡
     work_hours_not_saved: 無法將工作時間儲存至您的信箱。
