@@ -301,7 +301,8 @@ fn cell_means_into(
     }
 }
 
-pub(crate) fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, usize) {
+#[cfg(test)]
+fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, usize) {
     let mut scratch = GuideScratch::default();
     let (small_width, small_height) = scratch.fill_small_guide(planes, factor);
     (scratch.guide, small_width, small_height)
@@ -531,7 +532,8 @@ fn solve(covariance: [[f32; CHANNELS]; CHANNELS], target: [f32; CHANNELS]) -> [f
     })
 }
 
-pub(crate) fn coefficients(
+#[cfg(test)]
+fn coefficients(
     guide: &[Vec<f32>; CHANNELS],
     person: &[f32],
     width: usize,
@@ -621,9 +623,15 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
     if mask.matte {
         return upscaled(mask, width, height);
     }
-    let (guide, small_width, small_height) = small_guide(&planes, guide_factor(width, &settings));
-    let prior = mask.resampled(small_width, small_height);
-    let coefficients = coefficients(&guide, &prior, small_width, small_height);
+    let mut scratch = GuideScratch::default();
+    let (small_width, small_height) =
+        scratch.compute(&planes, guide_factor(width, &settings), mask);
+    let prior = scratch.prior;
+    let coefficients = Coefficients {
+        slope: scratch.smooth_slope,
+        offset: scratch.offset,
+        width: small_width,
+    };
     let upsampler = Upsampler {
         settings,
         coefficients: &coefficients,
