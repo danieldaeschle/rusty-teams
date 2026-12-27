@@ -23,7 +23,7 @@ const DROPDOWN_WIDTH: f32 = 210.;
 pub type EditOptions = Rc<dyn Fn(&dyn Fn(&mut MeetingOptions), &mut App)>;
 
 /// The calling crate keeps English choice labels; the label doubles as the lookup key.
-fn choice_text(label: &str) -> String {
+pub fn choice_text(label: &str) -> String {
     let slug = label
         .to_lowercase()
         .split(|character: char| !character.is_ascii_alphanumeric())
@@ -88,7 +88,7 @@ fn switch_field(
         .into_any_element()
 }
 
-fn option_row(label: String, control: AnyElement) -> Div {
+pub fn option_row(label: String, control: AnyElement) -> Div {
     h_flex()
         .w_full()
         .min_h(px(FIELD_HEIGHT))
