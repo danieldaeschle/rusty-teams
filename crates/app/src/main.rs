@@ -517,7 +517,7 @@ fn main() {
             let use_settings_file = !mode.demo && arguments.database.is_none();
             active_appearance::install_with_options(
                 &store,
-                (!mode.demo).then_some(account.as_str()),
+                (!mode.demo).then(|| store::account::process().name().unwrap_or("default")),
                 use_settings_file,
                 cx,
             );
