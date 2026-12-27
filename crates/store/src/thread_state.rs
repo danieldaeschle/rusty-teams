@@ -73,6 +73,20 @@ impl Store {
         Ok(true)
     }
 
+    /// Follows a change made in the app. A thread the feed never told of stays unknown.
+    pub fn set_thread_follow(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        follow: i64,
+    ) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE thread_state SET follow = ?3 WHERE conversation_id = ?1 AND root_id = ?2",
+            params![conversation_id, root_id, follow],
+        )?;
+        Ok(())
+    }
+
     pub fn thread_state(
         &self,
         conversation_id: &str,
