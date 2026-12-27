@@ -8,7 +8,7 @@ use gpui_kit::*;
 use teams_core::TeamPrivacy;
 
 use super::new_meeting_dialog::labeled;
-use crate::app_state::AppState;
+use crate::app_state::{AppState, Selection};
 use crate::create_team::{can_create_team, team_name_problem};
 use crate::i18n::tr;
 use crate::theme;
@@ -81,16 +81,21 @@ impl CreateTeamForm {
         });
         let state = self.state.downgrade();
         cx.spawn_in(window, async move |form, cx| {
-            let refusal = created.await;
+            let created = created.await;
             let told = form.update_in(cx, |form, window, cx| {
                 form.creating = false;
-                form.error = refusal.clone();
-                if refusal.is_none() {
+                form.error = created.as_ref().err().cloned();
+                if let Ok(channel_id) = &created {
                     window.close_dialog(cx);
+                    if let Some(channel_id) = channel_id.clone() {
+                        form.state.update(cx, |state, cx| {
+                            state.select(Selection::Channel(channel_id), cx)
+                        });
+                    }
                 }
                 cx.notify();
             });
-            if let (Err(_), Some(refusal)) = (told, refusal) {
+            if let (Err(_), Err(refusal)) = (told, created) {
                 state
                     .update(cx, |state, cx| state.raise_notice(refusal, None, cx))
                     .ok();
@@ -101,7 +106,7 @@ impl CreateTeamForm {
     }
 
     fn privacy_options(&self, cx: &mut Context<Self>) -> Div {
-        let mut option = |id: &'static str, label: String, privacy: TeamPrivacy| {
+        let option = |id: &'static str, label: String, privacy: TeamPrivacy| {
             Radio::new(id)
                 .label(label)
                 .checked(self.privacy == privacy)

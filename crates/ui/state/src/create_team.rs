@@ -4,7 +4,7 @@ use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::*;
 use teams_core::{CreateTeamOutcome, MAX_TEAM_NAME_LENGTH, TeamPrivacy};
 
-use crate::app_state::{AppEvent, AppState, Selection};
+use crate::app_state::{AppEvent, AppState};
 use crate::runtime;
 
 /// Why Teams would refuse this name, `None` when it may be tried.
@@ -66,24 +66,24 @@ impl AppState {
         .detach();
     }
 
-    /// The task gives what to tell the user when there is no new team. It goes on without the
-    /// dialog that waits for it, and the team opens unless the user went somewhere else.
+    /// The task gives the channel to open, or what to tell the user when there is no new team.
+    /// Only the dialog that waits for it opens the channel: once it is closed, the user is
+    /// somewhere else.
     pub fn create_team(
         &mut self,
         name: &str,
         description: &str,
         privacy: TeamPrivacy,
         cx: &mut Context<Self>,
-    ) -> Task<Option<String>> {
-        let failed = || Task::ready(refusal_notice(None));
+    ) -> Task<Result<Option<String>, String>> {
+        let failed = || Task::ready(Err(refusal_notice(None).unwrap_or_default()));
         let Some(engine) = self.chat_action_engine(cx) else {
             return failed();
         };
         let Some(engine) = engine else {
             let channel_id = crate::demo::create_team(&self.store, name.trim());
             self.reload_sidebar(cx);
-            self.select(Selection::Channel(channel_id), cx);
-            return Task::ready(None);
+            return Task::ready(Ok(Some(channel_id)));
         };
         let check_name = self
             .team_creation
@@ -105,34 +105,38 @@ impl AppState {
                 }
                 Err(_) => None,
             };
-            let refusal = refusal_notice(outcome.as_ref());
-            if let Some(CreateTeamOutcome::Created { team_thread_id, .. }) = outcome {
-                this.update(cx, |state, cx| {
-                    let stayed = state.place() == place;
-                    state.show_created_team(&name, team_thread_id, stayed, cx)
-                })
-                .ok();
+            if let Some(refusal) = refusal_notice(outcome.as_ref()) {
+                return Err(refusal);
             }
-            refusal
+            let Some(CreateTeamOutcome::Created { team_thread_id, .. }) = outcome else {
+                return Ok(None);
+            };
+            let shown = this.update(cx, |state, cx| {
+                let stayed = state.place() == place;
+                state
+                    .list_created_team(&name, &team_thread_id, cx)
+                    .then_some(team_thread_id)
+                    .filter(|_| stayed)
+            });
+            Ok(shown.ok().flatten())
         })
     }
 
-    fn show_created_team(
+    /// Whether the new team is in the list already.
+    fn list_created_team(
         &mut self,
         name: &str,
-        team_thread_id: String,
-        stayed: bool,
+        team_thread_id: &str,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.reload_sidebar(cx);
         // The thread of a team is its General channel too.
-        let listed = self.store.channel(&team_thread_id).ok().flatten().is_some();
+        let listed = self.store.channel(team_thread_id).ok().flatten().is_some();
         if !listed {
             let notice = tr_with("team_dialog.created_soon", &[("team", name)]);
             self.raise_notice(notice, None, cx);
-        } else if stayed {
-            self.select(Selection::Channel(team_thread_id), cx);
         }
+        listed
     }
 }
 
