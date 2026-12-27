@@ -1260,7 +1260,7 @@ const VARIATION_SELECTOR: char = '\u{fe0f}';
 /// a fallback face such as an installed Segoe UI Emoji (COLR) would draw without color.
 pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     use unicode_segmentation::UnicodeSegmentation as _;
-    if !text.chars().any(may_show_as_emoji) {
+    if text.is_ascii() || !text.chars().any(may_show_as_emoji) {
         return Vec::new();
     }
     let mut ranges = keycap_ranges(text);
