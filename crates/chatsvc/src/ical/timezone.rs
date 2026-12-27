@@ -186,6 +186,39 @@ pub fn computer_zone_label() -> Option<String> {
     resolve_tzid(&name).map(zone_label)
 }
 
+/// Short abbreviation for a zone at `moment` (e.g. "EST", "CEST", "JST", or "-03").
+pub fn zone_short_name(zone: Tz, moment: chrono::DateTime<Utc>) -> String {
+    let short = moment.with_timezone(&zone).format("%Z").to_string();
+    if !short.is_empty() {
+        return short;
+    }
+    let seconds = moment.with_timezone(&zone).offset().fix().local_minus_utc();
+    let minutes = seconds / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
+    if rest == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{rest:02}")
+    }
+}
+
+/// Short abbreviation for the computer's current time zone at `moment`.
+pub fn computer_zone_short_name(moment: chrono::DateTime<Utc>) -> String {
+    if let Ok(name) = iana_time_zone::get_timezone()
+        && let Some(tz) = resolve_tzid(&name)
+    {
+        return zone_short_name(tz, moment);
+    }
+    let local = moment.with_timezone(&chrono::Local);
+    let short = local.format("%Z").to_string();
+    if !short.is_empty() {
+        short
+    } else {
+        local.format("%:z").to_string()
+    }
+}
+
 /// Seconds east of UTC without daylight saving time.
 fn standard_offset(zone: Tz) -> i32 {
     [1, 7]
@@ -289,5 +322,14 @@ mod tests {
         );
         assert_eq!(resolve_tzid("UTC+12"), Some(chrono_tz::Etc::GMTMinus12));
         assert_eq!(resolve_tzid("UTC-08"), Some(chrono_tz::Etc::GMTPlus8));
+    }
+
+    #[test]
+    fn the_short_name_follows_daylight_saving_time() {
+        let winter = Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap();
+        let summer = Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap();
+        assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, winter), "CET");
+        assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, summer), "CEST");
+        assert_eq!(zone_short_name(chrono_tz::Asia::Tokyo, winter), "JST");
     }
 }

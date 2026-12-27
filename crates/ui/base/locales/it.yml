@@ -260,6 +260,13 @@ settings:
     weekend_detail: Cosa mostra Oggi nella Settimana lavorativa quando oggi non è un giorno lavorativo
     weekend_next: Mostra la settimana successiva
     weekend_this: Mostra questa settimana
+    secondary_time_zone: "Altro fuso orario"
+    secondary_time_zone_detail: "Mostra una seconda colonna di ore accanto all'ora locale nelle viste giorno e settimana"
+    secondary_time_zone_none: "Nessuno"
+    show_secondary_time_zone: "Mostra nel calendario"
+    show_secondary_time_zone_detail: "Mostra il secondo fuso orario accanto alle ore del calendario"
+    show_week_numbers: Mostra i numeri delle settimane
+    show_week_numbers_detail: "Nella vista mese e nel selettore di data, salvato su questo dispositivo"
     open_expanded: Apri i dettagli della riunione nella visualizzazione completa
     open_expanded_detail: Un clic su una riunione salta la scheda ridotta
     work_hours_not_saved: "L'orario di lavoro non è stato salvato nella cassetta postale."
