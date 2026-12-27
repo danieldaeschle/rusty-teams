@@ -161,9 +161,13 @@ impl AgentPolicy {
     /// Allow only the folder selected by the user. If it was a link, show and save its
     /// target so redirecting that link later cannot grant another directory.
     pub fn attachment_folder(path: &std::path::Path) -> Option<String> {
+        if !crate::tools::is_on_local_drive(path) {
+            return None;
+        }
         let real = path.canonicalize().ok()?;
         let shown = real.to_str()?;
-        if !real.is_dir()
+        if !crate::tools::is_on_local_drive(&real)
+            || !real.is_dir()
             || real.parent().is_none()
             || sensitive(&real)
             || !crate::tools::visible_folders(&real)

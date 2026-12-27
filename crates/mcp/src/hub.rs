@@ -184,11 +184,11 @@ impl Proposal {
             .chain(self.images.iter().filter_map(|image| image.path.as_deref()))
     }
 
-    fn may_skip_review(&self, state: &HubState) -> bool {
+    fn may_skip_review(&self, state: &HubState, policy: &AgentPolicy) -> bool {
         !needs_review(state, &self.conversation_id, self.writer.as_deref())
             && self
                 .local_paths()
-                .all(|path| state.policy.allows_attachment(path))
+                .all(|path| policy.allows_attachment(path))
     }
 
     /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
@@ -1544,7 +1544,10 @@ impl AgentHub {
             created_at: now_millis(),
             direct: new.direct,
         };
-        proposal.direct = proposal.direct && proposal.may_skip_review(&self.lock());
+        if proposal.direct {
+            let state = self.lock();
+            proposal.direct = proposal.may_skip_review(&state, &effective_policy(&state));
+        }
         if !proposal.direct && self.is_headless() {
             return Err(NO_WINDOW.to_owned());
         }
@@ -1709,8 +1712,8 @@ impl AgentHub {
             }
         };
         let conversation_id = &proposal.conversation_id;
-        effective_policy(&state).can_write(kind, conversation_id)
-            && proposal.may_skip_review(&state)
+        let policy = effective_policy(&state);
+        policy.can_write(kind, conversation_id) && proposal.may_skip_review(&state, &policy)
     }
 
     /// Lets go of a draft that goes out without a review, as sent. Checked under the lock that
@@ -1748,7 +1751,7 @@ impl AgentHub {
             .into_iter()
             .any(|kind| policy.can_write(kind, conversation_id)),
         };
-        can_write && proposal.may_skip_review(state)
+        can_write && proposal.may_skip_review(state, &policy)
     }
 
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
@@ -3093,13 +3096,18 @@ fn may_upload(state: &HubState, proposal: &Proposal, target: store::OutboxTarget
         store::OutboxTarget::Thread | store::OutboxTarget::Post => crate::ConversationKind::Channel,
     };
     let conversation_id = &proposal.conversation_id;
-    state
+    if !state
         .pending
         .get(conversation_id)
         .is_some_and(|current| current.id == proposal.id)
-        && (!proposal.direct
-            || (effective_policy(state).can_write(kind, conversation_id)
-                && proposal.may_skip_review(state)))
+    {
+        return false;
+    }
+    if !proposal.direct {
+        return true;
+    }
+    let policy = effective_policy(state);
+    policy.can_write(kind, conversation_id) && proposal.may_skip_review(state, &policy)
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {

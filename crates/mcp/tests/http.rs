@@ -5209,6 +5209,26 @@ async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
     let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
     let target = store::OutboxTarget::Flat;
     assert!(hub.may_upload(&draft, target));
+    hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(5),
+        None,
+        None,
+        true,
+    );
+    policy.enabled = false;
+    hub.set_policy(policy.clone());
+    assert!(
+        hub.policy()
+            .can_write(mcp::ConversationKind::Chat, ALLOWED_CHAT)
+    );
+    assert!(!hub.may_upload(&draft, target));
+    assert!(!hub.take_direct(&draft, target));
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy.enabled = true;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
     policy.attachment_folders.clear();
     hub.set_policy(policy);
     assert!(!hub.may_upload(&draft, target));
@@ -5327,6 +5347,9 @@ async fn a_path_that_is_not_a_plain_local_file_is_refused() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_network_or_device_path_is_refused_unopened() {
+    assert!(
+        AgentPolicy::attachment_folder(std::path::Path::new(r"\\server\share\reports")).is_none()
+    );
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     for path in [

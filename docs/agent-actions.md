@@ -75,7 +75,7 @@ Both options let agents send messages, edit or delete your messages, and add or 
 
 By default, a local path in `write_message` or `teams message send` requires a click. To automate reports, turn on **Send files and images from allowed folders without review** under **Settings > MCP and CLI** and select **Add folder**. Choose a dedicated output folder. A misled agent could send private files, and anyone who can write there can change what gets sent.
 
-- The folder list applies to all writers on this account and device. It grants no chat access. The writer must already be able to send without review in that conversation.
+- The folder list applies to all writers on this account and device. It grants no chat access. The writer must already be able to send without review in that conversation. A temporary window with local access switched off does not enable automatic path attachments.
 - An empty list allows nothing. Every local attachment must resolve inside a selected folder or its subfolders. Hidden names, parent traversal, files with multiple hard links, keychains and common private key files still require review. If one attachment needs review, the whole message waits.
 - The app snapshots the bytes when the request arrives. Limits are unchanged (four files and four images, 4 MiB per image, 16 MiB total). Removing a folder or ending the write window can stop a pending upload. It cannot recall a queued message.
 - The same settings page shows up to five confirmed automatic sends by path from the current app session, with the local paths and the writer’s session or connection ID. These details stay on this device.

@@ -3257,7 +3257,7 @@ fn hidden(_: &std::fs::Metadata) -> bool {
 
 /// On Windows, opening a network path signs in to a server the agent picked. A drive letter can
 /// stand for such a path too.
-fn is_on_local_drive(path: &Path) -> bool {
+pub(crate) fn is_on_local_drive(path: &Path) -> bool {
     path.is_absolute()
         && path.components().all(|component| match component {
             Component::Prefix(prefix) => match prefix.kind() {
