@@ -33,6 +33,10 @@ pub struct ChatRecord {
     pub unread: bool,
     pub muted: bool,
     pub members: Vec<MemberRecord>,
+    /// Agents and bots in the chat, kept beside the people so counts, titles,
+    /// presence and read receipts only ever see people. A 1:1 bot chat keeps its
+    /// bot in `members`, as before.
+    pub bots: Vec<MemberRecord>,
     pub last_message_preview: Option<String>,
     pub last_message_sender_id: Option<String>,
     pub last_message_sender_name: Option<String>,
