@@ -1,9 +1,26 @@
 //! The running call in plain words, for the `teams` command.
 
-use calling::{CallCommand, CallState, HoldState, MuteCommand};
+use calling::{CallCommand, CallState, HoldState, MuteCommand, ShareKind};
 use gpui_kit::Context;
 
 use crate::app_state::AppState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareSourceSummary {
+    pub id: u64,
+    pub kind: &'static str,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareSourcesSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_share: bool,
+    pub sharing: bool,
+    pub uses_portal_picker: bool,
+    pub sources: Vec<ShareSourceSummary>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
@@ -39,6 +56,40 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+        })
+    }
+
+    pub fn active_call_id(&self) -> Option<u64> {
+        let call = self.call.as_ref()?;
+        (!matches!(call.model.state, CallState::Ended { .. })).then_some(call.id)
+    }
+
+    pub fn share_sources_snapshot(&self) -> Option<ShareSourcesSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        self.list_share_sources_while_empty();
+        let model = &call.model;
+        let sources = model
+            .share_sources
+            .iter()
+            .map(|source| ShareSourceSummary {
+                id: source.id,
+                kind: match source.kind {
+                    ShareKind::Screen => "screen",
+                    ShareKind::Window => "window",
+                },
+                title: source.label(),
+            })
+            .collect();
+        Some(ShareSourcesSnapshot {
+            call_id: call.id,
+            title: model.title.clone(),
+            can_share: model.is_live(),
+            sharing: model.local_share_source.is_some(),
+            uses_portal_picker: model.uses_portal_picker(),
+            sources,
         })
     }
 

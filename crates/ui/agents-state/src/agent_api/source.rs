@@ -1077,6 +1077,7 @@ impl TeamsSource for AppSource {
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
                 ReviewedChange::Call { .. }
+                | ReviewedChange::CallShare { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)

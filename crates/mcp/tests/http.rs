@@ -3872,6 +3872,35 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
 }
 
 #[tokio::test]
+async fn outdated_share_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallShare {
+                call_id: 10,
+                call_title: "Standup".to_owned(),
+                source_id: 77,
+                source_title: "Editor".to_owned(),
+                source_kind: "window".to_owned(),
+                sound: false,
+            },
+            None,
+        )
+        .unwrap();
+    harness.hub.expire_stale_call_changes(Some(11));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
+}
+
+#[tokio::test]
 async fn the_command_finds_only_people_of_allowed_chats() {
     let harness = Harness::start(false).await;
     let person = |user_id: &str, name: &str| MemberRecord {

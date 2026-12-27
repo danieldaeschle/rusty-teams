@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_base::ui_locale::{tr, tr_with};
+use calling::CallState;
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use mcp::{
@@ -52,6 +53,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
+        ReviewedChange::CallShare { .. } => "calls.chrome.share",
     })
 }
 
@@ -290,6 +292,18 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         | ReviewedChange::ResetStatus
         | ReviewedChange::ClearAbsence
         | ReviewedChange::Call { .. } => None,
+        ReviewedChange::CallShare {
+            call_title,
+            source_title,
+            source_kind,
+            sound,
+            ..
+        } => Some(call_share_detail(
+            call_title,
+            source_title,
+            source_kind,
+            *sound,
+        )),
     }
 }
 
@@ -410,6 +424,27 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, None);
         return;
     }
+    if let ReviewedChange::CallShare {
+        call_id,
+        source_id,
+        sound,
+        ..
+    } = change
+    {
+        let applied = app.update(cx, |state, cx| {
+            apply_call_share(state, call_id, source_id, sound, cx)
+        });
+        let (outcome, feedback) = if applied {
+            (ChangeOutcome::Done, None)
+        } else {
+            (
+                ChangeOutcome::Stale,
+                Some("the call or share source changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
     let Some(engine) = engine else {
         hub.resolve_change(&id, ChangeOutcome::Done, None);
         return;
@@ -478,6 +513,56 @@ fn run(
     })
 }
 
+fn call_share_detail(
+    call_title: &str,
+    source_title: &str,
+    source_kind: &str,
+    sound: bool,
+) -> String {
+    let mut lines = Vec::new();
+    if !call_title.is_empty() {
+        lines.push(call_title.to_owned());
+    }
+    let what = if sound {
+        format!("{source_title} ({source_kind}, with sound)")
+    } else {
+        format!("{source_title} ({source_kind})")
+    };
+    lines.push(what);
+    lines.join("\n")
+}
+
+fn apply_call_share(
+    state: &mut AppState,
+    call_id: u64,
+    source_id: u64,
+    sound: bool,
+    cx: &mut Context<AppState>,
+) -> bool {
+    let Some(call) = state
+        .call
+        .as_ref()
+        .filter(|call| call.id == call_id && !matches!(call.model.state, CallState::Ended { .. }))
+    else {
+        return false;
+    };
+    if !call.model.is_live() {
+        return false;
+    }
+    let Some(source) = call
+        .model
+        .share_sources
+        .iter()
+        .find(|source| source.id == source_id)
+        .cloned()
+    else {
+        return false;
+    };
+    state.set_call_share_sound(sound, cx);
+    state.start_call_share(source, cx);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use mcp::{ProposalMention, ReviewedChange, StatusChange, StatusChoice};
@@ -528,5 +613,66 @@ mod tests {
         assert_eq!(off.internal_message, "Away");
         let text = detail(&ReviewedChange::SetAbsence(change)).unwrap();
         assert!(text.starts_with("Away\n"), "{text}");
+    }
+
+    #[gpui_kit::test]
+    fn outdated_share_card_does_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use calling::{CallCommand, CallState, CallUpdate, ShareKind, ShareSource, call_channel};
+        use gpui_kit::AppContext as _;
+        use state::app_state::{AppState, Mode};
+        use state::call::{ActiveCall, CallModel};
+        use std::sync::Arc;
+        use store::Store;
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        let source = ShareSource {
+            id: 77,
+            kind: ShareKind::Window,
+            title: "Editor".to_owned(),
+        };
+        model.apply(CallUpdate::ShareSources(vec![source.clone()]));
+        app.update(cx, |state, _| {
+            state.call = Some(ActiveCall::new(
+                10,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+        });
+
+        // Wrong call_id -> outdated, sends no command.
+        let wrong_call = app.update(cx, |state, cx| {
+            super::apply_call_share(state, 99, 77, true, cx)
+        });
+        assert!(!wrong_call);
+        assert!(control.try_recv_command().is_none());
+
+        // Missing source_id -> outdated, sends no command.
+        let missing_source = app.update(cx, |state, cx| {
+            super::apply_call_share(state, 10, 88, false, cx)
+        });
+        assert!(!missing_source);
+        assert!(control.try_recv_command().is_none());
+
+        // Valid call_id + source_id -> sets sound and starts sharing.
+        let ok = app.update(cx, |state, cx| {
+            super::apply_call_share(state, 10, 77, true, cx)
+        });
+        assert!(ok);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetShareSound(true))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::StartShare(source))
+        );
     }
 }

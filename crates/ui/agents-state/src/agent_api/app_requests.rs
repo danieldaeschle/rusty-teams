@@ -3,7 +3,7 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::CallSummary;
+use state::call::summary::{CallSummary, ShareSourcesSnapshot};
 use state::notify::settings as device_settings;
 use store::Store;
 
@@ -117,6 +117,11 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
+        AppRequest::ShareSources => {
+            let snapshot = app.read(cx).share_sources_snapshot();
+            return serde_json::to_value(snapshot.map(share_sources_json))
+                .map_err(|error| error.to_string());
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -136,6 +141,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
+            AppRequest::ShareSources => None,
+            AppRequest::StopShare => {
+                let summary = state.call_summary();
+                if summary.is_some() {
+                    state.stop_call_share(cx);
+                }
+                summary.map(|mut summary| {
+                    summary.sharing = false;
+                    summary
+                })
+            }
             AppRequest::Leave => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -229,6 +245,28 @@ fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
         })
     });
     items.collect()
+}
+
+fn share_sources_json(snapshot: ShareSourcesSnapshot) -> Value {
+    let sources: Vec<Value> = snapshot
+        .sources
+        .into_iter()
+        .map(|source| {
+            json!({
+                "id": source.id,
+                "kind": source.kind,
+                "title": source.title,
+            })
+        })
+        .collect();
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_share": snapshot.can_share,
+        "sharing": snapshot.sharing,
+        "uses_portal_picker": snapshot.uses_portal_picker,
+        "sources": sources,
+    })
 }
 
 fn call_now(call: CallSummary) -> CallNow {

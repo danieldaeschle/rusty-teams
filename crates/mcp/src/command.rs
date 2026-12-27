@@ -441,6 +441,12 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("share", "list") => commands.share_sources().await,
+        ("share", "start") => match parse(&body) {
+            Ok(asked) => commands.start_share(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "stop") => commands.stop_share().await,
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
@@ -657,6 +663,13 @@ struct StartCallAsked {
     conversation: String,
     #[serde(default)]
     video: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartShareAsked {
+    source: u64,
+    #[serde(default)]
+    sound: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3045,6 +3058,58 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    async fn share_sources(&self) -> Answer {
+        let snapshot = self.call(AppRequest::ShareSources).await?;
+        Ok(json!({
+            "items": snapshot["sources"],
+            "next_cursor": null,
+        }))
+    }
+
+    async fn start_share(&self, asked: StartShareAsked) -> Answer {
+        let snapshot = self.call(AppRequest::ShareSources).await?;
+        if !snapshot["can_share"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument("sharing is only possible in a live call"));
+        }
+        if snapshot["uses_portal_picker"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "Wayland screen sharing uses the system picker in the app",
+            ));
+        }
+        let Some(chosen) = snapshot["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|source| source["id"].as_u64() == Some(asked.source))
+        else {
+            return Err(Failure::not_found(format!(
+                "no share source {}",
+                asked.source
+            )));
+        };
+        let call_id = snapshot["call_id"]
+            .as_u64()
+            .ok_or_else(|| Failure::internal("missing call_id in snapshot"))?;
+        let call_title = snapshot["title"].as_str().unwrap_or_default().to_owned();
+        let source_title = chosen["title"].as_str().unwrap_or_default().to_owned();
+        let source_kind = chosen["kind"].as_str().unwrap_or("window").to_owned();
+        self.propose(
+            String::new(),
+            ReviewedChange::CallShare {
+                call_id,
+                call_title,
+                source_id: asked.source,
+                source_title,
+                source_kind,
+                sound: asked.sound,
+            },
+        )
+    }
+
+    async fn stop_share(&self) -> Answer {
+        self.call(AppRequest::StopShare).await
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {

@@ -191,6 +191,24 @@ pub enum CallVerb {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ShareVerb {
+    /// Screens and windows that can be shared in the active call.
+    List,
+    /// Starts sharing one source from `share list`. You confirm it in the app.
+    Start {
+        /// Its `id` in `share list`.
+        source: u64,
+        /// Also share system audio.
+        #[arg(long)]
+        sound: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Stops sharing your screen or window.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum RecordingVerb {
     /// The newest first, as far as the app has the messages of the chat.
     List {
@@ -442,6 +460,38 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
     };
     let call = client.ask("call", verb, &request).await?;
     printer.single(&call, fields)
+}
+
+pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ShareVerb::List => {
+            let mut answer = client.ask("share", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                format!(
+                    "{}  {}  {}",
+                    text_of(item, "id"),
+                    text_of(item, "kind"),
+                    text_of(item, "title")
+                )
+            })
+        }
+        ShareVerb::Start {
+            source,
+            sound,
+            review,
+        } => {
+            let asked = json!({"source": source, "sound": sound});
+            write::run(&client, ["share", "start"], &asked, &review, printer).await
+        }
+        ShareVerb::Stop => {
+            let answer = client.ask("share", "stop", &json!({})).await?;
+            printer.single(&answer, fields)
+        }
+    }
 }
 
 async fn calls(

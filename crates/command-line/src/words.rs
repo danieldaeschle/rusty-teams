@@ -29,6 +29,7 @@ const NOUNS: &[&str] = &[
     "recording",
     "run",
     "setting",
+    "share",
     "tab",
     "team",
     "transcript",
