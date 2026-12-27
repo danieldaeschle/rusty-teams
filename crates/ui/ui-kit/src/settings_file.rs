@@ -412,6 +412,9 @@ fn update_document(path: &Path, mutate: impl FnOnce(&mut DocumentMut)) -> Result
     };
     mutate(&mut doc);
     let rendered = doc.to_string();
+    if rendered == existing {
+        return Ok(());
+    }
     write_atomic_or_in_place(&target, rendered.as_bytes())
 }
 
@@ -645,6 +648,18 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), after);
             let (settings, _) = read_at(&path, Some("work"));
             assert_eq!(settings.color_scheme.id, "rusty-teams");
+        }
+    }
+
+    #[test]
+    fn nothing_to_say_writes_no_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let store = Store::open_in_memory().unwrap();
+        for _ in 0..2 {
+            load_or_migrate_at(&store, &path, None);
+            assert!(!path.exists());
+            appearance::save(&store, &AppearanceSettings::default());
         }
     }
 
