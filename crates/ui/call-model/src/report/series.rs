@@ -40,6 +40,8 @@ pub struct StatsSeries {
     pub last_level: Option<NetworkLevel>,
     pub audio_send_codec: String,
     pub audio_receive_codec: String,
+    pub voice_sent: String,
+    pub voice_received: String,
     audio_baseline: Option<calling::diagnostics::AudioCounters>,
 }
 
@@ -126,6 +128,12 @@ impl StatsSeries {
         }
         if !audio.out_codec.is_empty() {
             self.audio_send_codec.clone_from(&audio.out_codec);
+        }
+        if !audio.in_voice.is_empty() {
+            self.voice_received.clone_from(&audio.in_voice);
+        }
+        if !audio.out_voice.is_empty() {
+            self.voice_sent.clone_from(&audio.out_voice);
         }
         let readings: [(&'static str, f64); 16] = [
             ("audio_in_packets", sample.audio_in_packets as f64),
@@ -270,6 +278,7 @@ mod tests {
                 in_concealed_samples: concealed,
                 in_codec: codec.to_owned(),
                 out_codec: codec.to_owned(),
+                in_voice: codec.to_owned(),
                 ..Default::default()
             },
             ..StatsSample::default()
@@ -284,6 +293,8 @@ mod tests {
         assert_eq!(values["audio_in_concealed_percent"].last, 1.);
         assert_eq!(series.audio_receive_codec, "audio/opus 111 usedtx=1");
         assert_eq!(series.audio_send_codec, "audio/opus 111 usedtx=1");
+        assert_eq!(series.voice_received, "audio/opus 111 usedtx=1");
+        assert_eq!(series.voice_sent, "");
     }
 
     #[test]

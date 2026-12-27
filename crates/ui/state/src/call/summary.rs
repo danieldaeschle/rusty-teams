@@ -1,9 +1,78 @@
 //! The running call in plain words, for the `teams` command.
 
-use calling::{CallCommand, CallState, HoldState, MuteCommand};
+use app_base::ui_locale::tr;
+use calling::{
+    CallCommand, CallState, HoldState, MeetingRole, MuteCommand, ShareKind, ShareSource,
+};
 use gpui_kit::Context;
 
+use super::model::TileState;
 use crate::app_state::AppState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareSummary {
+    pub id: String,
+    /// "screen" or "window".
+    pub kind: &'static str,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_share: bool,
+    /// The system asks which screen or window, so the app has no list.
+    pub portal: bool,
+    /// Counts the lists the call has sent.
+    pub listed: u64,
+    pub sources: Vec<ShareSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareTarget {
+    Listed(ShareSource),
+    Portal(ShareKind),
+}
+
+fn share_id(source: &ShareSource) -> String {
+    format!("{}:{}", share_word(source.kind), source.id)
+}
+
+fn share_word(kind: ShareKind) -> &'static str {
+    match kind {
+        ShareKind::Screen => "screen",
+        ShareKind::Window => "window",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantSummary {
+    pub id: String,
+    pub user_id: Option<String>,
+    pub name: String,
+    /// "in_call", "in_lobby", or "invited".
+    pub state: &'static str,
+    pub role: Option<&'static str>,
+    pub muted: bool,
+    pub hand_raised: bool,
+    pub spotlighted: bool,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantsSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_invite: bool,
+    /// A call of two, which becomes a group call with the first person added.
+    pub direct: bool,
+    pub can_manage: bool,
+    pub can_lower_hands: bool,
+    pub can_admit: bool,
+    pub can_change_roles: bool,
+    pub participants: Vec<CallParticipantSummary>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
@@ -17,6 +86,14 @@ pub struct CallSummary {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+}
+
+fn role_word(role: MeetingRole) -> &'static str {
+    match role {
+        MeetingRole::Organizer => "organizer",
+        MeetingRole::Presenter => "presenter",
+        MeetingRole::Attendee => "attendee",
+    }
 }
 
 impl AppState {
@@ -39,6 +116,125 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+        })
+    }
+
+    pub fn active_call_id(&self) -> Option<u64> {
+        let call = self.call.as_ref()?;
+        (!matches!(call.model.state, CallState::Ended { .. })).then_some(call.id)
+    }
+
+    pub fn share_snapshot(&self) -> Option<ShareSnapshot> {
+        self.active_call_id()?;
+        let call = self.call.as_ref()?;
+        let model = &call.model;
+        let portal = model.uses_portal_picker();
+        let sources = if portal {
+            let portal = |kind, label| ShareSummary {
+                id: share_word(kind).to_owned(),
+                kind: share_word(kind),
+                title: tr(label),
+            };
+            vec![
+                portal(ShareKind::Screen, "calls.chrome.share_entire_screen"),
+                portal(ShareKind::Window, "calls.chrome.share_window"),
+            ]
+        } else {
+            let listed = model.share_sources.iter().map(|source| ShareSummary {
+                id: share_id(source),
+                kind: share_word(source.kind),
+                title: source.label(),
+            });
+            listed.collect()
+        };
+        Some(ShareSnapshot {
+            call_id: call.id,
+            title: model.title.clone(),
+            can_share: self.can_share_now(),
+            portal,
+            listed: model.share_lists,
+            sources,
+        })
+    }
+
+    fn can_share_now(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| {
+            call.model.is_live() && !call.model.lobby && call.model.hold == HoldState::Active
+        })
+    }
+
+    /// What a card asked to share, None when it cannot be shared now or the id is of another
+    /// window: the system gives the number of a closed one away again.
+    pub fn share_target(&self, id: &str, title: &str) -> Option<ShareTarget> {
+        if !self.can_share_now() {
+            return None;
+        }
+        let model = &self.call.as_ref()?.model;
+        if model.uses_portal_picker() {
+            return [ShareKind::Screen, ShareKind::Window]
+                .into_iter()
+                .find(|kind| share_word(*kind) == id)
+                .map(ShareTarget::Portal);
+        }
+        (model.share_sources.iter())
+            .find(|source| share_id(source) == id && source.label() == title)
+            .cloned()
+            .map(ShareTarget::Listed)
+    }
+
+    pub fn call_participants_snapshot(&self) -> Option<CallParticipantsSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        let model = &call.model;
+        // The model keeps the own entry apart from the tiles of the others.
+        let own = CallParticipantSummary {
+            id: model.own_mri.clone().unwrap_or_default(),
+            user_id: self.directory.me.as_ref().map(|me| me.user_id.clone()),
+            name: (self.directory.me.as_ref())
+                .map(|me| me.display_name.clone())
+                .unwrap_or_default(),
+            state: if model.lobby { "in_lobby" } else { "in_call" },
+            role: model.own_role.map(role_word),
+            muted: model.muted,
+            hand_raised: model.own_hand.is_some(),
+            spotlighted: model.own_spotlight.is_some(),
+            is_self: true,
+        };
+        let others = model
+            .tiles
+            .iter()
+            .filter(|tile| {
+                tile.state != TileState::Left && Some(&tile.mri) != model.own_mri.as_ref()
+            })
+            .map(|tile| CallParticipantSummary {
+                id: tile.mri.clone(),
+                user_id: tile.user_id.clone(),
+                name: tile.name.clone(),
+                state: match tile.state {
+                    TileState::Present => "in_call",
+                    TileState::InLobby => "in_lobby",
+                    TileState::Invited => "invited",
+                    TileState::Left => "left",
+                },
+                role: tile.role.map(role_word),
+                muted: tile.muted,
+                hand_raised: tile.hand.is_some(),
+                spotlighted: tile.spotlight.is_some(),
+                is_self: false,
+            });
+        let participants = std::iter::once(own).chain(others).collect();
+        Some(CallParticipantsSnapshot {
+            call_id: call.id,
+            title: model.title.clone(),
+            can_invite: model.can_invite(),
+            direct: call.model.kind == super::model::CallKind::Direct,
+            can_manage: model.can_manage(),
+            can_lower_hands: model.can_lower_hands(),
+            can_admit: model.can_admit(),
+            can_change_roles: model.organizes_meeting(),
+            participants,
         })
     }
 
@@ -101,5 +297,106 @@ impl AppState {
         }
         cx.notify();
         Some(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use calling::{CallUpdate, SharePicker, call_channel};
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::*;
+    use crate::app_state::Mode;
+    use crate::call::{ActiveCall, CallModel};
+
+    #[gpui_kit::test]
+    fn a_share_from_a_command_needs_the_same_window_and_keeps_the_saved_sound(
+        cx: &mut TestAppContext,
+    ) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::SharePicker(SharePicker::List));
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        let source = ShareSource {
+            id: 77,
+            kind: ShareKind::Window,
+            title: "Editor".to_owned(),
+        };
+        app.update(cx, |state, cx| {
+            state.call = Some(ActiveCall::new(
+                10,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+            let before = state.share_snapshot().unwrap().listed;
+            state.apply_call_update(10, CallUpdate::ShareSources(vec![source.clone()]), cx);
+            let snapshot = state.share_snapshot().unwrap();
+            assert_ne!(snapshot.listed, before);
+            assert_eq!(snapshot.sources[0].id, "window:77");
+
+            assert_eq!(state.share_target("screen:77", "Editor"), None);
+            assert_eq!(state.share_target("window:77", "Bank"), None);
+            state.call.as_mut().unwrap().model.hold = HoldState::Local;
+            assert_eq!(state.share_target("window:77", "Editor"), None);
+            state.call.as_mut().unwrap().model.hold = HoldState::Active;
+
+            let target = state.share_target("window:77", "Editor").unwrap();
+            state.start_share_once(target, true, cx);
+            assert!(!state.call_share_sound, "not before the share runs");
+            state.apply_call_update(10, CallUpdate::LocalShare(Some(source.clone())), cx);
+            assert!(state.call_share_sound);
+            state.apply_call_update(10, CallUpdate::LocalShare(None), cx);
+            assert!(!state.call_share_sound);
+            state.start_call_share(source.clone(), cx);
+            state.start_call_share(source.clone(), cx);
+        });
+        let start = || CallCommand::StartShare(source.clone());
+        let expected = [
+            CallCommand::SetShareSound(true),
+            start(),
+            CallCommand::SetShareSound(false),
+            start(),
+            start(),
+        ];
+        for command in expected {
+            assert_eq!(control.try_recv_command(), Some(command));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn where_the_system_asks_the_command_names_only_the_kind(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, _control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::SharePicker(SharePicker::Portal));
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        app.update(cx, |state, _| {
+            state.call = Some(ActiveCall::new(
+                10,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+            let ids: Vec<String> = (state.share_snapshot().unwrap().sources.into_iter())
+                .map(|source| source.id)
+                .collect();
+            assert_eq!(ids, ["screen", "window"]);
+            assert_eq!(
+                state.share_target("window", ""),
+                Some(ShareTarget::Portal(ShareKind::Window))
+            );
+        });
     }
 }

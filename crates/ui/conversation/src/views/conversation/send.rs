@@ -863,7 +863,10 @@ impl ConversationView {
             .iter()
             .flat_map(Row::messages)
             .filter(|message| {
-                message.own && !message.deleted && !message.key.starts_with(PENDING_KEY_PREFIX)
+                message.own
+                    && !message.deleted
+                    && message.voice_notes.is_empty()
+                    && !message.key.starts_with(PENDING_KEY_PREFIX)
             })
             .max_by_key(|message| message.created_at)
             .map(|message| message.key.clone());

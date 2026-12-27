@@ -101,7 +101,10 @@ pub mod video_quality;
 pub mod video_receive;
 pub mod video_send;
 pub mod voice_bands;
+mod voice_file;
 pub mod voice_high_pass;
+mod voice_meter;
+pub mod voice_recording;
 pub mod wav_dump;
 #[cfg(target_os = "linux")]
 pub mod wayland_dmabuf;
@@ -146,7 +149,9 @@ pub use signaling::{Callee, MeetingTarget};
 pub use sound_capture::LoopbackKind;
 pub use state::{CallSignal, CallState, EndReason};
 pub use transfer::Replacement;
-pub use video_frame::{VideoHub, VideoKey, VideoPicture};
+pub use video_frame::{
+    VideoHub, VideoKey, VideoPicture, VideoPixelFormat, VideoSurface, YuvPicture,
+};
 pub use video_layout::{TileDetail, VideoWant};
 pub use video_quality::VideoQuality;
 pub use video_send::VideoMode;

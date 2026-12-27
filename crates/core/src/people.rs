@@ -727,6 +727,18 @@ impl<R: Remote> SyncEngine<R> {
             && self.read_chat_apps(chat_id).await
     }
 
+    /// The `@` picker offers a removed agent no longer, and asks for the apps of the chat anew.
+    pub(crate) fn forget_chat_app(&self, chat_id: &str, bot_id: &str) {
+        locked(&self.chat_apps_due).remove(chat_id);
+        if let Some(apps) = locked(&self.chat_apps).get_mut(chat_id) {
+            apps.retain(|app| {
+                !app.bot_ids
+                    .iter()
+                    .any(|known| bare_bot_id(known).eq_ignore_ascii_case(bare_bot_id(bot_id)))
+            });
+        }
+    }
+
     /// A failed or slow lookup keeps the last known list and is tried again sooner. True when the list changed.
     async fn read_chat_apps(&self, chat_id: &str) -> bool {
         let slot = locked(&self.chat_apps_due)
@@ -873,9 +885,8 @@ impl<R: Remote> SyncEngine<R> {
             source: PersonSource::Member,
         };
         if let Some(chat) = self.store.chat(conversation_id)? {
-            let mut people: Vec<PersonCandidate> = chat
-                .members
-                .iter()
+            let mut people: Vec<PersonCandidate> = (chat.members.iter())
+                .chain(&chat.bots)
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
             let unnamed = |person: &PersonCandidate| {
@@ -1114,6 +1125,10 @@ fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
         Some(mail) if mail.contains(query) => Some(4),
         _ => (person.source != PersonSource::Member).then_some(DIRECTORY_MATCH_TIER),
     }
+}
+
+fn bare_bot_id(id: &str) -> &str {
+    id.strip_prefix("28:").unwrap_or(id)
 }
 
 #[cfg(test)]

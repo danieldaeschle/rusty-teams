@@ -22,6 +22,8 @@ mod linux_browser;
 mod linux_park;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
+mod mac_open_browser;
+#[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod quit;
 mod sign_out;

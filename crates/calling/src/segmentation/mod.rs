@@ -86,13 +86,18 @@ fn probe_runner(rung: Rung, runner: &mut dyn Runner) -> Option<Duration> {
 pub struct FixedSegmenter {
     spec: ModelSpec,
     runner: Box<dyn Runner>,
+    rgba_scratch: Vec<u8>,
 }
 
 impl FixedSegmenter {
     pub fn new(spec: ModelSpec, device: Device) -> Result<Self> {
         let runner = runtime::runner(&spec, device)
             .map_err(|error| Error::Webrtc(format!("segmentation model: {error}")))?;
-        Ok(FixedSegmenter { spec, runner })
+        Ok(FixedSegmenter {
+            spec,
+            runner,
+            rgba_scratch: Vec::new(),
+        })
     }
 }
 
@@ -100,7 +105,10 @@ impl MaskInference for FixedSegmenter {
     fn infer(&mut self, mut frame: I420Buffer) -> Result<Mask> {
         let output = self
             .runner
-            .run(self.spec.input(&mut frame))
+            .run(
+                self.spec
+                    .input_with_scratch(&mut frame, &mut self.rgba_scratch),
+            )
             .map_err(|error| Error::Webrtc(format!("segmentation: {error}")))?;
         self.spec.mask(&output).ok_or_else(|| {
             Error::Webrtc(format!("segmentation output has {} values", output.len()))
@@ -114,6 +122,7 @@ pub struct LadderSegmenter {
     active: usize,
     selection: Option<Receiver<Selected>>,
     timings: VecDeque<Duration>,
+    rgba_scratch: Vec<u8>,
 }
 
 type Selected = (usize, Box<dyn Runner>);
@@ -174,6 +183,7 @@ impl LadderSegmenter {
             active: 0,
             selection,
             timings: VecDeque::new(),
+            rgba_scratch: Vec::new(),
         })
     }
 
@@ -254,7 +264,7 @@ impl MaskInference for LadderSegmenter {
     fn infer(&mut self, mut frame: I420Buffer) -> Result<Mask> {
         self.adopt_selection(Duration::ZERO);
         let spec = self.rungs[self.active].spec;
-        let input = spec.input(&mut frame);
+        let input = spec.input_with_scratch(&mut frame, &mut self.rgba_scratch);
         let runner = self.runners[self.active]
             .as_mut()
             .ok_or_else(|| Error::Webrtc("segmentation: runner missing".into()))?;
@@ -447,6 +457,7 @@ mod tests {
             active: 2,
             selection: None,
             timings: VecDeque::new(),
+            rgba_scratch: Vec::new(),
         };
         let slow = BEHIND + Duration::from_millis(5);
         for expected in [MIDDLE, MEDIAPIPE, MEDIAPIPE] {
@@ -470,6 +481,7 @@ mod tests {
             active: 2,
             selection: None,
             timings: VecDeque::new(),
+            rgba_scratch: Vec::new(),
         };
         ladder.step_down(|_| Err("no memory".to_owned()));
         assert_eq!(ladder.active(), MEDIAPIPE);

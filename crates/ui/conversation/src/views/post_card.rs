@@ -97,7 +97,7 @@ fn message_content(
     row: &MessageRow,
     index: usize,
     directory: &Directory,
-    actions: &RowActions,
+    actions: &mut RowActions,
     cx: &App,
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
@@ -138,6 +138,7 @@ fn message_content(
         actions.files.as_ref(),
         actions.open_image.as_ref(),
     ));
+    content = content.children(std::mem::take(&mut actions.voice));
     content = content.children(
         row.meeting_link
             .clone()
@@ -277,7 +278,7 @@ fn message_block(
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
-        None => message_content(row, index, directory, &actions, cx),
+        None => message_content(row, index, directory, &mut actions, cx),
     };
     let saved = actions.saved;
     let reminder = actions.reminder.clone();

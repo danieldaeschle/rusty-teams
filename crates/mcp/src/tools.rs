@@ -2633,8 +2633,8 @@ pub(crate) fn people_of(store: &Store, conversation_id: &str) -> Result<People, 
         .chat(conversation_id)
         .map_err(failure)?
         .map(|chat| {
-            chat.members
-                .into_iter()
+            (chat.members.into_iter())
+                .chain(chat.bots)
                 .filter_map(|member| Some((member.user_id?, member.display_name)))
                 .collect()
         })

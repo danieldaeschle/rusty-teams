@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
+    card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} nie jest połączony: %{feedback}"
   write_myself: "Napisz samodzielnie"
 composer:
+  voice:
+    record: "Nagraj wiadomość głosową"
+    send: "Wyślij wiadomość głosową"
+    sending: "Wysyłanie wiadomości głosowej"
+    discard: "Odrzuć nagranie"
+    not_recorded: "Nagranie nie powiodło się: %{detail}"
+    not_sent: "Wiadomość głosowa nie została wysłana: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość
   message_to: "Wiadomość do: %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "Usuń kolumnę"
     delete_table: "Usuń tabelę"
   code_plain_text: "Zwykły tekst"
+  code_auto_detect_language: "Wykryj język automatycznie"
 fun_picker:
   popular: Popularne
   recent: Ostatnio używane
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} odpowiedź"
     count_other: "%{count} odpowiedzi"
     last_reply: "Ostatnia odpowiedź %{time}"
+    replied_in_thread: "Odpowiedź w wątku:"
     from_one: "%{count} odpowiedź od: %{people}"
     from_other: "%{count} odpowiedzi od: %{people}"
     two: "%{first} i %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "Teraz dostępny"
     now_offline: "Teraz offline"
     following: "Śledzisz teraz stan obecności: %{name}"
+    follow_limit: "Możesz obserwować najwyżej %{count} osób."
+    unfollow_failed: "Nadal obserwujesz %{name}, wyłączenie nie powiodło się. Spróbuj ponownie."
     unfollowing: "Nie śledzisz już stanu obecności: %{name}"
     out_of_office: "Poza biurem"
     in_call: "W trakcie połączenia"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "Dodaj osoby"
   people_count: "Osoby (%{count})"
+  participants: "Uczestnicy"
+  participants_count: "Uczestnicy (%{count})"
+  agents_count: "Agenci (%{count})"
+  agent: "Agent"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
+  remove_agent_detail: "Aplikacja agenta zostanie usunięta z tego czatu."
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "Odśwież folder"
   sort_ascending: "Rosnąco"
   sort_descending: "Malejąco"
+  upload_conflict_title: "%{name} już istnieje"
+  upload_conflict_body: "W tym folderze istnieje już plik o tej nazwie. Zastąpić go czy przekazać kopię?"
+  upload_conflict_folder_body: "W tym folderze istnieje już folder o nazwie \"%{name}\". Przekazać kopię pod inną nazwą?"
+  replace: "Zastąp"
+  upload_a_copy: "Przekaż kopię"
   change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
   delete_title: "Usunąć „%{name}”?"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "Otwórz w SharePoint ↗"
   saved: "Zapisano"
   size: "Rozmiar"
+  move_to: "Przenieś do"
+  copy_to: "Kopiuj do"
+  move_title: "Przenieś %{name} do"
+  copy_title: "Kopiuj %{name} do"
+  move_here: "Przenieś tutaj"
+  copy_here: "Kopiuj tutaj"
+  move_same_library: "Przenosić można tylko w obrębie tej samej biblioteki. Zamiast tego skopiuj pliki."
+  transfer_empty: "Brak podfolderów"
+  other_channels: "Kanały"
+  moved_count: "Przeniesiono: %{count}"
+  copied_count: "Skopiowano: %{count}"
+  transfer_partial: "Gotowe: %{succeeded}, niepowodzenia: %{failed}. %{reason}"
+  transfer_items: "Elementy: %{count}"
 switcher:
   created_by: "Utworzone przez %{author}"
   find_in_this_channel: "Znajdź w tym kanale"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "nie można wystarczająco zmniejszyć obrazu"
     posted_without_banner: "opublikowano bez banera"
     stale_older_link: "link do starszej historii czatu nie jest już aktualny"
+    no_agent_entitlement: "ten agent nie ma w czacie aplikacji do usunięcia"
   chatsvc:
     unexpected_answer: "nieoczekiwana odpowiedź usługi: %{error}"
     stale_link: "link do starszej strony nie jest już aktualny: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "Zapisywanie..."
   save_failed: "Nie udało się zapisać ustawień nieobecności"
   conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."
+voice_note:
+  play: "Odtwórz wiadomość głosową"
+  pause: "Wstrzymaj"
+  loading: "Ładowanie wiadomości głosowej"
+  retry: "Spróbuj ponownie"
+  failed: "Nie można odtworzyć wiadomości głosowej"
+  position: "Pozycja w wiadomości głosowej"

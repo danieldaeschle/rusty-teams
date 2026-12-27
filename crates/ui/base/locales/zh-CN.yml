@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
+    card_outdated: "此卡片已过期。未执行任何操作。"
     not_connected: 尚未连接到 Teams
     already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} 未连接：%{feedback}"
   write_myself: "我自己写"
 composer:
+  voice:
+    record: "录制语音消息"
+    send: "发送语音消息"
+    sending: "正在发送语音消息"
+    discard: "放弃录音"
+    not_recorded: "录音失败：%{detail}"
+    not_sent: "语音消息未发送：%{detail}"
   emoji_gifs_stickers: "表情符号、GIF 和贴纸"
   placeholder: 键入消息
   message_to: "向 %{name} 发送消息"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "删除列"
     delete_table: "删除表格"
   code_plain_text: "纯文本"
+  code_auto_detect_language: "自动检测语言"
 fun_picker:
   popular: 热门
   recent: 最近使用
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
     last_reply: "最后回复 %{time}"
+    replied_in_thread: "已在线程中回复："
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "现在有空"
     now_offline: "现已脱机"
     following: "你已开始关注 %{name} 的状态"
+    follow_limit: "最多可以关注 %{count} 人。"
+    unfollow_failed: "仍在关注 %{name}，关闭失败。请重试。"
     unfollowing: "你已不再关注 %{name} 的状态"
     out_of_office: "外出"
     in_call: "通话中"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "添加人员"
   people_count: "人员（%{count}）"
+  participants: "参与者"
+  participants_count: "参与者（%{count}）"
+  agents_count: "智能体（%{count}）"
+  agent: "智能体"
   remove_detail: "对方仍可查看聊天记录。"
+  remove_agent_detail: "该智能体的应用将从此聊天中移除。"
   remove_from_chat: "从聊天中移除"
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "刷新文件夹"
   sort_ascending: "升序"
   sort_descending: "降序"
+  upload_conflict_title: "%{name} 已存在"
+  upload_conflict_body: "此文件夹中已有同名文件。要替换现有文件还是上传副本？"
+  upload_conflict_folder_body: "此文件夹中已有名为“%{name}”的文件夹。要使用其他名称上传副本吗？"
+  replace: "替换"
+  upload_a_copy: "上传副本"
   change_running: "正在应用其他更改，请稍后重试"
   rename: "重命名"
   delete_title: "删除“%{name}”？"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "在 SharePoint 中打开 ↗"
   saved: "已保存"
   size: "大小"
+  move_to: "移动到"
+  copy_to: "复制到"
+  move_title: "将 %{name} 移动到"
+  copy_title: "将 %{name} 复制到"
+  move_here: "移动到此处"
+  copy_here: "复制到此处"
+  move_same_library: "只能在同一个库中移动。请改为复制文件。"
+  transfer_empty: "此处没有子文件夹"
+  other_channels: "频道"
+  moved_count: "已移动：%{count}"
+  copied_count: "已复制：%{count}"
+  transfer_partial: "完成：%{succeeded}，失败：%{failed}。%{reason}"
+  transfer_items: "%{count} 个项目"
 switcher:
   created_by: "创建者: %{author}"
   find_in_this_channel: "在此频道中查找"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "无法将图片缩小到所需大小"
     posted_without_banner: "已发布，但不含公告横幅"
     stale_older_link: "获取更早聊天记录的链接已失效"
+    no_agent_entitlement: "此智能体在聊天中没有可移除的应用"
   chatsvc:
     unexpected_answer: "服务返回了意外响应：%{error}"
     stale_link: "加载上一页的链接已失效：%{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "正在保存..."
   save_failed: "无法保存外出设置"
   conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"
+voice_note:
+  play: "播放语音消息"
+  pause: "暂停"
+  loading: "正在加载语音消息"
+  retry: "重试"
+  failed: "无法播放语音消息"
+  position: "语音消息中的位置"

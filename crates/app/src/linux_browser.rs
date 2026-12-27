@@ -731,6 +731,8 @@ impl BrowserHost {
         if browser.bidi().is_none() && !personal {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            #[cfg(target_os = "macos")]
+            crate::mac_open_browser::spawn(browser.clone());
             linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
         }
         if !personal {

@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 use store::Store;
 
 use crate::hub::{
-    AbsenceChange, AgentHub, AppRequest, ChosenMeeting, EventKind, ForwardedFrom, MeetingAnswer,
-    MeetingEdit, MeetingForward, MeetingResponse, ProposalMention, ReviewedChange, StatusChange,
-    StatusChoice,
+    AbsenceChange, AgentHub, AppRequest, CallParticipantAction, CallParticipantRole, ChosenMeeting,
+    EventKind, ForwardedFrom, MeetingAnswer, MeetingEdit, MeetingForward, MeetingResponse,
+    ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MAX_ATTENDEES, MEETINGS_DISABLED,
@@ -441,6 +441,33 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("share", "list") => commands.share_list().await,
+        ("share", "start") => match parse(&body) {
+            Ok(asked) => commands.start_share(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "stop") => commands.call(AppRequest::StopShare).await,
+        ("participant", "list") => commands.participants().await,
+        ("participant", "add") => match parse(&body) {
+            Ok(asked) => commands.add_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "remove") => match parse(&body) {
+            Ok(asked) => commands.remove_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "set") => match parse(&body) {
+            Ok(asked) => commands.set_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "admit") => match parse(&body) {
+            Ok(asked) => commands.admit_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "deny") => match parse(&body) {
+            Ok(asked) => commands.deny_participants(asked).await,
+            Err(error) => Err(error),
+        },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
@@ -657,6 +684,46 @@ struct StartCallAsked {
     conversation: String,
     #[serde(default)]
     video: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartShareAsked {
+    source: String,
+    #[serde(default)]
+    sound: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ParticipantPeopleAsked {
+    people: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AdmitParticipantAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetParticipantAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+    muted: Option<bool>,
+    hand: Option<bool>,
+    spotlight: Option<bool>,
+    role: Option<CallParticipantRole>,
+}
+
+fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
+    let call_id = snapshot["call_id"]
+        .as_u64()
+        .ok_or_else(|| Failure::internal("missing call_id in snapshot"))?;
+    let title = snapshot["title"].as_str().unwrap_or_default().to_owned();
+    Ok((call_id, title))
 }
 
 #[derive(Debug, Deserialize)]
@@ -3045,6 +3112,291 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    /// The app lists the screens and windows anew; that takes a moment and comes with the call.
+    async fn share_sources(&self) -> Answer {
+        let asked = self
+            .call(AppRequest::ShareSources { refresh: true })
+            .await?;
+        if asked["portal"] == true {
+            return Ok(asked);
+        }
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let now = self
+                .call(AppRequest::ShareSources { refresh: false })
+                .await?;
+            if now["listed"] != asked["listed"] || now["call_id"] != asked["call_id"] {
+                return Ok(now);
+            }
+        }
+        Err(Failure::internal(
+            "the app could not list the screens and windows",
+        ))
+    }
+
+    async fn share_list(&self) -> Answer {
+        let mut snapshot = self.share_sources().await?;
+        Ok(json!({"items": snapshot["sources"].take(), "next_cursor": null}))
+    }
+
+    async fn start_share(&self, asked: StartShareAsked) -> Answer {
+        let snapshot = self.share_sources().await?;
+        if snapshot["can_share"] != true {
+            return Err(Failure::argument(
+                "you can share once the call is connected and not on hold",
+            ));
+        }
+        let chosen = (snapshot["sources"].as_array().into_iter().flatten())
+            .find(|source| source["id"] == asked.source.as_str());
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no screen or window {}, see `teams share list`",
+                asked.source
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallShare {
+                call_id,
+                call_title,
+                screen: chosen["kind"] == "screen",
+                source_title: chosen["title"].as_str().unwrap_or_default().to_owned(),
+                source_id: asked.source,
+                sound: asked.sound,
+            },
+        )
+    }
+
+    async fn call_participants_snapshot(&self) -> Result<Value, Failure> {
+        self.may_use_calls()?;
+        let snapshot = self.ask_app(AppRequest::CallParticipants).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        Ok(snapshot)
+    }
+
+    async fn participants(&self) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        Ok(json!({
+            "items": snapshot["participants"],
+            "next_cursor": null,
+        }))
+    }
+
+    async fn add_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_invite"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument("you cannot invite people to this call"));
+        }
+        if snapshot["direct"] == true && asked.people.len() > 1 {
+            return Err(Failure::argument(
+                "this is a call of two: add one person, then the others",
+            ));
+        }
+        let current = snapshot["participants"].as_array();
+        let known = self.known_people()?;
+        let people = self.named(asked.people, |id| {
+            let stripped = id.strip_prefix("8:orgid:").unwrap_or(id);
+            let already = current.into_iter().flatten().any(|entry| {
+                entry["id"].as_str() == Some(id)
+                    || entry["id"]
+                        .as_str()
+                        .and_then(|mri| mri.strip_prefix("8:orgid:"))
+                        == Some(stripped)
+                    || entry["user_id"].as_str() == Some(stripped)
+            });
+            if already {
+                return Err(Failure::argument(format!("{id} is in this call already")));
+            }
+            let person = known.get(stripped).or_else(|| known.get(id));
+            Ok(person.map(|person| person.name.clone()))
+        })?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Add { people },
+            },
+        )
+    }
+
+    async fn remove_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_manage"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can remove people",
+            ));
+        }
+        let people = self.resolve_snapshot_people(&snapshot, asked.people, "in_call", true)?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Remove { people },
+            },
+        )
+    }
+
+    async fn set_participants(&self, asked: SetParticipantAsked) -> Answer {
+        if asked.muted == Some(false) {
+            return Err(Failure::argument("nobody can unmute someone else"));
+        }
+        if asked.hand == Some(true) {
+            return Err(Failure::argument(
+                "only the person can raise their own hand",
+            ));
+        }
+        if asked.muted.is_none()
+            && asked.hand.is_none()
+            && asked.spotlight.is_none()
+            && asked.role.is_none()
+        {
+            return Err(Failure::argument("nothing to change"));
+        }
+        if !asked.everyone && asked.people.is_empty() {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if asked.everyone && !asked.people.is_empty() {
+            return Err(Failure::argument("pass people or --everyone, not both"));
+        }
+        let snapshot = self.call_participants_snapshot().await?;
+        if (asked.muted.is_some() || asked.spotlight.is_some())
+            && !snapshot["can_manage"].as_bool().unwrap_or(false)
+        {
+            return Err(Failure::argument(
+                "only organizers and presenters can change participants",
+            ));
+        }
+        if asked.hand.is_some() && !snapshot["can_lower_hands"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can lower hands",
+            ));
+        }
+        if asked.role.is_some() && !snapshot["can_change_roles"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument("only organizers can change roles"));
+        }
+        let people = if asked.everyone {
+            let has_others = snapshot["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| {
+                    entry["state"].as_str() == Some("in_call")
+                        && !entry["self"].as_bool().unwrap_or(false)
+                });
+            if !has_others {
+                return Err(Failure::not_found("there is nobody else in this call"));
+            }
+            Vec::new()
+        } else {
+            self.resolve_snapshot_people(&snapshot, asked.people, "in_call", true)?
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Set {
+                    people,
+                    everyone: asked.everyone,
+                    muted: asked.muted,
+                    hand: asked.hand,
+                    spotlight: asked.spotlight,
+                    role: asked.role,
+                },
+            },
+        )
+    }
+
+    async fn admit_participants(&self, asked: AdmitParticipantAsked) -> Answer {
+        if !asked.everyone && asked.people.is_empty() {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if asked.everyone && !asked.people.is_empty() {
+            return Err(Failure::argument("pass people or --everyone, not both"));
+        }
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_admit"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can admit from the lobby",
+            ));
+        }
+        let people = if asked.everyone {
+            let any_lobby = snapshot["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|entry| entry["state"].as_str() == Some("in_lobby"));
+            if !any_lobby {
+                return Err(Failure::not_found("nobody is waiting in the lobby"));
+            }
+            Vec::new()
+        } else {
+            self.resolve_snapshot_people(&snapshot, asked.people, "in_lobby", true)?
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Admit {
+                    people,
+                    everyone: asked.everyone,
+                },
+            },
+        )
+    }
+
+    async fn deny_participants(&self, asked: ParticipantPeopleAsked) -> Answer {
+        let snapshot = self.call_participants_snapshot().await?;
+        if !snapshot["can_admit"].as_bool().unwrap_or(false) {
+            return Err(Failure::argument(
+                "only organizers and presenters can deny lobby guests",
+            ));
+        }
+        let people = self.resolve_snapshot_people(&snapshot, asked.people, "in_lobby", true)?;
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallParticipants {
+                call_id,
+                call_title,
+                action: CallParticipantAction::Deny { people },
+            },
+        )
+    }
+
+    fn resolve_snapshot_people(
+        &self,
+        snapshot: &Value,
+        ids: Vec<String>,
+        expected_state: &str,
+        disallow_self: bool,
+    ) -> Result<Vec<ProposalMention>, Failure> {
+        let participants = snapshot["participants"].as_array();
+        self.named(ids, |id| {
+            let found = participants.into_iter().flatten().find(|entry| {
+                entry["state"].as_str() == Some(expected_state)
+                    && (entry["id"].as_str() == Some(id) || entry["user_id"].as_str() == Some(id))
+            });
+            let Some(entry) = found else {
+                return Ok(None);
+            };
+            if disallow_self && entry["self"].as_bool().unwrap_or(false) {
+                return Err(Failure::argument("this cannot target yourself"));
+            }
+            Ok(entry["name"].as_str().map(str::to_owned))
+        })
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {

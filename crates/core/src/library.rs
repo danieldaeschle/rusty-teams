@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use graph::{
     DriveEntry, DriveFolder, FolderDownloadError, FolderDownloadOperation, LibraryFolderManifest,
-    LibraryManifestError, UploadDestination, UploadedFile,
+    LibraryManifestError, UploadedFile,
 };
 
 use crate::engine::{Conversation, SyncEngine};
@@ -144,6 +144,25 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.change_library_item(parent, entry, name).await
     }
 
+    pub async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote
+            .move_library_item(parent, entry, destination)
+            .await
+    }
+
+    pub async fn copy_library_item(
+        &self,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote.copy_library_item(entry, destination).await
+    }
+
     pub async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,
@@ -163,20 +182,36 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.create_folder(parent, name).await
     }
 
+    pub async fn find_library_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        self.remote.find_folder_item(folder, file_name).await
+    }
+
     pub async fn upload_to_library(
         &self,
         folder: &DriveFolder,
         file_name: &str,
         bytes: &[u8],
+        rename_on_conflict: bool,
         progress: impl Fn(u8) + Send + Sync,
     ) -> Result<UploadedFile> {
         self.remote
-            .upload_file(
-                &UploadDestination::Folder(folder.clone()),
-                file_name,
-                bytes,
-                &progress,
-            )
+            .upload_library_file(folder, file_name, bytes, rename_on_conflict, &progress)
+            .await
+    }
+
+    pub async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: impl Fn(u8) + Send + Sync,
+    ) -> Result<UploadedFile> {
+        self.remote
+            .replace_library_file(folder, entry, bytes, &progress)
             .await
     }
 }
