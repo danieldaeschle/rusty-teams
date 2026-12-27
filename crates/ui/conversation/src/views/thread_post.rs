@@ -11,7 +11,7 @@ use super::toolbar_placement::record_message_bounds;
 use crate::app_state::AppState;
 use crate::data::Directory;
 use crate::i18n::tr;
-use crate::rows::{PostRow, ThreadSummary};
+use crate::rows::{MessageRow, PostRow, ThreadSummary};
 use crate::theme;
 use app_ui_kit::layout::ROW_PADDING;
 
@@ -63,6 +63,24 @@ pub fn render_thread_post(
                 .child(record_message_bounds(&message_bounds, &post.root.key)),
         )
         .children(footer)
+        .into_any_element()
+}
+
+/// A chat message with the replies of its thread below.
+pub fn with_thread_footer(
+    row: AnyElement,
+    message: &MessageRow,
+    thread: &ThreadSummary,
+    index: usize,
+    open: super::post_card::PostAction,
+    compact: bool,
+    directory: &Directory,
+) -> AnyElement {
+    let right_aligned = is_right_aligned(message.own, compact);
+    div()
+        .w_full()
+        .child(row)
+        .child(footer(thread, index, Some(open), right_aligned, directory))
         .into_any_element()
 }
 

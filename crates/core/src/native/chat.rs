@@ -140,6 +140,7 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         },
         "pictureUrl": group_picture(kind, thread),
         "pictureKnown": true,
+        "threaded": thread["chatModalityType"].as_str() == Some("Conversational"),
     }))
     .ok()
 }
@@ -384,6 +385,10 @@ mod tests {
         let record = chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me");
         assert_eq!(record.picture_url.as_deref(), Some(picture));
         assert!(record.picture_known);
+        assert_eq!(record.threaded, Some(false));
+        group["threadProperties"]["chatModalityType"] = json!("Conversational");
+        let chat = graph_chat(&group, Vec::new(), Vec::new()).unwrap();
+        assert_eq!(chat.threaded, Some(true));
 
         group["threadProperties"]["picture"] =
             json!("URL@https://evil.example/v1/objects/x/views/avatar_fullsize");

@@ -151,6 +151,15 @@ pub trait Remote {
         bytes: &[u8],
         filename: &str,
     ) -> Result<chatsvc::ams::AmsImage>;
+    /// The recording of a voice message, for the members of `conversation_id`.
+    async fn upload_ams_voice(
+        &self,
+        _conversation_id: &str,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a voice message"))
+    }
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -650,6 +659,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an agent"))
+    }
+
     async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("team apps"))
     }
@@ -760,6 +773,15 @@ pub trait Remote {
 
     async fn sound_settings(&self) -> Result<SoundSettings> {
         Err(Error::Unsupported("sound settings"))
+    }
+
+    /// The people whose status the user follows, on the account.
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Err(Error::Unsupported("followed people"))
+    }
+
+    async fn set_followed(&self, _user_id: &str, _tenant_id: &str, _follow: bool) -> Result<()> {
+        Err(Error::Unsupported("followed people"))
     }
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
@@ -1062,6 +1084,17 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ams::AmsImage> {
         Ok(chatsvc::ams::Ams::new(self.session())
             .upload_image(conversation_id, bytes, filename)
+            .await?)
+    }
+
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_voice(conversation_id, bytes, filename)
             .await?)
     }
 
@@ -1889,6 +1922,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_bot_app(chat_id, bot_id)
+            .await?)
+    }
+
     async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session())
             .team_apps(team_thread_id)
@@ -2016,6 +2055,22 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .patch(patch)
             .await?)
+    }
+
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Ok(
+            chatsvc::followed_people::FollowedPeople::new(self.session())
+                .list()
+                .await?,
+        )
+    }
+
+    async fn set_followed(&self, user_id: &str, tenant_id: &str, follow: bool) -> Result<()> {
+        let people = chatsvc::followed_people::FollowedPeople::new(self.session());
+        Ok(match follow {
+            true => people.follow(user_id, tenant_id).await?,
+            false => people.unfollow(user_id).await?,
+        })
     }
 
     async fn sound_settings(&self) -> Result<SoundSettings> {

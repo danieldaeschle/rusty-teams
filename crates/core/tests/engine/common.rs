@@ -844,6 +844,23 @@ impl Remote for Handle {
         })
     }
 
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        self.record(format!(
+            "ams voice {conversation_id} {filename} {}",
+            bytes.len()
+        ));
+        Ok(chatsvc::ams::AmsImage {
+            object_id: "0-ams".to_owned(),
+            url: "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/audio"
+                .to_owned(),
+        })
+    }
+
     async fn set_message_cards(
         &self,
         conversation: &chatsvc::ConversationRef,

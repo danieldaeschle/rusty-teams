@@ -70,12 +70,30 @@ pub(crate) fn uploaded_object_id(body: &Value) -> Result<String> {
     Ok(object_id.to_owned())
 }
 
-fn uploaded_image_on(base: &str, body: &Value) -> Result<AmsImage> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UploadKind {
+    pub object: &'static str,
+    pub content: &'static str,
+}
+
+pub(crate) const IMAGE_UPLOAD: UploadKind = UploadKind {
+    object: "pish/image",
+    content: "imgpsh",
+};
+
+pub(crate) const VOICE_UPLOAD: UploadKind = UploadKind {
+    object: "sharing/audio",
+    content: "audio",
+};
+
+fn uploaded_on(base: &str, kind: UploadKind, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
-    Ok(AmsImage {
-        url: full_size_url_on(base, &object_id),
-        object_id,
-    })
+    let url = if kind == VOICE_UPLOAD {
+        format!("{base}v1/objects/{object_id}/views/audio")
+    } else {
+        full_size_url_on(base, &object_id)
+    };
+    Ok(AmsImage { url, object_id })
 }
 
 fn uploaded_group_picture_on(base: &str, body: &Value) -> Result<AmsImage> {
@@ -88,7 +106,7 @@ fn uploaded_group_picture_on(base: &str, body: &Value) -> Result<AmsImage> {
 
 #[cfg(test)]
 fn uploaded_image(body: &Value) -> Result<AmsImage> {
-    uploaded_image_on(AMS_BASE, body)
+    uploaded_on(AMS_BASE, IMAGE_UPLOAD, body)
 }
 
 #[cfg(test)]
@@ -114,6 +132,28 @@ impl Ams {
         bytes: &[u8],
         filename: &str,
     ) -> Result<AmsImage> {
+        self.upload(IMAGE_UPLOAD, conversation_id, bytes, filename)
+            .await
+    }
+
+    /// The recording of a voice message, for the members of `conversation_id`.
+    pub async fn upload_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<AmsImage> {
+        self.upload(VOICE_UPLOAD, conversation_id, bytes, filename)
+            .await
+    }
+
+    async fn upload(
+        &self,
+        kind: UploadKind,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<AmsImage> {
         let endpoints = crate::endpoints::resolve(&self.session).await;
         let base = endpoints.ams_base();
         if self.session.is_native()
@@ -124,19 +164,21 @@ impl Ams {
                     &base,
                     &authz_urls,
                     json!({
-                        "type": "pish/image",
+                        "type": kind.object,
                         "permissions": { conversation_id: ["read"] },
                         "sharingMode": "Inline",
                         "filename": filename,
                     }),
-                    "imgpsh",
+                    kind.content,
                     bytes,
                 )
                 .await?;
-            return uploaded_image_on(&base, &json!({ "id": object_id }));
+            return uploaded_on(&base, kind, &json!({ "id": object_id }));
         }
         let arguments = json!({
             "base": base,
+            "object": kind.object,
+            "content": kind.content,
             "conversationId": conversation_id,
             "filename": filename,
             "base64": STANDARD.encode(bytes),
@@ -161,7 +203,7 @@ impl Ams {
             answer = skype_fetch_answer(upload().await?);
         }
         ensure_success(&answer)?;
-        uploaded_image_on(&base, &answer.body)
+        uploaded_on(&base, kind, &answer.body)
     }
 
     /// Teams' group chat picture: one `avatar/group` object readable by the chat's members, the picture
@@ -378,6 +420,18 @@ impl Ams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_is_heard_through_its_audio_view() {
+        let body = json!({"id": "0-weu-d4-abc123"});
+        let voice = uploaded_on(AMS_BASE, VOICE_UPLOAD, &body).unwrap();
+        assert!(
+            voice
+                .url
+                .ends_with("/v1/objects/0-weu-d4-abc123/views/audio")
+        );
+        assert!(crate::is_ams_object_url(&voice.url), "{}", voice.url);
+    }
 
     #[test]
     fn an_uploaded_object_becomes_its_full_size_view() {

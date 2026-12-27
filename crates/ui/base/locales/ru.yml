@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} не подключен: %{feedback}"
   write_myself: "Написать самостоятельно"
 composer:
+  voice:
+    record: "Записать голосовое сообщение"
+    send: "Отправить голосовое сообщение"
+    sending: "Отправка голосового сообщения"
+    discard: "Удалить запись"
+    not_recorded: "Не удалось записать: %{detail}"
+    not_sent: "Голосовое сообщение не отправлено: %{detail}"
   emoji_gifs_stickers: "Эмодзи, GIF и стикеры"
   placeholder: Введите сообщение
   message_to: "Сообщение для %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "Теперь в сети"
     now_offline: "Теперь не в сети"
     following: "Теперь вы отслеживаете присутствие %{name}"
+    follow_limit: "Можно отслеживать не более %{count} человек."
+    unfollow_failed: "Не удалось отключить отслеживание: %{name}. Повторите попытку."
     unfollowing: "Вы больше не отслеживаете присутствие %{name}"
     out_of_office: "Нет на месте"
     in_call: "На звонке"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Агенты (%{count})"
   agent: "Агент"
   remove_detail: "Они по-прежнему будут иметь доступ к истории чата."
+  remove_agent_detail: "Приложение агента будет удалено из этого чата."
   remove_from_chat: "Удалить из чата"
   remove_title: "Удалить %{name} из беседы?"
   view_and_add: "Просмотр и добавление участников"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Копировать сюда"
   move_same_library: "Перемещать можно только в пределах одной библиотеки. Вместо этого скопируйте файлы."
   transfer_empty: "Нет вложенных папок"
-  other_channels: "Другие каналы"
+  other_channels: "Каналы"
   moved_count: "Перемещено: %{count}"
   copied_count: "Скопировано: %{count}"
   transfer_partial: "Готово: %{succeeded}, с ошибкой: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "изображение нельзя уменьшить до нужного размера"
     posted_without_banner: "опубликовано без баннера"
     stale_older_link: "ссылка на старую историю чата больше не работает"
+    no_agent_entitlement: "у этого агента нет приложения в чате, которое можно удалить"
   chatsvc:
     unexpected_answer: "неожиданный ответ службы: %{error}"
     stale_link: "ссылка на предыдущую страницу больше не действует: %{error}"

@@ -22,6 +22,7 @@ pub mod drafts;
 pub mod emotions;
 pub mod endpoints;
 mod error;
+pub mod followed_people;
 pub mod forward;
 pub mod gifs;
 pub mod google_calendar;

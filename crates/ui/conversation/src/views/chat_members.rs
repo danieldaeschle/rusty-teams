@@ -262,6 +262,7 @@ fn remove_button(
     let chat_id = chat_id.to_owned();
     let user_id = row.user_id.clone().unwrap_or_default();
     let name = row.name.clone();
+    let is_agent = row.is_agent;
     div()
         .size(px(REMOVE_BUTTON))
         .flex_none()
@@ -277,7 +278,7 @@ fn remove_button(
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     popover.update(cx, |state, cx| state.dismiss(window, cx));
-                    confirm_remove(&app, &chat_id, &user_id, &name, window, cx);
+                    confirm_remove(&app, &chat_id, &user_id, &name, is_agent, window, cx);
                 }),
         )
 }
@@ -313,6 +314,7 @@ fn confirm_remove(
     chat_id: &str,
     user_id: &str,
     name: &str,
+    is_agent: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -331,13 +333,21 @@ fn confirm_remove(
             .danger()
             .on_click(move |_, window, cx| {
                 app.update(cx, |state, cx| {
-                    state.remove_chat_member(&chat_id, &user_id, cx)
+                    if is_agent {
+                        state.remove_chat_agent(&chat_id, &user_id, cx)
+                    } else {
+                        state.remove_chat_member(&chat_id, &user_id, cx)
+                    }
                 });
                 window.close_dialog(cx);
             });
         alert
             .title(heading.clone())
-            .description(tr("members.remove_detail"))
+            .description(tr(if is_agent {
+                "members.remove_agent_detail"
+            } else {
+                "members.remove_detail"
+            }))
             .footer(DialogFooter::new().child(cancel).child(remove))
             .on_ok(|_, _, _| false)
     });

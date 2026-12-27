@@ -478,6 +478,8 @@ pub(super) async fn promote_escalation(
         if let Some(track) = pending.remote_audio {
             track.set_enabled(s.hears_others(control));
             s.remote_audio = Some(track.clone());
+            live.record_tasks
+                .push(tokio::spawn(crate::voice_meter::listen(track.clone())));
             if options.record_remote {
                 live.record_tasks.push(tokio::spawn(record_track(
                     track,
@@ -2302,6 +2304,10 @@ pub(super) async fn on_peer_event(
             timeline.record("remote audio track", "receiving");
             remote_track.set_enabled(s.hears_others(control));
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
+            live.record_tasks
+                .push(tokio::spawn(crate::voice_meter::listen(
+                    remote_track.clone(),
+                )));
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
                 let on_hold = s.direct_hold(control);
                 sync_software_audio(

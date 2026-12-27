@@ -633,6 +633,12 @@ impl RenderEnv {
         Some(TranslationActions { translate, never })
     }
 
+    pub fn open_thread_of(&self, message: &MessageRow) -> PostAction {
+        self.open_by_root(message.key.clone(), |this, root_key, window, cx| {
+            this.open_thread(root_key, window, cx)
+        })
+    }
+
     fn open_by_root(
         &self,
         root_key: String,

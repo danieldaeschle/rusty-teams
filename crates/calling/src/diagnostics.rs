@@ -57,6 +57,10 @@ pub struct AudioCounters {
     /// `mime payload fmtp` of the codec as negotiated, e.g. `audio/opus 111 usedtx=1`.
     pub in_codec: String,
     pub out_codec: String,
+    /// Share of the speech power in 50-150, 150-300, 300-1000, 1000-4000, 4000-8000 and
+    /// 8000-20000 Hz, with level and length; empty before anybody spoke.
+    pub in_voice: String,
+    pub out_voice: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

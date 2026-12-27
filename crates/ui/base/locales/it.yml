@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} non è connesso: %{feedback}"
   write_myself: "Scrivi tu"
 composer:
+  voice:
+    record: "Registra un messaggio vocale"
+    send: "Invia messaggio vocale"
+    sending: "Invio del messaggio vocale"
+    discard: "Elimina registrazione"
+    not_recorded: "Registrazione non riuscita: %{detail}"
+    not_sent: "Il messaggio vocale non è stato inviato: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF e adesivi"
   placeholder: Digita un messaggio
   message_to: "Messaggio per %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: Ora disponibile
     now_offline: Ora offline
     following: "Ora segui lo stato di presenza di %{name}"
+    follow_limit: "Puoi seguire al massimo %{count} persone."
+    unfollow_failed: "Segui ancora %{name}, la disattivazione non è riuscita. Riprova."
     unfollowing: "Non segui più lo stato di presenza di %{name}"
     out_of_office: Fuori sede
     in_call: In chiamata
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Agenti (%{count})"
   agent: "Agente"
   remove_detail: Questa persona avrà comunque accesso alla cronologia della chat.
+  remove_agent_detail: "L'app dell'agente viene rimossa da questa chat."
   remove_from_chat: Rimuovi dalla chat
   remove_title: "Rimuovere %{name} dalla conversazione?"
   view_and_add: Visualizza e aggiungi partecipanti
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Copia qui"
   move_same_library: "Lo spostamento è possibile solo nella stessa raccolta. Copia invece i file."
   transfer_empty: "Nessuna sottocartella"
-  other_channels: "Altri canali"
+  other_channels: "Canali"
   moved_count: "Spostati: %{count}"
   copied_count: "Copiati: %{count}"
   transfer_partial: "Completati: %{succeeded}, non riusciti: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "non è possibile ridurre abbastanza le dimensioni dell'immagine"
     posted_without_banner: pubblicato senza il banner
     stale_older_link: il link alla cronologia chat precedente non è più utilizzabile
+    no_agent_entitlement: "questo agente non ha un'app nella chat da rimuovere"
   chatsvc:
     unexpected_answer: "risposta imprevista del servizio: %{error}"
     stale_link: "link alla pagina precedente non più utilizzabile: %{error}"

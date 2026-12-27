@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} غير متصل: %{feedback}"
   write_myself: "سأكتبه بنفسي"
 composer:
+  voice:
+    record: "تسجيل رسالة صوتية"
+    send: "إرسال الرسالة الصوتية"
+    sending: "جارٍ إرسال الرسالة الصوتية"
+    discard: "تجاهل التسجيل"
+    not_recorded: "تعذّر التسجيل: %{detail}"
+    not_sent: "لم يتم إرسال الرسالة الصوتية: %{detail}"
   emoji_gifs_stickers: "الرموز التعبيرية، GIFs، والملصقات"
   placeholder: اكتب رسالة
   message_to: "رسالة إلى %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "متوفر الآن"
     now_offline: "غير متصل الآن"
     following: "أنت الآن تتابع حالة %{name}"
+    follow_limit: "يمكنك متابعة %{count} شخصًا كحد أقصى."
+    unfollow_failed: "لم يتم إيقاف متابعة %{name}. حاول مرة أخرى."
     unfollowing: "لم تعد تتابع حالة %{name}"
     out_of_office: "خارج المكتب"
     in_call: "في مكالمة"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "الوكلاء (%{count})"
   agent: "وكيل"
   remove_detail: "سيظل لديهم وصول إلى سجل المحادثة."
+  remove_agent_detail: "ستتم إزالة تطبيق الوكيل من هذه المحادثة."
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "نسخ إلى هنا"
   move_same_library: "يمكن النقل داخل المكتبة نفسها فقط. انسخ الملفات بدلاً من ذلك."
   transfer_empty: "لا توجد مجلدات فرعية"
-  other_channels: "قنوات أخرى"
+  other_channels: "القنوات"
   moved_count: "تم النقل: %{count}"
   copied_count: "تم النسخ: %{count}"
   transfer_partial: "تم: %{succeeded}، فشل: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "لا يمكن تصغير الصورة بما يكفي"
     posted_without_banner: "تم النشر بدون الشريط العلوي"
     stale_older_link: "رابط سجل المحادثة الأقدم لم يعد صالحًا للاستخدام"
+    no_agent_entitlement: "لا يوجد تطبيق لهذا الوكيل في المحادثة لإزالته"
   chatsvc:
     unexpected_answer: "إجابة خدمة غير متوقعة: %{error}"
     stale_link: "رابط الصفحة الأقدم لم يعد صالحًا للاستخدام: %{error}"

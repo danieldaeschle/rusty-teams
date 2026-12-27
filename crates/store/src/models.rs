@@ -51,6 +51,9 @@ pub struct ChatRecord {
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
+    /// is stored stays.
+    pub threaded: Option<bool>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.

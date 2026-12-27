@@ -928,6 +928,8 @@ pub(super) async fn prepare(
     refresh_share_sources(control.updates(), options.video, false);
 
     let mut stats_tick = interval(STATS_PERIOD);
+    crate::voice_meter::SENT.restart();
+    crate::voice_meter::RECEIVED.restart();
     let mut speaking_sources: Vec<u32> = Vec::new();
     let mut speaker_sources_seen = false;
     let hard_deadline = options.hard_limit.map(|limit| call_started + limit);

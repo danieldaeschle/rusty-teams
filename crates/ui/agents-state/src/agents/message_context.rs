@@ -228,6 +228,7 @@ mod tests {
             without_last_message: false,
             keeps_stored_time: false,
             picture_url: None,
+            threaded: None,
             picture_known: false,
             read_from_server: false,
         });

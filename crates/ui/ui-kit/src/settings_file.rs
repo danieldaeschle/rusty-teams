@@ -13,6 +13,8 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice, nearest_zoom_step};
 use crate::theme;
 
+/// As many as Linux follows.
+const MOST_LINKS: usize = 40;
 const SETTINGS_FILE_ENV: &str = "RUSTY_TEAMS_SETTINGS_FILE";
 const COLOR_MIGRATED_KEY: &str = "appearance.settings_file_color_migrated";
 
@@ -77,14 +79,12 @@ pub fn settings_path() -> Option<PathBuf> {
 
 /// Folders to watch for live edits to `settings.toml` (parent directories, including symlink target parents).
 pub fn watch_targets() -> Vec<PathBuf> {
-    let Some(path) = settings_path() else {
-        return Vec::new();
-    };
+    settings_path().map_or_else(Vec::new, |path| folders_of(&path))
+}
+
+fn folders_of(path: &Path) -> Vec<PathBuf> {
     let mut targets = Vec::new();
-    for candidate in [Some(path.clone()), fs::canonicalize(&path).ok()]
-        .into_iter()
-        .flatten()
-    {
+    for candidate in [path.to_owned(), resolve_target(path)] {
         if let Some(dir) = candidate
             .parent()
             .unwrap_or(&candidate)
@@ -408,20 +408,18 @@ fn is_read_only(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly())
 }
 
+/// The file behind all links, also when it does not exist yet.
 fn resolve_target(path: &Path) -> PathBuf {
-    if let Ok(resolved) = fs::canonicalize(path) {
-        return resolved;
-    }
-    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
-        && let Ok(link_target) = fs::read_link(path)
-    {
-        return if link_target.is_absolute() {
-            link_target
-        } else {
-            path.parent()
-                .unwrap_or_else(|| Path::new(""))
-                .join(link_target)
+    let mut target = path.to_path_buf();
+    for _ in 0..MOST_LINKS {
+        if let Ok(resolved) = fs::canonicalize(&target) {
+            return resolved;
+        }
+        let Ok(next) = fs::read_link(&target) else {
+            return target;
         };
+        // An absolute one replaces the folder.
+        target = target.parent().unwrap_or(Path::new("")).join(next);
     }
     path.to_path_buf()
 }
@@ -594,6 +592,28 @@ mod tests {
             assert!(save_setting(&dangling_link, SettingKey::Theme, &settings, None).is_ok());
             assert!(dangling_target.exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chain_of_links_to_a_missing_file_is_watched_and_kept() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        fs::create_dir(&dotfiles).unwrap();
+        let (first, second) = (dir.path().join("settings.toml"), dir.path().join("linked"));
+        symlink("linked", &first).unwrap();
+        symlink("dotfiles/real.toml", &second).unwrap();
+        assert_eq!(folders_of(&first), [dir.path(), dotfiles.as_path()]);
+
+        let mut settings = AppearanceSettings::default();
+        settings.theme = ThemeChoice::Light;
+        assert!(save_setting(&first, SettingKey::Theme, &settings, None).is_ok());
+        assert!(second.is_symlink() && dotfiles.join("real.toml").is_file());
+
+        let around = dir.path().join("around");
+        symlink("around", &around).unwrap();
+        assert_eq!(resolve_target(&around), around);
     }
 
     #[test]

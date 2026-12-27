@@ -9,8 +9,8 @@ pub struct MemberRow {
     pub user_id: Option<String>,
     pub name: String,
     pub is_self: bool,
-    /// An agent or bot: shown with a subtitle, never with a remove button
-    /// (removing one is a later step).
+    /// An agent or bot: shown with a subtitle; removable like a person when
+    /// the chat allows it, which removes its app from the chat.
     pub is_agent: bool,
     pub removable: bool,
 }
@@ -26,7 +26,7 @@ pub fn member_rows(chat: &ChatRecord, me: Option<&Person>) -> Vec<MemberRow> {
             name: member.display_name.clone(),
             is_self,
             is_agent,
-            removable: removal_allowed && !is_self && !is_agent && member.user_id.is_some(),
+            removable: removal_allowed && !is_self && member.user_id.is_some(),
         }
     };
     let mut rows: Vec<MemberRow> = chat
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn agents_join_the_list_without_a_remove_button_and_count_separately() {
+    fn agents_join_the_list_with_a_remove_button_and_count_separately() {
         let mut chat = group(vec![
             member("me", "Daniel"),
             member("u1", "Anna"),
@@ -155,10 +155,15 @@ mod tests {
         assert_eq!(names, ["Anna", "Daniel", "Helper", "Zoe"]);
         let helper = rows.iter().find(|row| row.name == "Helper").unwrap();
         assert!(helper.is_agent);
-        assert!(!helper.removable);
+        assert!(helper.removable);
         assert_eq!(participant_counts(&chat), (3, 1));
         // People still decide whether the chat can be left or emptied.
         assert!(can_leave(&chat, Some(&me())));
+        // Below the people threshold nobody is removable, agents included.
+        let mut small = group(vec![member("me", "Daniel"), member("u1", "Anna")]);
+        small.bots = vec![member("28:helper", "Helper")];
+        let rows = member_rows(&small, Some(&me()));
+        assert!(rows.iter().all(|row| !row.removable));
     }
 
     #[test]
@@ -173,6 +178,7 @@ mod tests {
         let rows = member_rows(&chat, Some(&me()));
         let helper = rows.iter().find(|row| row.name == "Helper").unwrap();
         assert!(helper.is_agent);
+        // A 1:1 chat has no member changes, so its bot is not removable.
         assert!(!helper.removable);
     }
 

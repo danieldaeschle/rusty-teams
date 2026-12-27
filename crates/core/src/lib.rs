@@ -266,4 +266,6 @@ pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,
     offered_language,
 };
-pub use voice_notes::{VoiceNote, voice_notes};
+pub use voice_notes::{
+    VOICE_FILE_NAME, VoiceNote, VoicePost, card_id as voice_card_id, voice_notes,
+};

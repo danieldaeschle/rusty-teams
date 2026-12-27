@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} bağlı değil: %{feedback}"
   write_myself: "Kendim yazacağım"
 composer:
+  voice:
+    record: "Sesli mesaj kaydet"
+    send: "Sesli mesajı gönder"
+    sending: "Sesli mesaj gönderiliyor"
+    discard: "Kaydı sil"
+    not_recorded: "Kayıt başarısız oldu: %{detail}"
+    not_sent: "Sesli mesaj gönderilmedi: %{detail}"
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
   message_to: "%{name} için ileti"
@@ -2603,6 +2610,8 @@ state:
     now_available: Şimdi uygun
     now_offline: Şimdi çevrimdışı
     following: Artık %{name} kişisinin durumunu takip ediyorsunuz
+    follow_limit: "En fazla %{count} kişiyi takip edebilirsiniz."
+    unfollow_failed: "%{name} hâlâ takip ediliyor, kapatma başarısız oldu. Yeniden deneyin."
     unfollowing: Artık %{name} kişisinin durumunu takip etmiyorsunuz
     out_of_office: Ofis dışında
     in_call: Aramada
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Agent'lar (%{count})"
   agent: "Agent"
   remove_detail: Sohbet geçmişine erişimleri devam eder.
+  remove_agent_detail: "Ajanın uygulaması bu sohbetten kaldırılır."
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Buraya kopyala"
   move_same_library: "Yalnızca aynı kitaplık içinde taşınabilir. Bunun yerine dosyaları kopyalayın."
   transfer_empty: "Alt klasör yok"
-  other_channels: "Diğer kanallar"
+  other_channels: "Kanallar"
   moved_count: "Taşındı: %{count}"
   copied_count: "Kopyalandı: %{count}"
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: resim yeterince küçültülemiyor
     posted_without_banner: başlık resmi olmadan gönderildi
     stale_older_link: eski sohbet geçmişi bağlantısı artık kullanılamıyor
+    no_agent_entitlement: "bu aracının sohbette kaldırılacak bir uygulaması yok"
   chatsvc:
     unexpected_answer: "beklenmeyen hizmet yanıtı: %{error}"
     stale_link: "eski sayfa bağlantısı artık kullanılamıyor: %{error}"

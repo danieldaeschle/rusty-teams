@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} 未連線：%{feedback}"
   write_myself: "我自己寫"
 composer:
+  voice:
+    record: "錄製語音訊息"
+    send: "傳送語音訊息"
+    sending: "正在傳送語音訊息"
+    discard: "捨棄錄音"
+    not_recorded: "錄音失敗：%{detail}"
+    not_sent: "語音訊息未傳送：%{detail}"
   emoji_gifs_stickers: "表情符號、GIF 與貼圖"
   placeholder: 輸入訊息
   message_to: "傳送訊息給 %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "目前有空"
     now_offline: "目前離線"
     following: "您現在正追蹤 %{name} 的線上狀態"
+    follow_limit: "最多可以追蹤 %{count} 人。"
+    unfollow_failed: "仍在追蹤 %{name}，關閉失敗。請再試一次。"
     unfollowing: "您已停止追蹤 %{name} 的線上狀態"
     out_of_office: "不在辦公室"
     in_call: "通話中"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "代理程式 (%{count})"
   agent: "代理程式"
   remove_detail: "對方仍可存取先前的聊天記錄。"
+  remove_agent_detail: "該代理程式的應用程式將從此聊天中移除。"
   remove_from_chat: "從聊天中移除"
   remove_title: "要將 %{name} 從對話中移除嗎？"
   view_and_add: "檢視與新增參與者"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "複製到這裡"
   move_same_library: "只能在同一個文件庫中移動。請改為複製檔案。"
   transfer_empty: "這裡沒有子資料夾"
-  other_channels: "其他頻道"
+  other_channels: "頻道"
   moved_count: "已移動：%{count}"
   copied_count: "已複製：%{count}"
   transfer_partial: "完成：%{succeeded}，失敗：%{failed}。%{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "圖片無法縮小至符合限制的大小"
     posted_without_banner: "已發佈，但未包含橫幅圖片"
     stale_older_link: "較舊聊天記錄的連結已無法使用"
+    no_agent_entitlement: "此代理程式在聊天中沒有可移除的應用程式"
   chatsvc:
     unexpected_answer: "非預期的服務回應：%{error}"
     stale_link: "較舊分頁連結已無法使用：%{error}"

@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  voice:
+    record: "Enregistrer un message vocal"
+    send: "Envoyer le message vocal"
+    sending: "Envoi du message vocal"
+    discard: "Supprimer l'enregistrement"
+    not_recorded: "Échec de l'enregistrement : %{detail}"
+    not_sent: "Le message vocal n'a pas été envoyé : %{detail}"
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
   message_to: "Écrire à %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "Désormais disponible"
     now_offline: "Désormais hors connexion"
     following: "Vous suivez désormais la présence de %{name}"
+    follow_limit: "Vous pouvez suivre au maximum %{count} personnes."
+    unfollow_failed: "Vous suivez toujours %{name}, la désactivation a échoué. Réessayez."
     unfollowing: "Vous ne suivez plus la présence de %{name}"
     out_of_office: "Absent(e) du bureau"
     in_call: "En appel"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Agents (%{count})"
   agent: "Agent"
   remove_detail: "Cette personne conservera l'accès à l'historique de la conversation."
+  remove_agent_detail: "L'application de l'agent est retirée de cette conversation."
   remove_from_chat: "Retirer de la conversation"
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Copier ici"
   move_same_library: "Le déplacement n'est possible que dans la même bibliothèque. Copiez plutôt les fichiers."
   transfer_empty: "Aucun sous-dossier ici"
-  other_channels: "Autres canaux"
+  other_channels: "Canaux"
   moved_count: "Déplacés : %{count}"
   copied_count: "Copiés : %{count}"
   transfer_partial: "Terminés : %{succeeded}, échecs : %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "l'image ne peut pas être suffisamment réduite"
     posted_without_banner: "publié sans la bannière"
     stale_older_link: "le lien vers l'historique plus ancien de la conversation n'est plus utilisable"
+    no_agent_entitlement: "cet agent n'a aucune application dans la conversation à supprimer"
   chatsvc:
     unexpected_answer: "réponse inattendue du service : %{error}"
     stale_link: "le lien vers la page plus ancienne n'est plus utilisable : %{error}"

@@ -91,6 +91,7 @@ impl Feeder {
             let microphone = match captured {
                 Some(mut frame) if !muted => {
                     chain.process(&mut frame);
+                    crate::voice_meter::SENT.hear(&frame);
                     frame
                 }
                 Some(frame) => frame,

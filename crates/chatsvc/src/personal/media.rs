@@ -11,7 +11,9 @@ use session::{App, Session};
 use super::cookie_fetch::PERSONAL_COOKIE_FETCH;
 use super::presence::mri_for_user_id;
 use super::protocol::{PersonalOperation, PersonalProtocol};
-use crate::ams::{AmsImage, upload_allowance, uploaded_object_id};
+use crate::ams::{
+    AmsImage, IMAGE_UPLOAD, UploadKind, VOICE_UPLOAD, upload_allowance, uploaded_object_id,
+};
 use crate::error::{Error, Result};
 use crate::links::{
     LinkImage, fetch_image_view, hosted_content_image_url, is_ams_object_url, is_link_image_url,
@@ -252,10 +254,31 @@ fn decode_file_bytes(body: &Value) -> Result<Vec<u8>> {
         .map_err(|error| Error::UnexpectedAnswer(error.to_string()))
 }
 
-/// Uploads an inline image that the members of `conversation_id` can read. The page script takes
-/// the AMS host from the account's authz answer and keeps the SkypeToken in the page.
+/// Uploads an inline image that the members of `conversation_id` can read.
 pub async fn upload_image(
     session: &Session,
+    conversation_id: &str,
+    bytes: &[u8],
+    filename: &str,
+) -> Result<AmsImage> {
+    upload(session, IMAGE_UPLOAD, conversation_id, bytes, filename).await
+}
+
+/// The recording of a voice message, for the members of `conversation_id`.
+pub async fn upload_voice(
+    session: &Session,
+    conversation_id: &str,
+    bytes: &[u8],
+    filename: &str,
+) -> Result<AmsImage> {
+    upload(session, VOICE_UPLOAD, conversation_id, bytes, filename).await
+}
+
+/// The page script takes the AMS host from the account's authz answer and keeps the SkypeToken in
+/// the page.
+async fn upload(
+    session: &Session,
+    kind: UploadKind,
     conversation_id: &str,
     bytes: &[u8],
     filename: &str,
@@ -265,6 +288,8 @@ pub async fn upload_image(
         "upload": {
             "conversationId": conversation_id,
             "filename": filename,
+            "object": kind.object,
+            "content": kind.content,
             "base64": STANDARD.encode(bytes),
         },
     });
@@ -281,14 +306,20 @@ pub async fn upload_image(
         .await?;
     let answer = skype_fetch_answer(answer);
     ensure_success(&answer)?;
-    uploaded_image(&answer.body)
+    uploaded(kind, &answer.body)
 }
 
-/// Personal messages point at the `imgo` view on the account's own AMS host.
-fn uploaded_image(body: &Value) -> Result<AmsImage> {
+/// Personal messages point at a view on the account's own AMS host.
+fn uploaded(kind: UploadKind, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
     let base = body.get("base").and_then(Value::as_str).unwrap_or_default();
-    let url = trusted_ams_image_url(&format!("{base}/v1/objects/{object_id}/views/imgo"))
+    let view = if kind == VOICE_UPLOAD {
+        "audio"
+    } else {
+        "imgo"
+    };
+    let url = format!("{base}/v1/objects/{object_id}/views/{view}");
+    let url = trusted_ams_image_url(&url)
         .ok_or_else(|| Error::UnexpectedAnswer("ams upload has no trusted host".into()))?;
     Ok(AmsImage {
         object_id,
@@ -315,10 +346,13 @@ mod tests {
 
     #[test]
     fn an_uploaded_image_points_at_the_accounts_own_ams_host() {
-        let image = uploaded_image(&json!({
-            "id": "0-weu-d1-abc",
-            "base": "https://us-api.asm.skype.com",
-        }))
+        let image = uploaded(
+            IMAGE_UPLOAD,
+            &json!({
+                "id": "0-weu-d1-abc",
+                "base": "https://us-api.asm.skype.com",
+            }),
+        )
         .unwrap();
         assert_eq!(image.object_id, "0-weu-d1-abc");
         assert_eq!(
@@ -339,7 +373,7 @@ mod tests {
             json!({"id": "0-a", "base": "http://us-api.asm.skype.com"}),
             json!({"id": "../x", "base": "https://us-api.asm.skype.com"}),
         ] {
-            assert!(uploaded_image(&body).is_err(), "{body}");
+            assert!(uploaded(IMAGE_UPLOAD, &body).is_err(), "{body}");
         }
     }
 

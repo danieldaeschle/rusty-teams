@@ -52,6 +52,7 @@ mod spelling;
 mod tests;
 mod toolbar;
 mod upload;
+pub mod voice;
 use history::step_kind;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
@@ -314,6 +315,10 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
+    voice: Option<voice::Voice>,
+    voice_task: Option<Task<()>>,
+    voice_turn: u64,
+    unsent_voice: HashMap<String, std::sync::Arc<state::voice_messages::VoiceClip>>,
     /// What is on its way to Teams.
     scheduling: Option<schedule::ScheduledContent>,
     /// The uploaded files of that message, by tray item. Teams may already point at them, so
@@ -493,6 +498,10 @@ impl Composer {
             synced_draft: None,
             synced_at: None,
             schedule: None,
+            voice: None,
+            voice_task: None,
+            voice_turn: 0,
+            unsent_voice: HashMap::new(),
             scheduling: None,
             scheduled_files: Vec::new(),
             scheduling_for: None,
@@ -1397,6 +1406,7 @@ impl Composer {
             self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
+            self.move_voice(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.draft_thread = thread_root.map(str::to_owned);
             self.restored_subject = None;

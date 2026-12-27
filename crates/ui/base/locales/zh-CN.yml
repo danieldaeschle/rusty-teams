@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} 未连接：%{feedback}"
   write_myself: "我自己写"
 composer:
+  voice:
+    record: "录制语音消息"
+    send: "发送语音消息"
+    sending: "正在发送语音消息"
+    discard: "放弃录音"
+    not_recorded: "录音失败：%{detail}"
+    not_sent: "语音消息未发送：%{detail}"
   emoji_gifs_stickers: "表情符号、GIF 和贴纸"
   placeholder: 键入消息
   message_to: "向 %{name} 发送消息"
@@ -2603,6 +2610,8 @@ state:
     now_available: "现在有空"
     now_offline: "现已脱机"
     following: "你已开始关注 %{name} 的状态"
+    follow_limit: "最多可以关注 %{count} 人。"
+    unfollow_failed: "仍在关注 %{name}，关闭失败。请重试。"
     unfollowing: "你已不再关注 %{name} 的状态"
     out_of_office: "外出"
     in_call: "通话中"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "智能体（%{count}）"
   agent: "智能体"
   remove_detail: "对方仍可查看聊天记录。"
+  remove_agent_detail: "该智能体的应用将从此聊天中移除。"
   remove_from_chat: "从聊天中移除"
   remove_title: "要将 %{name} 从对话中移除吗？"
   view_and_add: "查看和添加参与者"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "复制到此处"
   move_same_library: "只能在同一个库中移动。请改为复制文件。"
   transfer_empty: "此处没有子文件夹"
-  other_channels: "其他频道"
+  other_channels: "频道"
   moved_count: "已移动：%{count}"
   copied_count: "已复制：%{count}"
   transfer_partial: "完成：%{succeeded}，失败：%{failed}。%{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "无法将图片缩小到所需大小"
     posted_without_banner: "已发布，但不含公告横幅"
     stale_older_link: "获取更早聊天记录的链接已失效"
+    no_agent_entitlement: "此智能体在聊天中没有可移除的应用"
   chatsvc:
     unexpected_answer: "服务返回了意外响应：%{error}"
     stale_link: "加载上一页的链接已失效：%{error}"

@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} не підключений: %{feedback}"
   write_myself: "Написати самостійно"
 composer:
+  voice:
+    record: "Записати голосове повідомлення"
+    send: "Надіслати голосове повідомлення"
+    sending: "Надсилання голосового повідомлення"
+    discard: "Видалити запис"
+    not_recorded: "Не вдалося записати: %{detail}"
+    not_sent: "Голосове повідомлення не надіслано: %{detail}"
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення
   message_to: "Повідомлення для %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "Тепер на місці"
     now_offline: "Тепер не в мережі"
     following: "Тепер ви стежите за станом: %{name}"
+    follow_limit: "Можна стежити щонайбільше за %{count} людьми."
+    unfollow_failed: "Не вдалося вимкнути стеження: %{name}. Спробуйте ще раз."
     unfollowing: "Ви більше не стежите за станом: %{name}"
     out_of_office: "Поза офісом"
     in_call: "У виклику"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Агенти (%{count})"
   agent: "Агент"
   remove_detail: "Доступ до історії чату збережеться."
+  remove_agent_detail: "Застосунок агента буде видалено з цього чату."
   remove_from_chat: "Вилучити з чату"
   remove_title: "Вилучити %{name} з розмови?"
   view_and_add: "Переглянути й додати учасників"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Копіювати сюди"
   move_same_library: "Переміщувати можна лише в межах однієї бібліотеки. Натомість скопіюйте файли."
   transfer_empty: "Немає вкладених папок"
-  other_channels: "Інші канали"
+  other_channels: "Канали"
   moved_count: "Переміщено: %{count}"
   copied_count: "Скопійовано: %{count}"
   transfer_partial: "Готово: %{succeeded}, з помилкою: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "не вдалося достатньо зменшити зображення"
     posted_without_banner: "опубліковано без банера"
     stale_older_link: "посилання на старішу історію чату більше не дійсне"
+    no_agent_entitlement: "цей агент не має в чаті застосунку, який можна видалити"
   chatsvc:
     unexpected_answer: "неочікувана відповідь служби: %{error}"
     stale_link: "посилання на старішу сторінку більше не дійсне: %{error}"

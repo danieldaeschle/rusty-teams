@@ -128,6 +128,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
             .is_some_and(|message| !crate::preview::listed_message_moves_the_chat(message)),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
+        threaded: chat.threaded,
         read_from_server: true,
     }
 }

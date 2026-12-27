@@ -2144,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
+  voice:
+    record: "Sprachnachricht aufnehmen"
+    send: "Sprachnachricht senden"
+    sending: "Sprachnachricht wird gesendet"
+    discard: "Aufnahme verwerfen"
+    not_recorded: "Die Aufnahme hat nicht geklappt: %{detail}"
+    not_sent: "Die Sprachnachricht wurde nicht gesendet: %{detail}"
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
@@ -2603,6 +2610,8 @@ state:
     now_available: "Jetzt verfügbar"
     now_offline: "Jetzt offline"
     following: "Sie folgen jetzt der Präsenz von %{name}"
+    follow_limit: "Sie können höchstens %{count} Personen folgen."
+    unfollow_failed: "Sie folgen %{name} weiterhin, das Abschalten hat nicht geklappt. Versuchen Sie es noch einmal."
     unfollowing: "Sie folgen der Präsenz von %{name} nicht mehr"
     out_of_office: "Nicht im Büro"
     in_call: "In einem Anruf"
@@ -2929,6 +2938,7 @@ members:
   agents_count: "Agents (%{count})"
   agent: "Agent"
   remove_detail: "Die Person hat weiterhin Zugriff auf den Chatverlauf."
+  remove_agent_detail: "Die App des Agents wird aus diesem Chat entfernt."
   remove_from_chat: "Aus dem Chat entfernen"
   remove_title: "%{name} aus der Unterhaltung entfernen?"
   view_and_add: "Teilnehmende anzeigen und hinzufügen"
@@ -3135,7 +3145,7 @@ shared_tab:
   copy_here: "Hierhin kopieren"
   move_same_library: "Verschieben geht nur innerhalb derselben Bibliothek. Kopieren Sie die Dateien stattdessen."
   transfer_empty: "Keine Unterordner"
-  other_channels: "Andere Kanäle"
+  other_channels: "Kanäle"
   moved_count: "Verschoben: %{count}"
   copied_count: "Kopiert: %{count}"
   transfer_partial: "Erledigt: %{succeeded}, fehlgeschlagen: %{failed}. %{reason}"
@@ -3295,6 +3305,7 @@ errors:
     picture_too_big_to_shrink: "das Bild kann nicht ausreichend verkleinert werden"
     posted_without_banner: "ohne Banner veröffentlicht"
     stale_older_link: "der Link zum älteren Chatverlauf ist nicht mehr verwendbar"
+    no_agent_entitlement: "dieser Agent hat keine App im Chat, die entfernt werden könnte"
   chatsvc:
     unexpected_answer: "unerwartete Antwort des Dienstes: %{error}"
     stale_link: "Link zur älteren Seite nicht mehr verwendbar: %{error}"

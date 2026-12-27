@@ -292,7 +292,8 @@ pub fn voice_note_card(
     };
     let (play_app, play_note) = (app.clone(), note.clone());
     let button = div()
-        .id(ElementId::Name(format!("{id}-play").into()))
+        // An open tooltip keeps its first text for as long as the id stays the same.
+        .id(ElementId::Name(format!("{id}-{glyph}").into()))
         .debug_selector(|| PLAY_TAG.into())
         .role(Role::Button)
         .aria_label(label.clone())
