@@ -334,6 +334,8 @@ pub struct Composer {
     table_menu: Option<TableMenu>,
     /// The first line of the code block whose language menu is open.
     code_language_menu: Option<usize>,
+    /// The first line of the code block whose "..." options menu is open.
+    code_options_menu: Option<usize>,
     /// Code block header token IDs whose language was chosen by the user.
     manual_code_headers: HashSet<String>,
     format_popup: Option<FormatPopup>,
@@ -500,6 +502,7 @@ impl Composer {
             table_picker: None,
             table_menu: None,
             code_language_menu: None,
+            code_options_menu: None,
             manual_code_headers: HashSet::new(),
             format_popup: None,
             format_overflow: false,
@@ -600,6 +603,7 @@ impl Composer {
             }
             // The menu names its block by line, which an edit can move.
             self.code_language_menu = None;
+            self.code_options_menu = None;
             let (start, old_end, new_end) = changed_span(&previous, &value);
             self.shift_anchors(start, old_end, new_end);
         }

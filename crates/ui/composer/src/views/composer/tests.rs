@@ -6950,4 +6950,64 @@ mod accessibility {
             .unwrap();
         assert_eq!(role, "MultilineTextInput");
     }
+
+    #[gpui_kit::test]
+    fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
+        let (composer, mut visual) = open_composer(cx);
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.input.update(cx, |state, cx| {
+                    state.set_value("```", window, cx);
+                });
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let options = visual
+            .debug_bounds(super::super::code_language::CODE_OPTIONS_TAG)
+            .expect("the '...' button on the code block header");
+        visual.simulate_click(options.center(), Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let toggle = visual
+            .debug_bounds(super::super::code_language::CODE_AUTO_DETECT_TAG)
+            .expect("the Auto-detect language row");
+        visual.simulate_click(toggle.center(), Default::default());
+        visual.run_until_parked();
+        assert!(!composer.read_with(&visual, |composer, cx| {
+            composer.auto_detect_code_language(cx)
+        }));
+
+        // Typing Rust code while auto-detect is off leaves language unset.
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.input.update(cx, |state, cx| {
+                    let text = state.value().to_string();
+                    state.replace_range(
+                        text.len()..text.len(),
+                        "fn main() {\n    println!(\"hi\");\n}",
+                        window,
+                        cx,
+                    );
+                });
+            });
+        });
+        visual.run_until_parked();
+        assert_eq!(
+            composer.read_with(&visual, |composer, _| {
+                composer
+                    .draft
+                    .lines()
+                    .iter()
+                    .find_map(|line| match line {
+                        teams_core::LineKind::Code(lang) => Some(lang.clone()),
+                        _ => None,
+                    })
+                    .flatten()
+            }),
+            None
+        );
+    }
 }

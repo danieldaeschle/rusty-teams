@@ -13,6 +13,9 @@ use crate::views::widgets::symbol;
 const TOKEN_PREFIX: &str = "code-header-";
 pub(super) const CODE_LANGUAGE_TAG: &str = "composer/code-language";
 pub(super) const CODE_LANGUAGE_ROW_TAG: &str = "composer/code-language-row-";
+pub(super) const CODE_OPTIONS_TAG: &str = "composer/code-options";
+pub(super) const CODE_AUTO_DETECT_TAG: &str = "composer/code-auto-detect";
+const AUTO_DETECT_META_KEY: &str = "composer.code_block_auto_detect_language";
 const HEADER_HEIGHT: f32 = 36.;
 /// Room between the rule and the first code line.
 const CODE_TOP_GAP: f32 = 6.;
@@ -88,7 +91,21 @@ impl Composer {
         }
     }
 
+    pub(super) fn auto_detect_code_language(&self, cx: &App) -> bool {
+        self.app
+            .read(cx)
+            .store
+            .meta(AUTO_DETECT_META_KEY)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some("0")
+    }
+
     fn detect_code_languages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.auto_detect_code_language(cx) {
+            return;
+        }
         let live_headers: Vec<(usize, String)> = self
             .input
             .read(cx)
@@ -192,6 +209,34 @@ impl Composer {
             .child(symbol("code", 14., theme::text_muted()))
             .child(name)
             .child(symbol("keyboard_arrow_down", 14., theme::text_muted()));
+        let options_toggle = composer.clone();
+        let options_button = h_flex()
+            .id(ElementId::Name(format!("code-options-{at}").into()))
+            .debug_selector(|| CODE_OPTIONS_TAG.into())
+            .size(px(24.))
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|button| button.bg(theme::popup_hover()))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_, _, cx| {
+                options_toggle
+                    .update(cx, |this, cx| {
+                        let open = [this.code_options_menu, this.menus_at_press.code_options]
+                            .contains(&Some(line));
+                        this.code_options_menu = (!open).then_some(line);
+                        if this.code_options_menu.is_some() {
+                            this.code_language_menu = None;
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .child(symbol("more_horiz", 16., theme::text_muted()));
         v_flex()
             .w(width)
             .pb(px(CODE_TOP_GAP))
@@ -200,11 +245,83 @@ impl Composer {
                     .h(px(HEADER_HEIGHT))
                     .px(px(6.))
                     .items_center()
+                    .justify_between()
                     .border_b_1()
                     .border_color(theme::code_frame())
-                    .child(button),
+                    .child(button)
+                    .child(options_button),
             )
             .into_any_element()
+    }
+
+    pub(super) fn render_code_options_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let line = self.code_options_menu?;
+        let at = self.draft.line_ranges().get(line)?.start;
+        let LineKind::Code(_) = self.draft.lines().get(line)? else {
+            return None;
+        };
+        let header = self.input.read(cx).range_to_bounds(&(at..at))?;
+        let enabled = self.auto_detect_code_language(cx);
+        let left = header.left() - px(CODE_INDENT);
+        Some(
+            deferred(
+                anchored()
+                    .position(point(left, header.top()))
+                    .anchor(Anchor::BottomLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        v_flex()
+                            .id("code-options-menu")
+                            .mb(px(4.))
+                            .min_w(px(MENU_WIDTH))
+                            .p(px(4.))
+                            .rounded(px(10.))
+                            .flyout_surface()
+                            .occlude()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.code_options_menu = None;
+                                cx.notify();
+                            }))
+                            .child(
+                                h_flex()
+                                    .id("code-auto-detect-language")
+                                    .debug_selector(|| CODE_AUTO_DETECT_TAG.into())
+                                    .gap(px(8.))
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .rounded(px(6.))
+                                    .items_center()
+                                    .justify_between()
+                                    .text_size(theme::text_label())
+                                    .text_color(theme::text())
+                                    .cursor_pointer()
+                                    .hover(|row| row.bg(theme::popup_hover()))
+                                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let next = !this.auto_detect_code_language(cx);
+                                        let _ = this.app.read(cx).store.set_meta(
+                                            AUTO_DETECT_META_KEY,
+                                            if next { "1" } else { "0" },
+                                        );
+                                        this.code_options_menu = None;
+                                        if next {
+                                            this.detect_code_languages(window, cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(tr("composer.code_auto_detect_language"))
+                                    .when(enabled, |row| {
+                                        row.child(symbol("check", 14., theme::text()))
+                                    }),
+                            ),
+                    ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     /// The open picker, drawn over the composer: inside the input it could not be clicked
