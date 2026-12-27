@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use teams_core::{DriveEntry, DriveFolder};
 
@@ -175,7 +175,8 @@ impl TransferPicker {
         self.error = None;
         self.folders.clear();
         cx.notify();
-        let receiver = runtime::spawn(async move { engine.channel_library_root(&channel_id).await });
+        let receiver =
+            runtime::spawn(async move { engine.channel_library_root(&channel_id).await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(root)) => Ok(root),
@@ -301,21 +302,17 @@ impl Render for TransferPicker {
                         .text_color(theme::text_muted())
                         .child(tr("shared_tab.other_channels")),
                 )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .children(channels.into_iter().enumerate().map(|(idx, (id, label))| {
-                            Button::new(("transfer-channel", idx))
-                                .ghost()
-                                .compact()
-                                .label(label.clone())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_channel(id.clone(), label.clone(), cx);
-                                }))
-                        })),
-                )
+                .child(h_flex().w_full().flex_wrap().gap(px(4.)).children(
+                    channels.into_iter().enumerate().map(|(idx, (id, label))| {
+                        Button::new(("transfer-channel", idx))
+                            .ghost()
+                            .compact()
+                            .label(label.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_channel(id.clone(), label.clone(), cx);
+                            }))
+                    }),
+                ))
         });
 
         let cross_library_note = self.cross_library_move_blocked().then(|| {
@@ -334,8 +331,7 @@ impl Render for TransferPicker {
                     .w_full()
                     .h(px(LIST_HEIGHT))
                     .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme::border())
+                    .bg(theme::surface())
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
                     .p(px(4.))

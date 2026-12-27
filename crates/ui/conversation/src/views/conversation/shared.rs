@@ -2062,15 +2062,7 @@ impl ConversationView {
         };
         let source_folder = path.current().clone();
         self.close_new_folder(cx);
-        open_transfer_picker(
-            cx.entity(),
-            kind,
-            source_folder,
-            path,
-            entries,
-            window,
-            cx,
-        );
+        open_transfer_picker(cx.entity(), kind, source_folder, path, entries, window, cx);
     }
 
     pub(super) fn start_library_transfer(

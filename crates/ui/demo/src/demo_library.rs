@@ -245,8 +245,7 @@ impl DemoLibrary {
             return false;
         };
         entries.iter().any(|entry| {
-            entry.id == target_id
-                || (entry.is_folder() && self.is_descendant(&entry.id, target_id))
+            entry.id == target_id || (entry.is_folder() && self.is_descendant(&entry.id, target_id))
         })
     }
 

@@ -1412,11 +1412,7 @@ impl Remote for Graph {
         Ok(Graph::move_library_item(self, parent, entry, destination).await?)
     }
 
-    async fn copy_library_item(
-        &self,
-        entry: &DriveEntry,
-        destination: &DriveFolder,
-    ) -> Result<()> {
+    async fn copy_library_item(&self, entry: &DriveEntry, destination: &DriveFolder) -> Result<()> {
         Ok(Graph::copy_library_item(self, entry, destination).await?)
     }
 

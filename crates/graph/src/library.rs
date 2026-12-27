@@ -1238,7 +1238,10 @@ mod tests {
             }
         };
         let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(graph.move_library_item(&parent, &entry, &destination), serve)
+            tokio::join!(
+                graph.move_library_item(&parent, &entry, &destination),
+                serve
+            )
         })
         .await
         .expect("scripted move did not finish");
