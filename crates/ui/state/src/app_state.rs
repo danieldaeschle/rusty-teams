@@ -2584,6 +2584,7 @@ impl AppState {
         {
             return;
         }
+        self.directory.trim_requested_presence();
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         for id in self.directory.requested_presence_ids() {

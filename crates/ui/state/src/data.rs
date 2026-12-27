@@ -185,6 +185,9 @@ const AVATAR_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Maximum decoded avatar photos kept in memory (with their GPU textures) before evicting
 /// least-recently-painted entries; evicted avatars reload from local SQLite if shown again.
 const MAX_CACHED_AVATARS: usize = 256;
+/// A photo asked for this recently stays, or a message with more people than fit would load the
+/// dropped ones again and again.
+const AVATAR_KEPT_FOR: Duration = Duration::from_secs(5 * 60);
 /// Maximum contacts kept in the periodic background presence-refresh set (followed contacts
 /// are tracked separately).
 const MAX_TRACKED_PRESENCE: usize = 256;
@@ -417,7 +420,9 @@ impl Directory {
                 let AvatarState::Ready(photo) = state else {
                     return None;
                 };
-                if id == keep_user_id || me_id == Some(id.as_str()) {
+                let recent = (self.avatars_asked.get(id))
+                    .is_some_and(|asked| asked.elapsed() < AVATAR_KEPT_FOR);
+                if recent || id == keep_user_id || me_id == Some(id.as_str()) {
                     return None;
                 }
                 Some((photo.last_used(), id.clone()))
@@ -674,6 +679,11 @@ impl Directory {
             self.presence_retry.remove(user_id);
         }
         self.evict_excess_presence(user_ids);
+    }
+
+    /// A large batch goes over the limit while it is read; this brings it back.
+    pub fn trim_requested_presence(&mut self) {
+        self.evict_excess_presence(&[]);
     }
 
     fn evict_excess_presence(&mut self, keep_user_ids: &[String]) {
@@ -2014,6 +2024,34 @@ mod tests {
         let replacement = Arc::new(AvatarPhoto::from_bytes(bytes).unwrap());
         directory.set_avatar("user-1", AvatarState::Ready(replacement));
         assert_eq!(directory.drain_retired_avatar_textures().len(), 1);
+    }
+
+    #[test]
+    fn photos_asked_for_just_now_stay_over_the_limit() {
+        let bytes = sample_png_bytes();
+        let mut directory = Directory::default();
+        let people: Vec<String> = (0..MAX_CACHED_AVATARS + 20)
+            .map(|index| format!("user-{index}"))
+            .collect();
+        directory.mark_avatars_pending(&people);
+        for person in &people {
+            let photo = Arc::new(AvatarPhoto::from_bytes(bytes.clone()).unwrap());
+            directory.set_avatar(person, AvatarState::Ready(photo));
+        }
+        assert!(directory.missing_avatars(people).is_empty());
+    }
+
+    #[test]
+    fn a_large_batch_of_contacts_is_trimmed_once_it_is_read() {
+        let mut directory = Directory::default();
+        let people: Vec<String> = (0..300).map(|index| format!("user-{index}")).collect();
+        directory.mark_presence_pending(&people);
+        directory.mark_presence_requested(&people, Instant::now());
+        directory.trim_requested_presence();
+        assert_eq!(directory.presence_requested.len(), 300);
+        directory.settle_presence(&people);
+        directory.trim_requested_presence();
+        assert_eq!(directory.presence_requested.len(), MAX_TRACKED_PRESENCE);
     }
 
     #[test]
