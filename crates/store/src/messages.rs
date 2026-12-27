@@ -831,7 +831,15 @@ fn upsert_messages_in_tx<'a>(
                 message_from_row,
             )
             .optional()?;
-        if let Some(record) = committed.or_else(|| newly_shared.then(|| message.clone())) {
+        let changed = match committed {
+            // The stored row keeps what the listed one lacks, such as its links.
+            None if newly_shared => Some(current.query_row(
+                params![message.conversation_id, message.message_id],
+                message_from_row,
+            )?),
+            committed => committed,
+        };
+        if let Some(record) = changed {
             match written.entry(key) {
                 Entry::Occupied(mut entry) => entry.get_mut().1 = record,
                 Entry::Vacant(entry) => {

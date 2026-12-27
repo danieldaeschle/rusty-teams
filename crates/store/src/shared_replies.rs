@@ -73,6 +73,28 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_that_only_gets_the_mark_is_told_with_its_stored_links() {
+        let store = Store::open_in_memory().unwrap();
+        let links = r#"[{"url":"https://example.com"}]"#;
+        let stored = MessageRecord {
+            conversation_id: "19:a".to_owned(),
+            message_id: "r1".to_owned(),
+            reply_to_id: Some("m1".to_owned()),
+            links_json: links.to_owned(),
+            ..Default::default()
+        };
+        let listed = MessageRecord {
+            links_json: "[]".to_owned(),
+            shared_in_main: true,
+            ..stored.clone()
+        };
+        store.upsert_messages(&[stored]).unwrap();
+        let changes = store.upsert_message_changes(&[listed], false).unwrap();
+        assert_eq!(changes.updated.len(), 1);
+        assert_eq!(changes.updated[0].links_json, links);
+    }
+
+    #[test]
     fn an_older_version_of_an_edited_reply_still_tells_that_it_is_shared() {
         let store = Store::open_in_memory().unwrap();
         let older = MessageRecord {
