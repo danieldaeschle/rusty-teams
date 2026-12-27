@@ -221,7 +221,7 @@ teams participant set "8:orgid:..." --spotlight on --role presenter
 teams participant add "8:orgid:..."
 ```
 
-These are about the call that runs now. `list` answers at once, everything else waits on a card in the app, because others in the call notice it. A card does nothing any more when the call has ended, or when a person on it has left or was admitted meanwhile; the result is `stale` then. To a call of two you add one person at a time.
+These are about the call that runs now. `list` answers at once, everything else waits on a card in the app, because others in the call notice it. A card does nothing any more when the call has ended, or when a person on it has left or was admitted meanwhile; the result is `stale` then. `done` means that the call has got the request; if Teams refuses it, the app shows that in its window. To a call of two you add one person at a time.
 
 ## Agents and their runs
 

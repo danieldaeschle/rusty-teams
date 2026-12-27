@@ -547,7 +547,8 @@ pub async fn participant(verb: ParticipantVerb, printer: &mut Printer) -> Result
                     text_of(item, "state"),
                     text_of(item, "name")
                 )
-            })
+            })?;
+            printer.end(None)
         }
         ParticipantVerb::Add { people, review } => {
             let asked = json!({"people": people});

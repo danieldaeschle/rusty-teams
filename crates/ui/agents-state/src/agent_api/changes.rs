@@ -945,6 +945,10 @@ mod tests {
             role: None,
         };
 
+        let rows = app.read_with(cx, |state, _| state.call_participants_snapshot().unwrap());
+        let own: Vec<bool> = rows.participants.iter().map(|row| row.is_self).collect();
+        assert_eq!(own, [true, false], "{:?}", rows.participants);
+
         // Wrong call_id (another call is active): must do nothing and return false.
         let wrong_call = app.update(cx, |state, cx| {
             super::apply_call_participants(state, 99, &mute_ada, cx)

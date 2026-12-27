@@ -3228,8 +3228,7 @@ impl Commands {
             }
             Vec::new()
         } else {
-            let disallow_self = asked.muted.is_some() || asked.role.is_some();
-            self.resolve_snapshot_people(&snapshot, asked.people, "in_call", disallow_self)?
+            self.resolve_snapshot_people(&snapshot, asked.people, "in_call", true)?
         };
         let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
         self.propose(

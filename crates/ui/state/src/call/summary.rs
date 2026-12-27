@@ -48,6 +48,14 @@ pub struct CallSummary {
     pub recording: bool,
 }
 
+fn role_word(role: MeetingRole) -> &'static str {
+    match role {
+        MeetingRole::Organizer => "organizer",
+        MeetingRole::Presenter => "presenter",
+        MeetingRole::Attendee => "attendee",
+    }
+}
+
 impl AppState {
     pub fn call_summary(&self) -> Option<CallSummary> {
         let call = self.call.as_ref()?;
@@ -82,10 +90,26 @@ impl AppState {
             return None;
         }
         let model = &call.model;
-        let participants = model
+        // The model keeps the own entry apart from the tiles of the others.
+        let own = CallParticipantSummary {
+            id: model.own_mri.clone().unwrap_or_default(),
+            user_id: self.directory.me.as_ref().map(|me| me.user_id.clone()),
+            name: (self.directory.me.as_ref())
+                .map(|me| me.display_name.clone())
+                .unwrap_or_default(),
+            state: "in_call",
+            role: model.own_role.map(role_word),
+            muted: model.muted,
+            hand_raised: model.own_hand.is_some(),
+            spotlighted: model.own_spotlight.is_some(),
+            is_self: true,
+        };
+        let others = model
             .tiles
             .iter()
-            .filter(|tile| tile.state != TileState::Left)
+            .filter(|tile| {
+                tile.state != TileState::Left && Some(&tile.mri) != model.own_mri.as_ref()
+            })
             .map(|tile| CallParticipantSummary {
                 id: tile.mri.clone(),
                 user_id: tile.user_id.clone(),
@@ -96,17 +120,13 @@ impl AppState {
                     TileState::Invited => "invited",
                     TileState::Left => "left",
                 },
-                role: tile.role.map(|role| match role {
-                    MeetingRole::Organizer => "organizer",
-                    MeetingRole::Presenter => "presenter",
-                    MeetingRole::Attendee => "attendee",
-                }),
+                role: tile.role.map(role_word),
                 muted: tile.muted,
                 hand_raised: tile.hand.is_some(),
                 spotlighted: tile.spotlight.is_some(),
-                is_self: model.own_mri.as_deref() == Some(tile.mri.as_str()),
-            })
-            .collect();
+                is_self: false,
+            });
+        let participants = std::iter::once(own).chain(others).collect();
         Some(CallParticipantsSnapshot {
             call_id: call.id,
             title: model.title.clone(),

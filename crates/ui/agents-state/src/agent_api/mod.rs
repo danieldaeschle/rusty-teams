@@ -301,6 +301,10 @@ fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
+    // The hub belongs to the home org; a guest org has calls of its own.
+    if !Arc::ptr_eq(&api.read(cx).store, &app.read(cx).store) {
+        return;
+    }
     let active_call_id = app.read(cx).active_call_id();
     api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
