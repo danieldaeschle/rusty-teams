@@ -149,7 +149,9 @@ pub use signaling::{Callee, MeetingTarget};
 pub use sound_capture::LoopbackKind;
 pub use state::{CallSignal, CallState, EndReason};
 pub use transfer::Replacement;
-pub use video_frame::{VideoHub, VideoKey, VideoPicture};
+pub use video_frame::{
+    VideoHub, VideoKey, VideoPicture, VideoPixelFormat, VideoSurface, YuvPicture,
+};
 pub use video_layout::{TileDetail, VideoWant};
 pub use video_quality::VideoQuality;
 pub use video_send::VideoMode;
