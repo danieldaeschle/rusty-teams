@@ -2,6 +2,7 @@
 //!
 //! Run with `cargo run -p teams-core --example cache_probe -- [CONVERSATION]`.
 //! Set `CDP_ENDPOINT` to override the default browser endpoint and `DATABASE` to use a custom store path.
+//! The output has counts and times only, no names, so that it can go into an issue.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ fn open_store() -> Arc<Store> {
     Arc::new(store)
 }
 
-fn find_target(sidebar: &Sidebar, needle: &str) -> Option<(String, String)> {
+fn find_target(sidebar: &Sidebar, needle: &str) -> Option<String> {
     let lower = needle.to_lowercase();
     let chats = sidebar
         .chats
@@ -42,7 +43,7 @@ fn find_target(sidebar: &Sidebar, needle: &str) -> Option<(String, String)> {
             all.iter()
                 .find(|(_, title)| title.to_lowercase().contains(&lower))
         })
-        .cloned()
+        .map(|(id, _)| id.clone())
 }
 
 #[tokio::main]
@@ -85,14 +86,14 @@ async fn main() {
     );
 
     if let Some(needle) = std::env::args().nth(1) {
-        let (target_id, target_title) =
+        let target_id =
             find_target(&sidebar, &needle).expect("matching chat or channel in sidebar");
         let started = Instant::now();
         let cached = engine
             .open_conversation(&target_id)
             .expect("open conversation");
         println!(
-            "{target_title}: {} cached messages in {:.2} ms",
+            "conversation:    {} cached messages in {:.2} ms",
             cached.len(),
             started.elapsed().as_secs_f64() * 1000.0
         );
@@ -100,7 +101,7 @@ async fn main() {
         let started = Instant::now();
         let delta = engine.fetch_newer(&target_id).await.expect("fetch newer");
         println!(
-            "network delta: {} new, {} changed in {} ms (cached now: {})",
+            "network delta:   {} new, {} changed in {} ms (cached now: {})",
             delta.added.len(),
             delta.updated.len(),
             started.elapsed().as_millis(),
