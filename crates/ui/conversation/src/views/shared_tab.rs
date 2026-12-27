@@ -63,11 +63,15 @@ pub enum SharedCommand {
     DownloadFolder(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
+    Move(usize, u64),
+    Copy(usize, u64),
     Delete(usize, u64),
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
+    MoveSelected(u64),
+    CopySelected(u64),
     DeleteSelected(u64),
     CancelBulkDelete(u64),
     Retry,
@@ -93,6 +97,8 @@ pub struct LibraryView<'a> {
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
     pub folder_archive_available: bool,
+    pub can_move_selected: bool,
+    pub can_copy_selected: bool,
     pub can_delete_selected: bool,
     pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
@@ -368,8 +374,18 @@ fn library_row_menu(
         IconName::Link,
         SharedCommand::CopyLink(index, generation),
     ));
+    let popup = popup.item(item(
+        tr("shared_tab.copy_to"),
+        IconName::Copy,
+        SharedCommand::Copy(index, generation),
+    ));
     if let Some(generation) = mutation_generation {
         popup
+            .item(item(
+                tr("shared_tab.move_to"),
+                IconName::ArrowRight,
+                SharedCommand::Move(index, generation),
+            ))
             .item(item(
                 tr("shared_tab.rename"),
                 IconName::Pencil,
@@ -791,6 +807,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         if !view.selected.is_empty() {
             let copy = run.clone();
             let download = run.clone();
+            let move_selected = run.clone();
+            let copy_selected = run.clone();
             let delete = run.clone();
             let generation = view.generation;
             let can_copy = view.selected.iter().all(|&index| {
@@ -837,6 +855,30 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             download(SharedCommand::DownloadSelected(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-move-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::ArrowRight)
+                        .label(format!("{} ({})", tr("shared_tab.move_to"), view.selected.len()))
+                        .disabled(!view.can_move_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            move_selected(SharedCommand::MoveSelected(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-copy-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Copy)
+                        .label(format!("{} ({})", tr("shared_tab.copy_to"), view.selected.len()))
+                        .disabled(!view.can_copy_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            copy_selected(SharedCommand::CopySelected(generation), window, cx)
                         }),
                 )
                 .child(

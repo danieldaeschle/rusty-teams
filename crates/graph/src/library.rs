@@ -259,6 +259,78 @@ impl Graph {
             .map(|_| ())
     }
 
+    /// Move an item within the same drive to `destination`, verifying its version first.
+    pub async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        if !entry.can_modify_in(parent)
+            || destination.item_id.is_empty()
+            || destination.item_id == parent.item_id
+            || destination.item_id == entry.id
+        {
+            return Err(Error::LibraryItemChanged);
+        }
+        if destination.drive_id != parent.drive_id {
+            return Err(Error::Upload(
+                "moving across different libraries is not supported".into(),
+            ));
+        }
+        let e_tag = entry.e_tag.clone().ok_or(Error::LibraryItemChanged)?;
+        let url = urls::drive_item(&parent.drive_id, &entry.id);
+        let scope = Scope::graph(FILES_SCOPE);
+        let raw = self.get(&url, &scope).await?;
+        let current: DriveEntry = serde_json::from_value(raw)?;
+        if !same_library_version(parent, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let request = Request {
+            method: Method::Patch,
+            body: Some(json!({
+                "parentReference": {
+                    "driveId": destination.drive_id,
+                    "id": destination.item_id,
+                }
+            })),
+            headers: vec![("If-Match".into(), e_tag)],
+            ..Request::get(url)
+        };
+        self.session().send(request, &scope).await?;
+        Ok(())
+    }
+
+    /// Copy an item to `destination` (same drive or cross-drive).
+    pub async fn copy_library_item(
+        &self,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        if entry.drive_id.is_empty()
+            || entry.id.is_empty()
+            || destination.drive_id.is_empty()
+            || destination.item_id.is_empty()
+            || destination.item_id == entry.id
+        {
+            return Err(Error::LibraryItemChanged);
+        }
+        let request = Request::with_body(
+            Method::Post,
+            urls::drive_item_copy(&entry.drive_id, &entry.id),
+            json!({
+                "parentReference": {
+                    "driveId": destination.drive_id,
+                    "id": destination.item_id,
+                }
+            }),
+        );
+        self.session()
+            .send(request, &Scope::graph(FILES_SCOPE))
+            .await?;
+        Ok(())
+    }
+
     /// Batch deletion is for files only. A cancellation observed before
     /// submission returns false without sending a DELETE. Once submitted,
     /// await the actual result instead of claiming the operation was undone.
@@ -1105,5 +1177,132 @@ mod tests {
         let url = urls::folder_children("b!d", "01ABC");
         assert!(url.ends_with("/children?$top=200"));
         assert!(!url.contains("$select"));
+    }
+
+    async fn test_graph() -> (Graph, session::TabChannel) {
+        let tab = session::TabChannel::new(false);
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(MutationTab(tab.control.clone())),
+            session::SessionConfig {
+                native_http: false,
+                apps: &[session::App::Teams],
+                ..session::SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        (Graph::new(session), tab)
+    }
+
+    #[tokio::test]
+    async fn move_library_item_checks_version_and_patches_parent_reference() {
+        let (parent, entry) = listed_item();
+        let destination = DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "dest".into(),
+        };
+        let (graph, mut tab) = test_graph().await;
+        let current = json!({
+            "id": entry.id,
+            "name": entry.name,
+            "eTag": entry.e_tag,
+            "parentReference": { "driveId": "drive", "id": "parent" }
+        });
+        let serve = async {
+            for (method, status, response) in [("GET", 200, current), ("PATCH", 200, json!({}))] {
+                let mut command = tab.commands.recv().await.expect("expected Graph request");
+                let expression = command.params["expression"].as_str().unwrap();
+                let offset = expression.rfind(")({").unwrap() + 2;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+                let request = &payload["requests"][0];
+                assert_eq!(request["method"], method);
+                assert_eq!(request["url"], urls::drive_item("drive", "item"));
+                if method == "PATCH" {
+                    assert_eq!(
+                        request["headers"]["If-Match"],
+                        entry.e_tag.as_deref().unwrap()
+                    );
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(
+                            request["body"].as_str().unwrap()
+                        )
+                        .unwrap(),
+                        json!({"parentReference": {"driveId": "drive", "id": "dest"}})
+                    );
+                }
+                assert!(command.begin_dispatch());
+                command.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": status, "body": response}]}}
+                })));
+            }
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(graph.move_library_item(&parent, &entry, &destination), serve)
+        })
+        .await
+        .expect("scripted move did not finish");
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn move_library_item_rejects_cross_drive_or_self_destination() {
+        let (parent, entry) = listed_item();
+        let (graph, mut tab) = test_graph().await;
+        let cross_drive = DriveFolder {
+            drive_id: "d2".into(),
+            item_id: "dest".into(),
+        };
+        assert!(matches!(
+            graph.move_library_item(&parent, &entry, &cross_drive).await,
+            Err(Error::Upload(_))
+        ));
+        let into_self = DriveFolder {
+            drive_id: "drive".into(),
+            item_id: "item".into(),
+        };
+        assert!(matches!(
+            graph.move_library_item(&parent, &entry, &into_self).await,
+            Err(Error::LibraryItemChanged)
+        ));
+        assert!(matches!(
+            tab.commands.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn copy_library_item_posts_to_copy_endpoint_across_drives() {
+        let (_, entry) = listed_item();
+        let destination = DriveFolder {
+            drive_id: "d2".into(),
+            item_id: "dest".into(),
+        };
+        let (graph, mut tab) = test_graph().await;
+        let serve = async {
+            let mut command = tab.commands.recv().await.expect("expected Graph request");
+            let expression = command.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let request = &payload["requests"][0];
+            assert_eq!(request["method"], "POST");
+            assert_eq!(request["url"], urls::drive_item_copy("drive", "item"));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(request["body"].as_str().unwrap())
+                    .unwrap(),
+                json!({"parentReference": {"driveId": "d2", "id": "dest"}})
+            );
+            assert!(command.begin_dispatch());
+            command.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 202, "body": {}}]}}
+            })));
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(graph.copy_library_item(&entry, &destination), serve)
+        })
+        .await
+        .expect("scripted copy did not finish");
+        result.unwrap();
     }
 }

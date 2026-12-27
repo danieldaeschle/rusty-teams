@@ -67,6 +67,7 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod transfer_picker;
 mod thread_pane;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
