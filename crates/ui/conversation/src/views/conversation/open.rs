@@ -660,10 +660,16 @@ impl ConversationView {
             .unwrap_or_default();
         let shows = |key: &str| self.rows.borrow().iter().any(|row| row.key() == key);
         // A reply that was sent to the chat as well stands there itself.
+        // It may be further up than the rows that are loaded now.
+        let stands_in_chat = self.in_chat()
+            && (shows(message_id)
+                || store
+                    .shared_reply_ids(conversation_id)
+                    .is_ok_and(|shared| shared.contains(message_id)));
         let row_key = record
             .reply_to_id
             .clone()
-            .filter(|_| !(self.in_chat() && shows(message_id)))
+            .filter(|_| !stands_in_chat)
             .unwrap_or_else(|| message_id.to_owned());
         // A thread of a Threads channel shows in the pane, beside the posts.
         let in_chat_thread = self.in_chat()

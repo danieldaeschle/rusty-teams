@@ -3248,6 +3248,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_jump_to_an_older_reply_that_stands_in_the_chat_lands_on_the_reply(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        cx.update(|cx| {
+            let store = view.read(cx).app.read(cx).store.clone();
+            let records = store.messages(&chat_id, None, 1000).unwrap();
+            let mut reply = records
+                .into_iter()
+                .find(|record| record.message_id == "older-100")
+                .unwrap();
+            reply.message_id = "shared-reply".into();
+            reply.reply_to_id = Some("older-120".into());
+            reply.created_at += chrono::Duration::seconds(5);
+            reply.shared_in_main = true;
+            store.upsert_messages(&[reply]).unwrap();
+            view.update(cx, |view, cx| {
+                let shows = |view: &ConversationView, key: &str| {
+                    view.rows.borrow().iter().any(|row| row.key() == key)
+                };
+                assert!(
+                    !shows(view, "shared-reply"),
+                    "further up than what is loaded"
+                );
+                view.jump_to_message(&chat_id, "shared-reply", cx);
+                assert!(shows(view, "shared-reply"));
+                assert_eq!(view.highlighted_key(), Some("shared-reply"));
+                let top = view.scroller.read(cx).top_item();
+                let rows = view.rows.borrow();
+                let row = rows.iter().position(|row| row.key() == "shared-reply");
+                assert!(row.unwrap().abs_diff(top) < 12, "scrolled to it");
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn an_open_chat_follows_the_language_and_keeps_its_place(cx: &mut TestAppContext) {
         use app_base::ui_locale::LocalePreference;
 
