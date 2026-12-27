@@ -68,6 +68,7 @@ mod scheduled;
 mod send;
 mod shared;
 mod thread_pane;
+mod transcript;
 mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
@@ -395,6 +396,12 @@ pub struct ConversationView {
     context_serial: u64,
     timeline_bounds: TimelineBounds,
     post_message_bounds: PostMessageBounds,
+    transcript: Entity<transcript::Transcript>,
+    /// Whether the cached rows need to be redrawn.
+    transcript_changed: bool,
+    transcript_look: Option<transcript::TranscriptLook>,
+    /// Names shown in the typing indicator on the previous frame.
+    typing_shown: Vec<Face>,
     typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
@@ -1112,6 +1119,9 @@ impl ConversationView {
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
+        subscriptions.extend(Self::watch_transcript(&app, &recent, cx));
+        let post_message_bounds = PostMessageBounds::default();
+        let transcript = cx.new(|_| transcript::Transcript::new(post_message_bounds.clone()));
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -1159,7 +1169,11 @@ impl ConversationView {
             context_menu: None,
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
-            post_message_bounds: PostMessageBounds::default(),
+            post_message_bounds,
+            transcript,
+            transcript_changed: true,
+            transcript_look: None,
+            typing_shown: Vec::new(),
             typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
@@ -1302,6 +1316,8 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Some state changes emit an event without notifying the view.
+        self.transcript_changed |= !matches!(event, AppEvent::Typing);
         match event {
             AppEvent::Selection if self.pinned => {}
             AppEvent::ChannelPicked(channel_id) => {
@@ -1447,7 +1463,12 @@ impl ConversationView {
                 }
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
-            AppEvent::Typing => cx.notify(),
+            // Ignore repeated typing events and activity in other chats.
+            AppEvent::Typing => {
+                if self.typing_faces(cx) != self.typing_shown {
+                    cx.notify();
+                }
+            }
             // The opening build reads the scheduled messages when it lands.
             AppEvent::Scheduled if self.is_opening() => {}
             AppEvent::Scheduled => self.rebuild_in_background(cx),
@@ -1531,20 +1552,24 @@ impl ConversationView {
         }
     }
 
-    fn render_typing_line(&self, cx: &App) -> Option<AnyElement> {
-        if self.in_feed() {
-            return None;
-        }
-        let app = self.app.read(cx);
-        let faces = self
-            .current
+    fn typing_faces(&self, cx: &App) -> Vec<Face> {
+        self.current
             .as_ref()
-            .filter(|_| !self.draft_active)
-            .map(|current| app.typing.faces(current.selection.conversation_id()))
-            .unwrap_or_default();
+            .filter(|_| !self.draft_active && !self.in_feed())
+            .map(|current| {
+                let typing = &self.app.read(cx).typing;
+                typing.faces(current.selection.conversation_id())
+            })
+            .unwrap_or_default()
+    }
+
+    fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
+        self.typing_shown = self.typing_faces(cx);
+        let faces = &self.typing_shown;
         if faces.is_empty() {
             return None;
         }
+        let app = self.app.read(cx);
         let tooltip_text = typing_tooltip(
             &faces
                 .iter()
@@ -1558,7 +1583,7 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &faces, faces.len(), |face, user_id| {
+            _ => member_stack(&app.directory, faces, faces.len(), |face, user_id| {
                 opens_profile_on_avatar(face, &self.app, user_id)
             })
             .into_any_element(),
@@ -2250,6 +2275,7 @@ impl Render for ConversationView {
             }));
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
+            self.hide_transcript(cx);
             clear_typing_place(&self.typing_measure, &self.typing_pulse, window);
             return root
                 .items_center()
@@ -2318,6 +2344,25 @@ impl Render for ConversationView {
                     .ok();
             }) as QuoteJump
         });
+        let room_below = floating_bar_space
+            + if typing_line.is_some() {
+                TYPING_ROOM
+            } else if in_feed {
+                0.
+            } else {
+                COMPOSER_TOP_GAP
+            };
+        let look = transcript::TranscriptLook {
+            scroller: self.scroller.entity_id(),
+            room_below,
+            top_inset: timeline_top_inset,
+            comfy,
+            drafting,
+            detached,
+            newest_on_top,
+            playing: crate::inline_video::is_playing(cx),
+            today: chrono::Local::now().date_naive(),
+        };
         let scroller = MessageScroller::new(
             "messages",
             self.scroller.clone(),
@@ -2465,14 +2510,7 @@ impl Render for ConversationView {
                 view.update(cx, |this, cx| this.leave_detached(cx)).ok();
             })
         })
-        .with_list_style(StyleRefinement::default().pb(px(floating_bar_space
-            + if typing_line.is_some() {
-                TYPING_ROOM
-            } else if in_feed {
-                0.
-            } else {
-                COMPOSER_TOP_GAP
-            })))
+        .with_list_style(StyleRefinement::default().pb(px(room_below)))
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
@@ -2558,30 +2596,41 @@ impl Render for ConversationView {
             (None, new_post)
         };
         self.watch_feed_scroll(cx);
-        self.mark_activity_after_paint(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
-        let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
+        let alternate = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
-            draft.render_empty(&self.app.read(cx).directory, &group_name)
+            Some(draft.render_empty(&self.app.read(cx).directory, &group_name))
         } else if self.shared_active() {
-            self.render_shared(cx)
+            Some(self.render_shared(cx))
         } else if self.recap_active() {
-            self.render_recap(cx)
+            Some(self.render_recap(cx))
         } else if let Some(start) = self.notes_space() {
-            notes_space::render_notes_space(&self.app.read(cx).directory, &start)
+            Some(notes_space::render_notes_space(
+                &self.app.read(cx).directory,
+                &start,
+            ))
         } else if empty_channel {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme::text_label())
-                .text_color(theme::text_muted())
-                .child(tr("conversation.no_posts"))
-                .into_any_element()
+            Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(tr("conversation.no_posts"))
+                    .into_any_element(),
+            )
         } else {
-            scroller.into_any_element()
+            None
+        };
+        let body = if let Some(body) = alternate {
+            self.hide_transcript(cx);
+            body
+        } else {
+            self.mark_activity_after_paint(cx);
+            self.place_transcript(scroller, look, cx)
         };
         let channel_details = self.render_channel_details(cx);
         let thread_pane = self.render_thread_pane(window, cx);

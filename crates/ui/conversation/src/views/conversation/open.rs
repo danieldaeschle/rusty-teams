@@ -1000,6 +1000,7 @@ impl ConversationView {
             return;
         }
         let subscription = cx.observe(&self.scroller, |this, _, cx| {
+            this.transcript_changed = true;
             if this.feed_newest_first(cx) {
                 cx.notify();
             }
