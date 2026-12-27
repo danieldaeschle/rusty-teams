@@ -1720,6 +1720,7 @@ sidebar:
   sort: "정렬"
   sort_custom: "사용자 지정"
   sort_most_recent: "최신순"
+  sort_alphabetical: "가나다/알파벳순"
   view: "보기"
   view_all: "모두"
   view_unread_only: "읽지 않은 항목만"

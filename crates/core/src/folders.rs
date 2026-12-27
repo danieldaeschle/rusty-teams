@@ -52,6 +52,7 @@ pub struct ChatFolder {
 pub enum FolderSort {
     Custom,
     MostRecent,
+    Alphabetical,
 }
 
 impl FolderSort {
@@ -59,6 +60,7 @@ impl FolderSort {
         match self {
             FolderSort::Custom => "UserDefinedCustomOrder",
             FolderSort::MostRecent => "MostRecent",
+            FolderSort::Alphabetical => "NameAlphabetical",
         }
     }
 
@@ -67,6 +69,7 @@ impl FolderSort {
     pub fn of(sort_type: Option<&str>) -> FolderSort {
         match sort_type {
             Some("MostRecent" | "UnreadThenMostRecent") => FolderSort::MostRecent,
+            Some("NameAlphabetical") => FolderSort::Alphabetical,
             _ => FolderSort::Custom,
         }
     }

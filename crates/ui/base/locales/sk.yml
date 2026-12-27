@@ -1720,6 +1720,7 @@ sidebar:
   sort: "Zoradiť"
   sort_custom: "Vlastné"
   sort_most_recent: "Najnovšie"
+  sort_alphabetical: "Podľa abecedy"
   view: "Zobrazenie"
   view_all: "Všetko"
   view_unread_only: "Iba neprečítané"

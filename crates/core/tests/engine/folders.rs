@@ -600,7 +600,10 @@ fn folder_sort_reads_teams_values_and_remaps_unread_first() {
         FolderSort::of(Some("UnreadThenMostRecent")),
         FolderSort::MostRecent
     );
-    assert_eq!(FolderSort::of(Some("NameAlphabetical")), FolderSort::Custom);
+    assert_eq!(
+        FolderSort::of(Some("NameAlphabetical")),
+        FolderSort::Alphabetical
+    );
     assert_eq!(FolderSort::of(Some("UnreadOnly")), FolderSort::Custom);
 }
 

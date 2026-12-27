@@ -901,6 +901,7 @@ sidebar:
   sort: Sorteren
   sort_custom: Aangepast
   sort_most_recent: Meest recent
+  sort_alphabetical: "Alfabetisch"
   view: "Weergave"
   view_all: "Alles"
   view_unread_only: "Alleen ongelezen"

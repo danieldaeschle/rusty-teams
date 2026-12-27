@@ -1720,6 +1720,7 @@ sidebar:
   sort: Сортировка
   sort_custom: Вручную
   sort_most_recent: По недавним
+  sort_alphabetical: "По алфавиту"
   view: "Вид"
   view_all: "Все"
   view_unread_only: "Только непрочитанные"

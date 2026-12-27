@@ -243,9 +243,10 @@ struct SectionMenuTarget {
     read_only: bool,
 }
 
-const SECTION_SORTS: [(&str, FolderSort); 2] = [
+const SECTION_SORTS: [(&str, FolderSort); 3] = [
     ("sidebar.sort_custom", FolderSort::Custom),
     ("sidebar.sort_most_recent", FolderSort::MostRecent),
+    ("sidebar.sort_alphabetical", FolderSort::Alphabetical),
 ];
 
 const SECTION_VIEWS: [(&str, bool); 2] = [

@@ -1720,6 +1720,7 @@ sidebar:
   sort: "Sırala"
   sort_custom: "Özel"
   sort_most_recent: "En yeni"
+  sort_alphabetical: "Alfabetik"
   view: "Görünüm"
   view_all: "Tümü"
   view_unread_only: "Yalnızca okunmamış"

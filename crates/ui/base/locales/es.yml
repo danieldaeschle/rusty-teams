@@ -912,6 +912,7 @@ sidebar:
   sort: Ordenar
   sort_custom: Personalizado
   sort_most_recent: Más recientes
+  sort_alphabetical: "Alfabético"
   view: "Vista"
   view_all: "Todo"
   view_unread_only: "Solo no leídos"

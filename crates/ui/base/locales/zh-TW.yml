@@ -1720,6 +1720,7 @@ sidebar:
   sort: "排序"
   sort_custom: "自訂"
   sort_most_recent: "最近"
+  sort_alphabetical: "按字母順序"
   view: "檢視"
   view_all: "全部"
   view_unread_only: "僅未讀"

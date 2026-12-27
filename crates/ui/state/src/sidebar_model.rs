@@ -585,9 +585,23 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 })
                 .collect();
             let custom = folder.sort == FolderSort::Custom;
-            if !custom {
-                // Newest first, as the store lists chats: no activity last, then by id.
-                items.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| a.id.cmp(&b.id)));
+            match folder.sort {
+                FolderSort::Custom => {}
+                FolderSort::MostRecent => {
+                    // Newest first, as the store lists chats: no activity last, then by id.
+                    items.sort_by(|(a_at, a), (b_at, b)| {
+                        b_at.cmp(a_at).then_with(|| a.id.cmp(&b.id))
+                    });
+                }
+                FolderSort::Alphabetical => {
+                    items.sort_by(|(_, a), (_, b)| {
+                        a.title
+                            .to_lowercase()
+                            .cmp(&b.title.to_lowercase())
+                            .then_with(|| a.title.cmp(&b.title))
+                            .then_with(|| a.id.cmp(&b.id))
+                    });
+                }
             }
             let items: Vec<ChatItem> = items
                 .into_iter()
@@ -1715,6 +1729,36 @@ mod tests {
             ..input(&chats, &directory, &collapsed)
         });
         assert_eq!(item_ids(&sections[0]), vec!["b", "wordle", "a", "c"]);
+    }
+
+    #[test]
+    fn a_section_sorted_alphabetically_orders_by_title() {
+        let (directory, collapsed) = (Directory::default(), HashSet::new());
+        let chats = vec![
+            ChatRecord {
+                title: "Zeta".into(),
+                ..chat("z", "group", false)
+            },
+            ChatRecord {
+                title: "alpha".into(),
+                ..chat("a", "group", false)
+            },
+            ChatRecord {
+                title: "Beta".into(),
+                ..chat("b", "group", false)
+            },
+        ];
+        let directory = Directory {
+            folders: vec![FolderInfo {
+                sort: FolderSort::Alphabetical,
+                ..folder("work", FolderKind::UserCreated, &["z", "a", "b"])
+            }],
+            ..directory
+        };
+        let sections = build_sections(&SectionInput {
+            ..input(&chats, &directory, &collapsed)
+        });
+        assert_eq!(item_ids(&sections[0]), vec!["a", "b", "z"]);
     }
 
     #[test]

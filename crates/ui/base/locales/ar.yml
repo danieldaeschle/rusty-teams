@@ -1720,6 +1720,7 @@ sidebar:
   sort: "فرز"
   sort_custom: "مخصص"
   sort_most_recent: "الأحدث"
+  sort_alphabetical: "أبجدي"
   view: "العرض"
   view_all: "الكل"
   view_unread_only: "غير المقروءة فقط"

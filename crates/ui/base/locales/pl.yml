@@ -1720,6 +1720,7 @@ sidebar:
   sort: "Sortuj"
   sort_custom: "Niestandardowe"
   sort_most_recent: "Najnowsze"
+  sort_alphabetical: "Alfabetycznie"
   view: "Widok"
   view_all: "Wszystkie"
   view_unread_only: "Tylko nieprzeczytane"
