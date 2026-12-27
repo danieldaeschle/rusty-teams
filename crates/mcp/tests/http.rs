@@ -5125,7 +5125,7 @@ async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
     let client = harness.client().await;
     let root = tempfile::Builder::new()
         .prefix("reports")
-        .tempdir()
+        .tempdir_in(std::env::current_dir().unwrap())
         .unwrap();
     let folder = root.path().join("daily");
     let sibling = root.path().join("daily-old");
@@ -5174,6 +5174,9 @@ async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
         "Keychains/login.keychain-db",
         ".env.local",
         "signing.pem",
+        "id_ecdsa",
+        "id_dsa",
+        "private.PPK",
     ] {
         let file = folder.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -5183,6 +5186,24 @@ async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
             "pending",
             "{name}"
         );
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let hidden = folder.join("hidden");
+        std::fs::create_dir(&hidden).unwrap();
+        let file = hidden.join("plain.txt");
+        std::fs::write(&file, "private").unwrap();
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("attrib");
+        #[cfg(windows)]
+        command.arg("+H");
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("chflags");
+        #[cfg(target_os = "macos")]
+        command.arg("hidden");
+        assert!(command.arg(&hidden).status().unwrap().success());
+        assert!(AgentPolicy::attachment_folder(&hidden).is_none());
+        assert_eq!(attachment_state(&client, message(&file)).await, "pending");
     }
     assert_eq!(attachment_state(&client, message(&report)).await, "sending");
     let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
@@ -5201,7 +5222,10 @@ async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown
     let harness = Harness::start(true).await;
     let hub = &harness.hub;
     let client = harness.client().await;
-    let root = tempfile::Builder::new().prefix("charts").tempdir().unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("charts")
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
     let chart = root.path().join("chart.png");
     std::fs::write(&chart, PIXEL_PNG).unwrap();
     let mut policy = hub.saved_policy();

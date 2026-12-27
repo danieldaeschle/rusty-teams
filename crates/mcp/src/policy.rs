@@ -117,11 +117,28 @@ pub(crate) fn sensitive(path: &std::path::Path) -> bool {
             name.starts_with('.')
                 || matches!(
                     name.as_str(),
-                    "keychains" | "keychain" | "credentials" | "id_rsa" | "id_ed25519"
+                    "keychains"
+                        | "keychain"
+                        | "credentials"
+                        | "id_rsa"
+                        | "id_ed25519"
+                        | "id_ed25519_sk"
+                        | "id_ecdsa"
+                        | "id_ecdsa_sk"
+                        | "id_dsa"
+                        | "id_xmss"
                 )
-                || [".keychain", ".keychain-db", ".pem", ".p12", ".pfx", ".key"]
-                    .iter()
-                    .any(|suffix| name.ends_with(suffix))
+                || [
+                    ".keychain",
+                    ".keychain-db",
+                    ".pem",
+                    ".p12",
+                    ".pfx",
+                    ".key",
+                    ".ppk",
+                ]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
         }
         _ => false,
     })
@@ -149,6 +166,7 @@ impl AgentPolicy {
         if !real.is_dir()
             || real.parent().is_none()
             || sensitive(&real)
+            || !crate::tools::visible_folders(&real)
             || crate::without_hidden_characters(shown) != shown
         {
             return None;

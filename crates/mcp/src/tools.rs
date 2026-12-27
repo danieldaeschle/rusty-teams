@@ -3086,7 +3086,15 @@ fn read_local_file(
         // cannot be inferred from the path and hard links to a file with another name.
         *direct = file_links(&opened) == 1 && opened.metadata().is_ok_and(|m| !hidden(&m));
     }
-    read_opened(opened, limit, can_send_name)
+    let file = read_opened(opened, limit, can_send_name)?;
+    if *direct {
+        *direct = file
+            .path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+            .is_some_and(visible_folders);
+    }
+    Ok(file)
 }
 
 /// The review card names the file by the path the open file has, links followed, so nothing
@@ -3215,6 +3223,18 @@ fn file_links(file: &std::fs::File) -> u64 {
 #[cfg(not(any(unix, windows)))]
 fn file_links(_: &std::fs::File) -> u64 {
     0
+}
+
+// Called outside the hub lock, on the resolved path. A hidden ancestor also hides
+// a normally named file. Drive roots themselves can carry the Windows hidden bit.
+pub(crate) fn visible_folders(path: &Path) -> bool {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return true;
+    }
+    path.ancestors().filter(|p| p.parent().is_some()).all(|p| {
+        p.symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !hidden(&m))
+    })
 }
 
 #[cfg(windows)]
