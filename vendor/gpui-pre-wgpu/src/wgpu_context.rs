@@ -16,6 +16,7 @@ pub struct WgpuContext {
     backend: WgpuBackend,
     dual_source_blending: bool,
     color_texture_format: wgpu::TextureFormat,
+    yuv_render_target: bool,
     errors: Arc<DeviceErrorState>,
 }
 
@@ -303,6 +304,7 @@ impl WgpuContext {
             adapter.get_info().backend
         );
         let backend = WgpuBackend::Native(adapter.get_info().backend);
+        let yuv_render_target = Self::check_yuv_render_target(&adapter, color_texture_format);
 
         Self {
             instance,
@@ -312,6 +314,7 @@ impl WgpuContext {
             backend,
             dual_source_blending,
             color_texture_format,
+            yuv_render_target,
             errors,
         }
     }
@@ -402,6 +405,7 @@ impl WgpuContext {
             device.limits(),
         );
 
+        let yuv_render_target = Self::check_yuv_render_target(&adapter, color_texture_format);
         let context = Self {
             instance,
             adapter,
@@ -410,6 +414,7 @@ impl WgpuContext {
             backend,
             dual_source_blending,
             color_texture_format,
+            yuv_render_target,
             errors,
         };
         Ok(PreparedWebGraphics { context, surface })
@@ -729,6 +734,37 @@ impl WgpuContext {
 
     pub fn supports_dual_source_blending(&self) -> bool {
         self.dual_source_blending
+    }
+
+    fn check_yuv_render_target(
+        adapter: &wgpu::Adapter,
+        color_format: wgpu::TextureFormat,
+    ) -> bool {
+        if !matches!(
+            color_format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+        ) {
+            return false;
+        }
+        let color = adapter.get_texture_format_features(color_format);
+        let r8 = adapter.get_texture_format_features(wgpu::TextureFormat::R8Unorm);
+        let rg8 = adapter.get_texture_format_features(wgpu::TextureFormat::Rg8Unorm);
+        let plane_usages = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        color
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && r8.allowed_usages.contains(plane_usages)
+            && r8
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+            && rg8.allowed_usages.contains(plane_usages)
+            && rg8
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+    }
+
+    pub fn supports_yuv_render_target(&self) -> bool {
+        self.yuv_render_target
     }
 
     pub fn color_texture_format(&self) -> wgpu::TextureFormat {

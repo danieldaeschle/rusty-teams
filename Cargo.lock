@@ -481,6 +481,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "gpui-kit",
+ "gpui-pre-wgpu",
  "image",
  "log",
  "regex",
