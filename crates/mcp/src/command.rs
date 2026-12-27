@@ -409,6 +409,51 @@ async fn answer(
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("call", "transfer") => match parse(&body) {
+            Ok(asked) => commands.transfer_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "react") => match parse(&body) {
+            Ok(asked) => commands.react_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "list") => match parse(&body) {
+            Ok(asked) => commands.participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "add") => match parse(&body) {
+            Ok(asked) => commands.add_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "remove") => match parse(&body) {
+            Ok(asked) => commands.remove_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "set") => match parse(&body) {
+            Ok(asked) => commands.set_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "admit") => match parse(&body) {
+            Ok(asked) => commands.admit_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("participant", "deny") => match parse(&body) {
+            Ok(asked) => commands.deny_participants(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "list") => match parse(&body) {
+            Ok(asked) => commands.share_sources(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "start") => match parse(&body) {
+            Ok(asked) => commands.start_share(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "stop") => commands.call(AppRequest::StopShare).await,
+        ("device", "list") => match parse(&body) {
+            Ok(asked) => commands.devices(asked).await,
+            Err(error) => Err(error),
+        },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
@@ -635,6 +680,49 @@ struct StartCallAsked {
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferCallAsked {
+    person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactCallAsked {
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PeopleListAsked {
+    people: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetParticipantsAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+    #[serde(default)]
+    muted: bool,
+    #[serde(default)]
+    hand_off: bool,
+    spotlight: Option<bool>,
+    role: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AdmitParticipantsAsked {
+    #[serde(default)]
+    people: Vec<String>,
+    #[serde(default)]
+    everyone: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartShareAsked {
+    source: String,
+    sound: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3015,6 +3103,197 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    async fn ensure_active_call(&self) -> Result<(), Failure> {
+        let _ = self.call(AppRequest::Get).await?;
+        Ok(())
+    }
+
+    async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {
+        self.ensure_active_call().await?;
+        let known = self.known_people()?;
+        let person = known
+            .get(&asked.person)
+            .map(|it| ProposalMention {
+                user_id: asked.person.clone(),
+                name: it.name.clone(),
+            })
+            .ok_or_else(|| Failure::not_found("person not found"))?;
+        self.propose(String::new(), ReviewedChange::TransferCall { person })
+    }
+
+    async fn react_call(&self, asked: ReactCallAsked) -> Answer {
+        let emoji = asked.emoji.trim();
+        if emoji.is_empty() {
+            return Err(Failure::argument("name a reaction"));
+        }
+        self.ensure_active_call().await?;
+        self.propose(
+            String::new(),
+            ReviewedChange::ReactInCall {
+                emoji: emoji.to_owned(),
+            },
+        )
+    }
+
+    async fn participants(&self, asked: Page) -> Answer {
+        let items = self.call(AppRequest::Participants).await?;
+        let items = items.as_array().cloned().unwrap_or_default();
+        asked.cut(items)
+    }
+
+    async fn add_participants(&self, asked: PeopleListAsked) -> Answer {
+        if asked.people.is_empty() {
+            return Err(Failure::argument("name at least one person"));
+        }
+        self.ensure_active_call().await?;
+        let known = self.known_people()?;
+        let people = self.named(asked.people, |id| {
+            Ok(known.get(id).map(|person| person.name.clone()))
+        })?;
+        self.propose(
+            String::new(),
+            ReviewedChange::AddCallParticipants { people },
+        )
+    }
+
+    async fn resolve_call_people(&self, ids: Vec<String>) -> Result<Vec<ProposalMention>, Failure> {
+        let roster = self.call(AppRequest::Participants).await?;
+        let roster = roster.as_array().cloned().unwrap_or_default();
+        let mut people = Vec::with_capacity(ids.len());
+        for id in ids {
+            let found = roster.iter().find(|entry| {
+                entry["id"].as_str() == Some(id.as_str())
+                    || entry["user_id"].as_str() == Some(id.as_str())
+            });
+            let Some(found) = found else {
+                return Err(Failure::not_found("participant not found in this call"));
+            };
+            people.push(ProposalMention {
+                user_id: found["id"].as_str().unwrap_or(&id).to_owned(),
+                name: found["name"].as_str().unwrap_or(&id).to_owned(),
+            });
+        }
+        Ok(people)
+    }
+
+    async fn remove_participants(&self, asked: PeopleListAsked) -> Answer {
+        if asked.people.is_empty() {
+            return Err(Failure::argument("name at least one person"));
+        }
+        let people = self.resolve_call_people(asked.people).await?;
+        self.propose(
+            String::new(),
+            ReviewedChange::RemoveCallParticipants { people },
+        )
+    }
+
+    async fn set_participants(&self, asked: SetParticipantsAsked) -> Answer {
+        if asked.people.is_empty() && !asked.everyone {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        if !asked.muted && !asked.hand_off && asked.spotlight.is_none() && asked.role.is_none() {
+            return Err(Failure::argument("nothing to change"));
+        }
+        if asked.everyone && (asked.spotlight.is_some() || asked.role.is_some()) {
+            return Err(Failure::argument(
+                "--spotlight and --role need specific people",
+            ));
+        }
+        if let Some(role) = asked.role.as_deref()
+            && !matches!(role, "presenter" | "attendee")
+        {
+            return Err(Failure::argument("--role must be presenter or attendee"));
+        }
+        let people = if asked.everyone {
+            self.ensure_active_call().await?;
+            Vec::new()
+        } else {
+            self.resolve_call_people(asked.people).await?
+        };
+        self.propose(
+            String::new(),
+            ReviewedChange::SetCallParticipants {
+                people,
+                everyone: asked.everyone,
+                muted: asked.muted,
+                hand_off: asked.hand_off,
+                spotlight: asked.spotlight,
+                role: asked.role,
+            },
+        )
+    }
+
+    async fn admit_participants(&self, asked: AdmitParticipantsAsked) -> Answer {
+        if asked.people.is_empty() && !asked.everyone {
+            return Err(Failure::argument("name a person or pass --everyone"));
+        }
+        let people = if asked.everyone {
+            self.ensure_active_call().await?;
+            Vec::new()
+        } else {
+            self.resolve_call_people(asked.people).await?
+        };
+        self.propose(
+            String::new(),
+            ReviewedChange::AdmitCallParticipants {
+                people,
+                everyone: asked.everyone,
+            },
+        )
+    }
+
+    async fn deny_participants(&self, asked: PeopleListAsked) -> Answer {
+        if asked.people.is_empty() {
+            return Err(Failure::argument("name at least one person"));
+        }
+        let people = self.resolve_call_people(asked.people).await?;
+        self.propose(
+            String::new(),
+            ReviewedChange::DenyCallParticipants { people },
+        )
+    }
+
+    async fn share_sources(&self, asked: Page) -> Answer {
+        let items = self.call(AppRequest::ShareSources).await?;
+        let items = items.as_array().cloned().unwrap_or_default();
+        asked.cut(items)
+    }
+
+    async fn start_share(&self, asked: StartShareAsked) -> Answer {
+        let items = self.call(AppRequest::ShareSources).await?;
+        let items = items.as_array().cloned().unwrap_or_default();
+        let needle = asked.source.trim();
+        let found = items
+            .iter()
+            .find(|item| {
+                item["id"].as_str() == Some(needle)
+                    || item["name"]
+                        .as_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(needle))
+            })
+            .ok_or_else(|| Failure::not_found("share source not found"))?;
+        let source_id = found["id"]
+            .as_str()
+            .and_then(|id| id.parse::<u64>().ok())
+            .ok_or_else(|| Failure::not_found("share source not found"))?;
+        let name = found["name"].as_str().unwrap_or(needle).to_owned();
+        self.propose(
+            String::new(),
+            ReviewedChange::StartCallShare {
+                source_id,
+                name,
+                sound: asked.sound,
+            },
+        )
+    }
+
+    async fn devices(&self, asked: Page) -> Answer {
+        self.may_use_calls()?;
+        let items = self.ask_app(AppRequest::Devices).await?;
+        let items = items.as_array().cloned().unwrap_or_default();
+        asked.cut(items)
     }
 
     fn may_organize_meetings(&self) -> Result<(), Failure> {

@@ -103,6 +103,11 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
+        AppRequest::Participants => return Ok(participants(app.read(cx))),
+        AppRequest::ShareSources => {
+            return Ok(app.update(cx, |state, _| share_sources(state)));
+        }
+        AppRequest::Devices => return Ok(devices(app.read(cx))),
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -120,7 +125,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::SetSetting { .. }
             | AppRequest::Runs
             | AppRequest::AskToRun { .. }
-            | AppRequest::StopRun(_) => None,
+            | AppRequest::StopRun(_)
+            | AppRequest::Participants
+            | AppRequest::ShareSources
+            | AppRequest::Devices => None,
+            AppRequest::StopShare => {
+                let summary = state.call_summary();
+                if summary.is_some() {
+                    state.stop_call_share(cx);
+                }
+                summary
+            }
             AppRequest::Get => state.call_summary(),
             AppRequest::Leave => {
                 let summary = state.call_summary();
@@ -180,6 +195,108 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
         })
         .map(call_now);
     serde_json::to_value(call).map_err(|error| error.to_string())
+}
+
+fn participants(state: &AppState) -> Value {
+    let Some(items) = state.call_participants() else {
+        return Value::Null;
+    };
+    Value::Array(
+        items
+            .into_iter()
+            .map(|item| {
+                json!({
+                    "id": item.id,
+                    "user_id": item.user_id,
+                    "name": item.name,
+                    "state": item.state,
+                    "role": item.role,
+                    "muted": item.muted,
+                    "hand_raised": item.hand_raised,
+                    "spotlighted": item.spotlighted,
+                    "sharing": item.sharing,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn share_sources(state: &mut AppState) -> Value {
+    let Some(call) = state.call.as_ref() else {
+        return Value::Null;
+    };
+    if call.model.share_sources.is_empty() {
+        state.refresh_share_sources();
+    }
+    let Some(call) = state.call.as_ref() else {
+        return Value::Null;
+    };
+    let items: Vec<Value> = call
+        .model
+        .share_sources
+        .iter()
+        .map(|source| {
+            let kind = match source.kind {
+                calling::ShareKind::Screen => "screen",
+                calling::ShareKind::Window => "window",
+            };
+            json!({
+                "id": source.id.to_string(),
+                "name": source.label(),
+                "kind": kind,
+            })
+        })
+        .collect();
+    Value::Array(items)
+}
+
+fn devices(state: &AppState) -> Value {
+    let entry_id = |choice: &calling::DeviceChoice| match choice {
+        calling::DeviceChoice::SystemDefault => "default".to_owned(),
+        calling::DeviceChoice::Device(id) => id.clone(),
+    };
+    let map_entries =
+        |kind: &str, entries: Vec<calling::DeviceEntry>, selected: &calling::DeviceChoice| {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let is_selected = &entry.choice == selected;
+                    json!({
+                        "id": entry_id(&entry.choice),
+                        "name": entry.label,
+                        "kind": kind,
+                        "selected": is_selected,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+    let audio = if state.mode.demo {
+        calling::devices::DeviceLists::default()
+    } else {
+        calling::devices::list_devices(&calling::devices::shared_factory())
+    };
+    let cameras = if state.mode.demo {
+        state
+            .call
+            .as_ref()
+            .map(|call| call.model.cameras.clone())
+            .unwrap_or_default()
+    } else {
+        calling::camera::list_cameras()
+    };
+    let mut items = Vec::new();
+    items.extend(map_entries("mic", audio.input_entries(), &state.call_input));
+    items.extend(map_entries(
+        "speaker",
+        audio.output_entries(),
+        &state.call_output,
+    ));
+    items.extend(map_entries(
+        "camera",
+        calling::camera_entries(&cameras),
+        &state.call_camera,
+    ));
+    Value::Array(items)
 }
 
 fn settings(state: &AppState, cx: &App) -> Value {

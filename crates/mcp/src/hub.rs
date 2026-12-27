@@ -394,6 +394,14 @@ pub enum AppRequest {
         conversation_id: String,
         message_id: Option<String>,
     },
+    /// Participants and lobby guests of the running call.
+    Participants,
+    /// Available screen and window share sources.
+    ShareSources,
+    /// Stops active screen or window sharing.
+    StopShare,
+    /// Audio and camera devices on this machine.
+    Devices,
 }
 
 /// The running call.
@@ -526,6 +534,38 @@ pub enum ReviewedChange {
     /// Of the chat it waits in: its people ring.
     Call {
         video: bool,
+    },
+    TransferCall {
+        person: ProposalMention,
+    },
+    ReactInCall {
+        emoji: String,
+    },
+    AddCallParticipants {
+        people: Vec<ProposalMention>,
+    },
+    RemoveCallParticipants {
+        people: Vec<ProposalMention>,
+    },
+    SetCallParticipants {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+        muted: bool,
+        hand_off: bool,
+        spotlight: Option<bool>,
+        role: Option<String>,
+    },
+    AdmitCallParticipants {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+    },
+    DenyCallParticipants {
+        people: Vec<ProposalMention>,
+    },
+    StartCallShare {
+        source_id: u64,
+        name: String,
+        sound: Option<bool>,
     },
 }
 

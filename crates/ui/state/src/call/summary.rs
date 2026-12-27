@@ -6,6 +6,19 @@ use gpui_kit::Context;
 use crate::app_state::AppState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallParticipantSummary {
+    pub id: String,
+    pub user_id: Option<String>,
+    pub name: String,
+    pub state: &'static str,
+    pub role: &'static str,
+    pub muted: bool,
+    pub hand_raised: bool,
+    pub spotlighted: bool,
+    pub sharing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
     pub title: String,
     /// ringing, connecting, connected or reconnecting.
@@ -101,5 +114,41 @@ impl AppState {
         }
         cx.notify();
         Some(summary)
+    }
+
+    pub fn call_participants(&self) -> Option<Vec<CallParticipantSummary>> {
+        let call = self.call.as_ref()?;
+        let model = &call.model;
+        let items = model
+            .tiles
+            .iter()
+            .filter(|tile| !matches!(tile.state, super::model::TileState::Left))
+            .map(|tile| {
+                let state = match tile.state {
+                    super::model::TileState::Invited => "invited",
+                    super::model::TileState::Present => "connected",
+                    super::model::TileState::InLobby => "lobby",
+                    super::model::TileState::Left => "left",
+                };
+                let role = match tile.role {
+                    Some(calling::MeetingRole::Organizer) => "organizer",
+                    Some(calling::MeetingRole::Presenter) => "presenter",
+                    Some(calling::MeetingRole::Attendee) => "attendee",
+                    None => "unknown",
+                };
+                CallParticipantSummary {
+                    id: tile.mri.clone(),
+                    user_id: tile.user_id.clone(),
+                    name: tile.name.clone(),
+                    state,
+                    role,
+                    muted: tile.muted,
+                    hand_raised: tile.hand.is_some(),
+                    spotlighted: tile.spotlight.is_some(),
+                    sharing: model.screen_sharer.as_deref() == Some(tile.mri.as_str()),
+                }
+            })
+            .collect();
+        Some(items)
     }
 }

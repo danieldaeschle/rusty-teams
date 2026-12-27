@@ -110,6 +110,14 @@ impl AgentPolicy {
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
             }
+            ReviewedChange::TransferCall { .. }
+            | ReviewedChange::ReactInCall { .. }
+            | ReviewedChange::AddCallParticipants { .. }
+            | ReviewedChange::RemoveCallParticipants { .. }
+            | ReviewedChange::SetCallParticipants { .. }
+            | ReviewedChange::AdmitCallParticipants { .. }
+            | ReviewedChange::DenyCallParticipants { .. }
+            | ReviewedChange::StartCallShare { .. } => self.enabled && self.calls,
             ReviewedChange::AddFiles { channel_id, .. } => {
                 self.can_write(ConversationKind::Channel, channel_id)
             }

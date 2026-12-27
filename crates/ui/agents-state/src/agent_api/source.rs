@@ -1093,6 +1093,14 @@ impl TeamsSource for AppSource {
                         .map_err(|error| SourceError::Failed(error.to_string()));
                 }
                 ReviewedChange::Call { .. }
+                | ReviewedChange::TransferCall { .. }
+                | ReviewedChange::ReactInCall { .. }
+                | ReviewedChange::AddCallParticipants { .. }
+                | ReviewedChange::RemoveCallParticipants { .. }
+                | ReviewedChange::SetCallParticipants { .. }
+                | ReviewedChange::AdmitCallParticipants { .. }
+                | ReviewedChange::DenyCallParticipants { .. }
+                | ReviewedChange::StartCallShare { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)

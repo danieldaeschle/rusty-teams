@@ -6573,3 +6573,54 @@ async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
     assert!(error);
     assert!(text.contains("writing is turned off"), "{text}");
 }
+
+#[tokio::test]
+async fn live_call_participant_share_and_device_commands_check_permissions_and_arguments() {
+    let harness = Harness::start(true).await;
+    for (path, asked) in [
+        ("device/list", json!({})),
+        ("participant/list", json!({})),
+        ("share/list", json!({})),
+        ("share/stop", json!({})),
+        ("call/transfer", json!({"person": "user-bob"})),
+        ("call/react", json!({"emoji": "like"})),
+    ] {
+        let (status, _) = command(&harness, path, asked).await;
+        assert_eq!(status, 403, "{path}");
+    }
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        ..policy
+    });
+    for (path, asked, expected) in [
+        ("participant/set", json!({}), 400),
+        ("participant/set", json!({"everyone": true}), 400),
+        (
+            "participant/set",
+            json!({"everyone": true, "role": "presenter"}),
+            400,
+        ),
+        ("participant/admit", json!({}), 400),
+        ("participant/add", json!({"people": []}), 400),
+        ("participant/remove", json!({"people": []}), 400),
+        ("participant/deny", json!({"people": []}), 400),
+        ("call/react", json!({"emoji": "  "}), 400),
+        ("call/transfer", json!({"person": "unknown"}), 502),
+    ] {
+        let (status, answer) = command(&harness, path, asked).await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+
+    let react = mcp::ReviewedChange::ReactInCall {
+        emoji: "like".to_owned(),
+    };
+    assert!(harness.hub.policy().can_change(&react, ""));
+    let share = mcp::ReviewedChange::StartCallShare {
+        source_id: 1,
+        name: "Screen 1".to_owned(),
+        sound: Some(true),
+    };
+    assert!(harness.hub.policy().can_change(&share, ""));
+}

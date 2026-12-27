@@ -250,3 +250,18 @@ while IFS= read -r file; do teams file get "$chat" "$file" --to ./files/; done
 ```
 
 Older messages of a chat are loaded from Teams. A channel ends with what the app has stored, so open it in the app first. Files over 50 MB are refused.
+
+## Calls, participants, screen sharing and devices
+
+```bash
+teams device list
+teams participant list
+teams participant set --everyone --muted on
+teams share list
+teams share start 1 --sound
+teams share stop
+teams call react like
+teams call transfer "PERSON_ID"
+```
+
+These need **Calls** in Settings. `device list`, `participant list`, `share list` and `share stop` run at once. Actions that others in the call see or hear (`call transfer`, `call react`, `participant add|remove|set|admit|deny`, `share start`) wait on a review card in the app.

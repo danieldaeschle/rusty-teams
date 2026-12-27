@@ -188,6 +188,116 @@ pub enum CallVerb {
         #[arg(long, value_name = "off", group = "part")]
         camera: Option<Off>,
     },
+    /// Transfers the running call to somebody else. You confirm it in the app.
+    Transfer {
+        /// Person id.
+        person: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Sends a reaction in the running call. You confirm it in the app.
+    React {
+        /// Reaction name (like, heart, applause, laugh, surprised) or emoji.
+        emoji: String,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum On {
+    On,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ParticipantRole {
+    Presenter,
+    Attendee,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ParticipantVerb {
+    /// People in the running call, including lobby guests.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Invites people into the running call. You confirm it in the app.
+    Add {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Removes people from the running call. You confirm it in the app.
+    Remove {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Mutes, lowers hands, spotlights or changes roles in the running call.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        people: Vec<String>,
+        #[arg(long)]
+        everyone: bool,
+        #[arg(long, value_name = "on", group = "change")]
+        muted: Option<On>,
+        #[arg(long, value_name = "off", group = "change")]
+        hand: Option<Off>,
+        #[arg(long, value_name = "on|off", group = "change")]
+        spotlight: Option<Switch>,
+        #[arg(long, value_name = "presenter|attendee", group = "change")]
+        role: Option<ParticipantRole>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Admits waiting guests from the lobby. You confirm it in the app.
+    Admit {
+        people: Vec<String>,
+        #[arg(long)]
+        everyone: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Denies waiting guests from the lobby. You confirm it in the app.
+    Deny {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ShareVerb {
+    /// Screens and windows available to share.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
+    /// Starts sharing a screen or window. You confirm it in the app.
+    Start {
+        /// Source id or exact name, from `share list`.
+        source: String,
+        /// Also share computer sound.
+        #[arg(long)]
+        sound: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Stops sharing your screen or window.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeviceVerb {
+    /// Microphones, speakers and cameras on this machine.
+    List {
+        #[command(flatten)]
+        extents: Extents,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -439,9 +549,146 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             let off = |part: Option<Off>| part.map(|Off::Off| false);
             ("set", json!({"mic": off(mic), "camera": off(camera)}))
         }
+        CallVerb::Transfer { person, review } => {
+            let asked = json!({"person": person});
+            return write::run(&client, ["call", "transfer"], &asked, &review, printer).await;
+        }
+        CallVerb::React { emoji, review } => {
+            let asked = json!({"emoji": emoji});
+            return write::run(&client, ["call", "react"], &asked, &review, printer).await;
+        }
     };
     let call = client.ask("call", verb, &request).await?;
     printer.single(&call, fields)
+}
+
+pub async fn participant(verb: ParticipantVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ParticipantVerb::List { extents } => {
+            list(
+                &client,
+                ["participant", "list"],
+                serde_json::Map::new(),
+                &extents,
+                printer,
+                |item| {
+                    let role = text_of(item, "role");
+                    let state = text_of(item, "state");
+                    let muted = if item["muted"] == true { "  muted" } else { "" };
+                    format!(
+                        "{}\t{}\t{role}\t{state}{muted}",
+                        text_of(item, "id"),
+                        text_of(item, "name")
+                    )
+                },
+            )
+            .await
+        }
+        ParticipantVerb::Add { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "add"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Remove { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "remove"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Set {
+            people,
+            everyone,
+            muted,
+            hand,
+            spotlight,
+            role,
+            review,
+        } => {
+            let asked = json!({
+                "people": people,
+                "everyone": everyone,
+                "muted": muted.is_some(),
+                "hand_off": hand.is_some(),
+                "spotlight": spotlight.map(|value| matches!(value, Switch::On)),
+                "role": role.map(|value| match value {
+                    ParticipantRole::Presenter => "presenter",
+                    ParticipantRole::Attendee => "attendee",
+                }),
+            });
+            write::run(&client, ["participant", "set"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Admit {
+            people,
+            everyone,
+            review,
+        } => {
+            let asked = json!({"people": people, "everyone": everyone});
+            write::run(&client, ["participant", "admit"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Deny { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "deny"], &asked, &review, printer).await
+        }
+    }
+}
+
+pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ShareVerb::List { extents } => {
+            list(
+                &client,
+                ["share", "list"],
+                serde_json::Map::new(),
+                &extents,
+                printer,
+                |item| {
+                    format!(
+                        "{}\t{}\t{}",
+                        text_of(item, "id"),
+                        text_of(item, "kind"),
+                        text_of(item, "name")
+                    )
+                },
+            )
+            .await
+        }
+        ShareVerb::Start {
+            source,
+            sound,
+            review,
+        } => {
+            let asked = json!({"source": source, "sound": sound.then_some(true)});
+            write::run(&client, ["share", "start"], &asked, &review, printer).await
+        }
+        ShareVerb::Stop => {
+            let call = client.ask("share", "stop", &json!({})).await?;
+            printer.single(&call, fields)
+        }
+    }
+}
+
+pub async fn device(verb: DeviceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        DeviceVerb::List { extents } => {
+            list(
+                &client,
+                ["device", "list"],
+                serde_json::Map::new(),
+                &extents,
+                printer,
+                |item| {
+                    let mark = if item["selected"] == true { "*" } else { " " };
+                    format!(
+                        "{mark}\t{}\t{}\t{}",
+                        text_of(item, "kind"),
+                        text_of(item, "id"),
+                        text_of(item, "name")
+                    )
+                },
+            )
+            .await
+        }
+    }
 }
 
 async fn calls(

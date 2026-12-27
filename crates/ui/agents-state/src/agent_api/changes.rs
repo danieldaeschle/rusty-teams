@@ -52,6 +52,14 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
+        ReviewedChange::TransferCall { .. } => "calls.chrome.audio_call",
+        ReviewedChange::ReactInCall { .. } => "calls.chrome.video_call",
+        ReviewedChange::AddCallParticipants { .. } => "agent_api.add_people",
+        ReviewedChange::RemoveCallParticipants { .. } => "agent_api.remove_people",
+        ReviewedChange::SetCallParticipants { .. } => "common.save",
+        ReviewedChange::AdmitCallParticipants { .. } => "admit",
+        ReviewedChange::DenyCallParticipants { .. } => "deny",
+        ReviewedChange::StartCallShare { .. } => "calls.chrome.share_window",
     })
 }
 
@@ -286,6 +294,61 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
                 [people, forward.comment.clone()],
             ))
         }
+        ReviewedChange::TransferCall { person } => Some(person.name.clone()),
+        ReviewedChange::ReactInCall { emoji } => Some(emoji.clone()),
+        ReviewedChange::AddCallParticipants { people }
+        | ReviewedChange::RemoveCallParticipants { people }
+        | ReviewedChange::DenyCallParticipants { people } => {
+            let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+            Some(names.join(", "))
+        }
+        ReviewedChange::AdmitCallParticipants { people, everyone } => {
+            if *everyone {
+                Some("everyone".to_owned())
+            } else {
+                let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+                Some(names.join(", "))
+            }
+        }
+        ReviewedChange::SetCallParticipants {
+            people,
+            everyone,
+            muted,
+            hand_off,
+            spotlight,
+            role,
+        } => {
+            let target = if *everyone {
+                "everyone".to_owned()
+            } else {
+                people
+                    .iter()
+                    .map(|person| person.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let mut parts = vec![target];
+            if *muted {
+                parts.push("muted".to_owned());
+            }
+            if *hand_off {
+                parts.push("hand off".to_owned());
+            }
+            if let Some(on) = spotlight {
+                parts.push(format!("spotlight {}", if *on { "on" } else { "off" }));
+            }
+            if let Some(role) = role {
+                parts.push(format!("role {role}"));
+            }
+            Some(parts.join(" · "))
+        }
+        ReviewedChange::StartCallShare { name, sound, .. } => {
+            if sound == &Some(true) {
+                Some(format!("{name} (sound on)"))
+            } else {
+                Some(name.clone())
+            }
+        }
         ReviewedChange::Leave
         | ReviewedChange::ResetStatus
         | ReviewedChange::ClearAbsence
@@ -410,6 +473,10 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, None);
         return;
     }
+    if let Some(outcome) = apply_live_call_change(&app, &change, cx) {
+        hub.resolve_change(&id, outcome, None);
+        return;
+    }
     let Some(engine) = engine else {
         hub.resolve_change(&id, ChangeOutcome::Done, None);
         return;
@@ -476,6 +543,186 @@ fn run(
             Err(error) => Err(short_error(&error)),
         }
     })
+}
+
+fn apply_live_call_change(
+    app: &Entity<AppState>,
+    change: &ReviewedChange,
+    cx: &mut App,
+) -> Option<ChangeOutcome> {
+    let outcome = match change {
+        ReviewedChange::TransferCall { person } => app.update(cx, |state, cx| {
+            let candidate = state.transfer_candidates().into_iter().find(|it| {
+                it.user_id.as_deref() == Some(person.user_id.as_str()) || it.mri == person.user_id
+            });
+            let Some(candidate) = candidate else {
+                return ChangeOutcome::Failed;
+            };
+            state.transfer_call_blind(candidate, cx);
+            ChangeOutcome::Done
+        }),
+        ReviewedChange::ReactInCall { emoji } => app.update(cx, |state, cx| {
+            let Some(reaction) = calling::Reaction::from_name(emoji) else {
+                return ChangeOutcome::Failed;
+            };
+            if state.call.is_none() {
+                return ChangeOutcome::Failed;
+            }
+            state.send_call_reaction(reaction, cx);
+            ChangeOutcome::Done
+        }),
+        ReviewedChange::AddCallParticipants { people } => app.update(cx, |state, cx| {
+            if state.call.is_none() {
+                return ChangeOutcome::Failed;
+            }
+            let candidates = state.invite_candidates();
+            let mut any = false;
+            for person in people {
+                if let Some(candidate) = candidates.iter().find(|it| {
+                    it.user_id.as_deref() == Some(person.user_id.as_str())
+                        || it.mri == person.user_id
+                }) {
+                    state.invite_call_person(candidate.clone(), cx);
+                    any = true;
+                }
+            }
+            if any {
+                ChangeOutcome::Done
+            } else {
+                ChangeOutcome::Failed
+            }
+        }),
+        ReviewedChange::RemoveCallParticipants { people } => app.update(cx, |state, cx| {
+            let mris = matching_mris(state, people);
+            if mris.is_empty() {
+                return ChangeOutcome::Failed;
+            }
+            for mri in mris {
+                state.remove_call_participant(mri, cx);
+            }
+            ChangeOutcome::Done
+        }),
+        ReviewedChange::SetCallParticipants {
+            people,
+            everyone,
+            muted,
+            hand_off,
+            spotlight,
+            role,
+        } => app.update(cx, |state, cx| {
+            if state.call.is_none() {
+                return ChangeOutcome::Failed;
+            }
+            if *everyone {
+                if *muted {
+                    state.mute_all_call(cx);
+                }
+                if *hand_off {
+                    state.lower_all_call_hands(cx);
+                }
+                return ChangeOutcome::Done;
+            }
+            let mris = matching_mris(state, people);
+            if mris.is_empty() {
+                return ChangeOutcome::Failed;
+            }
+            let parsed_role = role.as_deref().and_then(|value| match value {
+                "presenter" => Some(calling::MeetingRole::Presenter),
+                "attendee" => Some(calling::MeetingRole::Attendee),
+                _ => None,
+            });
+            for mri in mris {
+                if *muted {
+                    state.mute_call_participant(mri.clone(), cx);
+                }
+                if *hand_off {
+                    state.lower_call_hand(mri.clone(), cx);
+                }
+                if let Some(want_spotlight) = spotlight {
+                    let is_now = state
+                        .call
+                        .as_ref()
+                        .is_some_and(|call| call.model.is_spotlighted(&mri));
+                    if is_now != *want_spotlight {
+                        state.toggle_call_spotlight(mri.clone(), cx);
+                    }
+                }
+                if let Some(role) = parsed_role {
+                    state.set_call_role(mri, role, cx);
+                }
+            }
+            ChangeOutcome::Done
+        }),
+        ReviewedChange::AdmitCallParticipants { people, everyone } => {
+            app.update(cx, |state, cx| {
+                if state.call.is_none() {
+                    return ChangeOutcome::Failed;
+                }
+                if *everyone {
+                    state.admit_all_call_guests(cx);
+                    return ChangeOutcome::Done;
+                }
+                let mris = matching_mris(state, people);
+                if mris.is_empty() {
+                    return ChangeOutcome::Failed;
+                }
+                for mri in mris {
+                    state.admit_call_guest(mri, cx);
+                }
+                ChangeOutcome::Done
+            })
+        }
+        ReviewedChange::DenyCallParticipants { people } => app.update(cx, |state, cx| {
+            let mris = matching_mris(state, people);
+            if mris.is_empty() {
+                return ChangeOutcome::Failed;
+            }
+            for mri in mris {
+                state.deny_call_guest(mri, cx);
+            }
+            ChangeOutcome::Done
+        }),
+        ReviewedChange::StartCallShare {
+            source_id, sound, ..
+        } => app.update(cx, |state, cx| {
+            let source = state.call.as_ref().and_then(|call| {
+                call.model
+                    .share_sources
+                    .iter()
+                    .find(|it| it.id == *source_id)
+                    .cloned()
+            });
+            let Some(source) = source else {
+                return ChangeOutcome::Failed;
+            };
+            if let Some(on) = sound {
+                state.set_call_share_sound(*on, cx);
+            }
+            state.start_call_share(source, cx);
+            ChangeOutcome::Done
+        }),
+        _ => return None,
+    };
+    Some(outcome)
+}
+
+fn matching_mris(state: &AppState, people: &[mcp::ProposalMention]) -> Vec<String> {
+    let Some(call) = state.call.as_ref() else {
+        return Vec::new();
+    };
+    people
+        .iter()
+        .filter_map(|person| {
+            call.model
+                .tiles
+                .iter()
+                .find(|tile| {
+                    tile.mri == person.user_id
+                        || tile.user_id.as_deref() == Some(person.user_id.as_str())
+                })
+                .map(|tile| tile.mri.clone())
+        })
+        .collect()
 }
 
 #[cfg(test)]
