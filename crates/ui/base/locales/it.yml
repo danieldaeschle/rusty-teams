@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Non sei disponibile"
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
     rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
+    options_not_set: "Non è stato possibile impostare tutte le opzioni della riunione. Apri la riunione per controllarle."
     optional_people: "Partecipanti facoltativi"
     add_optional: "Aggiungi partecipante facoltativo"
     reminder: "Promemoria"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
     choice:
+      default: "Predefinito"
       everyone: Tutti
       in_meeting_only: Solo durante la riunione
       "off": Disattivato

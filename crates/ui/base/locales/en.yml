@@ -959,6 +959,7 @@ calls:
     you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
+    options_not_set: "Not all options of the meeting could be set. Open the meeting to check them."
     optional_people: "Optional attendees"
     add_optional: "Add optional attendee"
     reminder: "Reminder"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Who can bypass the lobby"
     chat: "Meeting chat"
     choice:
+      default: "Default"
       everyone: "Everyone"
       in_meeting_only: "In-meeting only"
       off: "Off"

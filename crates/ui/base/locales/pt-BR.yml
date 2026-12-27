@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Você não está disponível"
     rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
     rooms_not_booked: "Reunião criada, mas nenhum calendário do Outlook a salvou, então as salas podem não estar reservadas. %{url}"
+    options_not_set: "Não foi possível definir todas as opções da reunião. Abra a reunião para verificá-las."
     optional_people: "Participantes opcionais"
     add_optional: "Adicionar participante opcional"
     reminder: "Lembrete"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat da reunião"
     choice:
+      default: "Padrão"
       everyone: "Todos"
       in_meeting_only: "Somente durante a reunião"
       off: "Desativado"

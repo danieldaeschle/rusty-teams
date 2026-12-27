@@ -959,6 +959,7 @@ calls:
     you_unavailable: "시간이 안 됩니다"
     rooms_series_hint: "가용성은 첫 번째 모임 기준입니다. 종료 날짜가 없는 되풀이 모임은 회의실에서 거절할 수 있습니다."
     rooms_not_booked: "모임을 만들었지만 Outlook 일정에 저장되지 않아 회의실이 예약되지 않았을 수 있습니다. %{url}"
+    options_not_set: "모임의 일부 옵션을 설정하지 못했습니다. 모임을 열어 확인하세요."
     optional_people: "선택적 참석자"
     add_optional: "선택적 참석자 추가"
     reminder: "미리 알림"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "누가 대기실를 우회할 수 있나요?"
     chat: "모임 채팅"
     choice:
+      default: "기본값"
       everyone: "모든 사용자"
       in_meeting_only: "모임 중에만"
       off: "끄기"

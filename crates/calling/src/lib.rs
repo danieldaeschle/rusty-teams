@@ -129,7 +129,7 @@ pub use error::{Error, Result};
 pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDetails};
 pub use hold::HoldState;
 pub use level::SpeakingDetector;
-pub use meeting_options::{MeetingOptions, OptionWrite};
+pub use meeting_options::{MeetingOptions, OptionPicks, OptionWrite};
 pub use meeting_timer::{
     DEFAULT_TIMER_DURATION_MS, MAX_TIMER_DURATION_MS, MIN_TIMER_DURATION_MS, MeetingTimerAction,
     MeetingTimerState, TimerStatus, TimerTone, format_countdown, now_epoch_ms,

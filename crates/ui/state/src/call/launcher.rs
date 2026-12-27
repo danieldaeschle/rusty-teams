@@ -21,7 +21,39 @@ const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+const NEW_MEETING_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const NEW_MEETING_LIMIT: Duration = Duration::from_secs(20);
 const START_RETRY_STEADY: Duration = Duration::from_secs(10);
+
+async fn new_meeting_options(
+    session: &session::Session,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+) -> Result<(calling::MeetingTarget, calling::MeetingOptions), String> {
+    let join_url = match (join_url, event_id) {
+        (Some(join_url), _) => join_url.to_owned(),
+        (None, Some(event_id)) => {
+            let event = chatsvc::Calendar::new(session)
+                .event_details(event_id, None)
+                .await
+                .map_err(|error| error.to_string())?;
+            let join_url = event["onlineMeeting"]["joinUrl"].as_str();
+            join_url.ok_or("no join link yet")?.to_owned()
+        }
+        (None, None) => return Err("no join link".to_owned()),
+    };
+    let target = calling::breakout::target_from_join_url(&join_url)
+        .ok_or("the join link does not name the meeting")?;
+    let current = calling::meeting_options::fetch(session, &target)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((target, current))
+}
+
 pub(super) fn not_ready() -> String {
     app_base::ui_locale::tr("calls.notice.service_unreachable")
 }
@@ -674,6 +706,36 @@ impl CallLauncher {
         calling::meeting_options::save(&session, target, changes)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    /// Sets the picked options of a meeting that was just created. Teams may not know a new
+    /// meeting for a moment, and Outlook may add its link later, so reading is tried again.
+    pub async fn set_new_meeting_options(
+        &self,
+        event_id: Option<&str>,
+        join_url: Option<&str>,
+        picks: &calling::OptionPicks,
+    ) -> Result<(), String> {
+        let work = async {
+            let session = self.ready_engine().await?.session();
+            let mut waits = NEW_MEETING_WAITS.into_iter();
+            let (target, current) = loop {
+                match new_meeting_options(&session, event_id, join_url).await {
+                    Ok(found) => break found,
+                    Err(error) => match waits.next() {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => return Err(error),
+                    },
+                }
+            };
+            calling::meeting_options::save_picks(&session, &target, &current, picks)
+                .await
+                .map_err(|error| error.to_string())
+        };
+        // The form waits for this, and the meeting exists already.
+        tokio::time::timeout(NEW_MEETING_LIMIT, work)
+            .await
+            .unwrap_or_else(|_| Err("setting the options took too long".to_owned()))
     }
 
     pub async fn change_calendar_event(
