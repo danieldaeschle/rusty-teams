@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Excluir coluna"
     delete_table: "Excluir tabela"
   code_plain_text: "Texto sem formatação"
+  code_auto_detect_language: "Detectar idioma automaticamente"
 fun_picker:
   popular: "Populares"
   recent: "Usados recentemente"
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "Salvando..."
   save_failed: "Não foi possível salvar as configurações de ausência temporária"
   conflict: "As configurações de ausência temporária foram alteradas no Outlook. As configurações mais recentes foram recarregadas."
+voice_note:
+  play: "Reproduzir mensagem de voz"
+  pause: "Pausar"
+  loading: "Carregando mensagem de voz"
+  retry: "Tentar novamente"
+  failed: "Não foi possível reproduzir a mensagem de voz"
+  position: "Posição na mensagem de voz"

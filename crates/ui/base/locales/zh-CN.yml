@@ -2354,6 +2354,7 @@ composer:
     delete_column: "删除列"
     delete_table: "删除表格"
   code_plain_text: "纯文本"
+  code_auto_detect_language: "自动检测语言"
 fun_picker:
   popular: 热门
   recent: 最近使用
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "正在保存..."
   save_failed: "无法保存外出设置"
   conflict: "外出设置已在 Outlook 中更改。已重新加载最新设置。"
+voice_note:
+  play: "播放语音消息"
+  pause: "暂停"
+  loading: "正在加载语音消息"
+  retry: "重试"
+  failed: "无法播放语音消息"
+  position: "语音消息中的位置"

@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
   code_plain_text: "Nur Text"
+  code_auto_detect_language: "Sprache automatisch erkennen"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
@@ -3367,3 +3368,10 @@ out_of_office:
   saving: "Wird gespeichert..."
   save_failed: "Abwesenheitseinstellungen konnten nicht gespeichert werden"
   conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Die aktuellen Einstellungen wurden neu geladen."
+voice_note:
+  play: "Sprachnachricht abspielen"
+  pause: "Anhalten"
+  loading: "Sprachnachricht wird geladen"
+  retry: "Erneut versuchen"
+  failed: "Die Sprachnachricht lässt sich nicht abspielen"
+  position: "Stelle in der Sprachnachricht"

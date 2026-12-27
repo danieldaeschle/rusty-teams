@@ -2354,6 +2354,7 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  code_auto_detect_language: "Dili otomatik algıla"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "Kaydediliyor..."
   save_failed: "Ofis dışında ayarları kaydedilemedi"
   conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."
+voice_note:
+  play: "Sesli mesajı oynat"
+  pause: "Duraklat"
+  loading: "Sesli mesaj yükleniyor"
+  retry: "Yeniden dene"
+  failed: "Sesli mesaj oynatılamıyor"
+  position: "Sesli mesajdaki konum"

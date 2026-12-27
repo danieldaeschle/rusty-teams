@@ -2354,6 +2354,7 @@ composer:
     delete_column: "Xóa cột"
     delete_table: "Xóa bảng"
   code_plain_text: "Văn bản thuần"
+  code_auto_detect_language: "Tự động phát hiện ngôn ngữ"
 fun_picker:
   popular: "Phổ biến"
   recent: "Dùng gần đây"
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "Đang lưu..."
   save_failed: "Không lưu được cài đặt vắng mặt"
   conflict: "Cài đặt vắng mặt đã thay đổi trong Outlook. Đã tải lại cài đặt mới nhất."
+voice_note:
+  play: "Phát tin nhắn thoại"
+  pause: "Tạm dừng"
+  loading: "Đang tải tin nhắn thoại"
+  retry: "Thử lại"
+  failed: "Không thể phát tin nhắn thoại"
+  position: "Vị trí trong tin nhắn thoại"

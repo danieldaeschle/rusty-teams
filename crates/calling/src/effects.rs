@@ -13,7 +13,7 @@ use crate::luma_effects::{
 };
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine, tighten_edges};
-use crate::motion::{LumaGrid, propagate};
+use crate::motion::{GRID_WIDTH, LumaGrid, propagate};
 use crate::send_control::fit_max_fs;
 use crate::standout::Cutout;
 
@@ -336,7 +336,7 @@ impl EffectsStage {
         let Some(masks) = self.masks.as_mut() else {
             return false;
         };
-        let fresh = masks.refresh(|| copy_frame(buffer));
+        let fresh = masks.refresh(|| frame_for_mask(buffer));
         if masks.mask().is_empty() {
             self.shown = Mask::default();
             self.outgoing_shown = None;
@@ -534,6 +534,59 @@ impl Drop for EffectsThread {
             });
         }
     }
+}
+
+/// Minimum input dimensions needed by the platform's segmentation backend so downscaling
+/// before copying to the mask worker never upscales inside inference.
+#[cfg(target_os = "macos")]
+const MASK_MIN_DIMENSIONS: (usize, usize) = (512, 288);
+#[cfg(not(target_os = "macos"))]
+const MASK_MIN_DIMENSIONS: (usize, usize) = (320, 192);
+
+/// Picks the smallest even `(width, height)` below `(source_width, source_height)` that stays at
+/// or above `min_dimensions` and yields the exact same [`LumaGrid`] cell dimensions as the source
+/// frame so motion-flow propagation matches without resizing or truncation shift.
+fn mask_frame_dimensions(
+    source_width: u32,
+    source_height: u32,
+    (min_width, min_height): (usize, usize),
+) -> Option<(u32, u32)> {
+    let (width, height) = (source_width as usize, source_height as usize);
+    let source_factor = (width / GRID_WIDTH).max(1);
+    if source_factor <= 1 {
+        return None;
+    }
+    let (grid_width, grid_height) = (width / source_factor, height / source_factor);
+    if grid_width * source_factor != width || grid_height * source_factor != height {
+        return None;
+    }
+    for factor in 1..source_factor {
+        let target_width = grid_width * factor;
+        let target_height = grid_height * factor;
+        if target_width < min_width || target_height < min_height {
+            continue;
+        }
+        if !target_width.is_multiple_of(2) || !target_height.is_multiple_of(2) {
+            continue;
+        }
+        let target_factor = (target_width / GRID_WIDTH).max(1);
+        if target_factor == factor
+            && target_width / target_factor == grid_width
+            && target_height / target_factor == grid_height
+        {
+            return Some((target_width as u32, target_height as u32));
+        }
+    }
+    None
+}
+
+fn frame_for_mask(buffer: &I420Buffer) -> I420Buffer {
+    if let Some((width, height)) =
+        mask_frame_dimensions(buffer.width(), buffer.height(), MASK_MIN_DIMENSIONS)
+    {
+        return buffer.scale(width as i32, height as i32);
+    }
+    copy_frame(buffer)
 }
 
 fn copy_frame(buffer: &I420Buffer) -> I420Buffer {
@@ -1789,5 +1842,68 @@ mod tests {
         assert_eq!(at_start.alpha[0], 64);
         assert_eq!(at_mid.alpha[0], 32);
         assert_eq!(at_end.alpha[0], 0);
+    }
+
+    /// The worker measures the scaled frame and the stage the whole one, so both must see the
+    /// same picture: a difference would look like movement and let the mask drift.
+    #[test]
+    fn the_scaled_frame_measures_like_the_whole_one() {
+        let textured = |shift: usize| {
+            let (width, height) = (1280, 720);
+            let mut frame = I420Buffer::new(width, height);
+            let (plane, _, _) = frame.data_mut();
+            for (at, value) in plane.iter_mut().enumerate() {
+                let (x, y) = (at % width as usize + shift, at / width as usize);
+                let wave = (x as f32 / 37.).sin() + (y as f32 / 23.).cos();
+                *value = (128. + 50. * wave) as u8;
+            }
+            frame
+        };
+        let difference = |a: &LumaGrid, b: &LumaGrid| {
+            let pairs = a.values.iter().zip(&b.values);
+            pairs.map(|(a, b)| (a - b).abs()).fold(0., f32::max)
+        };
+        let still = textured(0);
+        let whole = LumaGrid::of(&still);
+        let scaled = LumaGrid::of(&frame_for_mask(&still));
+        assert!(difference(&whole, &scaled) < 2.);
+        let moved = LumaGrid::of(&textured(16));
+        assert!(difference(&whole, &moved) > 10.);
+        assert!((difference(&whole, &moved) - difference(&scaled, &moved)).abs() < 2.);
+    }
+
+    #[test]
+    fn frame_for_mask_downscales_hd_frames_while_preserving_luma_grid_dimensions() {
+        for (width, height) in [(1920, 1080), (1280, 720), (640, 480), (64, 36)] {
+            let source = I420Buffer::new(width, height);
+            let reduced = frame_for_mask(&source);
+            let source_grid = LumaGrid::of(&source);
+            let reduced_grid = LumaGrid::of(&reduced);
+            assert_eq!(
+                (reduced_grid.width, reduced_grid.height),
+                (source_grid.width, source_grid.height),
+                "grid dimensions must match for {width}x{height}"
+            );
+            assert_eq!(reduced.width() % 2, 0);
+            assert_eq!(reduced.height() % 2, 0);
+        }
+        assert_eq!(
+            mask_frame_dimensions(1920, 1080, (320, 192)),
+            Some((480, 270))
+        );
+        assert_eq!(
+            mask_frame_dimensions(1280, 720, (320, 192)),
+            Some((480, 270))
+        );
+        assert_eq!(
+            mask_frame_dimensions(1280, 720, (512, 288)),
+            Some((640, 360))
+        );
+        assert_eq!(
+            mask_frame_dimensions(640, 480, (320, 192)),
+            Some((320, 240))
+        );
+        assert_eq!(mask_frame_dimensions(640, 480, (512, 288)), None);
+        assert_eq!(mask_frame_dimensions(1366, 768, (320, 192)), None);
     }
 }

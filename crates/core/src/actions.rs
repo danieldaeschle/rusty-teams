@@ -375,7 +375,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Own and not deleted. Chat messages, channel posts and channel replies alike.
     pub fn can_edit(&self, record: &MessageRecord) -> bool {
-        self.is_own(record)
+        crate::stored::can_edit(record, &self.my_stored_id())
     }
 
     pub fn can_delete(&self, record: &MessageRecord) -> bool {
@@ -383,13 +383,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn is_own(&self, record: &MessageRecord) -> bool {
-        let my_user_id = self
-            .store
-            .meta(META_USER_ID)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        crate::stored::can_edit(record, &my_user_id)
+        crate::stored::can_delete(record, &self.my_stored_id())
+    }
+
+    fn my_stored_id(&self) -> String {
+        let stored = self.store.meta(META_USER_ID);
+        stored.ok().flatten().unwrap_or_default()
     }
 
     pub async fn post_to_channel(

@@ -2354,6 +2354,7 @@ composer:
     delete_column: Elimina colonna
     delete_table: Elimina tabella
   code_plain_text: Testo semplice
+  code_auto_detect_language: "Rileva automaticamente la lingua"
 fun_picker:
   popular: Popolari
   recent: Usati di recente
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "Salvataggio..."
   save_failed: "Impossibile salvare le impostazioni di fuori sede"
   conflict: "Le impostazioni di fuori sede sono cambiate in Outlook. Sono state ricaricate le impostazioni più recenti."
+voice_note:
+  play: "Riproduci messaggio vocale"
+  pause: "Pausa"
+  loading: "Caricamento del messaggio vocale"
+  retry: "Riprova"
+  failed: "Impossibile riprodurre il messaggio vocale"
+  position: "Posizione nel messaggio vocale"

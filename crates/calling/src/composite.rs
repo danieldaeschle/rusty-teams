@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::camera::i420_from_rgba;
 use crate::mask::{Axis, axis};
-use crate::matte::{Matte, box_filter};
+use crate::matte::{BoxScratch, Matte, box_filter_into};
 
 pub(crate) const BACKGROUND_SCALE: usize = 4;
 const BLUR_RADIUS: usize = 3;
@@ -17,19 +18,19 @@ pub(crate) const WRAP_PASSES: usize = 2;
 pub(crate) const WRAP_STRENGTH: f32 = 0.3;
 const MAX_BANDS: usize = 4;
 
-struct Grid {
-    values: Vec<f32>,
+struct Grid<'a> {
+    values: Cow<'a, [f32]>,
     width: usize,
     across: Axis,
     down: Axis,
 }
 
-impl Grid {
+impl<'a> Grid<'a> {
     fn new(
-        values: Vec<f32>,
+        values: Cow<'a, [f32]>,
         (width, height): (usize, usize),
         (plane_width, plane_height): (usize, usize),
-    ) -> Grid {
+    ) -> Grid<'a> {
         Grid {
             values,
             width,
@@ -89,10 +90,28 @@ fn cell_means(
     (small, small_width, small_height)
 }
 
-fn blurred(values: &[f32], width: usize, height: usize, radius: usize, passes: usize) -> Vec<f32> {
-    (0..passes).fold(values.to_vec(), |current, _| {
-        box_filter(&current, width, height, radius)
-    })
+fn blurred_with_scratch(
+    values: &[f32],
+    scratch: &mut BoxScratch,
+    width: usize,
+    height: usize,
+    radius: usize,
+    passes: usize,
+) -> Vec<f32> {
+    if passes == 0 {
+        return values.to_vec();
+    }
+    let mut current = vec![0f32; values.len()];
+    box_filter_into(values, &mut current, scratch, width, height, radius);
+    if passes == 1 {
+        return current;
+    }
+    let mut next = vec![0f32; values.len()];
+    for _ in 1..passes {
+        box_filter_into(&current, &mut next, scratch, width, height, radius);
+        std::mem::swap(&mut current, &mut next);
+    }
+    current
 }
 
 fn dilated(values: &[f32], width: usize, height: usize) -> Vec<f32> {
@@ -163,12 +182,21 @@ impl PersonGrid {
             .iter()
             .map(|&alpha| (1. - alpha / 255.).powi(2))
             .collect();
-        let blurred_weight = blurred(&weight, width, height, radius, passes);
+        let mut scratch = BoxScratch::default();
+        let blurred_weight =
+            blurred_with_scratch(&weight, &mut scratch, width, height, radius, passes);
         let wide = wrap.then(|| {
-            blurred(&person, width, height, WRAP_RADIUS, WRAP_PASSES)
-                .iter()
-                .map(|alpha| alpha / 255.)
-                .collect()
+            blurred_with_scratch(
+                &person,
+                &mut scratch,
+                width,
+                height,
+                WRAP_RADIUS,
+                WRAP_PASSES,
+            )
+            .iter()
+            .map(|alpha| alpha / 255.)
+            .collect()
         });
         PersonGrid {
             width,
@@ -206,9 +234,24 @@ pub(crate) fn estimate_from_means(
         .zip(&person.weight)
         .map(|(value, weight)| value * weight)
         .collect();
+    let mut scratch = BoxScratch::default();
     let (weighted, plain) = (
-        blurred(&weighted, small_width, small_height, radius, passes),
-        blurred(values, small_width, small_height, radius, passes),
+        blurred_with_scratch(
+            &weighted,
+            &mut scratch,
+            small_width,
+            small_height,
+            radius,
+            passes,
+        ),
+        blurred_with_scratch(
+            values,
+            &mut scratch,
+            small_width,
+            small_height,
+            radius,
+            passes,
+        ),
     );
     weighted
         .iter()
@@ -254,6 +297,7 @@ impl PicturePlanes {
             copy(plane_u, stride_u, chroma_width, chroma_height),
             copy(plane_v, stride_v, chroma_width, chroma_height),
         ];
+        let mut scratch = BoxScratch::default();
         let soft = std::array::from_fn(|index| {
             let (plane_width, plane_height, factor) = if index == 0 {
                 (width, height, BACKGROUND_SCALE)
@@ -268,7 +312,14 @@ impl PicturePlanes {
                 factor,
             );
             (
-                blurred(&values, small_width, small_height, BLUR_RADIUS, BLUR_PASSES),
+                blurred_with_scratch(
+                    &values,
+                    &mut scratch,
+                    small_width,
+                    small_height,
+                    BLUR_RADIUS,
+                    BLUR_PASSES,
+                ),
                 small_width,
                 small_height,
             )
@@ -294,8 +345,8 @@ pub enum Backdrop<'a> {
 
 struct PlaneJob<'a> {
     matte: &'a Matte,
-    estimate: Grid,
-    picture: Option<(&'a [u8], Grid, Grid)>,
+    estimate: Grid<'a>,
+    picture: Option<(&'a [u8], Grid<'a>, Grid<'a>)>,
 }
 
 impl PlaneJob<'_> {
@@ -354,26 +405,30 @@ fn plane_job<'a>(
     stride: usize,
     matte: &'a Matte,
     factor: usize,
-    person: &PersonGrid,
+    person: &'a PersonGrid,
     reach: (usize, usize),
-    picture: Option<(&'a [u8], &(Vec<f32>, usize, usize))>,
+    picture: Option<(&'a [u8], &'a (Vec<f32>, usize, usize))>,
 ) -> PlaneJob<'a> {
     let size = (matte.width, matte.height);
     let estimate = background_estimate(plane, stride, size, factor, person, reach);
     let picture = picture.map(|(planar, (soft, soft_width, soft_height))| {
-        let wide = person
-            .wide
-            .clone()
-            .unwrap_or_else(|| vec![0.; person.width * person.height]);
+        let wide = match &person.wide {
+            Some(wide) => Cow::Borrowed(wide.as_slice()),
+            None => Cow::Owned(vec![0.; person.width * person.height]),
+        };
         (
             planar,
-            Grid::new(soft.clone(), (*soft_width, *soft_height), size),
+            Grid::new(
+                Cow::Borrowed(soft.as_slice()),
+                (*soft_width, *soft_height),
+                size,
+            ),
             Grid::new(wide, (person.width, person.height), size),
         )
     });
     PlaneJob {
         matte,
-        estimate: Grid::new(estimate, (person.width, person.height), size),
+        estimate: Grid::new(Cow::Owned(estimate), (person.width, person.height), size),
         picture,
     }
 }

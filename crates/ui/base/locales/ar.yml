@@ -2354,6 +2354,7 @@ composer:
     delete_column: "حذف عمود"
     delete_table: "حذف جدول"
   code_plain_text: "نص عادي"
+  code_auto_detect_language: "الكشف التلقائي عن اللغة"
 fun_picker:
   popular: شائع
   recent: مستخدم مؤخرًا
@@ -3366,3 +3367,10 @@ out_of_office:
   saving: "جارٍ الحفظ..."
   save_failed: "تعذر حفظ إعدادات خارج المكتب"
   conflict: "تغيرت إعدادات خارج المكتب في Outlook. أُعيد تحميل أحدث الإعدادات."
+voice_note:
+  play: "تشغيل الرسالة الصوتية"
+  pause: "إيقاف مؤقت"
+  loading: "جارٍ تحميل الرسالة الصوتية"
+  retry: "إعادة المحاولة"
+  failed: "تعذّر تشغيل الرسالة الصوتية"
+  position: "الموضع في الرسالة الصوتية"
