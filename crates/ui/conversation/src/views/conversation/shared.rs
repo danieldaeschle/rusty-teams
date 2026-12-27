@@ -103,7 +103,8 @@ struct BulkDeletePlan {
 struct PendingUploadConflict {
     folder: DriveFolder,
     file_name: String,
-    bytes: Vec<u8>,
+    /// Shared: the dialog keeps a copy for each button, and a file can have 250 MB.
+    bytes: Arc<Vec<u8>>,
     existing: DriveEntry,
 }
 
@@ -2168,7 +2169,7 @@ impl ConversationView {
                             UploadOutcome::Conflict(PendingUploadConflict {
                                 folder: folder.clone(),
                                 file_name,
-                                bytes: file.bytes,
+                                bytes: Arc::new(file.bytes),
                                 existing,
                             })
                         } else {
@@ -2185,7 +2186,7 @@ impl ConversationView {
                         ))),
                         Some(engine) => {
                             let (target, file_name) = (folder.clone(), name.clone());
-                            let bytes = file.bytes;
+                            let bytes = Arc::new(file.bytes);
                             let receiver = runtime::spawn(async move {
                                 match engine.find_library_item(&target, &file_name).await {
                                     Ok(Some(existing)) => Ok(Err((bytes, existing))),
@@ -2567,7 +2568,11 @@ fn confirm_upload_conflict(
             .description(body.clone())
             .footer(footer)
             .on_cancel(move |_, window, cx| {
-                close_view.update(cx, |view, cx| view.dismiss_upload_conflict(window, cx));
+                // This dialog closes after the return, so the next one opens later.
+                let view = close_view.clone();
+                window.defer(cx, move |window, cx| {
+                    view.update(cx, |view, cx| view.dismiss_upload_conflict(window, cx));
+                });
                 true
             })
             .on_ok(|_, _, _| false)
