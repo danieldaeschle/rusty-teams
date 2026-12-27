@@ -53,10 +53,10 @@ settings:
     rail_detail: "An icon for each account and org at the bottom of the app bar. Select one to switch to it."
     rail_forced: "On for this run: the app started with %{flag}."
     tabs: "Account tabs (experimental)"
-    tabs_detail: "A tab for each account in the title bar. Select one to switch to it."
+    tabs_detail: "A tab for each account in the title bar. Select one to switch to it. Expanded account tabs (below) grow taller and show each module's unread."
     tabs_forced: "On for this run: the app started with %{flag}."
     expanded: "Expanded account tabs"
-    expanded_detail: "Each tab grows and shows the unread of every module of its account."
+    expanded_detail: "Each tab grows and shows the unread of every module of its account. Turn it off to keep the tabs slim."
     expanded_forced: "On for this run: the app started with %{flag}."
     remove: "Remove"
   search:
