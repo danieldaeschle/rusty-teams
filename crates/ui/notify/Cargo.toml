@@ -16,6 +16,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 [dependencies]
 app-agents-state.workspace = true
 app-base.workspace = true
+app-calendar-state.workspace = true
 app-desktop.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
