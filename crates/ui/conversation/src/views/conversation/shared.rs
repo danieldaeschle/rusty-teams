@@ -1066,7 +1066,9 @@ impl ConversationView {
                 self.download_folder_archive(index, generation, cx);
             }
             SharedCommand::AccessOverview(index, generation) => {
-                self.open_access_overview(index, generation, cx)
+                if !window.has_active_dialog(cx) {
+                    self.open_access_overview(index, generation, cx);
+                }
             }
             SharedCommand::CloseAccessOverview => {
                 self.shared.access_overview = None;
@@ -3483,6 +3485,11 @@ mod tests {
                 };
                 let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
                 let generation = view.shared.generation;
+                // A retained row action must not cover an already open picker.
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                assert!(!view.access_overview_active(cx));
+                // Exercise the underlying mutation guard even if the command
+                // admission above is deliberately bypassed by a synthetic call.
                 view.open_access_overview(index, generation, cx);
                 assert!(view.access_overview_active(cx));
                 for kind in [TransferKind::Copy, TransferKind::Move] {
