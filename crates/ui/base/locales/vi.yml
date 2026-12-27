@@ -2538,6 +2538,7 @@ state:
     count_one: "%{count} phản hồi"
     count_other: "%{count} phản hồi"
     last_reply: "Phản hồi cuối cùng %{time}"
+    replied_in_thread: "Đã trả lời trong chuỗi:"
     from_one: "%{count} phản hồi từ %{people}"
     from_other: "%{count} phản hồi từ %{people}"
     two: "%{first} và %{second}"

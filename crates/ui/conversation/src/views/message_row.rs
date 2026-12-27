@@ -163,6 +163,8 @@ pub struct RowActions {
     pub compact: bool,
     pub status_icons: StatusIcons,
     pub appear: Option<Appear>,
+    /// A line under the name of the author, above the bubble: "Replied in thread".
+    pub under_author: Option<AnyElement>,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -679,6 +681,7 @@ struct BubbleExtras {
     compact: bool,
     highlight: Option<JumpHighlight>,
     status_icons: StatusIcons,
+    under_author: Option<AnyElement>,
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
@@ -1051,6 +1054,7 @@ fn left_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let first = !row.series.has_prev;
     let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
@@ -1082,6 +1086,7 @@ fn left_row(
             ),
         );
     }
+    column = column.children(under_author);
     let compact = extras.compact;
     let bubble = bubble(row, index, own, directory, &table_layouts, extras, cx);
     column = column.child(with_mention_mark(bubble, row, compact));
@@ -1136,7 +1141,9 @@ fn own_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
+    column = column.children(under_author);
     let (max_width, table_layouts) =
         bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
     column = column.child(h_flex().w_full().justify_end().child(
@@ -1210,6 +1217,7 @@ pub fn render_message_row(
         compact,
         status_icons,
         appear: entering,
+        under_author,
     } = actions;
     let highlighted = highlight.is_some();
     let extras = BubbleExtras {
@@ -1231,6 +1239,7 @@ pub fn render_message_row(
         compact,
         highlight,
         status_icons,
+        under_author,
     };
     let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));

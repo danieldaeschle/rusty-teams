@@ -480,6 +480,8 @@ struct LoadedRecords {
     sync_has_more: bool,
     /// The store may hold older messages than the limit let through.
     more_cached: bool,
+    /// Replies of a Threads channel that were also sent to the channel.
+    shared_replies: HashSet<String>,
 }
 
 struct BuiltRows {
@@ -507,7 +509,16 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
             .messages(&plan.conversation_id, None, plan.limit)
             .unwrap_or_default(),
     };
+    let shared_replies = if plan.channel_kind == ChannelKind::Threads && plan.thread_root.is_none()
+    {
+        store
+            .shared_reply_ids(&plan.conversation_id)
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
     LoadedRecords {
+        shared_replies,
         more_cached: plan.thread_root.is_none()
             && plan.window.is_none()
             && records.len() >= plan.limit,
@@ -551,7 +562,9 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
         },
         ViewMode::ThreadList => (
             match plan.channel_kind {
-                ChannelKind::Threads => thread_channel_rows(records, context, has_older),
+                ChannelKind::Threads => {
+                    thread_channel_rows(records, &loaded.shared_replies, context, has_older)
+                }
                 ChannelKind::Posts => {
                     thread_list_rows(records, context, has_older, plan.channel_post_order)
                 }
