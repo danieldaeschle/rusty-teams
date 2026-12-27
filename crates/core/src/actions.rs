@@ -1048,6 +1048,25 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Removing an agent removes its app from the chat (see `CardActions::remove_bot_app`);
+    /// the bot then leaves the roster like a removed person.
+    pub async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        self.remote.remove_chat_agent(chat_id, bot_id).await?;
+        self.receipts.member_changes.note(chat_id);
+        self.forget_chat_app(chat_id, bot_id);
+        crate::native::forget_roster_member(&self.store, chat_id, bot_id);
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.bots
+                .retain(|bot| bot.user_id.as_deref() != Some(bot_id));
+            chat.members
+                .retain(|member| member.user_id.as_deref() != Some(bot_id));
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
+        Ok(())
+    }
+
     /// The line about a new member or name is a message of the service. The live event for it can
     /// be missed, so it is read right away; the change itself is done either way.
     async fn load_change_line(&self, chat_id: &str) {

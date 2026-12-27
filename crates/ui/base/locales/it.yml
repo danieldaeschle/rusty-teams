@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agenti (%{count})"
   agent: "Agente"
   remove_detail: Questa persona avrà comunque accesso alla cronologia della chat.
+  remove_agent_detail: "L'app dell'agente viene rimossa da questa chat."
   remove_from_chat: Rimuovi dalla chat
   remove_title: "Rimuovere %{name} dalla conversazione?"
   view_and_add: Visualizza e aggiungi partecipanti
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "non è possibile ridurre abbastanza le dimensioni dell'immagine"
     posted_without_banner: pubblicato senza il banner
     stale_older_link: il link alla cronologia chat precedente non è più utilizzabile
+    no_agent_entitlement: "questo agente non ha un'app nella chat da rimuovere"
   chatsvc:
     unexpected_answer: "risposta imprevista del servizio: %{error}"
     stale_link: "link alla pagina precedente non più utilizzabile: %{error}"

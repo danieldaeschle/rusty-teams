@@ -2938,6 +2938,7 @@ members:
   agents_count: "الوكلاء (%{count})"
   agent: "وكيل"
   remove_detail: "سيظل لديهم وصول إلى سجل المحادثة."
+  remove_agent_detail: "ستتم إزالة تطبيق الوكيل من هذه المحادثة."
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "لا يمكن تصغير الصورة بما يكفي"
     posted_without_banner: "تم النشر بدون الشريط العلوي"
     stale_older_link: "رابط سجل المحادثة الأقدم لم يعد صالحًا للاستخدام"
+    no_agent_entitlement: "لا يوجد تطبيق لهذا الوكيل في المحادثة لإزالته"
   chatsvc:
     unexpected_answer: "إجابة خدمة غير متوقعة: %{error}"
     stale_link: "رابط الصفحة الأقدم لم يعد صالحًا للاستخدام: %{error}"

@@ -56,6 +56,7 @@ pub fn describe_core(error: &teams_core::Error) -> String {
         },
         Error::PostedWithoutBanner => tr("errors.core.posted_without_banner"),
         Error::StaleOlderLink => tr("errors.core.stale_older_link"),
+        Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
     }
 }
 
@@ -79,6 +80,7 @@ pub fn describe_chatsvc(error: &chatsvc::Error) -> String {
         Error::GifsDisabled => tr("errors.gifs_disabled"),
         Error::AccessDenied => tr("errors.chatsvc.access_denied"),
         Error::Decode(detail) => with_error("errors.chatsvc.decode", detail),
+        Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
     }
 }
 
