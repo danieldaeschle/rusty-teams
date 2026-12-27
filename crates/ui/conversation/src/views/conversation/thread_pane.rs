@@ -680,6 +680,55 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_reply_sent_to_the_channel_is_a_post_of_it_with_no_follow_of_its_own(
+        cx: &mut TestAppContext,
+    ) {
+        // The demo has a reply of the postmortem thread that was also sent to the channel.
+        let s = setup(cx);
+        s.view.read_with(cx, |view, cx| {
+            let keys: Vec<String> = view
+                .rows
+                .borrow()
+                .iter()
+                .map(|row| row.key().to_owned())
+                .collect();
+            assert!(keys.contains(&"i3r2".to_owned()), "{keys:?}");
+            assert!(keys.contains(&"i3".to_owned()));
+            assert!(
+                !keys.contains(&"i3r1".to_owned()),
+                "a reply that was not shared stays in its thread"
+            );
+            assert!(
+                view.post_follow("i3", cx).is_some(),
+                "the post can be followed"
+            );
+            assert_eq!(
+                view.post_follow("i3r2", cx),
+                None,
+                "a reply has no follow state of its own, following it would write to Teams"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shared_reply_names_its_thread_by_the_start_of_its_post(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let copy = rows
+                .iter()
+                .find_map(|row| match row {
+                    crate::rows::Row::Post(post) if post.root.key == "i3r2" => Some(post),
+                    _ => None,
+                })
+                .expect("the shared reply is a post");
+            let said = copy.replied_in.as_ref().expect("it names its thread");
+            assert_eq!(said.root_id, "i3");
+            assert!(said.preview.starts_with("Customers report"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_thread_of_a_threads_channel_opens_beside_the_posts(cx: &mut TestAppContext) {
         let s = setup(cx);
         let root = s.answered.clone();

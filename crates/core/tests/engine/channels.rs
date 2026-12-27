@@ -898,3 +898,96 @@ async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
         assert_eq!(cached(), 60);
     }
 }
+
+/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
+fn make_threaded(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            team_id: "team-1".into(),
+            copy_blocked: false,
+            hidden: false,
+            rights: store::TeamRights::default(),
+            channels: vec![store::ChannelLayoutRecord {
+                channel_id: CHANNEL.into(),
+                general: true,
+                hidden: false,
+                tabs: Vec::new(),
+                notifications: store::ChannelNotifications::default(),
+                substrate_group_id: None,
+                threaded: true,
+            }],
+        }])
+        .unwrap();
+}
+
+fn feed_calls(fake: &Fake) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|call| call.starts_with("channel_feed"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_reply_the_feed_names_as_shared_is_marked_by_its_id_in_a_threads_channel() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        engine.store().shared_reply_ids(CHANNEL).unwrap(),
+        ["r0030-0".to_owned()].into_iter().collect()
+    );
+    assert!(
+        fake.calls()
+            .contains(&format!("channel_feed {CHANNEL} {CHANNEL}")),
+        "the feed is asked with the team's thread id"
+    );
+    // The view hears of it, so it builds the post.
+    let mut changed = false;
+    while let Ok(event) = events.try_recv() {
+        changed |= event
+            == CoreEvent::MessagesChanged {
+                conversation_id: CHANNEL.to_owned(),
+            };
+    }
+    assert!(changed);
+}
+
+#[tokio::test]
+async fn a_failed_feed_keeps_what_is_known_and_the_sync_still_succeeds() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        engine.store().shared_reply_ids(CHANNEL).unwrap(),
+        ["r0030-0".to_owned()].into_iter().collect()
+    );
+    // A reply read again from Graph does not take the mark off.
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().shared_reply_ids(CHANNEL).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_feed_is_not_read_for_a_posts_channel_or_when_no_reply_came() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 0, "a Posts channel never asks");
+    assert!(engine.store().shared_reply_ids(CHANNEL).unwrap().is_empty());
+
+    make_threaded(&engine);
+    *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 0, "a post without a reply does not ask");
+}

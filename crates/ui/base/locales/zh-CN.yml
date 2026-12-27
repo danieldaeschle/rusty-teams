@@ -2538,6 +2538,7 @@ state:
     count_one: "%{count} 条回复"
     count_other: "%{count} 条回复"
     last_reply: "最后回复 %{time}"
+    replied_in_thread: "已在线程中回复："
     from_one: "%{count} 条回复，来自 %{people}"
     from_other: "%{count} 条回复，来自 %{people}"
     two: "%{first} 和 %{second}"

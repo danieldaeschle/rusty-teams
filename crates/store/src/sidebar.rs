@@ -290,6 +290,17 @@ impl Store {
         Ok(())
     }
 
+    /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
+    pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached("SELECT threaded FROM channel_layout WHERE channel_id = ?1")?
+            .query_map(params![channel_id], |row| row.get::<_, bool>(0))?
+            .next()
+            .transpose()?
+            .unwrap_or(false))
+    }
+
     /// The team's own thread id, which Teams' CSA routes take: the id of its General channel.
     pub fn team_thread_id(&self, team_id: &str) -> Result<Option<String>> {
         let connection = self.read()?;

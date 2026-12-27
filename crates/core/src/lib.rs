@@ -77,6 +77,7 @@ pub mod roster_event;
 mod scheduled;
 mod search;
 mod server_search;
+mod shared_sync;
 mod sidebar_sync;
 mod skin_tone;
 mod spans;

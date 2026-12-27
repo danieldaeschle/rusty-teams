@@ -2538,6 +2538,7 @@ state:
     count_one: "%{count} ответ"
     count_other: "Ответов: %{count}"
     last_reply: "Последний ответ %{time}"
+    replied_in_thread: "Ответ в обсуждении:"
     from_one: "%{count} ответ от %{people}"
     from_other: "Ответов от %{people}: %{count}"
     two: "%{first} и %{second}"

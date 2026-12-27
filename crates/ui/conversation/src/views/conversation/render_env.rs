@@ -465,6 +465,7 @@ impl RenderEnv {
             })
             .collect();
         RowActions {
+            under_author: None,
             select,
             bot,
             delivery,
@@ -672,9 +673,11 @@ impl RenderEnv {
 
     pub fn post_actions(&self, post: &PostRow, window: &mut Window, cx: &mut App) -> PostActions {
         self.request_author_presence(&post.root, cx);
-        let root_key = post.root.key.clone();
-        let is_local =
-            root_key.starts_with(PENDING_KEY_PREFIX) || root_key.starts_with(SCHEDULED_KEY_PREFIX);
+        let message_key = post.root.key.clone();
+        let is_local = message_key.starts_with(PENDING_KEY_PREFIX)
+            || message_key.starts_with(SCHEDULED_KEY_PREFIX);
+        // A reply that was also sent to the channel is a post here, and its thread is its root's.
+        let root_key = post.root.reply_root.clone().unwrap_or(message_key);
         let open_thread = Some(
             self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                 this.open_thread(root_key, window, cx)
