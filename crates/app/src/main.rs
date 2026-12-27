@@ -440,6 +440,7 @@ fn main() {
     #[cfg(windows)]
     if !arguments.demo {
         console_starter::keep_beside_app();
+        app_base::installed_app::keep_version();
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if arguments.no_window {
