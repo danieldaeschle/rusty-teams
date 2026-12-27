@@ -981,6 +981,14 @@ impl ConversationView {
         pop_out(&self.app, &target, cx);
     }
 
+    /// Whether a short list of posts rests against the composer: the thread pane, the feed of a
+    /// Threads channel and a thread of a Threads channel in a window of its own.
+    fn posts_rest_at_bottom(&self, in_feed: bool, cx: &App) -> bool {
+        self.in_pane
+            || ((in_feed || self.pinned_thread.is_some())
+                && self.channel_kind(cx) == ChannelKind::Threads)
+    }
+
     pub fn popped_out(
         app: Entity<AppState>,
         selection: Selection,
@@ -2425,11 +2433,8 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
-        // With the newest post on top the composer is on top too: the posts stay under it.
-        .bottom_aligned(
-            self.in_pane
-                || (in_feed && !newest_on_top && self.channel_kind(cx) == ChannelKind::Threads),
-        )
+        // A short thread or Threads channel rests against the composer, like a chat.
+        .bottom_aligned(self.posts_rest_at_bottom(in_feed, cx))
         .jump_button(!newest_on_top)
         .force_jump_button(detached)
         .with_jump_button_label(jump::jump_to_newest_label())
@@ -5039,6 +5044,43 @@ mod tests {
             assert!(!view.new_post_open);
             assert!(!view.composer.read(cx).has_announcement());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_in_a_window_of_its_own_rests_at_the_bottom_in_a_threads_channel_only(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let rests = |cx: &mut TestAppContext, channel: &str| {
+            let state_store = store.clone();
+            let channel = channel.to_owned();
+            let view = cx.update(|cx| {
+                let app = cx.new(|_| {
+                    let mut state = AppState::new(state_store, Mode::default());
+                    state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                    state
+                });
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        ConversationView::popped_out(
+                            app,
+                            Selection::Channel(channel),
+                            Some("t1".to_owned()),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .unwrap()
+                .1
+            });
+            cx.run_until_parked();
+            cx.update(|cx| view.read(cx).posts_rest_at_bottom(false, cx))
+        };
+        assert!(rests(cx, THREADS_CHANNEL));
+        assert!(!rests(cx, DRAFT_CHANNEL));
     }
 
     #[gpui_kit::test]

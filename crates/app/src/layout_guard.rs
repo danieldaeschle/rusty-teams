@@ -197,7 +197,7 @@ pub(crate) mod frames {
     };
     use crate::views::composer::plus_menu::{COMPOSER_PLUS_TAG, PlusAction};
     use crate::views::composer::{
-        COMPOSER_ACTIONS_TAG, COMPOSER_BOX_TAG, COMPOSER_FORMAT_BAR_TAG,
+        CHAT_SUBJECT_TAG, COMPOSER_ACTIONS_TAG, COMPOSER_BOX_TAG, COMPOSER_FORMAT_BAR_TAG,
         COMPOSER_FORMAT_DIVIDER_TAG, COMPOSER_FORMAT_TAG, COMPOSER_INPUT_TAG, COMPOSER_SEND_TAG,
         COMPOSER_STACKED_ACTIONS_TAG, POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG,
         POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG, POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG,
@@ -6810,31 +6810,52 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
-    fn a_short_threads_channel_with_the_newest_post_on_top_keeps_its_posts_under_the_composer(
+    fn the_subject_line_of_a_threads_channel_sits_under_the_format_bar_inside_the_composer(
         cx: &mut TestAppContext,
     ) {
-        use crate::chat_settings_actions::ChannelPostOrder;
-
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1280.), px(1600.)));
+        visual.simulate_resize(size(px(1280.), px(800.)));
         visual.update(|_, cx| {
             state.update(cx, |state, cx| {
-                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx);
                 state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
             })
         });
-        collect(&mut visual, Some(THREAD_FOOTER_TAG));
-        let composer = visual.debug_bounds(COMPOSER_BOX_TAG).expect("composer");
-        let first = BUBBLE_TAGS
-            .iter()
-            .filter_map(|tag| visual.debug_bounds(tag))
-            .min_by_key(|bubble| bubble.top())
-            .expect("a post");
+        collect(&mut visual, Some(COMPOSER_FORMAT_TAG));
         assert!(
-            first.top() - composer.bottom() < px(120.),
-            "the newest post {first:?} must follow the composer {composer:?} that sits above it"
+            visual.debug_bounds(CHAT_SUBJECT_TAG).is_none(),
+            "the empty subject line is shown with the format bar closed"
         );
+        let toggle = visual
+            .debug_bounds(COMPOSER_FORMAT_TAG)
+            .expect("format toggle");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, Some(CHAT_SUBJECT_TAG));
+        let mut bounds_of = |path: &'static str| {
+            visual
+                .debug_bounds(path)
+                .unwrap_or_else(|| panic!("{path} missing"))
+        };
+        let composer = bounds_of(COMPOSER_BOX_TAG);
+        let format_bar = bounds_of(COMPOSER_FORMAT_BAR_TAG);
+        let subject = bounds_of(CHAT_SUBJECT_TAG);
+        let input = bounds_of(COMPOSER_INPUT_TAG);
+        let timeline = bounds_of(TIMELINE_TAG);
+        // Subject, then format bar, then the text, all inside the composer and under the posts.
+        assert!(subject.top() >= composer.top() && subject.bottom() <= composer.bottom());
+        assert!(
+            format_bar.bottom() <= subject.top() + px(1.),
+            "the subject line {subject:?} must sit under the format bar {format_bar:?}"
+        );
+        assert!(
+            subject.bottom() <= input.top() + px(1.),
+            "the subject line {subject:?} must end above the text {input:?}"
+        );
+        assert!(
+            composer.top() >= timeline.bottom() - px(1.),
+            "the grown composer {composer:?} must not cover the posts {timeline:?}"
+        );
+        assert!(subject.left() >= composer.left() && subject.right() <= composer.right());
     }
 
     #[gpui_kit::test]
@@ -6856,6 +6877,22 @@ pub(crate) mod frames {
         assert!(
             last.bottom() <= timeline.bottom() + px(1.),
             "the posts {last:?} must stay inside the timeline {timeline:?}"
+        );
+        // It rests on its newest post, not on the oldest ones.
+        assert!(
+            timeline.bottom() - last.bottom() < px(60.),
+            "the newest post {last:?} must end at the bottom of the timeline {timeline:?}"
+        );
+        // The list fills the view: no free room above the posts.
+        let first = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .filter(|bubble| bubble.left() >= timeline.left())
+            .min_by_key(|bubble| bubble.top())
+            .expect("a post");
+        assert!(
+            first.top() - timeline.top() < px(120.),
+            "the first post {first:?} must start at the top of the timeline {timeline:?}"
         );
     }
 

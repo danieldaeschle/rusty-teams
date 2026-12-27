@@ -223,10 +223,10 @@ impl Composer {
         let subject = self.chat_subject.as_ref().filter(|_| !self.post_layout())?;
         // The subject of a post that is being edited is always there to change.
         let editing_post = self.editing.as_ref().is_some_and(|edit| edit.post);
+        // Markdown mode hides the format bar and its button, so the bar cannot reveal the line there.
+        let bar_shown = self.format_bar_open() && !self.app.read(cx).markdown_mode;
         if !self.edits_post_or_nothing()
-            || !(editing_post
-                || self.format_bar_open()
-                || !subject.read(cx).value().trim().is_empty())
+            || !(editing_post || bar_shown || !subject.read(cx).value().trim().is_empty())
         {
             return None;
         }
