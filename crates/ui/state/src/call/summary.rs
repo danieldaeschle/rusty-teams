@@ -350,6 +350,7 @@ mod tests {
 
             let target = state.share_target("window:77", "Editor").unwrap();
             state.start_share_once(target, true, cx);
+            assert!(!state.call_share_sound, "not before the share runs");
             state.apply_call_update(10, CallUpdate::LocalShare(Some(source.clone())), cx);
             assert!(state.call_share_sound);
             state.apply_call_update(10, CallUpdate::LocalShare(None), cx);

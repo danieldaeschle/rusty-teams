@@ -443,24 +443,49 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         ..
     } = change
     {
-        let shared = app.update(cx, |state, cx| {
-            let target = (state.active_call_id() == Some(call_id))
-                .then(|| state.share_target(&source_id, &source_title))
-                .flatten();
-            let Some(target) = target else {
-                state.raise_notice(tr("calls.notice.card_outdated"), None, cx);
-                return false;
-            };
-            state.start_share_once(target, sound, cx);
-            true
-        });
-        let (outcome, feedback) = if shared {
-            (ChangeOutcome::Done, None)
-        } else {
-            let feedback = "the call, the screen or the window changed, or the call is on hold";
-            (ChangeOutcome::Stale, Some(feedback.to_owned()))
-        };
-        hub.resolve_change(&id, outcome, feedback);
+        let listed = app.read(cx).share_snapshot().map(|share| share.listed);
+        app.read(cx).list_share_sources();
+        cx.spawn(async move |cx| {
+            // The window may have closed or changed while the card waited.
+            for _ in 0..30 {
+                let now = cx.update(|cx| {
+                    let share = app.read(cx).share_snapshot()?;
+                    Some((share.listed, share.portal))
+                });
+                if now.is_none_or(|(now, portal)| portal || Some(now) != listed) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
+            cx.update(|cx| {
+                let shared = app.update(cx, |state, cx| {
+                    let share = state.share_snapshot();
+                    let fresh = share.is_some_and(|share| {
+                        share.call_id == call_id && (share.portal || Some(share.listed) != listed)
+                    });
+                    let target = fresh
+                        .then(|| state.share_target(&source_id, &source_title))
+                        .flatten();
+                    let Some(target) = target else {
+                        state.raise_notice(tr("calls.notice.card_outdated"), None, cx);
+                        return false;
+                    };
+                    state.start_share_once(target, sound, cx);
+                    true
+                });
+                let (outcome, feedback) = if shared {
+                    (ChangeOutcome::Done, None)
+                } else {
+                    let feedback =
+                        "the call, the screen or the window changed, or the call is on hold";
+                    (ChangeOutcome::Stale, Some(feedback.to_owned()))
+                };
+                hub.resolve_change(&id, outcome, feedback);
+            });
+        })
+        .detach();
         return;
     }
     if let ReviewedChange::CallParticipants {

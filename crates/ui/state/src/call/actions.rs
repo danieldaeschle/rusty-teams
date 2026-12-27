@@ -992,8 +992,13 @@ impl AppState {
             self.apply_held_call_update(update, cx);
             return;
         }
-        if matches!(update, CallUpdate::LocalShare(None)) && self.call_share_sound_once {
-            self.call_share_sound = load_share_sound(&self.store);
+        if let (CallUpdate::LocalShare(shared), Some(sound)) = (&update, self.call_share_sound_once)
+        {
+            self.call_share_sound = if shared.is_some() {
+                sound
+            } else {
+                load_share_sound(&self.store)
+            };
         }
         let media = self.call_media.clone();
         let mic_level = self.call_mic_level.clone();
@@ -1431,20 +1436,21 @@ impl AppState {
         Some(migrated)
     }
 
-    /// Shares with a sound choice that ends with the share and is not saved.
+    /// Shares with a sound choice that ends with the share and is not saved. The app shows it
+    /// once the share runs: the system's dialog can still be cancelled.
     pub fn start_share_once(&mut self, target: ShareTarget, sound: bool, cx: &mut Context<Self>) {
-        self.call_share_sound = sound;
-        self.call_share_sound_once = true;
+        self.call_share_sound_once = None;
+        self.send_call_command(CallCommand::SetShareSound(sound));
         match target {
             ShareTarget::Listed(source) => self.start_call_share(source, cx),
             ShareTarget::Portal(kind) => self.start_portal_share(kind, cx),
         }
-        self.call_share_sound_once = true;
+        self.call_share_sound_once = Some(sound);
         cx.notify();
     }
 
     fn send_share_sound_after_once(&mut self) {
-        if std::mem::take(&mut self.call_share_sound_once) {
+        if self.call_share_sound_once.take().is_some() {
             self.send_call_command(CallCommand::SetShareSound(self.call_share_sound));
         }
     }
@@ -1901,6 +1907,7 @@ impl AppState {
     }
 
     pub fn set_call_share_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.call_share_sound_once = None;
         self.call_share_sound = on;
         let _ = self
             .store
