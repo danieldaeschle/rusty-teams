@@ -446,7 +446,11 @@ fn update_document(path: &Path, mutate: impl FnOnce(&mut DocumentMut)) -> Result
             .map_err(|err| SaveError::InvalidToml(err.to_string()))?
     };
     mutate(&mut doc);
-    let rendered = doc.to_string();
+    let mut rendered = doc.to_string();
+    // The parser turns the line ends of Windows into plain ones.
+    if existing.contains("\r\n") {
+        rendered = rendered.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
     if rendered == existing {
         return Ok(());
     }
@@ -535,6 +539,18 @@ mod tests {
         settings.zoom = AppearanceSettings::default().zoom;
         save_setting(&path, SettingKey::Zoom, &settings, None).unwrap();
         let expected = expected.replace("110", "100");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn line_ends_of_windows_stay() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let text = "# At night\r\ntheme = \"dark\" # easier\r\nzoom = 125\r\n";
+        fs::write(&path, text).unwrap();
+        let settings = themed(ThemeChoice::Light);
+        save_setting(&path, SettingKey::Theme, &settings, None).unwrap();
+        let expected = text.replace("dark", "light");
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     }
 

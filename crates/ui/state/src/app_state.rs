@@ -2262,6 +2262,7 @@ impl AppState {
             return;
         }
         let generation = self.personal_realtime_generation;
+        let somebody_there = !self.mode.no_window;
         cx.spawn(async move |this, cx| {
             let retry = Arc::new(tokio::sync::Notify::new());
             let start_retry = retry.clone();
@@ -2270,6 +2271,7 @@ impl AppState {
             let started = app_base::runtime::spawn(async move {
                 let config = RealtimeConfig {
                     retry: Some(start_retry),
+                    initially_active: somebody_there,
                     ..RealtimeConfig::personal()
                 };
                 Realtime::start_with(&session, config).await
