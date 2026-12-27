@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
+    card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"

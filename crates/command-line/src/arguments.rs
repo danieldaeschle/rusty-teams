@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, RecordingVerb,
-    ShareVerb, TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
+    RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -148,10 +148,15 @@ pub enum Noun {
         #[command(subcommand)]
         verb: CallVerb,
     },
-    /// Screen and window sharing in the active call.
+    /// Your screen or a window in the call that runs now.
     Share {
         #[command(subcommand)]
         verb: ShareVerb,
+    },
+    /// People in the call that runs now.
+    Participant {
+        #[command(subcommand)]
+        verb: ParticipantVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -1724,9 +1729,30 @@ mod tests {
     fn parses_share_commands() {
         let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
         assert!(parses("teams share list"));
-        assert!(parses("teams share start 42"));
-        assert!(parses("teams share start 42 --sound"));
+        assert!(parses("teams share start window:42"));
+        assert!(parses("teams share start window:42 --sound"));
         assert!(!parses("teams share start"));
         assert!(parses("teams share stop"));
+    }
+
+    #[test]
+    fn parses_participant_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams participant list"));
+        assert!(parses("teams participant add 8:orgid:a 8:orgid:b"));
+        assert!(!parses("teams participant add"));
+        assert!(parses("teams participant remove 8:orgid:a"));
+        assert!(!parses("teams participant remove"));
+        assert!(parses(
+            "teams participant set 8:orgid:a --muted on --hand off --spotlight on --role presenter"
+        ));
+        assert!(parses("teams participant set --everyone --muted on"));
+        assert!(!parses("teams participant set 8:orgid:a --muted off"));
+        assert!(!parses("teams participant set 8:orgid:a --hand on"));
+        assert!(!parses("teams participant set 8:orgid:a"));
+        assert!(parses("teams participant admit --everyone"));
+        assert!(parses("teams participant admit 8:orgid:g"));
+        assert!(parses("teams participant deny 8:orgid:g"));
+        assert!(!parses("teams participant deny"));
     }
 }

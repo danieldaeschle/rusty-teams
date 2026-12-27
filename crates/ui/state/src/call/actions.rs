@@ -32,6 +32,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
+use super::summary::ShareTarget;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
 };
@@ -991,6 +992,9 @@ impl AppState {
             self.apply_held_call_update(update, cx);
             return;
         }
+        if matches!(update, CallUpdate::LocalShare(None)) && self.call_share_sound_once {
+            self.call_share_sound = load_share_sound(&self.store);
+        }
         let media = self.call_media.clone();
         let mic_level = self.call_mic_level.clone();
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
@@ -1427,12 +1431,32 @@ impl AppState {
         Some(migrated)
     }
 
+    /// Shares with a sound choice that ends with the share and is not saved.
+    pub fn start_share_once(&mut self, target: ShareTarget, sound: bool, cx: &mut Context<Self>) {
+        self.call_share_sound = sound;
+        self.call_share_sound_once = true;
+        match target {
+            ShareTarget::Listed(source) => self.start_call_share(source, cx),
+            ShareTarget::Portal(kind) => self.start_portal_share(kind, cx),
+        }
+        self.call_share_sound_once = true;
+        cx.notify();
+    }
+
+    fn send_share_sound_after_once(&mut self) {
+        if std::mem::take(&mut self.call_share_sound_once) {
+            self.send_call_command(CallCommand::SetShareSound(self.call_share_sound));
+        }
+    }
+
     pub fn start_call_share(&mut self, source: ShareSource, _cx: &mut Context<Self>) {
+        self.send_share_sound_after_once();
         self.send_call_command(CallCommand::StartShare(source));
     }
 
     pub fn start_portal_share(&mut self, kind: ShareKind, _cx: &mut Context<Self>) {
         crate::diagnostics::record(format!("calls: start_portal_share {kind:?}"));
+        self.send_share_sound_after_once();
         self.send_call_command(CallCommand::StartPortalShare(kind));
     }
 
@@ -1459,6 +1483,11 @@ impl AppState {
         if empty && self.share_idle() {
             self.send_call_command(CallCommand::ListShareSources);
         }
+    }
+
+    /// Lists them anew for the `teams` command, without thumbnails.
+    pub fn list_share_sources(&self) {
+        self.send_call_command(CallCommand::ListShareSources);
     }
 
     fn share_idle(&self) -> bool {

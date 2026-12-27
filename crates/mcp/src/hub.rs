@@ -348,10 +348,14 @@ pub enum AppRequest {
     Report,
     /// The running call, or null.
     Get,
-    /// Screens and windows available to share in the running call, or null.
-    ShareSources,
-    /// Stops sharing in the running call, or null without a call.
+    /// The screens and windows the running call can share, or null. `refresh` lists them anew,
+    /// and `listed` in the answer changes when that is done.
+    ShareSources {
+        refresh: bool,
+    },
     StopShare,
+    /// The participants of the running call, or null.
+    CallParticipants,
     Leave,
     TurnOff {
         microphone: bool,
@@ -531,14 +535,53 @@ pub enum ReviewedChange {
     Call {
         video: bool,
     },
-    /// Starts sharing one screen or window in the active call; outdated if the call or source changes.
+    /// Shares a screen or window in the active call; outdated if the call or the window changes.
     CallShare {
         call_id: u64,
         call_title: String,
-        source_id: u64,
+        source_id: String,
         source_title: String,
-        source_kind: String,
+        screen: bool,
         sound: bool,
+    },
+    /// Changes to the active call's participants; outdated if the call or people change.
+    CallParticipants {
+        call_id: u64,
+        call_title: String,
+        action: CallParticipantAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallParticipantRole {
+    Presenter,
+    Attendee,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallParticipantAction {
+    Add {
+        people: Vec<ProposalMention>,
+    },
+    Remove {
+        people: Vec<ProposalMention>,
+    },
+    Set {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+        muted: Option<bool>,
+        hand: Option<bool>,
+        spotlight: Option<bool>,
+        role: Option<CallParticipantRole>,
+    },
+    Admit {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+    },
+    Deny {
+        people: Vec<ProposalMention>,
     },
 }
 
@@ -2707,7 +2750,7 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    /// Marks any pending call-share cards whose `call_id` no longer matches `active_call_id`
+    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`
     /// as stale so they cannot act on another call.
     pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
         let mut expired = Vec::new();
@@ -2717,7 +2760,8 @@ impl AgentHub {
             while i < state.pending_changes.len() {
                 let stale = matches!(
                     &state.pending_changes[i].change,
-                    ReviewedChange::CallShare { call_id, .. }
+                    ReviewedChange::CallParticipants { call_id, .. }
+                        | ReviewedChange::CallShare { call_id, .. }
                         if Some(*call_id) != active_call_id
                 );
                 if stale {

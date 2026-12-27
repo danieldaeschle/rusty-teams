@@ -213,6 +213,24 @@ teams call start "19:abc@thread.v2"
 
 Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
 
+```bash
+teams participant list
+teams participant admit --everyone
+teams participant set --everyone --muted on
+teams participant set "8:orgid:..." --spotlight on --role presenter
+teams participant add "8:orgid:..."
+```
+
+These are about the call that runs now. `list` answers at once, everything else waits on a card in the app, because others in the call notice it. A card does nothing any more when the call has ended, or when a person on it has left or was admitted meanwhile; the result is `stale` then. `done` means that the call has got the request; if Teams refuses it, the app shows that in its window. To a call of two you add one person at a time.
+
+```bash
+teams share list
+teams share start "window:1234" --sound
+teams share stop
+```
+
+`share list` shows the screens and windows of this computer. `share start` waits on a card that names the call, the window and the sound. The sound counts for this share only, your choice in the app stays. When the window was closed or has another title by then, or the call is on hold, nothing is shared and the result is `stale`. On Wayland the list has only `screen` and `window`, and your system asks which one after the card. `share stop` runs at once.
+
 ## Agents and their runs
 
 ```bash

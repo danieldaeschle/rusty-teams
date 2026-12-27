@@ -1078,6 +1078,7 @@ impl TeamsSource for AppSource {
                 }
                 ReviewedChange::Call { .. }
                 | ReviewedChange::CallShare { .. }
+                | ReviewedChange::CallParticipants { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)

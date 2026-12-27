@@ -3,7 +3,7 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::{CallSummary, ShareSourcesSnapshot};
+use state::call::summary::{CallParticipantsSnapshot, CallSummary, ShareSnapshot};
 use state::notify::settings as device_settings;
 use store::Store;
 
@@ -117,9 +117,16 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
-        AppRequest::ShareSources => {
-            let snapshot = app.read(cx).share_sources_snapshot();
-            return serde_json::to_value(snapshot.map(share_sources_json))
+        AppRequest::ShareSources { refresh } => {
+            let state = app.read(cx);
+            if *refresh {
+                state.list_share_sources();
+            }
+            return Ok((state.share_snapshot()).map_or(Value::Null, share_json));
+        }
+        AppRequest::CallParticipants => {
+            let snapshot = app.read(cx).call_participants_snapshot();
+            return serde_json::to_value(snapshot.map(participants_json))
                 .map_err(|error| error.to_string());
         }
         AppRequest::Report => {
@@ -141,15 +148,15 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
-            AppRequest::ShareSources => None,
+            AppRequest::ShareSources { .. } | AppRequest::CallParticipants => None,
             AppRequest::StopShare => {
                 let summary = state.call_summary();
                 if summary.is_some() {
                     state.stop_call_share(cx);
                 }
-                summary.map(|mut summary| {
-                    summary.sharing = false;
-                    summary
+                summary.map(|summary| CallSummary {
+                    sharing: false,
+                    ..summary
                 })
             }
             AppRequest::Leave => {
@@ -247,25 +254,49 @@ fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
     items.collect()
 }
 
-fn share_sources_json(snapshot: ShareSourcesSnapshot) -> Value {
-    let sources: Vec<Value> = snapshot
+fn share_json(share: ShareSnapshot) -> Value {
+    let sources = share
         .sources
         .into_iter()
-        .map(|source| {
+        .map(|source| json!({"id": source.id, "kind": source.kind, "title": source.title}));
+    json!({
+        "call_id": share.call_id,
+        "title": share.title,
+        "can_share": share.can_share,
+        "portal": share.portal,
+        "listed": share.listed,
+        "sources": sources.collect::<Vec<_>>(),
+    })
+}
+
+fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
+    let participants: Vec<Value> = snapshot
+        .participants
+        .into_iter()
+        .map(|person| {
             json!({
-                "id": source.id,
-                "kind": source.kind,
-                "title": source.title,
+                "id": person.id,
+                "user_id": person.user_id,
+                "name": person.name,
+                "state": person.state,
+                "role": person.role,
+                "muted": person.muted,
+                "hand_raised": person.hand_raised,
+                "spotlighted": person.spotlighted,
+                "self": person.is_self,
             })
         })
         .collect();
     json!({
         "call_id": snapshot.call_id,
         "title": snapshot.title,
-        "can_share": snapshot.can_share,
-        "sharing": snapshot.sharing,
-        "uses_portal_picker": snapshot.uses_portal_picker,
-        "sources": sources,
+        "can_invite": snapshot.can_invite,
+        "direct": snapshot.direct,
+        "can_manage": snapshot.can_manage,
+        "can_lower_hands": snapshot.can_lower_hands,
+        "can_admit": snapshot.can_admit,
+        "can_change_roles": snapshot.can_change_roles,
+        "participants": participants,
     })
 }
 

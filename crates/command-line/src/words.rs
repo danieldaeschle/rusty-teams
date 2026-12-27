@@ -23,6 +23,7 @@ const NOUNS: &[&str] = &[
     "member",
     "message",
     "org",
+    "participant",
     "person",
     "presence",
     "reaction",

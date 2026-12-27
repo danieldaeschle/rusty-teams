@@ -190,22 +190,89 @@ pub enum CallVerb {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum On {
+    On,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ParticipantRole {
+    Presenter,
+    Attendee,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ShareVerb {
-    /// Screens and windows that can be shared in the active call.
+    /// The screens and windows you can share in the call.
     List,
-    /// Starts sharing one source from `share list`. You confirm it in the app.
+    /// Shares one of them. You confirm it in the app.
     Start {
         /// Its `id` in `share list`.
-        source: u64,
-        /// Also share system audio.
+        source: String,
+        /// With the sound of the computer, only for this share.
         #[arg(long)]
         sound: bool,
         #[command(flatten)]
         review: Review,
     },
-    /// Stops sharing your screen or window.
+    /// Stops sharing.
     Stop,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ParticipantVerb {
+    /// People in the call that runs now, or waiting in its lobby.
+    List,
+    /// Invites people into the active call. You confirm it in the app.
+    Add {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Removes people from the active call. You confirm it in the app.
+    Remove {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Changes participants in the active call. You confirm it in the app.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Set {
+        people: Vec<String>,
+        /// Apply to everybody else in the call.
+        #[arg(long)]
+        everyone: bool,
+        /// Mute participants; unmuting is only possible by each person themselves.
+        #[arg(long, value_name = "on", group = "change")]
+        muted: Option<On>,
+        /// Lower raised hands.
+        #[arg(long, value_name = "off", group = "change")]
+        hand: Option<Off>,
+        #[arg(long, value_name = "on|off", group = "change")]
+        spotlight: Option<Switch>,
+        #[arg(long, value_name = "presenter|attendee", group = "change")]
+        role: Option<ParticipantRole>,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Admits people waiting in the lobby. You confirm it in the app.
+    Admit {
+        people: Vec<String>,
+        /// Admit everyone waiting in the lobby.
+        #[arg(long)]
+        everyone: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Denies people waiting in the lobby. You confirm it in the app.
+    Deny {
+        #[arg(required = true)]
+        people: Vec<String>,
+        #[command(flatten)]
+        review: Review,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -471,13 +538,9 @@ pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure
                 return Err(Failure::internal("the app answered without a list"));
             };
             printer.items(items, |item| {
-                format!(
-                    "{}  {}  {}",
-                    text_of(item, "id"),
-                    text_of(item, "kind"),
-                    text_of(item, "title")
-                )
-            })
+                format!("{}  {}", text_of(item, "id"), text_of(item, "title"))
+            })?;
+            printer.end(None)
         }
         ShareVerb::Start {
             source,
@@ -490,6 +553,105 @@ pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure
         ShareVerb::Stop => {
             let answer = client.ask("share", "stop", &json!({})).await?;
             printer.single(&answer, fields)
+        }
+    }
+}
+
+pub async fn participant(verb: ParticipantVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ParticipantVerb::List => {
+            let mut answer = client.ask("participant", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                let mut tags = Vec::new();
+                if item["self"] == true {
+                    tags.push("you".to_owned());
+                }
+                if let Some(role) = item["role"].as_str() {
+                    tags.push(role.to_owned());
+                }
+                if item["muted"] == true {
+                    tags.push("muted".to_owned());
+                }
+                if item["hand_raised"] == true {
+                    tags.push("hand".to_owned());
+                }
+                if item["spotlighted"] == true {
+                    tags.push("spotlight".to_owned());
+                }
+                let details = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", tags.join(", "))
+                };
+                format!(
+                    "{}  {}  {}{details}",
+                    text_of(item, "id"),
+                    text_of(item, "state"),
+                    text_of(item, "name")
+                )
+            })?;
+            printer.end(None)
+        }
+        ParticipantVerb::Add { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "add"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Remove { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "remove"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Set {
+            people,
+            everyone,
+            muted,
+            hand,
+            spotlight,
+            role,
+            review,
+        } => {
+            if !everyone && people.is_empty() {
+                return Err(Failure::argument("name a person or pass --everyone"));
+            }
+            if everyone && !people.is_empty() {
+                return Err(Failure::argument("pass people or --everyone, not both"));
+            }
+            let asked = json!({
+                "people": people,
+                "everyone": everyone,
+                "muted": muted.map(|On::On| true),
+                "hand": hand.map(|Off::Off| false),
+                "spotlight": spotlight.map(|switch| matches!(switch, Switch::On)),
+                "role": role.map(|role| match role {
+                    ParticipantRole::Presenter => "presenter",
+                    ParticipantRole::Attendee => "attendee",
+                }),
+            });
+            write::run(&client, ["participant", "set"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Admit {
+            people,
+            everyone,
+            review,
+        } => {
+            if !everyone && people.is_empty() {
+                return Err(Failure::argument("name a person or pass --everyone"));
+            }
+            if everyone && !people.is_empty() {
+                return Err(Failure::argument("pass people or --everyone, not both"));
+            }
+            let asked = json!({
+                "people": people,
+                "everyone": everyone,
+            });
+            write::run(&client, ["participant", "admit"], &asked, &review, printer).await
+        }
+        ParticipantVerb::Deny { people, review } => {
+            let asked = json!({"people": people});
+            write::run(&client, ["participant", "deny"], &asked, &review, printer).await
         }
     }
 }

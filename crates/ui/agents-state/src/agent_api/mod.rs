@@ -283,14 +283,6 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     .detach();
 }
 
-fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
-    let Some(api) = handle(cx) else {
-        return;
-    };
-    let active_call_id = app.read(cx).active_call_id();
-    api.read(cx).hub.expire_stale_call_changes(active_call_id);
-}
-
 fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
     if app.read(cx).mode.context != TeamsContext::Personal {
         return;
@@ -303,6 +295,18 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
         api.personal_messages
             .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
     });
+}
+
+fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    // The hub belongs to the home org; a guest org has calls of its own.
+    if !Arc::ptr_eq(&api.read(cx).store, &app.read(cx).store) {
+        return;
+    }
+    let active_call_id = app.read(cx).active_call_id();
+    api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
 
 fn session_ready(app: &Entity<AppState>, cx: &mut App) {
