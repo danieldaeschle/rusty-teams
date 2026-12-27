@@ -1,6 +1,7 @@
 mod auth;
 mod command;
 mod events;
+pub mod extras;
 mod history;
 mod hub;
 pub mod install;
@@ -15,7 +16,7 @@ mod skills;
 mod source;
 mod tools;
 
-pub use command::COMMAND_ROUTE;
+pub use command::{COMMAND_ROUTE, dispatch};
 pub use hub::{
     AbsenceChange, AgentHub, AppAnswer, AppRequest, AppSession, CallNow, CaptionLine,
     ChangeOutcome, ChangeProposal, ChosenMeeting, DeliveryResult, DraftPerson, Event, EventKind,

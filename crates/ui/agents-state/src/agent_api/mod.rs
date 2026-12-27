@@ -5,7 +5,6 @@ pub mod body;
 pub mod bridge;
 pub mod changes;
 mod demo;
-pub mod extras;
 pub mod files;
 pub mod image_scale;
 mod meeting_options;
