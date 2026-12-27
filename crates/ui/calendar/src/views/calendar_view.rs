@@ -2961,16 +2961,12 @@ mod tests {
         };
         let mut visual = VisualTestContext::from_window(window, cx);
         let before = release_review(&mut visual);
-        let (grab, hour) = view.read_with(&visual, |view, _| {
-            let day = before.start.with_timezone(&Local).date_naive();
-            let columns = view.day_columns.borrow();
-            let column = columns.iter().find(|(date, _)| *date == day).unwrap().1;
-            let top = super::minute_of_day(before.start) as f32 / 60. * view.hour_height;
-            (
-                point(column.left() + px(20.), column.top() + px(top + 4.)),
-                px(view.hour_height),
-            )
-        });
+        // A demo meeting that depends on the time of day can lie beside it.
+        let block = visual
+            .debug_bounds("calendar-event/Release review")
+            .unwrap();
+        let grab = point(block.left() + px(20.), block.top() + px(4.));
+        let hour = view.read_with(&visual, |view, _| px(view.hour_height));
         let to = point(grab.x, grab.y + hour);
         let above = view.read_with(&visual, |view, _| view.scroll.bounds().top() - px(10.));
         // Where it is let go, whether Escape was pressed first, and whether it asks to send the
