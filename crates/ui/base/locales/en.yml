@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
+    settings_file_read_only: "Settings file %{path} is read-only; changes here last until restart."
+    settings_file_invalid: "Not valid in %{path}, so the default is used: %{keys}"
+    settings_file_unreadable: "%{path} cannot be read. The last settings stay in use until it is corrected."
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
@@ -526,8 +529,12 @@ settings:
     out_of_date: "Out of date - Update"
     port: "Port"
     port_detail: "Only this computer can connect"
+    port_detail_proxy: "This computer and your proxy can connect"
     port_in_use: "Port %{port} is in use by another program. Pick another port, then press Install again for each agent."
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
+    proxy_host: "Reverse proxy host"
+    proxy_host_detail: "Optional: the exact hostname of your own proxy, for MCP only. Whoever has the token can then use everything allowed here from outside"
+    proxy_host_invalid: "Enter one hostname without wildcards, paths, or spaces. Nothing was saved."
     removing: "Removing..."
     organize: "Organize my chat list"
     organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. It also changes whom you follow and your speed dial. Nobody else notices"

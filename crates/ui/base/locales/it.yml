@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Comprimi automaticamente la barra delle app"
     app_bar_auto_collapse_detail: "La barra delle app si comprime dopo la scelta di un'app. Il pulsante del menu in alto a sinistra la apre."
+    settings_file_read_only: "Il file delle impostazioni %{path} è di sola lettura; le modifiche durano fino al riavvio."
+    settings_file_invalid: "Non valido in %{path}, viene usato il valore predefinito: %{keys}"
+    settings_file_unreadable: "Impossibile leggere %{path}. Le ultime impostazioni restano in uso finché il file non viene corretto."
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
     color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
@@ -526,8 +529,12 @@ settings:
     out_of_date: "Non aggiornato - Aggiorna"
     port: Porta
     port_detail: Può connettersi solo questo computer
+    port_detail_proxy: "Possono connettersi questo computer e il proxy"
     port_in_use: "La porta %{port} è già utilizzata da un altro programma. Scegli un'altra porta, quindi premi di nuovo Installa per ciascun agente."
     port_invalid: Immetti una porta compresa tra 1 e 65535. Non è stato salvato nulla.
+    proxy_host: "Host reverse proxy"
+    proxy_host_detail: "Facoltativo: il nome host esatto del proprio proxy, solo per MCP. Chiunque abbia il token può usare dall'esterno tutto ciò che è consentito qui"
+    proxy_host_invalid: "Inserisci un solo nome host senza caratteri jolly, percorsi o spazi. Non è stato salvato nulla."
     removing: Rimozione...
     organize: "Organizza il mio elenco chat"
     organize_detail: "Il comando \"teams\" può aggiungere, silenziare e nascondere conversazioni, modificare le sezioni, salvare messaggi, e leggere e scrivere le bozze. Modifica anche le persone che segui e la composizione rapida. Nessun altro se ne accorge"

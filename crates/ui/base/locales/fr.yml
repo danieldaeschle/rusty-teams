@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
     app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
+    settings_file_read_only: "Le fichier de paramètres %{path} est en lecture seule ; les modifications restent actives jusqu’au redémarrage."
+    settings_file_invalid: "Non valide dans %{path}, la valeur par défaut est utilisée : %{keys}"
+    settings_file_unreadable: "Impossible de lire %{path}. Les derniers paramètres restent utilisés jusqu'à sa correction."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
@@ -526,8 +529,12 @@ settings:
     out_of_date: "Obsolète - Mettre à jour"
     port: "Port"
     port_detail: "Seul cet ordinateur peut se connecter"
+    port_detail_proxy: "Cet ordinateur et votre proxy peuvent se connecter"
     port_in_use: "Le port %{port} est utilisé par un autre programme. Choisissez un autre port, puis appuyez de nouveau sur Installer pour chaque agent."
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
+    proxy_host: "Hôte du proxy inverse"
+    proxy_host_detail: "Facultatif : le nom d'hôte exact de votre propre proxy, pour MCP uniquement. Toute personne disposant du jeton peut alors utiliser de l'extérieur tout ce qui est autorisé ici"
+    proxy_host_invalid: "Saisissez un seul nom d’hôte sans jokers, chemins ni espaces. Rien n’a été enregistré."
     removing: "Suppression..."
     organize: "Organiser ma liste de conversations"
     organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Elle modifie aussi les personnes que vous suivez et votre numérotation abrégée. Personne d'autre ne le voit"

@@ -208,6 +208,8 @@ pub struct McpView {
     picker: Option<Scope>,
     port_input: Entity<InputState>,
     port_invalid: bool,
+    proxy_host_input: Entity<InputState>,
+    proxy_host_invalid: bool,
     search_input: Entity<InputState>,
     copied: Option<Copied>,
     install_states: Option<Vec<InstallState>>,
@@ -219,14 +221,21 @@ pub struct McpView {
 
 impl McpView {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let port = agent_api::policy(cx).port;
+        let policy = agent_api::policy(cx);
+        let port = policy.port;
         let port_input = cx.new(|cx| InputState::new(window, cx));
         port_input.update(cx, |input, cx| {
             input.set_value(port.to_string(), window, cx)
         });
+        let proxy_host = policy.allowed_host.unwrap_or_default();
+        let proxy_host_input = cx.new(|cx| InputState::new(window, cx));
+        if !proxy_host.is_empty() {
+            proxy_host_input.update(cx, |input, cx| input.set_value(proxy_host, window, cx));
+        }
         let search_input = localized_input(|| tr("common.search"), window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(&port_input, window, Self::on_port_event),
+            cx.subscribe_in(&proxy_host_input, window, Self::on_proxy_host_event),
             cx.subscribe_in(&search_input, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -241,6 +250,8 @@ impl McpView {
             picker: None,
             port_input,
             port_invalid: false,
+            proxy_host_input,
+            proxy_host_invalid: false,
             search_input,
             copied: None,
             install_states: None,
@@ -252,6 +263,38 @@ impl McpView {
         view.refresh_wsl(cx);
         view.refresh_installs(cx);
         view
+    }
+
+    fn on_proxy_host_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            return;
+        }
+        let raw = input.read(cx).value();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.proxy_host_invalid = false;
+            if agent_api::policy(cx).allowed_host.is_some() {
+                agent_api::update_policy(cx, |policy| policy.allowed_host = None);
+            }
+        } else if let Some(normalized) = agent_api::normalize_allowed_host(trimmed) {
+            self.proxy_host_invalid = false;
+            if trimmed != normalized {
+                let value = normalized.clone();
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
+            if agent_api::policy(cx).allowed_host.as_deref() != Some(normalized.as_str()) {
+                agent_api::update_policy(cx, |policy| policy.allowed_host = Some(normalized));
+            }
+        } else {
+            self.proxy_host_invalid = true;
+        }
+        cx.notify();
     }
 
     fn on_port_event(
@@ -589,7 +632,11 @@ impl McpView {
             }))
             .child(control_row(
                 tr("settings.mcp.port"),
-                tr("settings.mcp.port_detail"),
+                tr(if policy.allowed_host.is_some() {
+                    "settings.mcp.port_detail_proxy"
+                } else {
+                    "settings.mcp.port_detail"
+                }),
                 div()
                     .w(px(PORT_WIDTH))
                     .flex_none()
@@ -603,6 +650,24 @@ impl McpView {
                         .text_size(theme::text_small())
                         .text_color(theme::red_soft())
                         .child(tr("settings.mcp.port_invalid")),
+                )
+            })
+            .child(control_row(
+                tr("settings.mcp.proxy_host"),
+                tr("settings.mcp.proxy_host_detail"),
+                div()
+                    .w(px(220.))
+                    .flex_none()
+                    .child(Input::new(&self.proxy_host_input)),
+            ))
+            .when(self.proxy_host_invalid, |tab| {
+                tab.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .pb(px(4.))
+                        .text_size(theme::text_small())
+                        .text_color(theme::red_soft())
+                        .child(tr("settings.mcp.proxy_host_invalid")),
                 )
             })
             .when(running && self.wsl_unreachable, |tab| {

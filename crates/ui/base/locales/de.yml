@@ -394,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
+    settings_file_invalid: "Ungültig in %{path}, deshalb gilt der Standard: %{keys}"
+    settings_file_unreadable: "%{path} kann nicht gelesen werden. Die letzten Einstellungen gelten weiter, bis die Datei korrigiert ist."
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
@@ -526,8 +529,12 @@ settings:
     out_of_date: "Veraltet - Aktualisieren"
     port: "Port"
     port_detail: "Nur dieser Computer kann sich verbinden"
+    port_detail_proxy: "Dieser Computer und Ihr Proxy können sich verbinden"
     port_in_use: "Port %{port} wird von einem anderen Programm verwendet. Wählen Sie einen anderen Port und drücken Sie für jeden Agenten erneut auf Installieren."
     port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."
+    proxy_host: "Reverse-Proxy-Host"
+    proxy_host_detail: "Optional: der genaue Hostname Ihres eigenen Proxys, nur für MCP. Wer das Token hat, kann dann alles, was hier erlaubt ist, von aussen nutzen"
+    proxy_host_invalid: "Einen Hostnamen ohne Platzhalter, Pfade oder Leerzeichen eingeben. Nichts wurde gespeichert."
     removing: "Wird entfernt..."
     organize: "Meine Chatliste ordnen"
     organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Er ändert auch, wem Sie folgen, und Ihre Kurzwahl. Niemand sonst merkt es"

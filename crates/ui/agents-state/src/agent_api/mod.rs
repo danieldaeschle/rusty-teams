@@ -86,6 +86,7 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
+    running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
     demo: bool,
@@ -185,6 +186,8 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
     }
 }
 
+pub use mcp::normalize_allowed_host;
+
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     if demo {
         demo::seed(&store);
@@ -209,6 +212,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
+        running_host: None,
         generation: 0,
         reinstall_note: None,
         demo,
@@ -1212,7 +1216,8 @@ impl AgentApi {
         match (wanted, &self.status) {
             (false, ServerStatus::Off) => {}
             (false, _) => self.stop_server(cx),
-            (true, ServerStatus::Running(port)) if *port == policy.port => {}
+            (true, ServerStatus::Running(port))
+                if *port == policy.port && self.running_host == policy.allowed_host => {}
             (true, _) => self.start_server(cx),
         }
     }
@@ -1222,6 +1227,7 @@ impl AgentApi {
         if let Some(server) = self.server.take() {
             drop(runtime::spawn(server.shutdown()));
         }
+        self.running_host = None;
         self.status = ServerStatus::Off;
         cx.notify();
     }
@@ -1235,7 +1241,9 @@ impl AgentApi {
             self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
         }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
-        let port = self.hub.policy().port;
+        let policy = self.hub.policy();
+        let port = policy.port;
+        let host = policy.allowed_host;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
@@ -1248,7 +1256,7 @@ impl AgentApi {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.finish_start(generation, port, result, cx)
+                this.finish_start(generation, port, host, result, cx)
             })
             .ok();
         })
@@ -1260,6 +1268,7 @@ impl AgentApi {
         &mut self,
         generation: u64,
         port: u16,
+        host: Option<String>,
         result: Result<ServerHandle, mcp::ServerError>,
         cx: &mut Context<Self>,
     ) {
@@ -1275,6 +1284,7 @@ impl AgentApi {
                     println!("mcp: {} token={}", endpoint_url(port), self.token);
                 }
                 self.server = Some(server);
+                self.running_host = host;
                 self.status = ServerStatus::Running(port);
             }
             Err(mcp::ServerError::PortInUse { port }) => {
