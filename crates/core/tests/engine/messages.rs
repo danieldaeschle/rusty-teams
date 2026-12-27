@@ -103,6 +103,20 @@ async fn first_image_upload_only_targets_the_provisioned_one_on_one() {
 }
 
 #[tokio::test]
+async fn a_reply_in_a_chat_thread_goes_to_the_thread() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let sent = engine
+        .send_message(CHAT, "yes", Some("1700"))
+        .await
+        .unwrap();
+    assert_eq!(sent.reply_to_id.as_deref(), Some("1700"));
+    assert_eq!(sent.conversation_id, CHAT);
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts[0].0, format!("{CHAT};messageid=1700"));
+}
+
+#[tokio::test]
 async fn a_first_voice_message_makes_the_chat_before_the_upload() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, small_pages());

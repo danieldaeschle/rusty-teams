@@ -658,7 +658,7 @@ impl ConversationView {
     ) {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
-        if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
+        if self.in_chat() || self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
             // The thread opens beside the posts, in a view with a composer of its own. An edit
             // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {

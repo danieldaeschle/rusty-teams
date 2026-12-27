@@ -139,6 +139,23 @@ impl<R: Remote> SyncEngine<R> {
                     kept_target_draft: chat.kept_target_draft,
                 });
             }
+            (Conversation::Chat, Some(root_id)) => {
+                let sent = self
+                    .send_via_chatsvc(
+                        &ConversationRef::channel_reply(conversation_id, root_id),
+                        Some(root_id),
+                        &html,
+                        &mentions,
+                        extras,
+                        &[],
+                    )
+                    .await?;
+                let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
+                return Ok(SentMessage {
+                    record,
+                    kept_target_draft: false,
+                });
+            }
             (Conversation::Channel { team_id }, Some(root_id)) => {
                 self.remote
                     .reply_to_channel_message(
@@ -150,9 +167,6 @@ impl<R: Remote> SyncEngine<R> {
                         extras,
                     )
                     .await?
-            }
-            (Conversation::Chat, Some(_)) => {
-                return Err(Error::Unsupported("a thread reply in a chat"));
             }
             (Conversation::Channel { .. }, None) => {
                 return Err(Error::Unsupported(
@@ -312,7 +326,14 @@ impl<R: Remote> SyncEngine<R> {
         let mut known = self.store.messages_by_id(conversation_id, &ids)?;
         let quoted: Vec<_> = ids.iter().map(|id| (id, known.remove(id))).collect();
         let (chatsvc_conversation, root_id) = match &conversation {
-            Conversation::Chat => (ConversationRef::chat(conversation_id), None),
+            // A chat with threads: the box says whether the answer goes into the thread.
+            Conversation::Chat => match expected_root {
+                Some(root_id) => (
+                    ConversationRef::channel_reply(conversation_id, root_id),
+                    Some(root_id.to_owned()),
+                ),
+                None => (ConversationRef::chat(conversation_id), None),
+            },
             Conversation::Channel { .. } => {
                 let mut roots = quoted.iter().map(|(id, record)| {
                     record
@@ -365,9 +386,16 @@ impl<R: Remote> SyncEngine<R> {
                     .await?
             }
             _ => {
-                self.send_via_chatsvc(&chatsvc_conversation, None, &html, &mentions, extras, &[])
-                    .await?
-                    .message
+                self.send_via_chatsvc(
+                    &chatsvc_conversation,
+                    root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    extras,
+                    &[],
+                )
+                .await?
+                .message
             }
         };
         self.cache_sent(conversation_id, &sent, &html, extras)

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
+use chatsvc::{ChatApp, ConversationRef, ConversationState, TrouterEndpoint};
 use chrono::{DateTime, Duration, Utc};
 use graph::{DriveFolder, Graph, MESSAGE_PAGE_SIZE, Message};
 use store::{
@@ -403,14 +403,33 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn refresh_thread(&self, conversation_id: &str, root_id: &str) -> Result<Delta> {
-        let Conversation::Channel { team_id } = self.resolve(conversation_id).await? else {
-            return Err(Error::Unsupported("refreshing a thread of a chat"));
+        let delta = match self.resolve(conversation_id).await? {
+            Conversation::Channel { team_id } => {
+                self.refresh_channel_thread(&team_id, conversation_id, root_id)
+                    .await?
+            }
+            Conversation::Chat => self.refresh_chat_thread(conversation_id, root_id).await?,
         };
-        let delta = self
-            .refresh_channel_thread(&team_id, conversation_id, root_id)
-            .await?;
         self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
+    }
+
+    /// A thread of a chat is a list of its own in the chat service, as one of a channel is.
+    async fn refresh_chat_thread(&self, chat_id: &str, root_id: &str) -> Result<Delta> {
+        let thread = ConversationRef::channel_reply(chat_id, root_id).conversation_id();
+        let page = self
+            .remote
+            .chat_messages(&thread, None, self.config.page_size)
+            .await?;
+        let mut records: Vec<MessageRecord> = page
+            .items
+            .iter()
+            .filter_map(|message| message_record(chat_id, message))
+            .collect();
+        for record in &mut records {
+            record.reply_to_id = (record.message_id != root_id).then(|| root_id.to_owned());
+        }
+        self.ingest(chat_id, records)
     }
 
     pub async fn load_older(&self, conversation_id: &str) -> Result<Vec<MessageRecord>> {

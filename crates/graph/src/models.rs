@@ -210,6 +210,9 @@ pub struct Chat {
     /// Whether the source says if the chat has a picture: `false` keeps the one stored before.
     #[serde(default)]
     pub picture_known: bool,
+    /// Whether messages have threads here; only the chat service says so.
+    #[serde(default)]
+    pub threaded: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

@@ -70,21 +70,15 @@ pub(super) struct ThreadPane {
 }
 
 impl ConversationView {
-    /// A view of one thread of a channel, for the pane beside the channel's posts.
+    /// A view of one thread of a channel or chat, for the pane beside it.
     fn for_thread_pane(
         app: Entity<crate::app_state::AppState>,
-        channel_id: String,
+        selection: Selection,
         root_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(
-            app,
-            Some(Selection::Channel(channel_id)),
-            Some(root_id),
-            window,
-            cx,
-        );
+        let mut view = Self::build(app, Some(selection), Some(root_id), window, cx);
         view.in_pane = true;
         view.composer.update(cx, |composer, cx| {
             composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
@@ -155,7 +149,11 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> ThreadPane {
         let app = self.app.clone();
-        let view = cx.new(|cx| Self::for_thread_pane(app, channel_id, root_id.clone(), window, cx));
+        let selection = match self.in_chat() {
+            true => Selection::Chat(channel_id),
+            false => Selection::Channel(channel_id),
+        };
+        let view = cx.new(|cx| Self::for_thread_pane(app, selection, root_id.clone(), window, cx));
         let subscription = cx.subscribe_in(
             &view,
             window,

@@ -100,7 +100,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
-use super::thread_post::render_thread_post;
+use super::thread_post::{render_thread_post, with_thread_footer};
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::active_locale::ActiveLocale;
@@ -121,7 +121,7 @@ use crate::notice::{error_details, short_error};
 use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
-    Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
+    Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
     message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
@@ -535,14 +535,14 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
     let (rows, has_older) = match &plan.mode {
         ViewMode::Flat => match plan.window {
             Some((_, _, has_older_window, has_newer_window)) => {
-                let mut rows = flat_rows(records, context, has_older_window);
+                let mut rows = chat_rows(records, context, has_older_window);
                 if has_newer_window {
                     rows.push(Row::LoadNewer);
                 }
                 (rows, has_older_window)
             }
             None => {
-                let mut rows = flat_rows(records, context, has_older);
+                let mut rows = chat_rows(records, context, has_older);
                 if !has_older && let Some(start) = plan.start.clone() {
                     rows.insert(0, Row::Start(start));
                 }
@@ -1992,6 +1992,15 @@ impl ConversationView {
         let pinned = pin_conversation_id
             .as_deref()
             .is_some_and(|conversation_id| state.is_pinned(conversation_id, key));
+        let has_threads = !self.in_pane
+            && chat_id.as_deref().is_some_and(|chat_id| {
+                let mut chats = state.sidebar.chats.iter();
+                chats.any(|chat| chat.id == chat_id && chat.threaded == Some(true))
+            });
+        // A reply that stands in the chat, because its message is not loaded, starts none.
+        let starts_thread = has_threads
+            && message.reply_root.is_none()
+            && (state.mode.demo || key.parse::<u64>().is_ok());
         let pinnable = in_chat
             || pin_conversation_id.as_deref().is_some_and(|channel_id| {
                 state
@@ -2016,7 +2025,9 @@ impl ConversationView {
             reply: Some(action(|this, key, window, cx| {
                 this.begin_reply(key, window, cx)
             })),
-            open_thread: None,
+            open_thread: starts_thread.then(|| {
+                action(|this, key, window, cx| this.open_thread(key.to_owned(), window, cx))
+            }),
             forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
             forward_multiple: in_chat
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
@@ -2302,7 +2313,20 @@ impl Render for ConversationView {
                             {
                                 env.request_author_presence(message, cx);
                             }
-                            render_message_row(message, index, actions, &env.app, cx)
+                            let compact = actions.compact;
+                            let row = render_message_row(message, index, actions, &env.app, cx);
+                            match &message.thread {
+                                Some(thread) => with_thread_footer(
+                                    row,
+                                    message,
+                                    thread,
+                                    index,
+                                    env.open_thread_of(message),
+                                    compact,
+                                    &env.app.read(cx).directory,
+                                ),
+                                None => row,
+                            }
                         }
                         Some(Row::Post(post)) => {
                             let actions = env.post_actions(post, window, cx);
