@@ -6692,6 +6692,67 @@ two https://c.d"
             "{html:?}"
         );
     }
+
+    #[gpui_kit::test]
+    fn a_code_block_recognises_its_language_from_its_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("fn main() {");
+        typist.press("shift-enter");
+        typist.type_text("    let mut x = 1;");
+        typist.press("shift-enter");
+        typist.type_text("    println!(\"{x}\");");
+        typist.press("shift-enter");
+        typist.type_text("}");
+        assert!(
+            typist
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(Some("rust".into())))
+        );
+        let html = typist.outgoing().html();
+        assert!(html.contains(r#"class="language-rust"#), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_user_chosen_code_language_wins_over_auto_detection(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("fn main() { let mut x = 1; println!(\"{x}\"); }");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("rust".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, "python", window, cx);
+            });
+        });
+        typist.type_text(" // more rust");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        // Undo then redo preserves the manual choice over auto-detection.
+        typist.press("secondary-z");
+        typist.press("secondary-y");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, teams_core::PLAIN_LANGUAGE, window, cx);
+            });
+        });
+        typist.type_text(" pub fn extra() {}");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
 }
 
 // Dictation apps such as Spokenly paste only when the focused element is a text field.

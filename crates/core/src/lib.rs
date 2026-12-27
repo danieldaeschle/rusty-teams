@@ -23,6 +23,7 @@ mod chat_paging;
 mod chat_send;
 mod chat_settings_sync;
 mod cloud_files;
+mod code_detect;
 mod code_languages;
 mod compose_drafts;
 mod confirmed_reads;
@@ -158,6 +159,7 @@ pub use chatsvc::{
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
+pub use code_detect::detect_code_language;
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{
     ComposeContent, compose_content, compose_content_with_files, compose_draft_record,

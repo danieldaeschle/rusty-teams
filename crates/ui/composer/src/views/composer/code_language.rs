@@ -2,7 +2,7 @@ use gpui_kit::component::input::InlineToken;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{CODE_HEADER_MARK, CODE_LANGUAGES, LineKind, PLAIN_LANGUAGE};
+use teams_core::{CODE_HEADER_MARK, CODE_LANGUAGES, LineKind, PLAIN_LANGUAGE, map_offset};
 
 use super::Composer;
 use crate::i18n::tr;
@@ -38,6 +38,11 @@ impl Composer {
         if self.input.read(cx).value().as_ref() != self.draft.text() {
             return;
         }
+        self.insert_missing_code_headers(window, cx);
+        self.detect_code_languages(window, cx);
+    }
+
+    fn insert_missing_code_headers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tokens: Vec<_> = self
             .input
             .read(cx)
@@ -54,21 +59,77 @@ impl Composer {
             .filter(|mark| !tokens.contains(mark))
             .collect();
         for mark in marks {
+            let has_explicit_language = matches!(
+                self.draft.lines().get(self.draft.line_at(mark.start)),
+                Some(LineKind::Code(Some(_)))
+            );
             self.table_counter += 1;
-            let token = InlineToken::new(
-                format!("{TOKEN_PREFIX}{}", self.table_counter),
-                CODE_HEADER_MARK.to_string(),
-            )
-            .header();
-            self.input.update(cx, |state, cx| {
+            let token_id = format!("{TOKEN_PREFIX}{}", self.table_counter);
+            let token = InlineToken::new(token_id.clone(), CODE_HEADER_MARK.to_string()).header();
+            let replaced = self.input.update(cx, |state, cx| {
                 let selection = state.selected_range();
                 if state
                     .replace_range_with_token(mark, token, window, cx)
                     .is_ok()
                 {
                     state.set_selected_range(selection, cx);
+                    true
+                } else {
+                    false
                 }
             });
+            if replaced && has_explicit_language {
+                self.manual_code_headers.insert(token_id);
+            }
+        }
+    }
+
+    fn detect_code_languages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live_headers: Vec<(usize, String)> = self
+            .input
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter(|span| is_code_header_token(span.token()))
+            .map(|span| (span.range().start, span.token().id().to_string()))
+            .collect();
+        self.manual_code_headers
+            .retain(|id| live_headers.iter().any(|(_, live)| live == id));
+
+        let mut detected_any = false;
+        for (at, token_id) in live_headers {
+            if self.manual_code_headers.contains(&token_id) {
+                continue;
+            }
+            let line = self.draft.line_at(at);
+            let current = match self.draft.lines().get(line) {
+                Some(LineKind::Code(lang)) => lang.clone(),
+                _ => continue,
+            };
+            let Some(code) = self.draft.code_block_text(at) else {
+                continue;
+            };
+            let detected = teams_core::detect_code_language(&code).map(|lang| lang.id.to_owned());
+            if detected != current {
+                self.draft.set_code_language(at, detected);
+                let edits = self.draft.take_edits();
+                if !edits.is_empty() {
+                    let selection = self.input.read(cx).selected_range();
+                    let selection =
+                        map_offset(&edits, selection.start)..map_offset(&edits, selection.end);
+                    self.apply_to_input(edits, selection, window, cx);
+                    self.refresh_style(cx);
+                    self.schedule_draft_save(cx);
+                    cx.notify();
+                    return;
+                }
+                detected_any = true;
+            }
+        }
+        if detected_any {
+            self.refresh_style(cx);
+            self.schedule_draft_save(cx);
+            cx.notify();
         }
     }
 
@@ -206,10 +267,25 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.insert_missing_code_headers(window, cx);
+        if let Some(token_id) = self.code_header_token_at(at, cx) {
+            self.manual_code_headers.insert(token_id);
+        }
         let language = (id != PLAIN_LANGUAGE).then(|| id.to_owned());
         self.draft.set_code_language(at, language);
         self.code_language_menu = None;
         self.commit(None, window, cx);
         cx.notify();
+    }
+
+    fn code_header_token_at(&self, at: usize, cx: &App) -> Option<String> {
+        let block = self.draft.code_block_at(at)?;
+        let start = self.draft.line_ranges().get(block.start)?.start;
+        self.input
+            .read(cx)
+            .tokens()
+            .iter()
+            .find(|span| is_code_header_token(span.token()) && span.range().start == start)
+            .map(|span| span.token().id().to_string())
     }
 }

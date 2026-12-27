@@ -238,6 +238,7 @@ struct HistoryStep {
     selection: Range<usize>,
     /// The table cell last used when the step was made.
     cell: Option<(String, teams_core::Cell)>,
+    manual_code_headers: HashSet<String>,
     kind: StepKind,
 }
 
@@ -333,6 +334,8 @@ pub struct Composer {
     table_menu: Option<TableMenu>,
     /// The first line of the code block whose language menu is open.
     code_language_menu: Option<usize>,
+    /// Code block header token IDs whose language was chosen by the user.
+    manual_code_headers: HashSet<String>,
     format_popup: Option<FormatPopup>,
     format_overflow: bool,
     format_bar: HashSet<String>,
@@ -458,6 +461,7 @@ impl Composer {
                 tokens: Vec::new(),
                 selection: 0..0,
                 cell: None,
+                manual_code_headers: HashSet::new(),
                 kind: StepKind::Other,
             }],
             history_index: 0,
@@ -496,6 +500,7 @@ impl Composer {
             table_picker: None,
             table_menu: None,
             code_language_menu: None,
+            manual_code_headers: HashSet::new(),
             format_popup: None,
             format_overflow: false,
             format_bar: HashSet::new(),
@@ -855,6 +860,7 @@ impl Composer {
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
+        self.manual_code_headers.clear();
         self.pending_style = None;
         self.conversion = None;
         self.pasted_markdown = None;
