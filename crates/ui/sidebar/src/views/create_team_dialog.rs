@@ -8,7 +8,7 @@ use gpui_kit::*;
 use teams_core::TeamPrivacy;
 
 use super::new_meeting_dialog::labeled;
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppEvent, AppState, Selection};
 use crate::create_team::{can_create_team, team_name_problem};
 use crate::i18n::tr;
 use crate::theme;
@@ -23,6 +23,8 @@ struct CreateTeamForm {
     description: Entity<InputState>,
     privacy: TeamPrivacy,
     creating: bool,
+    /// Teams has not answered yet, this form or one before it.
+    waiting: bool,
     /// Teams has the team: another click must not ask for a second one.
     created: bool,
     error: Option<String>,
@@ -31,12 +33,20 @@ struct CreateTeamForm {
 
 impl CreateTeamForm {
     fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let waiting = state.read(cx).creating_team;
         let name = cx
             .new(|cx| InputState::new(window, cx).placeholder(tr("team_dialog.name_placeholder")));
         let description = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&name, window, Self::on_input),
             cx.subscribe_in(&description, window, Self::on_input),
+            // A team asked for from a form that is closed by now is told here too.
+            cx.subscribe(&state, |form, state, _: &AppEvent, cx| {
+                let waiting = state.read(cx).creating_team;
+                if std::mem::replace(&mut form.waiting, waiting) != waiting {
+                    cx.notify();
+                }
+            }),
         ];
         CreateTeamForm {
             state,
@@ -44,6 +54,7 @@ impl CreateTeamForm {
             description,
             privacy: TeamPrivacy::Private,
             creating: false,
+            waiting,
             created: false,
             error: None,
             _subscriptions: subscriptions,
@@ -66,7 +77,10 @@ impl CreateTeamForm {
     }
 
     fn can_create(&self, cx: &App) -> bool {
-        !self.creating && !self.created && can_create_team(&self.name.read(cx).value())
+        !self.creating
+            && !self.waiting
+            && !self.created
+            && can_create_team(&self.name.read(cx).value())
     }
 
     /// The dialog stays until Teams answers: it may refuse the name.
@@ -163,7 +177,7 @@ pub fn open_create_team_dialog(state: Entity<AppState>, window: &mut Window, cx:
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let can_create = form.read(cx).can_create(cx);
-        let confirm = match form.read(cx).creating {
+        let confirm = match form.read(cx).creating || form.read(cx).waiting {
             true => tr("team_dialog.creating"),
             false => tr("common.create"),
         };

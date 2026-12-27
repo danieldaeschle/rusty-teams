@@ -374,6 +374,8 @@ pub struct AppState {
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
+    /// Teams was asked for a new team and has not answered. Closing the form does not take it back.
+    pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
@@ -897,6 +899,7 @@ impl AppState {
             join_teams: None,
             team_creation: None,
             team_creation_known: false,
+            creating_team: false,
             search_page: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
@@ -3407,6 +3410,7 @@ impl AppState {
                     self.cancel_org_foreground_operations();
                     self.team_creation = None;
                     self.team_creation_known = false;
+                    self.creating_team = false;
                 }
                 self.engine = Some(engine);
                 if !self.custom_emoji.is_empty() {

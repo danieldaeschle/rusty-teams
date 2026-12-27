@@ -7,6 +7,7 @@ use gpui_kit::*;
 use teams_core::{CreateTeamOutcome, MAX_TEAM_NAME_LENGTH, TeamPrivacy};
 
 use crate::app_state::{AppEvent, AppState};
+use crate::backend::Engine;
 use crate::runtime;
 
 /// Why Teams would refuse this name, `None` when it may be tried.
@@ -61,11 +62,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| {
                 // An answer for the organization that was open before.
-                if !state
-                    .engine
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &engine))
-                {
+                if !state.is_open_engine(&engine) {
                     return;
                 }
                 state.team_creation = creation;
@@ -75,6 +72,12 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    fn is_open_engine(&self, engine: &Arc<Engine>) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, engine))
     }
 
     /// The task gives the channel to open, or what to tell the user when there is no new team.
@@ -102,8 +105,11 @@ impl AppState {
         let place = self.place();
         let (name, description) = (name.trim().to_owned(), description.to_owned());
         let asked = name.clone();
+        self.creating_team = true;
+        cx.emit(AppEvent::Sidebar);
+        let creating = engine.clone();
         let receiver = runtime::spawn(async move {
-            engine
+            creating
                 .create_team(&asked, &description, privacy, check_name)
                 .await
         });
@@ -116,6 +122,13 @@ impl AppState {
                 }
                 Err(_) => None,
             };
+            this.update(cx, |state, cx| {
+                if state.is_open_engine(&engine) {
+                    state.creating_team = false;
+                    cx.emit(AppEvent::Sidebar);
+                }
+            })
+            .ok();
             if let Some(refusal) = refusal_notice(outcome.as_ref()) {
                 return Err(refusal);
             }
@@ -153,9 +166,31 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use teams_core::{CreateTeamOutcome, MAX_TEAM_NAME_LENGTH};
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use teams_core::{CreateTeamOutcome, MAX_TEAM_NAME_LENGTH, TeamPrivacy};
 
     use super::{can_create_team, refusal_notice, team_name_problem};
+    use crate::app_state::{AppState, Mode, test_engine};
+    use store::Store;
+
+    #[gpui_kit::test]
+    async fn a_team_stays_asked_for_until_teams_answers(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let answer = app.update(cx, |state, cx| {
+            state.engine = Some(test_engine(store.clone()));
+            assert!(!state.creating_team);
+            let answer = state.create_team("Planning", "", TeamPrivacy::Private, cx);
+            assert!(state.creating_team, "also for a form opened after this");
+            answer
+        });
+        assert!(answer.await.is_err());
+        assert!(!app.read_with(cx, |state, _| state.creating_team));
+    }
 
     #[test]
     fn a_team_name_is_checked_before_teams_refuses_it() {
