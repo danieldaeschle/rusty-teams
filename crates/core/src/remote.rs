@@ -151,6 +151,15 @@ pub trait Remote {
         bytes: &[u8],
         filename: &str,
     ) -> Result<chatsvc::ams::AmsImage>;
+    /// The recording of a voice message, for the members of `conversation_id`.
+    async fn upload_ams_voice(
+        &self,
+        _conversation_id: &str,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a voice message"))
+    }
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -281,6 +290,23 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn move_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("moving a library item"))
+    }
+
+    async fn copy_library_item(
+        &self,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("copying a library item"))
+    }
+
     async fn delete_library_file_guarded(
         &self,
         _parent: &DriveFolder,
@@ -315,6 +341,14 @@ pub trait Remote {
         Err(Error::Unsupported("creating a folder"))
     }
 
+    async fn find_folder_item(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Err(Error::Unsupported("checking a library item"))
+    }
+
     async fn upload_file(
         &self,
         _destination: &UploadDestination,
@@ -323,6 +357,27 @@ pub trait Remote {
         _progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Err(Error::Unsupported("a file upload"))
+    }
+
+    async fn upload_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+        _bytes: &[u8],
+        _rename_on_conflict: bool,
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("a library file upload"))
+    }
+
+    async fn replace_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _bytes: &[u8],
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("replacing a library file"))
     }
 
     async fn share_file(
@@ -699,6 +754,15 @@ pub trait Remote {
         Err(Error::Unsupported("sound settings"))
     }
 
+    /// The people whose status the user follows, on the account.
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Err(Error::Unsupported("followed people"))
+    }
+
+    async fn set_followed(&self, _user_id: &str, _tenant_id: &str, _follow: bool) -> Result<()> {
+        Err(Error::Unsupported("followed people"))
+    }
+
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
         Err(Error::Unsupported("chat settings"))
     }
@@ -999,6 +1063,17 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ams::AmsImage> {
         Ok(chatsvc::ams::Ams::new(self.session())
             .upload_image(conversation_id, bytes, filename)
+            .await?)
+    }
+
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_voice(conversation_id, bytes, filename)
             .await?)
     }
 
@@ -1357,6 +1432,19 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        Ok(Graph::move_library_item(self, parent, entry, destination).await?)
+    }
+
+    async fn copy_library_item(&self, entry: &DriveEntry, destination: &DriveFolder) -> Result<()> {
+        Ok(Graph::copy_library_item(self, entry, destination).await?)
+    }
+
     async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,
@@ -1397,6 +1485,14 @@ impl Remote for Graph {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
 
+    async fn find_folder_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Ok(Graph::find_folder_item(self, folder, file_name).await?)
+    }
+
     async fn upload_file(
         &self,
         destination: &UploadDestination,
@@ -1405,6 +1501,37 @@ impl Remote for Graph {
         progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Ok(Graph::upload_file(self, destination, file_name, bytes, progress).await?)
+    }
+
+    async fn upload_library_file(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(
+            Graph::upload_library_file(
+                self,
+                folder,
+                file_name,
+                bytes,
+                rename_on_conflict,
+                progress,
+            )
+            .await?,
+        )
+    }
+
+    async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(Graph::replace_library_file(self, folder, entry, bytes, progress).await?)
     }
 
     async fn share_file(
@@ -1880,6 +2007,22 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .patch(patch)
             .await?)
+    }
+
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Ok(
+            chatsvc::followed_people::FollowedPeople::new(self.session())
+                .list()
+                .await?,
+        )
+    }
+
+    async fn set_followed(&self, user_id: &str, tenant_id: &str, follow: bool) -> Result<()> {
+        let people = chatsvc::followed_people::FollowedPeople::new(self.session());
+        Ok(match follow {
+            true => people.follow(user_id, tenant_id).await?,
+            false => people.unfollow(user_id).await?,
+        })
     }
 
     async fn sound_settings(&self) -> Result<SoundSettings> {

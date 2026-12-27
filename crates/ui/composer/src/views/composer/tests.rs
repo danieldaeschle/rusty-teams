@@ -377,6 +377,50 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_voice_message_that_was_not_sent_waits_in_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let clip = std::sync::Arc::new(state::voice_messages::VoiceClip {
+            bytes: vec![1],
+            seconds: 3,
+        });
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                composer.voice = Some(Voice::Sending);
+                let turn = composer.voice_turn;
+                composer.set_conversation("b", window, cx);
+                assert!(composer.voice.is_none());
+                composer.voice_answered("a", turn, Some(clip.clone()));
+                assert!(composer.voice.is_none());
+                for _ in 0..2 {
+                    composer.set_conversation("a", window, cx);
+                    assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    composer.set_conversation("b", window, cx);
+                    assert!(composer.voice.is_none());
+                }
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_id_does_not_leave_a_voice_message_on_sending(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("old", window, cx);
+                composer.voice = Some(Voice::Sending);
+                composer.rekey_conversation("old", "new", false, cx);
+                composer.voice_answered("old", composer.voice_turn, None);
+                assert!(composer.voice.is_none());
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn write_with_is_in_the_composer_only_when_somebody_can_answer(cx: &mut TestAppContext) {
         use crate::agents::fixtures::write_with_test_agent;
         use crate::app_state::TestAccount;
@@ -6625,6 +6669,206 @@ two https://c.d"
             let style = composer.pending_style.as_ref().expect("bold still on");
             assert_eq!(style.at, composer.input.read(cx).cursor());
         });
+    }
+
+    #[gpui_kit::test]
+    fn down_in_a_wrapped_code_line_goes_through_its_rows_first(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text(&"word ".repeat(80));
+        let caret = |typist: &mut Typist| {
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (composer.selection(cx).start, composer.draft.lines().len())
+            })
+        };
+        let (end, _) = caret(&mut typist);
+        typist.press("up");
+        typist.press("up");
+        let (above, _) = caret(&mut typist);
+        assert!(above < end);
+        typist.press("down");
+        let (between, lines) = caret(&mut typist);
+        assert!(above < between && between < end);
+        assert_eq!(lines, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 2);
+    }
+
+    #[gpui_kit::test]
+    fn down_on_the_last_line_of_a_code_block_opens_a_line_below(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("first");
+        typist.press("shift-enter");
+        typist.type_text("second");
+        typist.press("up");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None)
+                ]
+            );
+        });
+        typist.press("left");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Text
+                ]
+            );
+        });
+        typist.type_text("after");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>first<br>second</code></pre><p>after</p>"),
+            "{html:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_code_block_recognises_its_language_from_its_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("fn main() {");
+        typist.press("shift-enter");
+        typist.type_text("    let mut x = 1;");
+        typist.press("shift-enter");
+        typist.type_text("    println!(\"{x}\");");
+        typist.press("shift-enter");
+        typist.type_text("}");
+        assert!(
+            typist
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(Some("rust".into())))
+        );
+        let html = typist.outgoing().html();
+        assert!(html.contains(r#"class="language-rust"#), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_user_chosen_code_language_wins_over_auto_detection(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("fn main() { let mut x = 1; println!(\"{x}\"); }");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("rust".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, "python", window, cx);
+            });
+        });
+        typist.type_text(" // more rust");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        // Undo then redo preserves the manual choice over auto-detection.
+        typist.press("secondary-z");
+        typist.press("secondary-y");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, teams_core::PLAIN_LANGUAGE, window, cx);
+            });
+        });
+        typist.type_text(" pub fn extra() {}");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_loaded_draft_keeps_a_chosen_language_and_detects_the_rest(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        for (language, manual) in [(Some("rust"), false), (Some("python"), true), (None, true)] {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    let fence = language.unwrap_or_default();
+                    let text = format!("```{fence}\nfn main() {{ println!(\"hi\"); }}\n```");
+                    composer.set_text(&text, window, cx);
+                    assert_eq!(
+                        composer.manual_code_headers.len(),
+                        usize::from(manual),
+                        "{language:?}"
+                    );
+                });
+            });
+            assert_eq!(
+                typist.draft().lines(),
+                [teams_core::LineKind::Code(language.map(str::to_owned))]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let handle = typist.handle;
+        let mut visual = VisualTestContext::from_window(handle, typist.cx);
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let options = visual
+            .debug_bounds(super::super::code_language::CODE_OPTIONS_TAG)
+            .expect("the '...' button on the code block header");
+        visual.simulate_click(options.center(), Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let toggle = visual
+            .debug_bounds(super::super::code_language::CODE_AUTO_DETECT_TAG)
+            .expect("the Auto-detect language row");
+        visual.simulate_click(toggle.center(), Default::default());
+        visual.run_until_parked();
+        assert!(!composer.read_with(&visual, |composer, cx| {
+            composer.auto_detect_code_language(cx)
+        }));
+
+        // Rust code typed while it is off stays Plain Text.
+        drop(visual);
+        typist.type_text("fn main() { println!(\"hi\"); }");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
+
+    #[gpui_kit::test]
+    fn an_explicit_plaintext_fence_stays_plain_text(cx: &mut TestAppContext) {
+        let mut plain = markdown_typist(cx);
+        plain.type_text("```plaintext");
+        plain.press("shift-enter");
+        plain.type_text("fn main() { println!(\"hi\"); }");
+        assert!(
+            plain
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(None))
+        );
     }
 }
 

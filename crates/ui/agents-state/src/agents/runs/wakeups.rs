@@ -558,7 +558,7 @@ impl AgentRuns {
         self.latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id))
             .and_then(|run| self.profile_of(run))
-            .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+            .is_some_and(agents::uses_mcp)
     }
 
     fn profile_of(&self, run: &AgentRun) -> Option<&AgentProfile> {

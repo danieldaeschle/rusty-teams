@@ -12,11 +12,7 @@ pub fn teams_join_url(
             url.filter(|value| looks_like_teams(value))
                 .map(str::to_owned)
         })
-        .or_else(|| {
-            location
-                .filter(|value| looks_like_teams(value))
-                .map(str::to_owned)
-        })
+        .or_else(|| location.and_then(find_in_text))
         .or_else(|| description.and_then(find_in_text))
 }
 
@@ -49,6 +45,20 @@ mod tests {
         assert_eq!(
             url.as_deref(),
             Some("https://teams.microsoft.com/l/meetup-join/a")
+        );
+    }
+
+    #[test]
+    fn finds_link_in_free_form_location() {
+        let url = teams_join_url(
+            None,
+            None,
+            Some("Room 4 — Join: https://teams.microsoft.com/l/meetup-join/room?a=1."),
+            Some("https://teams.microsoft.com/l/meetup-join/other"),
+        );
+        assert_eq!(
+            url.as_deref(),
+            Some("https://teams.microsoft.com/l/meetup-join/room?a=1")
         );
     }
 

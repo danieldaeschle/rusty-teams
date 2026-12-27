@@ -54,6 +54,7 @@ mod spelling;
 mod tests;
 mod toolbar;
 mod upload;
+pub mod voice;
 use history::step_kind;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
@@ -240,6 +241,7 @@ struct HistoryStep {
     selection: Range<usize>,
     /// The table cell last used when the step was made.
     cell: Option<(String, teams_core::Cell)>,
+    manual_code_headers: HashSet<String>,
     kind: StepKind,
 }
 
@@ -315,6 +317,10 @@ pub struct Composer {
     /// When that draft was saved, in milliseconds.
     synced_at: Option<i64>,
     schedule: Option<schedule::SchedulePopover>,
+    voice: Option<voice::Voice>,
+    voice_task: Option<Task<()>>,
+    voice_turn: u64,
+    unsent_voice: HashMap<String, std::sync::Arc<state::voice_messages::VoiceClip>>,
     /// What is on its way to Teams.
     scheduling: Option<schedule::ScheduledContent>,
     /// The uploaded files of that message, by tray item. Teams may already point at them, so
@@ -335,12 +341,21 @@ pub struct Composer {
     table_menu: Option<TableMenu>,
     /// The first line of the code block whose language menu is open.
     code_language_menu: Option<usize>,
+    /// The first line of the code block whose "..." options menu is open.
+    code_options_menu: Option<usize>,
+    code_options_at: Point<Pixels>,
+    /// Code block header token IDs whose language was chosen by the user.
+    manual_code_headers: HashSet<String>,
+    /// The next headers are of a loaded draft, which does not say who chose the language.
+    code_headers_loaded: bool,
     format_popup: Option<FormatPopup>,
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
     /// The subject line of a chat-style channel composer: it shows under the format bar, or while it has text.
     chat_subject: Option<Entity<InputState>>,
+    #[cfg(target_os = "macos")]
+    previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
@@ -462,6 +477,7 @@ impl Composer {
                 tokens: Vec::new(),
                 selection: 0..0,
                 cell: None,
+                manual_code_headers: HashSet::new(),
                 kind: StepKind::Other,
             }],
             history_index: 0,
@@ -486,6 +502,10 @@ impl Composer {
             synced_draft: None,
             synced_at: None,
             schedule: None,
+            voice: None,
+            voice_task: None,
+            voice_turn: 0,
+            unsent_voice: HashMap::new(),
             scheduling: None,
             scheduled_files: Vec::new(),
             scheduling_for: None,
@@ -500,11 +520,17 @@ impl Composer {
             table_picker: None,
             table_menu: None,
             code_language_menu: None,
+            code_options_menu: None,
+            code_options_at: Point::default(),
+            manual_code_headers: HashSet::new(),
+            code_headers_loaded: false,
             format_popup: None,
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
             chat_subject: None,
+            #[cfg(target_os = "macos")]
+            previous_subject: String::new(),
             announcement: None,
             audience: None,
             active_cell: None,
@@ -600,6 +626,7 @@ impl Composer {
             }
             // The menu names its block by line, which an edit can move.
             self.code_language_menu = None;
+            self.code_options_menu = None;
             let (start, old_end, new_end) = changed_span(&previous, &value);
             self.shift_anchors(start, old_end, new_end);
         }
@@ -646,7 +673,10 @@ impl Composer {
         if matches!(typed, Some(' ' | '\n')) && self.convert_link(cursor, window, cx) {
             return;
         }
-        self.convert_emoji(typed, cursor, window, cx);
+        if !self.convert_emoji(typed, cursor, window, cx) {
+            #[cfg(target_os = "macos")]
+            self.apply_macos_typing_aid(typed, cursor, window, cx);
+        }
     }
 
     fn convert_link(&mut self, cursor: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -665,11 +695,23 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         let before = self.draft.clone();
+        let fence_line = before.line_at(cursor.saturating_sub(1));
+        let explicit_plain_fence = before
+            .line_ranges()
+            .get(fence_line)
+            .and_then(|range| before.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         let Some((cursor, style)) = self.draft.convert_typed(cursor) else {
             self.draft.take_edits();
             return false;
         };
         self.finish_conversion(before, cursor, window, cx);
+        if explicit_plain_fence && let Some(token_id) = self.code_header_token_at(cursor, cx) {
+            self.manual_code_headers.insert(token_id);
+            if let Some(last) = self.history.last_mut() {
+                last.manual_code_headers = self.manual_code_headers.clone();
+            }
+        }
         self.pending_style = (!style.is_empty()).then_some(style);
         true
     }
@@ -696,14 +738,14 @@ impl Composer {
         cursor: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.draft.in_code(cursor) {
-            return;
+            return false;
         }
         if typed == Some(':') {
             self.app.update(cx, AppState::load_custom_emoji);
             if self.convert_custom_emoji(cursor..cursor, window, cx) {
-                return;
+                return true;
             }
         }
         let value = self.draft.text();
@@ -714,12 +756,13 @@ impl Composer {
             _ => None,
         };
         let Some((range, glyph)) = found else {
-            return;
+            return false;
         };
         let before = self.draft.clone();
         self.draft.replace(range.clone(), glyph);
         self.finish_conversion(before, cursor + glyph.len() - range.len(), window, cx);
         self.remember_emoji(glyph, cx);
+        true
     }
 
     fn finish_conversion(
@@ -860,6 +903,9 @@ impl Composer {
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
+        self.code_options_menu = None;
+        self.manual_code_headers.clear();
+        self.code_headers_loaded = true;
         self.pending_style = None;
         self.conversion = None;
         self.pasted_markdown = None;
@@ -909,10 +955,25 @@ impl Composer {
         if !selection.is_empty() {
             return false;
         }
+        let line = self.draft.line_at(selection.start);
+        let explicit_plain_fence = self
+            .draft
+            .line_ranges()
+            .get(line)
+            .and_then(|range| self.draft.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         match self.draft.break_line(selection.start, shift) {
             Some(cursor) => {
                 self.draft.link_word_ending_at(selection.start);
                 self.commit(Some(cursor), window, cx);
+                if explicit_plain_fence
+                    && let Some(token_id) = self.code_header_token_at(cursor, cx)
+                {
+                    self.manual_code_headers.insert(token_id);
+                    if let Some(last) = self.history.last_mut() {
+                        last.manual_code_headers = self.manual_code_headers.clone();
+                    }
+                }
                 true
             }
             None => false,
@@ -964,11 +1025,40 @@ impl Composer {
     }
 
     fn leave_quote(&mut self, caret: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_block_at_end(caret, Draft::leave_quote_at_end, window, cx)
+    }
+
+    fn leave_code_block(
+        &mut self,
+        caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) || !self.on_last_row(caret, cx) {
+            return false;
+        }
+        self.leave_block_at_end(caret, Draft::leave_code_block_at_end, window, cx)
+    }
+
+    /// A long line wraps, and Down goes through all of its rows first.
+    fn on_last_row(&self, caret: usize, cx: &App) -> bool {
+        let input = self.input.read(cx);
+        let top = |at: usize| input.range_to_bounds(&(at..at)).map(|bounds| bounds.top());
+        top(caret) == top(self.draft.text().len())
+    }
+
+    fn leave_block_at_end(
+        &mut self,
+        caret: usize,
+        leave: fn(&mut Draft, usize) -> Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let selection = self.selection(cx);
         if !selection.is_empty() || self.input.read(cx).value().as_ref() != self.draft.text() {
             return false;
         }
-        match self.draft.leave_quote_at_end(caret) {
+        match leave(&mut self.draft, caret) {
             Some(cursor) => {
                 self.commit(Some(cursor), window, cx);
                 true
@@ -1321,6 +1411,7 @@ impl Composer {
             self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
+            self.move_voice(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.draft_thread = thread_root.map(str::to_owned);
             self.restored_subject = None;

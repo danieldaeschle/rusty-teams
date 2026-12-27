@@ -513,6 +513,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Whether older messages than the stored ones can be loaded at all.
+    fn loads_older(&self) -> bool {
+        true
+    }
+
     /// Loads the next older page of a conversation into the store, as scrolling up does.
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 
@@ -559,6 +564,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _end: DateTime<Utc>,
     ) -> SourceFuture<'_, Vec<PersonAvailability>> {
         Box::pin(async { Err(SourceError::Unsupported("availability")) })
+    }
+
+    /// The GIFs the picker of the message box finds.
+    fn gifs(&self, _query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async { Err(SourceError::Unsupported("gifs")) })
     }
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {

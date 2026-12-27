@@ -12,7 +12,8 @@ use store::Store;
 
 use super::chat::{
     NativeMember, ORGID_PREFIX, aggregator_members, chat_type, graph_chat,
-    graph_chat_from_aggregator, graph_member, is_team_thread, one_on_one_ids, thread_members,
+    graph_chat_from_aggregator, graph_member, is_team_thread, one_on_one_ids, thread_bots,
+    thread_members,
 };
 use super::message::graph_message;
 use crate::error::{Error, Result};
@@ -52,7 +53,9 @@ static REFRESH_DUE: LazyLock<Mutex<HashSet<Option<String>>>> =
 static CACHES_DIRTY: AtomicBool = AtomicBool::new(false);
 /// The store is read once per process; later syncs keep the caches in memory.
 static CACHES_LOADED: Once = Once::new();
-const META_ROSTERS: &str = "native_rosters";
+// v2: rosters now also carry the chat's bots; a v1 cache would hide them
+// until the roster version changes.
+const META_ROSTERS: &str = "native_rosters_v2";
 const META_PROFILES: &str = "native_profiles";
 
 fn roster_key(conversation: &Value) -> String {
@@ -111,16 +114,27 @@ impl<'a> NativeChats<'a> {
             .buffered(THREADS_IN_FLIGHT)
             .collect()
             .await;
+        // Bots ride along in the roster cache but stay beside the people:
+        // no directory profile, no title, no count.
         let user_ids: Vec<String> = rosters
             .iter()
             .flatten()
+            .filter(|member| !member.is_bot())
             .map(|member| member.user_id.clone())
             .collect();
         self.learn_profiles(&user_ids).await;
         let items = conversations
             .into_iter()
             .zip(rosters)
-            .filter_map(|(conversation, roster)| graph_chat(conversation, self.named(roster, true)))
+            .filter_map(|(conversation, roster)| {
+                let (bots, people): (Vec<_>, Vec<_>) =
+                    roster.into_iter().partition(|member| member.is_bot());
+                let bots = bots
+                    .iter()
+                    .map(|member| graph_member(member, None))
+                    .collect();
+                graph_chat(conversation, self.named(people, true), bots)
+            })
             .collect();
         Ok(ChatsPage {
             items,
@@ -133,7 +147,9 @@ impl<'a> NativeChats<'a> {
         if is_team_thread(&chat) {
             return Err(Error::UnknownConversation(chat_id.to_owned()));
         }
-        let mut members = aggregator_members(&chat);
+        let (bots, mut members): (Vec<_>, Vec<_>) = aggregator_members(&chat)
+            .into_iter()
+            .partition(|member| member.is_bot());
         let user_ids: Vec<String> = members
             .iter()
             .map(|member| member.user_id.clone())
@@ -148,7 +164,11 @@ impl<'a> NativeChats<'a> {
             .iter()
             .map(|member| graph_member(member, profile_email(&member.user_id).as_deref()))
             .collect();
-        graph_chat_from_aggregator(&chat, members)
+        let bots = bots
+            .iter()
+            .map(|member| graph_member(member, None))
+            .collect();
+        graph_chat_from_aggregator(&chat, members, bots)
             .ok_or_else(|| Error::Unsupported("a chat the chat service aggregator cannot describe"))
     }
 
@@ -302,7 +322,8 @@ impl<'a> NativeChats<'a> {
                 continue;
             }
             remember_tenants(&thread);
-            let members = thread_members(&thread);
+            let mut members = thread_members(&thread);
+            members.extend(thread_bots(&thread));
             rosters.insert(chat_id.to_owned(), (version.to_owned(), members.clone()));
             CACHES_DIRTY.store(true, Ordering::Relaxed);
             return Some(members);
@@ -484,6 +505,8 @@ pub fn roster_is_outdated(chat_id: &str) -> bool {
         .is_some_and(|(version, _)| version.is_empty())
 }
 
+/// The people on the roster; bots in the cache stay out of presence,
+/// read receipts and calls.
 pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
     ROSTERS
         .lock()
@@ -492,6 +515,7 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
         .map(|(_, members)| {
             members
                 .iter()
+                .filter(|member| !member.is_bot())
                 .map(|member| member.user_id.clone())
                 .collect()
         })

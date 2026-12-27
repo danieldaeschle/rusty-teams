@@ -329,6 +329,9 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の無効な値には既定値を使用します: %{keys}"
+    settings_file_unreadable: "%{path} を読み取れません。修正されるまで最後の設定を使用します。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ
@@ -457,7 +460,7 @@ settings:
     runs: "エージェントの実行"
     runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
     app_settings: "アプリの設定"
-    app_settings_detail: "\"teams\" コマンドで、このデバイスの通知、サウンド、トレイの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
@@ -771,6 +774,7 @@ calls:
     microphone: マイク
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -1366,6 +1370,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"
@@ -1819,6 +1824,7 @@ conversation:
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今
@@ -2036,6 +2042,7 @@ composer:
     delete_column: "列を削除"
     delete_table: "表を削除"
   code_plain_text: "プレーン テキスト"
+  code_auto_detect_language: "言語を自動検出する"
 fun_picker:
   popular: 人気
   recent: 最近使用したもの
@@ -2579,6 +2586,10 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
+  participants: "参加者"
+  participants_count: "参加者 (%{count})"
+  agents_count: "エージェント (%{count})"
+  agent: "エージェント"
   remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"

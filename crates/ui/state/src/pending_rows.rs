@@ -72,6 +72,8 @@ pub fn pending_row(
             })
             .collect(),
         sent_previews: Vec::new(),
+        voice_notes: Vec::new(),
+        thread: None,
         adaptive_cards: Vec::new(),
         link_preview: outgoing.link_preview.clone(),
         meeting_link: teams_core::meeting_link_in_html(&outgoing.html()),

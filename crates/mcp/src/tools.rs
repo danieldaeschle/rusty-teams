@@ -22,7 +22,7 @@ use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
+use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageImportance, MessageRecord, RecentScope, Store};
 
 use crate::auth::Caller;
 use crate::history::{self, HistoryPage, HistoryReader, HistoryRequest};
@@ -216,6 +216,11 @@ pub struct WriteMessageParams {
     pub reply_to_message_id: Option<String>,
     /// Subject of a new channel post. Only for a channel without reply_to_message_id.
     pub subject: Option<String>,
+    /// Only the command sends one.
+    #[serde(skip)]
+    pub gif: Option<store::GifRecord>,
+    /// "important" marks the message as important. "urgent" also notifies everyone in a chat every 2 minutes for 20 minutes: only when the user asked for it. Not with messages or send_at.
+    pub importance: Option<String>,
     /// Send later with Teams' scheduled send: ISO 8601 with offset, in the future and at most 7 days ahead. The same review as a normal write applies; accepting schedules it in Teams instead of sending now. Not with images, files or a subject, and not in the notes chat.
     pub send_at: Option<DateTime<Utc>>,
     /// Your session id, so the user can tell messages of different sessions apart.
@@ -1641,6 +1646,10 @@ impl TeamsTools {
             kind,
             params.reply_to_message_id.is_some(),
         )?;
+        let importance = message_importance(params.importance.as_deref(), kind)?;
+        if importance.is_marked() && (params.send_at.is_some() || params.messages.is_some()) {
+            return Err("importance cannot be combined with messages or send_at".to_owned());
+        }
         if let Some(send_at) = params.send_at {
             check_send_at(
                 send_at,
@@ -1651,6 +1660,7 @@ impl TeamsTools {
                     .images
                     .as_ref()
                     .is_some_and(|images| !images.is_empty())
+                    || params.gif.is_some()
                     || params.files.as_ref().is_some_and(|files| !files.is_empty()),
             )?;
         }
@@ -1674,7 +1684,7 @@ impl TeamsTools {
             &params.text,
             subject.is_some(),
             has_images,
-            !raw_files.is_empty(),
+            !raw_files.is_empty() || params.gif.is_some(),
             params.send_at.is_some(),
         )?;
         let permit = self
@@ -1694,6 +1704,7 @@ impl TeamsTools {
             params.session_id,
             params.send_at,
         );
+        let gif = params.gif;
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
@@ -1740,6 +1751,8 @@ impl TeamsTools {
                     send_at,
                     forward: None,
                     messages,
+                    importance,
+                    gif,
                     mentions,
                     images,
                     files,
@@ -2330,6 +2343,23 @@ fn owned_recordings(
 
 const MAX_PROPOSAL_MESSAGES: usize = 3;
 
+fn message_importance(
+    asked: Option<&str>,
+    kind: ConversationKind,
+) -> Result<MessageImportance, String> {
+    match asked {
+        None | Some("normal") => Ok(MessageImportance::Normal),
+        Some("important") => Ok(MessageImportance::High),
+        Some("urgent") if kind == ConversationKind::Channel => {
+            Err("urgent messages work only in chats".to_owned())
+        }
+        Some("urgent") => Ok(MessageImportance::Urgent),
+        Some(other) => Err(format!(
+            "importance must be normal, important or urgent, not {other}"
+        )),
+    }
+}
+
 fn validate_messages(
     raw_messages: Option<Vec<String>>,
     raw_text: &str,
@@ -2603,8 +2633,8 @@ pub(crate) fn people_of(store: &Store, conversation_id: &str) -> Result<People, 
         .chat(conversation_id)
         .map_err(failure)?
         .map(|chat| {
-            chat.members
-                .into_iter()
+            (chat.members.into_iter())
+                .chain(chat.bots)
                 .filter_map(|member| Some((member.user_id?, member.display_name)))
                 .collect()
         })
@@ -3030,6 +3060,9 @@ fn read_local_file(
     if !is_on_local_drive(path) {
         return Err(NOT_LOCAL);
     }
+    // Opening a link signs in to the server it points to, so each link is read and checked first.
+    #[cfg(windows)]
+    let path = &without_links(path, is_on_local_drive, link_target)?;
     // Opening a pipe waits for its other end.
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(UNREADABLE);
@@ -3163,15 +3196,87 @@ fn is_deleted(_: &std::fs::File) -> bool {
     false
 }
 
-/// On Windows, opening a network path signs in to a server the agent picked.
+/// On Windows, opening a network path signs in to a server the agent picked. A drive letter can
+/// stand for such a path too.
 fn is_on_local_drive(path: &Path) -> bool {
     path.is_absolute()
         && path.components().all(|component| match component {
-            Component::Prefix(prefix) => {
-                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-            }
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => is_local_letter(letter),
+                _ => false,
+            },
             _ => true,
         })
+}
+
+#[cfg(windows)]
+fn is_local_letter(letter: u8) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::PCWSTR;
+
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    const CD_ROM: u32 = 5;
+    const RAM_DISK: u32 = 6;
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` ends with a zero and lives during the call, which only reads it.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(kind, REMOVABLE | FIXED | CD_ROM | RAM_DISK)
+}
+
+#[cfg(not(windows))]
+fn is_local_letter(_: u8) -> bool {
+    true
+}
+
+/// Where a symbolic link or junction points. Reads the link itself and opens nothing behind it.
+#[cfg(windows)]
+fn link_target(path: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    if !std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Ok(None);
+    }
+    let target = std::fs::read_link(path)?;
+    // A volume mounted in a folder is on this computer and has no drive letter to go on with.
+    let is_volume = (target.to_str()).is_some_and(|target| target.starts_with(r"\\?\Volume{"));
+    Ok((!is_volume).then_some(target))
+}
+
+/// `path` with every link in it replaced by its target, as long as all of them are local.
+#[cfg(any(windows, test))]
+fn without_links(
+    path: &Path,
+    is_local: impl Fn(&Path) -> bool,
+    link: impl Fn(&Path) -> std::io::Result<Option<std::path::PathBuf>>,
+) -> Result<std::path::PathBuf, &'static str> {
+    const MAX_LINKS: usize = 40;
+    let parts = |path: &Path| -> Vec<std::ffi::OsString> {
+        let parts = path.components().rev();
+        parts.map(|part| part.as_os_str().to_owned()).collect()
+    };
+    let mut left = parts(path);
+    let mut real = std::path::PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = left.pop() {
+        if part == ".." {
+            real.pop();
+            continue;
+        }
+        real.push(&part);
+        let Some(folder) = real.parent() else {
+            continue;
+        };
+        let Some(target) = link(&real).map_err(|_| UNREADABLE)? else {
+            continue;
+        };
+        let target = folder.join(target);
+        links += 1;
+        if links > MAX_LINKS || !is_local(&target) {
+            return Err(NOT_LOCAL);
+        }
+        left.extend(parts(&target));
+        real.clear();
+    }
+    Ok(real)
 }
 
 fn decode_images(
@@ -3374,6 +3479,54 @@ mod tests {
         agent_from_client_name, check_send_at, name_matches, post_subject, text_occurrences,
     };
     use crate::policy::ConversationKind;
+
+    #[test]
+    fn a_link_is_followed_only_while_it_stays_on_this_computer() {
+        use std::path::{Path, PathBuf};
+        let asked = std::cell::RefCell::new(Vec::new());
+        let links = [
+            ("/home/notes", "/data/notes"),
+            ("/data/notes/today.txt", "../old/monday.txt"),
+            ("/home/share", "/server/share"),
+            ("/home/loop", "/home/loop"),
+        ];
+        let resolve = |path: &str| {
+            asked.borrow_mut().clear();
+            super::without_links(
+                Path::new(path),
+                |path| !path.starts_with("/server"),
+                |path| {
+                    asked.borrow_mut().push(path.to_owned());
+                    let link = links.iter().find(|(link, _)| Path::new(link) == path);
+                    Ok(link.map(|(_, target)| PathBuf::from(target)))
+                },
+            )
+        };
+        assert_eq!(resolve("/home/a.txt"), Ok(PathBuf::from("/home/a.txt")));
+        assert_eq!(
+            resolve("/home/notes/today.txt"),
+            Ok(PathBuf::from("/data/old/monday.txt"))
+        );
+        assert_eq!(resolve("/home/share/x/a.txt"), Err(super::NOT_LOCAL));
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|path| !path.starts_with("/server"))
+        );
+        assert_eq!(resolve("/home/loop/a.txt"), Err(super::NOT_LOCAL));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_letter_without_a_local_drive_is_refused() {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let file = format!(r"{system}\a.txt");
+        assert!(super::is_on_local_drive(std::path::Path::new(&file)));
+        assert!(!super::is_on_local_drive(std::path::Path::new(
+            r"\\server\share\a.txt"
+        )));
+    }
 
     #[test]
     fn send_at_keeps_the_composer_limits() {

@@ -6,6 +6,7 @@ mod client;
 mod event;
 mod failure;
 mod meeting;
+mod offline;
 mod output;
 mod run;
 mod save;
@@ -76,6 +77,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Agent { verb } => run::agent(verb, &mut printer).await,
         Noun::Run { verb } => run::run(verb, &mut printer).await,
         Noun::Tab { verb } => arguments::tab(verb, &mut printer).await,
+        Noun::Gif { verb } => arguments::gif(verb, &mut printer).await,
         Noun::Member { verb } => arguments::member(verb, &mut printer).await,
         Noun::Activity { verb } => arguments::activity(verb, &mut printer).await,
         Noun::Person { verb } => arguments::person(verb, &mut printer).await,
@@ -88,6 +90,8 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Meeting { verb } => meeting::meeting(verb, &mut printer).await,
         Noun::Availability { verb } => meeting::availability(verb, &mut printer).await,
         Noun::Call { verb } => meeting::call(verb, &mut printer).await,
+        Noun::Share { verb } => meeting::share(verb, &mut printer).await,
+        Noun::Participant { verb } => meeting::participant(verb, &mut printer).await,
         Noun::Recording { verb } => meeting::recording(verb, &mut printer).await,
         Noun::Attendance { verb } => meeting::attendance(verb, &mut printer).await,
         Noun::Transcript { verb } => meeting::transcript(verb, &mut printer).await,

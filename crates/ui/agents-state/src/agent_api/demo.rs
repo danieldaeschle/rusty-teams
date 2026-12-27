@@ -48,6 +48,8 @@ pub fn seed(store: &Store) {
         send_at: None,
         forward: None,
         messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
             name: "Mara Lindqvist".to_owned(),
@@ -85,6 +87,8 @@ pub fn seed(store: &Store) {
         send_at: None,
         forward: None,
         messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),

@@ -105,6 +105,8 @@ pub fn stop_flash(_handle: NativeHandle) {}
 pub fn set_badge(_handle: NativeHandle, _badge: Option<&Badge>) {}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use super::linux_sound::open_speaker;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use super::linux_sound::{play_mp3, play_mp3_until, play_second_ring, set_sound_output};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -148,6 +150,8 @@ impl Tray {
     }
 
     pub fn sync(&self, _presence: super::TrayPresence) {}
+
+    pub fn sync_meetings(&self, _meetings: &[super::MeetingShortcut]) {}
 
     pub fn relocalize(&self) {}
 }

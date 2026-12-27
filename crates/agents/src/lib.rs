@@ -24,7 +24,8 @@ pub use inbox::{DeliveryError, deliver, inbox_frame};
 pub use invocation::{
     Invocation, InvocationError, McpEndpoint, RunPlan, build_invocation, can_be_woken,
     kill_process_invocation, linux_path, open_session_invocation, resume_invocation,
-    supports_resume, version_check_invocation, wsl_path, wsl_stop_invocation, wsl_unc_distro,
+    supports_resume, uses_mcp, version_check_invocation, wsl_path, wsl_stop_invocation,
+    wsl_unc_distro,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};

@@ -1,6 +1,6 @@
 # The `teams` command
 
-The Rusty Teams program is also a command line client. It asks the running app, so the app has to be open.
+The Rusty Teams program is also a command line client. It asks the running app. While the app is closed, it still reads [what the app stored](#while-the-app-is-closed).
 
 ```bash
 teams conversation list --kind meeting
@@ -103,6 +103,18 @@ teams absence clear
 
 These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
 
+## Without a window
+
+`teams --no-window` starts the app for a computer that is always on, also one without a screen. Sign in once with a window before. The commands and MCP work as usual, but whatever needs your confirmation or a window is refused with exit code 3. Nothing rings there, and your status is not touched. `teams app quit` ends it.
+
+## While the app is closed
+
+These commands then read what the app stored last: `conversation list` and `get`, `message list`, `get` and `search`, `team list`, `member list`, `folder list`, `tab list`, `file list`, `person search` and `recording list`. The choice of chats and channels in the settings holds as always.
+
+- Nothing newer is in it, and nothing older than the app has loaded. One line on the error output says so, and `json` has `"offline": true`.
+- Everything else ends with code 3, also `--saved`, `--pinned` and `--state scheduled`.
+- The command changes nothing in the data of the app. After an update of the app, start it once first.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
@@ -110,7 +122,7 @@ These are your automatic replies in Teams and Outlook, with the same setting and
 | 0 | Done | |
 | 1 | Unexpected error | Report it |
 | 2 | Wrong arguments, or the target file exists | Fix the command |
-| 3 | App closed, local access off, or an older version still runs | `teams app status` |
+| 3 | App closed (for commands that need it), local access off, not signed in, no window there, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
 | 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |
@@ -124,6 +136,9 @@ With `json` and `jsonl` an error is one object on the error output: `{"error": {
 teams message send "19:abc@thread.v2" "The build is **green**"
 tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
 teams message send "19:abc@thread.v2" "Good morning" --at +12h
+teams message send "19:abc@thread.v2" "The server is down" --importance important
+teams gif search party --limit 5
+teams message send "19:abc@thread.v2" --gif "https://media1.giphy.com/media/abc/giphy.gif"
 teams message forward "19:abc@thread.v2" 1700000000000 --to "19:def@thread.v2" --comment "FYI"
 teams reaction add "19:abc@thread.v2" 1700000000000 👍
 ```
@@ -198,6 +213,24 @@ teams call start "19:abc@thread.v2"
 
 Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
 
+```bash
+teams participant list
+teams participant admit --everyone
+teams participant set --everyone --muted on
+teams participant set "8:orgid:..." --spotlight on --role presenter
+teams participant add "8:orgid:..."
+```
+
+These are about the call that runs now. `list` answers at once, everything else waits on a card in the app, because others in the call notice it. A card does nothing any more when the call has ended, or when a person on it has left or was admitted meanwhile; the result is `stale` then. `done` means that the call has got the request; if Teams refuses it, the app shows that in its window. To a call of two you add one person at a time.
+
+```bash
+teams share list
+teams share start "window:1234" --sound
+teams share stop
+```
+
+`share list` shows the screens and windows of this computer. `share start` waits on a card that names the call, the window and the sound. The sound counts for this share only, your choice in the app stays. When the window was closed or has another title by then, or the call is on hold, nothing is shared and the result is `stale`. On Wayland the list has only `screen` and `window`, and your system asks which one after the card. `share stop` runs at once.
+
 ## Agents and their runs
 
 ```bash
@@ -216,9 +249,25 @@ Turn on **Agent runs** in Settings first. `run list` shows the runs about conver
 teams setting list
 teams setting set all_off on
 teams setting set corner top_left
+teams setting set theme light
+teams setting set language de
+teams setting set zoom 110
+teams setting set clock 24h
 ```
 
-Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and it works at once. A switch is `on` or `off`. What the command itself may do is not among them.
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and these, at once. A switch is `on` or `off`. What the command itself may do is not among them.
+
+| Key | Values |
+|---|---|
+| `theme` | `system`, `light`, `dark`, `contrast` |
+| `color_scheme` | `rusty-teams`, `teams` or the id of a scheme of yours |
+| `zoom` | A step of the app in percent: `50`, `67`, `75`, `80`, `90`, `100`, `110`, `125`, `150`, `175`, `200`, `250`, `300`, `400` |
+| `font` | `teams` or `system`, on Linux only |
+| `language` | `auto` or a code such as `de` |
+| `region` | `auto` or a country code such as `CH` |
+| `clock` | `auto`, `24h`, `12h` |
+| `first_day` | `auto`, `monday`, `sunday`, `saturday` |
+| `spellcheck`, `markdown`, `actions_on_right_click`, `app_bar_auto_collapse` | `on`, `off` |
 
 ## Export a chat with its pictures and files
 

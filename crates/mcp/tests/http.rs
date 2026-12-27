@@ -626,6 +626,17 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            Ok(vec![store::GifRecord {
+                url: format!("https://media.giphy.com/{query}.gif"),
+                title: query,
+                width: 200,
+                height: 100,
+            }])
+        })
+    }
+
     fn calendar_page(
         &self,
         start: DateTime<Utc>,
@@ -3746,6 +3757,43 @@ async fn meeting_options_are_checked_and_wait_for_the_user() {
 }
 
 #[tokio::test]
+async fn a_message_can_be_important_and_urgent_only_in_a_chat() {
+    let harness = Harness::start(true).await;
+    let send = |importance: &str| json!({"conversation": ALLOWED_CHAT, "text": "hi", "importance": importance});
+    let (status, body) = command(&harness, "message/send", send("urgent")).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.importance, store::MessageImportance::Urgent);
+    let revision = (harness.hub)
+        .request_revision(&proposal.id, "shorter")
+        .unwrap();
+    assert_eq!(revision.importance.as_deref(), Some("urgent"));
+
+    let mut later = send("important");
+    later["at"] = json!(chrono::Utc::now() + chrono::Duration::hours(1));
+    for asked in [send("high"), later] {
+        let (status, body) = command(&harness, "message/send", asked).await;
+        assert_eq!(status, 400, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_can_carry_a_gif_that_was_searched_before() {
+    let harness = Harness::start(true).await;
+    let url = "https://media.giphy.com/party.gif";
+    let send = json!({"conversation": ALLOWED_CHAT, "gif": url});
+    let (status, body) = command(&harness, "message/send", send.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = command(&harness, "gif/search", json!({"query": "party"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["items"][0]["url"], url);
+    let (status, body) = command(&harness, "message/send", send).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.gif.unwrap().title, "party");
+}
+
+#[tokio::test]
 async fn the_app_settings_need_their_own_right() {
     let harness = Harness::start(true).await;
     for path in [
@@ -3821,6 +3869,81 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }
+    for asked in [
+        json!({"people": ["8:orgid:a"], "muted": false}),
+        json!({"people": ["8:orgid:a"], "hand": true}),
+        json!({"people": ["8:orgid:a"]}),
+        json!({"everyone": false}),
+    ] {
+        let (status, _) = command(&harness, "participant/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+}
+
+#[tokio::test]
+async fn outdated_call_participant_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallParticipants {
+                call_id: 41,
+                call_title: "Standup".to_owned(),
+                action: mcp::CallParticipantAction::Set {
+                    people: vec![mcp::ProposalMention {
+                        user_id: "8:orgid:ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                    everyone: false,
+                    muted: Some(true),
+                    hand: None,
+                    spotlight: None,
+                    role: None,
+                },
+            },
+            None,
+        )
+        .unwrap();
+    // Another call is active (42 != 41): card must become stale without acting.
+    harness.hub.expire_stale_call_changes(Some(42));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
+}
+
+#[tokio::test]
+async fn outdated_share_card_resolves_as_stale() {
+    let harness = Harness::start(true).await;
+    let proposal = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallShare {
+                call_id: 10,
+                call_title: "Standup".to_owned(),
+                source_id: "window:77".to_owned(),
+                source_title: "Editor".to_owned(),
+                screen: false,
+                sound: false,
+            },
+            None,
+        )
+        .unwrap();
+    harness.hub.expire_stale_call_changes(Some(11));
+    assert!(harness.hub.pending_changes().is_empty());
+    let (_, waited) = command(
+        &harness,
+        "proposal/wait",
+        json!({"proposal": proposal.id, "since": 0}),
+    )
+    .await;
+    assert_eq!(waited["state"], "stale", "{waited}");
 }
 
 #[tokio::test]
@@ -6524,4 +6647,77 @@ async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
     .await;
     assert!(error);
     assert!(text.contains("writing is turned off"), "{text}");
+}
+
+#[tokio::test]
+async fn the_proxy_host_reaches_mcp_only_and_nothing_like_it_does() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        allowed_host: Some("teams.example.com".to_owned()),
+        ..policy
+    });
+    let hub = harness.hub.clone();
+    let source = Arc::new(FakeSource {
+        store: harness.store.clone(),
+        older_pages: Default::default(),
+        calendar_limit: None,
+        files: tempfile::tempdir().unwrap(),
+        during_request: Default::default(),
+        receipts: Default::default(),
+        list_changes: Default::default(),
+        saved_changes: Default::default(),
+        detailed: Default::default(),
+    });
+    let server = mcp::start(hub, source, 0, "proxy-secret".to_owned())
+        .await
+        .expect("server");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request = |path: &str, host: &str, origin: Option<&str>, token: Option<&str>| {
+        let mut request = client
+            .post(format!("http://127.0.0.1:{}{path}", server.addr.port()))
+            .header("Host", host)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("Origin", origin);
+        }
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let body = if path == "/mcp" {
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            }})
+        } else {
+            json!({})
+        };
+        request.body(body.to_string()).send()
+    };
+    let command = format!("{}/app/status", mcp::COMMAND_ROUTE);
+    let local = format!("127.0.0.1:{}", server.addr.port());
+    let proxy = "teams.example.com";
+    let token = Some("proxy-secret");
+    for (path, host, origin, token, status) in [
+        ("/mcp", proxy, None, token, 200),
+        ("/mcp", proxy, Some("https://teams.example.com"), token, 200),
+        ("/mcp", &local, None, token, 200),
+        (&command, &local, None, token, 200),
+        // The command stays on this computer.
+        (&command, proxy, None, token, 403),
+        ("/mcp", proxy, None, None, 401),
+        ("/mcp", proxy, None, Some("wrong"), 401),
+        ("/mcp", "teams.example.com.evil.test", None, token, 403),
+        ("/mcp", "evil-teams.example.com", None, token, 403),
+        ("/mcp", "teams.example.com:8443", None, token, 403),
+        ("/mcp", proxy, Some("https://evil.example"), token, 403),
+        ("/mcp", proxy, Some("http://teams.example.com"), token, 403),
+    ] {
+        let answer = request(path, host, origin, token).await.unwrap();
+        assert_eq!(answer.status(), status, "{path} {host} {origin:?}");
+    }
+
+    server.shutdown().await;
 }

@@ -8,6 +8,7 @@ use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use store::{GifRecord, MessageImportance};
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore, oneshot};
@@ -23,6 +24,7 @@ const PENDING_STATE: &str = "pending";
 const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
+const MAX_FOUND_GIFS: usize = 500;
 const MAX_PENDING_CHANGES: usize = 5;
 const APP_ANSWER: Duration = Duration::from_secs(5);
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -116,6 +118,11 @@ pub struct Revision {
     pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
+    /// `high` or `urgent`, as Teams names them.
+    #[serde(default)]
+    pub importance: Option<String>,
+    #[serde(default)]
+    pub gif: Option<GifRecord>,
     /// The scheduled send the draft asked for, so the rewrite can keep it.
     #[serde(default)]
     pub send_at: Option<DateTime<Utc>>,
@@ -148,6 +155,8 @@ pub struct Proposal {
     pub forward: Option<ForwardedFrom>,
     /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -179,6 +188,9 @@ impl Proposal {
         if !self.text.is_empty() {
             return self.text.clone();
         }
+        if self.files.is_empty() && self.gif.is_some() {
+            return "GIF".to_owned();
+        }
         let names: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
         names.join(", ")
     }
@@ -187,7 +199,9 @@ impl Proposal {
 impl Revision {
     /// As `Proposal::summary`.
     pub fn summary(&self) -> String {
-        if self.original_text.is_empty() {
+        if self.original_text.is_empty() && self.files.is_empty() && self.gif.is_some() {
+            "GIF".to_owned()
+        } else if self.original_text.is_empty() {
             self.files.join(", ")
         } else {
             self.original_text.clone()
@@ -204,6 +218,8 @@ pub struct NewProposal {
     pub send_at: Option<DateTime<Utc>>,
     pub forward: Option<ForwardedFrom>,
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -332,6 +348,14 @@ pub enum AppRequest {
     Report,
     /// The running call, or null.
     Get,
+    /// The screens and windows the running call can share, or null. `refresh` lists them anew,
+    /// and `listed` in the answer changes when that is done.
+    ShareSources {
+        refresh: bool,
+    },
+    StopShare,
+    /// The participants of the running call, or null.
+    CallParticipants,
     Leave,
     TurnOff {
         microphone: bool,
@@ -511,6 +535,54 @@ pub enum ReviewedChange {
     Call {
         video: bool,
     },
+    /// Shares a screen or window in the active call; outdated if the call or the window changes.
+    CallShare {
+        call_id: u64,
+        call_title: String,
+        source_id: String,
+        source_title: String,
+        screen: bool,
+        sound: bool,
+    },
+    /// Changes to the active call's participants; outdated if the call or people change.
+    CallParticipants {
+        call_id: u64,
+        call_title: String,
+        action: CallParticipantAction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallParticipantRole {
+    Presenter,
+    Attendee,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallParticipantAction {
+    Add {
+        people: Vec<ProposalMention>,
+    },
+    Remove {
+        people: Vec<ProposalMention>,
+    },
+    Set {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+        muted: Option<bool>,
+        hand: Option<bool>,
+        spotlight: Option<bool>,
+        role: Option<CallParticipantRole>,
+    },
+    Admit {
+        people: Vec<ProposalMention>,
+        everyone: bool,
+    },
+    Deny {
+        people: Vec<ProposalMention>,
+    },
 }
 
 impl ReviewedChange {
@@ -546,6 +618,7 @@ pub enum ChangeOutcome {
     Done,
     Discarded,
     Failed,
+    Stale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -954,6 +1027,8 @@ struct HubState {
     uploading: HashMap<String, String>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     executing_reactions: HashSet<String>,
+    /// What GIF searches found, by address.
+    found_gifs: HashMap<String, GifRecord>,
     events: VecDeque<Event>,
     last_seq: u64,
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
@@ -983,6 +1058,9 @@ struct Delivery {
 pub type DeliveryResult = Result<Option<String>, String>;
 
 const DELIVERIES_KEPT: usize = 100;
+/// For everything a person would have to confirm or look at.
+pub const NO_WINDOW: &str =
+    "Rusty Teams runs without a window, so nobody can confirm or see this there";
 
 pub struct AgentHub {
     state: Mutex<HubState>,
@@ -992,6 +1070,8 @@ pub struct AgentHub {
     older_loads: Arc<tokio::sync::Mutex<()>>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    headless: std::sync::atomic::AtomicBool,
+    sign_in_needed: std::sync::atomic::AtomicBool,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
     epoch: String,
 }
@@ -1008,8 +1088,42 @@ impl AgentHub {
             older_loads: Arc::default(),
             store,
             ui,
+            headless: std::sync::atomic::AtomicBool::new(false),
+            sign_in_needed: std::sync::atomic::AtomicBool::new(false),
             epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
+    }
+
+    pub fn set_headless(&self, headless: bool) {
+        self.headless
+            .store(headless, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_sign_in_needed(&self, needed: bool) {
+        self.sign_in_needed
+            .store(needed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn sign_in_needed(&self) -> bool {
+        self.sign_in_needed
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Keeps what a search found, so a message can name one of them by its address.
+    pub(crate) fn found_gifs(&self, gifs: &[GifRecord]) {
+        let known = &mut self.lock().found_gifs;
+        if known.len() > MAX_FOUND_GIFS {
+            known.clear();
+        }
+        known.extend(gifs.iter().map(|gif| (gif.url.clone(), gif.clone())));
+    }
+
+    pub(crate) fn found_gif(&self, url: &str) -> Option<GifRecord> {
+        self.lock().found_gifs.get(url).cloned()
     }
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
@@ -1398,6 +1512,9 @@ impl AgentHub {
             && new.files.iter().all(|file| file.path.is_none())
             && new.images.iter().all(|image| image.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -1407,6 +1524,8 @@ impl AgentHub {
             send_at: new.send_at,
             forward: new.forward,
             messages: new.messages,
+            importance: new.importance,
+            gif: new.gif,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1437,6 +1556,8 @@ impl AgentHub {
                 forward: (proposal.forward.as_ref())
                     .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
                 messages: proposal.messages.clone(),
+                importance: proposal.importance,
+                gif: proposal.gif.clone(),
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1807,6 +1928,8 @@ impl AgentHub {
             ),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
+            importance: proposal.importance.stored().map(str::to_owned),
+            gif: proposal.gif.clone(),
             send_at: proposal.send_at,
             asked_at: now_millis(),
             delivered: false,
@@ -2026,6 +2149,9 @@ impl AgentHub {
         new: NewReactionProposal,
     ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -2474,6 +2600,9 @@ impl AgentHub {
         agent: Option<String>,
         session_id: Option<String>,
     ) -> Result<MeetingProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
@@ -2502,6 +2631,9 @@ impl AgentHub {
         &self,
         mut draft: NewChatDraft,
     ) -> Option<(String, oneshot::Receiver<Result<(), String>>)> {
+        if self.is_headless() {
+            return None;
+        }
         draft.id = uuid::Uuid::new_v4().simple().to_string();
         let (sender, receiver) = oneshot::channel();
         let id = draft.id.clone();
@@ -2555,12 +2687,15 @@ impl AgentHub {
         }
     }
 
-    pub(crate) fn propose_change(
+    pub fn propose_change(
         &self,
         conversation_id: String,
         change: ReviewedChange,
         agent: Option<String>,
     ) -> Result<ChangeProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_changes.len() >= MAX_PENDING_CHANGES {
             return Err(format!(
@@ -2613,6 +2748,43 @@ impl AgentHub {
             },
         );
         self.wake.notify_waiters();
+    }
+
+    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`
+    /// as stale so they cannot act on another call.
+    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
+        let mut expired = Vec::new();
+        {
+            let mut state = self.lock();
+            let mut i = 0;
+            while i < state.pending_changes.len() {
+                let stale = matches!(
+                    &state.pending_changes[i].change,
+                    ReviewedChange::CallParticipants { call_id, .. }
+                        | ReviewedChange::CallShare { call_id, .. }
+                        if Some(*call_id) != active_call_id
+                );
+                if stale {
+                    expired.push(state.pending_changes.remove(i).id);
+                } else {
+                    i += 1;
+                }
+            }
+            for proposal_id in &expired {
+                push_event(
+                    &mut state,
+                    EventKind::ChangeResolved {
+                        proposal_id: proposal_id.clone(),
+                        outcome: ChangeOutcome::Stale,
+                        feedback: Some("the call ended or changed".to_owned()),
+                    },
+                );
+            }
+        }
+        if !expired.is_empty() {
+            let _ = self.ui.send(UiEvent::ChangeProposalsChanged);
+            self.wake.notify_waiters();
+        }
     }
 
     pub fn pending_meetings(&self) -> Vec<MeetingProposal> {
@@ -3116,6 +3288,8 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             message_id,
         }),
         messages: record.messages,
+        importance: record.importance,
+        gif: record.gif,
         mentions: record
             .mentions
             .into_iter()
@@ -4587,6 +4761,8 @@ mod tests {
                 send_at: None,
                 forward: None,
                 messages: Vec::new(),
+                importance: Default::default(),
+                gif: None,
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),
@@ -5014,5 +5190,32 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(next, events[0].seq);
         assert!(start.elapsed() < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn headless_refuses_reviewed_proposals_even_when_review_is_off() {
+        let mut policy = open_policy();
+        policy.review = false;
+        let (hub, _events, _store) = hub_with(policy);
+        hub.set_headless(true);
+
+        let err = hub
+            .propose_change(
+                "19:chat@thread.v2".to_owned(),
+                ReviewedChange::Leave,
+                Some("claude".to_owned()),
+            )
+            .unwrap_err();
+        assert_eq!(err, NO_WINDOW);
+
+        let direct = hub
+            .add_proposal(NewProposal {
+                conversation_id: "19:chat@thread.v2".to_owned(),
+                text: "hello".to_owned(),
+                direct: true,
+                ..NewProposal::default()
+            })
+            .expect("direct message without review works headless");
+        assert!(direct.direct);
     }
 }

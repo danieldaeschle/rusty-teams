@@ -260,6 +260,13 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    secondary_time_zone: "Inna strefa czasowa"
+    secondary_time_zone_detail: "Pokazuje drugą kolumnę godzin obok czasu lokalnego w widoku dnia i tygodnia"
+    secondary_time_zone_none: "Brak"
+    show_secondary_time_zone: "Pokaż w kalendarzu"
+    show_secondary_time_zone_detail: "Pokazuje drugą strefę czasową obok godzin w kalendarzu"
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.
@@ -355,6 +362,8 @@ settings:
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
+    use_teams_sound: "Używaj dźwięku Teams dla powiadomień"
+    use_teams_sound_detail: "Wyłączone: system odtwarza własny dźwięk alertu dla powiadomień na pulpicie"
     urgent_sounds: Odtwarzaj dźwięki z pilnymi powiadomieniami i powiadomieniami od kontaktów priorytetowych
     call_sounds: "Odtwarzaj dźwięki przy połączeniach przychodzących, prośbach o dołączenie i powiadomieniach o rozpoczęciu spotkania"
     busy_sounds: "Odtwarzaj dźwięki, gdy mam status Zajęty lub jestem na spotkaniu"
@@ -385,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
+    settings_file_read_only: "Plik ustawień %{path} jest tylko do odczytu; zmiany działają do ponownego uruchomienia."
+    settings_file_invalid: "Nieprawidłowe w %{path}, użyto wartości domyślnej: %{keys}"
+    settings_file_unreadable: "Nie można odczytać %{path}. Do czasu poprawienia pliku obowiązują ostatnie ustawienia."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
@@ -517,8 +529,12 @@ settings:
     out_of_date: "Nieaktualne - zaktualizuj"
     port: "Port"
     port_detail: "Połączyć się może tylko ten komputer"
+    port_detail_proxy: "Mogą się łączyć ten komputer i Twoje proxy"
     port_in_use: "Port %{port} jest używany przez inny program. Wybierz inny port, a potem naciśnij Zainstaluj ponownie dla każdego agenta."
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
+    proxy_host: "Host odwrotnego proxy"
+    proxy_host_detail: "Opcjonalnie: dokładna nazwa hosta własnego proxy, tylko dla MCP. Każdy, kto ma token, może wtedy z zewnątrz korzystać ze wszystkiego, co jest tu dozwolone"
+    proxy_host_invalid: "Wpisz jedną nazwę hosta bez symboli wieloznacznych, ścieżek i spacji. Nic nie zostało zapisane."
     removing: "Usuwanie..."
     organize: "Porządkowanie mojej listy czatów"
     organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Zmienia też, kogo obserwujesz, oraz szybkie wybieranie. Nikt inny tego nie widzi"
@@ -531,7 +547,7 @@ settings:
     runs: "Uruchomienia agentów"
     runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
     app_settings: "Ustawienia aplikacji"
-    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia powiadomień, dźwięków i zasobnika na tym urządzeniu. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
+    app_settings_detail: "Polecenie „teams” może odczytywać i zmieniać ustawienia tego urządzenia, na przykład powiadomienia, motyw, język, region i sprawdzanie pisowni. Może też zamknąć aplikację i instalować aktualizacje. Nie może zmieniać tego, co jest tu dozwolone"
     review: "Przegląd przed wysłaniem"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"
@@ -615,6 +631,8 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  upcoming_events: "Nadchodzące wydarzenia"
+  all_events: "Wszystkie wydarzenia"
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania
@@ -704,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
+    card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"
     call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
@@ -865,6 +884,7 @@ calls:
     microphone: Mikrofon
     speaker: Głośnik
     mute_speaker: "Wycisz głośnik"
+    unmute_speaker: "Wyłącz wyciszenie głośnika"
     return_main: Wróć do głównego spotkania
     breakout_room: Pokój podgrup
     on_hold: Zawieszone
@@ -1554,6 +1574,7 @@ agents:
     output: "Wyjście"
     output_claude: "Claude stream-json - kroki na żywo"
     output_copilot: "Copilot JSON - kroki na żywo"
+    output_opencode: "OpenCode JSON"
     output_hint: "Zwykły tekst pokazuje tylko czas i ostatni wiersz."
     output_text: "Zwykły tekst - czas i ostatni wiersz"
     prompt: "Prompt"
@@ -2084,6 +2105,7 @@ conversation:
   beginning: "To jest początek rozmowy"
   no_posts: "Brak wpisów w tym kanale"
 proposal:
+  no_urgent: "W tym czacie nie można wysyłać pilnych wiadomości"
   send_and_allow: Wyślij i zezwól na
   pill_unreact: "usuń %{emoji}"
   pill_delete: "usuń tę wiadomość"
@@ -2122,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} nie jest połączony: %{feedback}"
   write_myself: "Napisz samodzielnie"
 composer:
+  voice:
+    record: "Nagraj wiadomość głosową"
+    send: "Wyślij wiadomość głosową"
+    sending: "Wysyłanie wiadomości głosowej"
+    discard: "Odrzuć nagranie"
+    not_recorded: "Nagranie nie powiodło się: %{detail}"
+    not_sent: "Wiadomość głosowa nie została wysłana: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość
   message_to: "Wiadomość do: %{name}"
@@ -2332,6 +2361,7 @@ composer:
     delete_column: "Usuń kolumnę"
     delete_table: "Usuń tabelę"
   code_plain_text: "Zwykły tekst"
+  code_auto_detect_language: "Wykryj język automatycznie"
 fun_picker:
   popular: Popularne
   recent: Ostatnio używane
@@ -2580,6 +2610,8 @@ state:
     now_available: "Teraz dostępny"
     now_offline: "Teraz offline"
     following: "Śledzisz teraz stan obecności: %{name}"
+    follow_limit: "Możesz obserwować najwyżej %{count} osób."
+    unfollow_failed: "Nadal obserwujesz %{name}, wyłączenie nie powiodło się. Spróbuj ponownie."
     unfollowing: "Nie śledzisz już stanu obecności: %{name}"
     out_of_office: "Poza biurem"
     in_call: "W trakcie połączenia"
@@ -2901,6 +2933,10 @@ meeting_proposal:
 members:
   add_people: "Dodaj osoby"
   people_count: "Osoby (%{count})"
+  participants: "Uczestnicy"
+  participants_count: "Uczestnicy (%{count})"
+  agents_count: "Agenci (%{count})"
+  agent: "Agent"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
@@ -3045,6 +3081,11 @@ shared_tab:
   refresh: "Odśwież folder"
   sort_ascending: "Rosnąco"
   sort_descending: "Malejąco"
+  upload_conflict_title: "%{name} już istnieje"
+  upload_conflict_body: "W tym folderze istnieje już plik o tej nazwie. Zastąpić go czy przekazać kopię?"
+  upload_conflict_folder_body: "W tym folderze istnieje już folder o nazwie \"%{name}\". Przekazać kopię pod inną nazwą?"
+  replace: "Zastąp"
+  upload_a_copy: "Przekaż kopię"
   change_running: "Inna zmiana jest jeszcze w toku, spróbuj za chwilę"
   rename: "Zmień nazwę"
   delete_title: "Usunąć „%{name}”?"
@@ -3074,6 +3115,19 @@ shared_tab:
   open_sharepoint: "Otwórz w SharePoint ↗"
   saved: "Zapisano"
   size: "Rozmiar"
+  move_to: "Przenieś do"
+  copy_to: "Kopiuj do"
+  move_title: "Przenieś %{name} do"
+  copy_title: "Kopiuj %{name} do"
+  move_here: "Przenieś tutaj"
+  copy_here: "Kopiuj tutaj"
+  move_same_library: "Przenosić można tylko w obrębie tej samej biblioteki. Zamiast tego skopiuj pliki."
+  transfer_empty: "Brak podfolderów"
+  other_channels: "Kanały"
+  moved_count: "Przeniesiono: %{count}"
+  copied_count: "Skopiowano: %{count}"
+  transfer_partial: "Gotowe: %{succeeded}, niepowodzenia: %{failed}. %{reason}"
+  transfer_items: "Elementy: %{count}"
 switcher:
   created_by: "Utworzone przez %{author}"
   find_in_this_channel: "Znajdź w tym kanale"
@@ -3212,6 +3266,8 @@ agent_api:
   reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams działa na tym komputerze bez okna. Najpierw zakończ go (teams app quit), a potem uruchom ponownie."
   gifs_disabled: "GIF-y są wyłączone przez organizację"
   core:
     cannot_write: "nie można zapisać pliku: %{error}"
@@ -3295,6 +3351,7 @@ errors:
     delivery_failed: "dostarczanie nie powiodło się: %{error}"
     exited_with_code: "zakończono z kodem %{code}"
   browser:
+    no_window: "to uruchomienie nie otwiera okna logowania. Uruchom raz Rusty Teams z oknem"
     no_browser: "brak przeglądarki pod %{endpoint}"
     chrome_not_found: "nie znaleziono Chrome: %{error}"
     environment: "nie można odczytać środowiska Windows: %{error}"
@@ -3332,3 +3389,10 @@ out_of_office:
   saving: "Zapisywanie..."
   save_failed: "Nie udało się zapisać ustawień nieobecności"
   conflict: "Ustawienia nieobecności zmieniono w programie Outlook. Wczytano najnowsze ustawienia."
+voice_note:
+  play: "Odtwórz wiadomość głosową"
+  pause: "Wstrzymaj"
+  loading: "Ładowanie wiadomości głosowej"
+  retry: "Spróbuj ponownie"
+  failed: "Nie można odtworzyć wiadomości głosowej"
+  position: "Pozycja w wiadomości głosowej"

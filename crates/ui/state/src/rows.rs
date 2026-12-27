@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -9,11 +9,11 @@ use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
     AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span,
+    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span, VoiceNote,
     adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
     files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
     link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
+    quotes, reactions, readable_text, rename_quoted_senders, translated_spans, voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -229,6 +229,9 @@ pub struct MessageRow {
     pub local_images: Vec<LocalImage>,
     pub sent_previews: Vec<LocalImage>,
     pub files: Vec<FileCard>,
+    pub voice_notes: Vec<VoiceNote>,
+    /// The replies below this message in a chat with threads.
+    pub thread: Option<Box<ThreadSummary>>,
     pub link_preview: Option<LinkPreview>,
     pub meeting_link: Option<String>,
     pub adaptive_cards: Vec<AdaptiveCard>,
@@ -970,6 +973,8 @@ fn event_row(
         local_images: Vec::new(),
         sent_previews: Vec::new(),
         files: Vec::new(),
+        voice_notes: Vec::new(),
+        thread: None,
         link_preview: None,
         meeting_link: None,
         adaptive_cards: Vec::new(),
@@ -1145,6 +1150,8 @@ fn message_row_with(
         local_images: Vec::new(),
         sent_previews: Vec::new(),
         files: files_from_attachments(&parsed_attachments),
+        voice_notes: voice_notes(&parsed_attachments),
+        thread: None,
         link_preview: link_preview_with_attachments(record, &parsed_attachments),
         meeting_link: (!record.deleted)
             .then(|| meeting_link_in_html(&record.body_html))
@@ -1200,6 +1207,41 @@ pub fn flat_rows(records: &[MessageRecord], context: &RowContext, has_older: boo
         rows.push(Row::Message(Box::new(row)));
     }
     assign_series(&mut rows);
+    rows
+}
+
+/// A chat: a reply in a thread is out of sight, and the message it answers carries a summary. A
+/// reply whose message is not loaded stays in the chat, so that nothing gets lost.
+pub fn chat_rows(records: &[MessageRecord], context: &RowContext, has_older: bool) -> Vec<Row> {
+    if records.iter().all(|record| record.reply_to_id.is_none()) {
+        return flat_rows(records, context, has_older);
+    }
+    let roots: HashSet<&str> = records
+        .iter()
+        .filter(|record| record.reply_to_id.is_none())
+        .map(|record| record.message_id.as_str())
+        .collect();
+    let mut threads: HashMap<&str, Vec<&MessageRecord>> = HashMap::new();
+    let mut shown = Vec::new();
+    for record in records {
+        match record
+            .reply_to_id
+            .as_deref()
+            .filter(|root| roots.contains(root))
+        {
+            Some(root_id) => threads.entry(root_id).or_default().push(record),
+            None => shown.push(record.clone()),
+        }
+    }
+    let mut rows = flat_rows(&shown, context, has_older);
+    for row in &mut rows {
+        if let Row::Message(message) = row
+            && let Some(replies) = threads.remove(message.key.as_str())
+        {
+            let summary = thread_summary(replies, context);
+            message.thread = (summary.reply_count > 0).then(|| Box::new(summary));
+        }
+    }
     rows
 }
 
@@ -1315,10 +1357,17 @@ fn post_row(
 
 fn thread_summary_row(
     root: MessageRow,
-    mut replies: Vec<&MessageRecord>,
+    replies: Vec<&MessageRecord>,
     context: &RowContext,
     _timeline: &CallTimeline,
 ) -> PostRow {
+    PostRow {
+        summary: Some(thread_summary(replies, context)),
+        ..PostRow::local(root)
+    }
+}
+
+fn thread_summary(mut replies: Vec<&MessageRecord>, context: &RowContext) -> ThreadSummary {
     // A call notice is not something a person wrote: it counts for nothing in the footer.
     replies.retain(|reply| reply.call_event_json.is_none());
     replies.sort_by_key(|reply| reply.created_at);
@@ -1354,24 +1403,21 @@ fn thread_summary_row(
             )
         })
         .collect();
-    PostRow {
-        summary: Some(ThreadSummary {
-            own_replies,
-            reply_count,
-            repliers,
-            last_reply_at,
-            count_label: replies_label(reply_count, &[]),
-            last_reply_label: last_reply_at.map(|time| {
-                app_base::ui_locale::tr_with(
-                    "state.replies.last_reply",
-                    &[(
-                        "time",
-                        &format::post_time_label(time, context.today, context.offset),
-                    )],
-                )
-            }),
+    ThreadSummary {
+        own_replies,
+        reply_count,
+        repliers,
+        last_reply_at,
+        count_label: replies_label(reply_count, &[]),
+        last_reply_label: last_reply_at.map(|time| {
+            app_base::ui_locale::tr_with(
+                "state.replies.last_reply",
+                &[(
+                    "time",
+                    &format::post_time_label(time, context.today, context.offset),
+                )],
+            )
         }),
-        ..PostRow::local(root)
     }
 }
 
@@ -2506,6 +2552,31 @@ mod tests {
         ];
         let rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::OldestFirst);
         assert_eq!(keys(&rows), vec![LOAD_OLDER_KEY, "r2", "r3", "r1"]);
+    }
+
+    #[test]
+    fn a_chat_shows_a_thread_as_a_line_below_its_message() {
+        let records = vec![
+            record("a", None, 8, 6),
+            reply_by("x1", "a", "Ada", 9),
+            record("b", None, 10, 6),
+            reply_by("x2", "a", "Bo", 11),
+            reply_by("lost", "not-loaded", "Bo", 12),
+        ];
+        let rows = chat_rows(&records, &context(), false);
+        assert_eq!(keys(&rows), ["a", "b", "lost"]);
+        let threads: Vec<Option<usize>> = rows
+            .iter()
+            .map(|row| match row {
+                Row::Message(message) => message.thread.as_ref().map(|t| t.reply_count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(threads, [Some(2), None, None]);
+        assert_eq!(
+            keys(&thread_rows(&records, "a", &context())),
+            ["a", "x1", "x2"]
+        );
     }
 
     #[test]

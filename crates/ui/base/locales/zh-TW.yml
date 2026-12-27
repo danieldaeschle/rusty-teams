@@ -260,6 +260,13 @@ settings:
     weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
     weekend_next: 顯示下週
     weekend_this: 顯示本週
+    secondary_time_zone: "其他時區"
+    secondary_time_zone_detail: "在日檢視和週檢視中，於當地時間旁顯示第二欄時間"
+    secondary_time_zone_none: "無"
+    show_secondary_time_zone: "在行事曆中顯示"
+    show_secondary_time_zone_detail: "在行事曆的時間旁顯示第二個時區"
+    show_week_numbers: 顯示週數
+    show_week_numbers_detail: 在月檢視和日期選擇器中顯示，儲存在此裝置上
     open_expanded: 在完整檢視中開啟會議詳細資料
     open_expanded_detail: 點按會議時略過小型資訊卡
     work_hours_not_saved: 無法將工作時間儲存至您的信箱。
@@ -355,6 +362,8 @@ settings:
     flash_taskbar: 收到通知時閃爍工作列
     flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
     play_sounds: 收到通知時播放音效
+    use_teams_sound: 通知使用 Teams 音效
+    use_teams_sound_detail: "關閉：改由系統為桌面通知播放預設提示音"
     urgent_sounds: 收到緊急與優先聯絡人通知時播放音效
     call_sounds: "收到來電、加入要求及會議開始通知時播放音效"
     busy_sounds: "當我忙碌或正在會議中時仍播放音效"
@@ -385,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
+    settings_file_read_only: "設定檔 %{path} 為唯讀；此處的變更在重新啟動前有效。"
+    settings_file_invalid: "%{path} 中的下列值無效，已使用預設值：%{keys}"
+    settings_file_unreadable: "無法讀取 %{path}。在檔案更正之前，會繼續使用上次的設定。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
@@ -517,8 +529,12 @@ settings:
     out_of_date: "已有新版本 - 更新"
     port: "連接埠"
     port_detail: "僅限這台電腦連線"
+    port_detail_proxy: "此電腦和您的代理可以連線"
     port_in_use: "連接埠 %{port} 已被其他程式佔用。請選擇另一個連接埠，並為每個代理程式重新按一次安裝。"
     port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
+    proxy_host: "反向代理主機"
+    proxy_host_detail: "選用：您自己的代理的確切主機名稱，僅用於 MCP。持有權杖的任何人都可以從外部使用此處允許的所有功能"
+    proxy_host_invalid: "請輸入單一主機名稱，不要包含萬用字元、路徑或空格。未儲存任何內容。"
     removing: "正在移除..."
     organize: "整理我的聊天清單"
     organize_detail: "\"teams\" 命令可以釘選、靜音及隱藏對話，變更區段，儲存訊息，並讀寫您的草稿。它也可以變更您追蹤的人員和快速撥號。其他人不會察覺"
@@ -531,7 +547,7 @@ settings:
     runs: "代理程式執行紀錄"
     runs_detail: "\"teams\" 命令可以列出您的代理程式及其在允許的聊天中的執行、讀取執行的回答並停止執行。它無法啟動執行"
     app_settings: "應用程式設定"
-    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的通知、音效和系統匣設定。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
+    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的設定，例如通知、佈景主題、語言、地區和拼字檢查。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
@@ -615,6 +631,8 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  upcoming_events: "即將舉行的活動"
+  all_events: "所有活動"
   up_next: "接下來"
   now: "現在"
   back_to_meeting: 返回會議
@@ -704,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
+    card_outdated: "此卡片已過期。未執行任何動作。"
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
@@ -865,6 +884,7 @@ calls:
     microphone: 麥克風
     speaker: 喇叭
     mute_speaker: "將喇叭靜音"
+    unmute_speaker: "取消喇叭靜音"
     return_main: 返回主會議
     breakout_room: 分組討論室
     on_hold: 保留中
@@ -1554,6 +1574,7 @@ agents:
     output: "輸出格式"
     output_claude: "Claude stream-json - 即時步驟"
     output_copilot: "Copilot JSON - 即時步驟"
+    output_opencode: "OpenCode JSON"
     output_hint: "純文字格式只會顯示時間與最後一行。"
     output_text: "純文字 - 時間與最後一行"
     prompt: "提示詞"
@@ -2084,6 +2105,7 @@ conversation:
   beginning: "這是對話的開端"
   no_posts: "這個頻道還沒有貼文"
 proposal:
+  no_urgent: "此聊天無法傳送緊急訊息"
   send_and_allow: 傳送並允許期間為
   pill_unreact: "移除 %{emoji}"
   pill_delete: "刪除這則訊息"
@@ -2122,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} 未連線：%{feedback}"
   write_myself: "我自己寫"
 composer:
+  voice:
+    record: "錄製語音訊息"
+    send: "傳送語音訊息"
+    sending: "正在傳送語音訊息"
+    discard: "捨棄錄音"
+    not_recorded: "錄音失敗：%{detail}"
+    not_sent: "語音訊息未傳送：%{detail}"
   emoji_gifs_stickers: "表情符號、GIF 與貼圖"
   placeholder: 輸入訊息
   message_to: "傳送訊息給 %{name}"
@@ -2332,6 +2361,7 @@ composer:
     delete_column: "刪除欄"
     delete_table: "刪除表格"
   code_plain_text: "純文字"
+  code_auto_detect_language: "自動偵測語言"
 fun_picker:
   popular: 熱門
   recent: 最近使用
@@ -2580,6 +2610,8 @@ state:
     now_available: "目前有空"
     now_offline: "目前離線"
     following: "您現在正追蹤 %{name} 的線上狀態"
+    follow_limit: "最多可以追蹤 %{count} 人。"
+    unfollow_failed: "仍在追蹤 %{name}，關閉失敗。請再試一次。"
     unfollowing: "您已停止追蹤 %{name} 的線上狀態"
     out_of_office: "不在辦公室"
     in_call: "通話中"
@@ -2901,6 +2933,10 @@ meeting_proposal:
 members:
   add_people: "新增人員"
   people_count: "人員 (%{count})"
+  participants: "參與者"
+  participants_count: "參與者 (%{count})"
+  agents_count: "代理程式 (%{count})"
+  agent: "代理程式"
   remove_detail: "對方仍可存取先前的聊天記錄。"
   remove_from_chat: "從聊天中移除"
   remove_title: "要將 %{name} 從對話中移除嗎？"
@@ -3045,6 +3081,11 @@ shared_tab:
   refresh: "重新整理資料夾"
   sort_ascending: "遞增"
   sort_descending: "遞減"
+  upload_conflict_title: "%{name} 已存在"
+  upload_conflict_body: "此資料夾中已有同名檔案。要取代現有檔案還是上傳複本？"
+  upload_conflict_folder_body: "此資料夾中已有名為「%{name}」的資料夾。要使用其他名稱上傳複本嗎？"
+  replace: "取代"
+  upload_a_copy: "上傳複本"
   change_running: "仍有另一項變更進行中，請稍後再試"
   rename: "重新命名"
   delete_title: "刪除「%{name}」？"
@@ -3074,6 +3115,19 @@ shared_tab:
   open_sharepoint: "在 SharePoint 中開啟 ↗"
   saved: "已儲存"
   size: "大小"
+  move_to: "移動到"
+  copy_to: "複製到"
+  move_title: "將 %{name} 移動到"
+  copy_title: "將 %{name} 複製到"
+  move_here: "移動到這裡"
+  copy_here: "複製到這裡"
+  move_same_library: "只能在同一個文件庫中移動。請改為複製檔案。"
+  transfer_empty: "這裡沒有子資料夾"
+  other_channels: "頻道"
+  moved_count: "已移動：%{count}"
+  copied_count: "已複製：%{count}"
+  transfer_partial: "完成：%{succeeded}，失敗：%{failed}。%{reason}"
+  transfer_items: "%{count} 個項目"
 switcher:
   created_by: "由 %{author} 建立"
   find_in_this_channel: "在此頻道中尋找"
@@ -3212,6 +3266,8 @@ agent_api:
   reaction_to: "%{glyph} 回應給：%{excerpt}"
   not_in_contacts: "%{name}（不在您的聯絡人清單中）"
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此電腦上以無視窗方式執行。請先結束（teams app quit），然後重新啟動。"
   gifs_disabled: "組織已停用 GIF 功能"
   core:
     cannot_write: "無法寫入檔案：%{error}"
@@ -3295,6 +3351,7 @@ errors:
     delivery_failed: "傳遞失敗：%{error}"
     exited_with_code: "結束代碼為 %{code}"
   browser:
+    no_window: "此次啟動不會開啟登入視窗。請先以有視窗的方式啟動一次 Rusty Teams"
     no_browser: "%{endpoint} 上找不到瀏覽器"
     chrome_not_found: "找不到 Chrome：%{error}"
     environment: "無法讀取 Windows 環境設定：%{error}"
@@ -3332,3 +3389,10 @@ out_of_office:
   saving: "正在儲存..."
   save_failed: "無法儲存不在辦公室設定"
   conflict: "不在辦公室設定已在 Outlook 中變更。已重新載入最新設定。"
+voice_note:
+  play: "播放語音訊息"
+  pause: "暫停"
+  loading: "正在載入語音訊息"
+  retry: "再試一次"
+  failed: "無法播放語音訊息"
+  position: "語音訊息中的位置"

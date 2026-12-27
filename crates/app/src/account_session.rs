@@ -126,6 +126,7 @@ impl AccountSession {
         let mode = Mode {
             demo: arguments.demo,
             read_only: arguments.read_only,
+            no_window: arguments.no_window,
             demo_sync: arguments.demo_sync,
             context,
             needs_email_prompt,
@@ -230,8 +231,12 @@ impl AccountSession {
             self.account.clone(),
             self.store.clone(),
             transport,
-            !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track_presence(user_input.clone()),
+            !arguments.read_only && !arguments.no_window && self.mode.capabilities().work_presence,
+            if arguments.no_window {
+                user_activity::nobody_there()
+            } else {
+                user_activity::track_presence(user_input.clone())
+            },
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
@@ -387,6 +392,7 @@ impl SessionEvents {
     }
 
     pub fn forward(self, state: Entity<AppState>, cx: &mut App) {
+        let no_window = state.read(cx).mode.no_window;
         let SessionEvents {
             mut receiver,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -409,6 +415,13 @@ impl SessionEvents {
                 if let Some(browser) = &browser
                     && !guest
                     && !waits_for_call
+                    && !(no_window
+                        && matches!(
+                            event,
+                            BackendEvent::Connection(
+                                crate::backend::ConnectionState::LoginRequired
+                            )
+                        ))
                 {
                     browser.note_backend_event(&event);
                 }
@@ -439,6 +452,7 @@ impl SessionEvents {
                 if let Some(browser) = &browser
                     && !guest
                     && !waits_for_call
+                    && !no_window
                     && let BackendEvent::Connection(
                         crate::backend::ConnectionState::LoginRequired,
                     ) = &event
@@ -456,6 +470,7 @@ impl SessionEvents {
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
+                    && !no_window
                     && !state.read_with(cx, |state, _| state.in_call())
                 {
                     // Another org's call needs the browser. The refusal comes again after it.

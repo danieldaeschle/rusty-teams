@@ -260,6 +260,13 @@ settings:
     weekend_detail: "Was Heute in der Arbeitswoche zeigt, wenn heute kein Arbeitstag ist"
     weekend_next: Nächste Woche zeigen
     weekend_this: Diese Woche zeigen
+    secondary_time_zone: "Weitere Zeitzone"
+    secondary_time_zone_detail: "Zeigt in der Tages- und Wochenansicht eine zweite Stundenspalte neben Ihrer Ortszeit"
+    secondary_time_zone_none: "Keine"
+    show_secondary_time_zone: "Im Kalender anzeigen"
+    show_secondary_time_zone_detail: "Zeigt die zweite Zeitzone neben den Stunden im Kalender"
+    show_week_numbers: Wochennummern anzeigen
+    show_week_numbers_detail: In der Monatsansicht und der Datumsauswahl, auf diesem Gerät gespeichert
     open_expanded: Besprechungsdetails in der vollen Ansicht öffnen
     open_expanded_detail: Ein Klick auf eine Besprechung überspringt die kleine Karte
     work_hours_not_saved: Die Arbeitszeit wurde nicht im Postfach gespeichert.
@@ -357,6 +364,8 @@ settings:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen
+    use_teams_sound: "Teams-Ton für Benachrichtigungen verwenden"
+    use_teams_sound_detail: "Aus: Das System spielt seinen eigenen Hinweiston für Desktop-Benachrichtigungen ab"
     urgent_sounds: Töne bei dringenden und Prioritätskontakt-Benachrichtigungen
     call_sounds: "Töne bei eingehenden Anrufen, Beitrittsanfragen und Besprechungsstarts"
     busy_sounds: "Töne abspielen, wenn ich beschäftigt bin oder in einer Besprechung"
@@ -385,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
+    settings_file_invalid: "Ungültig in %{path}, deshalb gilt der Standard: %{keys}"
+    settings_file_unreadable: "%{path} kann nicht gelesen werden. Die letzten Einstellungen gelten weiter, bis die Datei korrigiert ist."
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
@@ -517,8 +529,12 @@ settings:
     out_of_date: "Veraltet - Aktualisieren"
     port: "Port"
     port_detail: "Nur dieser Computer kann sich verbinden"
+    port_detail_proxy: "Dieser Computer und Ihr Proxy können sich verbinden"
     port_in_use: "Port %{port} wird von einem anderen Programm verwendet. Wählen Sie einen anderen Port und drücken Sie für jeden Agenten erneut auf Installieren."
     port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."
+    proxy_host: "Reverse-Proxy-Host"
+    proxy_host_detail: "Optional: der genaue Hostname Ihres eigenen Proxys, nur für MCP. Wer das Token hat, kann dann alles, was hier erlaubt ist, von aussen nutzen"
+    proxy_host_invalid: "Einen Hostnamen ohne Platzhalter, Pfade oder Leerzeichen eingeben. Nichts wurde gespeichert."
     removing: "Wird entfernt..."
     organize: "Meine Chatliste ordnen"
     organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Er ändert auch, wem Sie folgen, und Ihre Kurzwahl. Niemand sonst merkt es"
@@ -531,7 +547,7 @@ settings:
     runs: "Agent-Ausführungen"
     runs_detail: "Der Befehl «teams» kann Ihre Agents und deren Ausführungen in den erlaubten Chats auflisten, die Antwort einer Ausführung lesen und sie stoppen. Starten kann er keine"
     app_settings: "App-Einstellungen"
-    app_settings_detail: "Der Befehl «teams» kann die Einstellungen dieses Geräts für Benachrichtigungen, Töne und Infobereich lesen und ändern. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
+    app_settings_detail: "Der Befehl «teams» kann Einstellungen dieses Geräts lesen und ändern, zum Beispiel Benachrichtigungen, Design, Sprache, Region und Rechtschreibprüfung. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
     review: "Vor dem Senden prüfen"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"
@@ -615,6 +631,8 @@ quit:
   always_ask: Vor dem Beenden immer fragen
   hang_up_and_quit: Auflegen und beenden
 tray:
+  upcoming_events: "Bevorstehende Ereignisse"
+  all_events: "Alle Ereignisse"
   up_next: "Als Nächstes"
   now: "Jetzt"
   back_to_meeting: Zurück zur Besprechung
@@ -704,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows sperrt die Kamera für Desktop-Apps. Erlauben Sie sie in den Windows-Einstellungen unter Datenschutz und Sicherheit > Kamera."
   notice:
+    card_outdated: "Diese Karte ist veraltet. Es wurde nichts getan."
     not_connected: Noch nicht mit Teams verbunden
     already_in_call: "Sie sind schon in einem Anruf"
     call_elsewhere: "Sie sind schon in einem Anruf in einer anderen Organisation"
@@ -865,6 +884,7 @@ calls:
     microphone: Mikrofon
     speaker: Lautsprecher
     mute_speaker: "Lautsprecher stummschalten"
+    unmute_speaker: "Stummschaltung des Lautsprechers aufheben"
     return_main: Zur Hauptbesprechung zurück
     breakout_room: Breakout-Raum
     on_hold: Gehalten
@@ -1554,6 +1574,7 @@ agents:
     output: "Ausgabe"
     output_claude: "Claude stream-json - Live-Schritte"
     output_copilot: "Copilot JSON - Live-Schritte"
+    output_opencode: "OpenCode JSON"
     output_hint: "Klartext zeigt nur die Zeit und die letzte Zeile."
     output_text: "Klartext - Zeit und letzte Zeile"
     prompt: "Prompt"
@@ -2084,6 +2105,7 @@ conversation:
   beginning: "Dies ist der Anfang der Unterhaltung"
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
+  no_urgent: "In diesem Chat sind keine dringenden Nachrichten möglich"
   send_and_allow: Senden und erlauben für
   pill_unreact: "%{emoji} entfernen"
   pill_delete: "diese Nachricht löschen"
@@ -2122,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
+  voice:
+    record: "Sprachnachricht aufnehmen"
+    send: "Sprachnachricht senden"
+    sending: "Sprachnachricht wird gesendet"
+    discard: "Aufnahme verwerfen"
+    not_recorded: "Die Aufnahme hat nicht geklappt: %{detail}"
+    not_sent: "Die Sprachnachricht wurde nicht gesendet: %{detail}"
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
@@ -2332,6 +2361,7 @@ composer:
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"
   code_plain_text: "Nur Text"
+  code_auto_detect_language: "Sprache automatisch erkennen"
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
@@ -2580,6 +2610,8 @@ state:
     now_available: "Jetzt verfügbar"
     now_offline: "Jetzt offline"
     following: "Sie folgen jetzt der Präsenz von %{name}"
+    follow_limit: "Sie können höchstens %{count} Personen folgen."
+    unfollow_failed: "Sie folgen %{name} weiterhin, das Abschalten hat nicht geklappt. Versuchen Sie es noch einmal."
     unfollowing: "Sie folgen der Präsenz von %{name} nicht mehr"
     out_of_office: "Nicht im Büro"
     in_call: "In einem Anruf"
@@ -2901,6 +2933,10 @@ meeting_proposal:
 members:
   add_people: "Personen hinzufügen"
   people_count: "Personen (%{count})"
+  participants: "Teilnehmende"
+  participants_count: "Teilnehmende (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
   remove_detail: "Die Person hat weiterhin Zugriff auf den Chatverlauf."
   remove_from_chat: "Aus dem Chat entfernen"
   remove_title: "%{name} aus der Unterhaltung entfernen?"
@@ -3045,6 +3081,11 @@ shared_tab:
   refresh: "Ordner aktualisieren"
   sort_ascending: "Aufsteigend"
   sort_descending: "Absteigend"
+  upload_conflict_title: "%{name} ist bereits vorhanden"
+  upload_conflict_body: "In diesem Ordner gibt es schon eine Datei mit diesem Namen. Möchten Sie sie ersetzen oder eine Kopie hochladen?"
+  upload_conflict_folder_body: "In diesem Ordner gibt es schon einen Ordner namens «%{name}». Möchten Sie eine Kopie mit einem anderen Namen hochladen?"
+  replace: "Ersetzen"
+  upload_a_copy: "Kopie hochladen"
   change_running: "Eine andere Änderung läuft noch, versuchen Sie es gleich erneut"
   rename: "Umbenennen"
   delete_title: "«%{name}» löschen?"
@@ -3074,6 +3115,19 @@ shared_tab:
   open_sharepoint: "In SharePoint öffnen ↗"
   saved: "Gespeichert"
   size: "Grösse"
+  move_to: "Verschieben nach"
+  copy_to: "Kopieren nach"
+  move_title: "%{name} verschieben nach"
+  copy_title: "%{name} kopieren nach"
+  move_here: "Hierhin verschieben"
+  copy_here: "Hierhin kopieren"
+  move_same_library: "Verschieben geht nur innerhalb derselben Bibliothek. Kopieren Sie die Dateien stattdessen."
+  transfer_empty: "Keine Unterordner"
+  other_channels: "Kanäle"
+  moved_count: "Verschoben: %{count}"
+  copied_count: "Kopiert: %{count}"
+  transfer_partial: "Erledigt: %{succeeded}, fehlgeschlagen: %{failed}. %{reason}"
+  transfer_items: "%{count} Elemente"
 switcher:
   created_by: "Erstellt von %{author}"
   find_in_this_channel: "In diesem Kanal suchen"
@@ -3212,6 +3266,8 @@ agent_api:
   reaction_to: "%{glyph} auf: %{excerpt}"
   not_in_contacts: "%{name} (nicht in Ihren Kontakten)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams läuft auf diesem Computer ohne Fenster. Beenden Sie es zuerst (teams app quit) und starten Sie es dann neu."
   gifs_disabled: "GIFs sind von der Organisation deaktiviert"
   core:
     cannot_write: "Die Datei kann nicht geschrieben werden: %{error}"
@@ -3295,6 +3351,7 @@ errors:
     delivery_failed: "Zustellung fehlgeschlagen: %{error}"
     exited_with_code: "mit Code %{code} beendet"
   browser:
+    no_window: "dieser Start öffnet kein Fenster für die Anmeldung. Starten Sie Rusty Teams einmal mit Fenster"
     no_browser: "kein Browser auf %{endpoint}"
     chrome_not_found: "Chrome nicht gefunden: %{error}"
     environment: "Die Windows-Umgebung kann nicht gelesen werden: %{error}"
@@ -3333,3 +3390,10 @@ out_of_office:
   saving: "Wird gespeichert..."
   save_failed: "Abwesenheitseinstellungen konnten nicht gespeichert werden"
   conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Die aktuellen Einstellungen wurden neu geladen."
+voice_note:
+  play: "Sprachnachricht abspielen"
+  pause: "Anhalten"
+  loading: "Sprachnachricht wird geladen"
+  retry: "Erneut versuchen"
+  failed: "Die Sprachnachricht lässt sich nicht abspielen"
+  position: "Stelle in der Sprachnachricht"

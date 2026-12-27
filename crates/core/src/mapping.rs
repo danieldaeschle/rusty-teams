@@ -5,6 +5,7 @@ use graph::{Attachment, Chat, Mention, Message, Reaction};
 use regex::Regex;
 use store::{
     ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
+    is_bot_id,
 };
 
 use crate::adaptive_card::card_content_text;
@@ -25,11 +26,48 @@ pub fn graph_hidden(chat: &Chat) -> bool {
 }
 
 pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
+    // Bots sit beside the people, so the title, the summary and every count
+    // only see people. A 1:1 bot chat keeps its bot among the members.
+    let one_on_one = chat.chat_type.eq_ignore_ascii_case("oneOnOne");
+    let is_bot =
+        |member: &graph::Member| !one_on_one && member.user_id.as_deref().is_some_and(is_bot_id);
     let others: Vec<&graph::Member> = chat
         .members
         .iter()
-        .filter(|member| member.user_id.as_deref() != Some(my_user_id))
+        .filter(|member| member.user_id.as_deref() != Some(my_user_id) && !is_bot(member))
+        .chain(chat.named_partner_bots())
         .collect();
+    let record_member = |member: &graph::Member| MemberRecord {
+        user_id: member.user_id.clone(),
+        display_name: member.name().to_owned(),
+    };
+    let mut members: Vec<MemberRecord> = chat
+        .members
+        .iter()
+        .filter(|member| !is_bot(member))
+        .map(record_member)
+        .collect();
+    let mut bots: Vec<MemberRecord> = Vec::new();
+    for bot in chat
+        .bots
+        .iter()
+        .chain(chat.members.iter().filter(|member| is_bot(member)))
+        .map(record_member)
+    {
+        // The same bot can be listed in both places; it is one participant.
+        if bot.user_id.is_none() || !bots.iter().any(|known| known.user_id == bot.user_id) {
+            bots.push(bot);
+        }
+    }
+    if one_on_one {
+        // The bot is the other side of the chat, not a participant beside it.
+        for bot in bots.drain(..) {
+            if bot.user_id.is_none() || !members.iter().any(|member| member.user_id == bot.user_id)
+            {
+                members.push(bot);
+            }
+        }
+    }
     let last_message_at = chat
         .last_message_time()
         .or(chat.created_date_time)
@@ -71,14 +109,8 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         unread: !last_event_system
             && is_unread(chat.last_message_time(), last_read_at, last_from_me),
         muted: false,
-        members: chat
-            .members
-            .iter()
-            .map(|member| MemberRecord {
-                user_id: member.user_id.clone(),
-                display_name: member.name().to_owned(),
-            })
-            .collect(),
+        members,
+        bots,
         last_message_deleted: preview.as_ref().is_some_and(|preview| preview.deleted),
         last_message_preview: preview.as_ref().and_then(|preview| preview.text.clone()),
         last_message_sender_id: preview
@@ -96,6 +128,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
             .is_some_and(|message| !crate::preview::listed_message_moves_the_chat(message)),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
+        threaded: chat.threaded,
         read_from_server: true,
     }
 }
@@ -368,6 +401,67 @@ mod tests {
             "lastMessagePreview": preview,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_group_bot_among_the_members_sits_beside_the_people() {
+        let chat: Chat = serde_json::from_value(json!({
+            "id": "19:group@thread.v2",
+            "chatType": "group",
+            "members": [
+                {"userId": "me", "displayName": "Me"},
+                {"userId": "ann", "displayName": "Ann"},
+                {"userId": "28:helper", "displayName": "Helper"},
+            ],
+        }))
+        .unwrap();
+        let record = chat_record(&chat, "me");
+        assert_eq!(record.members.len(), 2);
+        assert_eq!(record.bots.len(), 1);
+        assert_eq!(record.bots[0].user_id.as_deref(), Some("28:helper"));
+        assert_eq!(record.member_summary, "Ann");
+        assert_eq!(record.title, "Ann");
+    }
+
+    #[test]
+    fn a_bot_listed_twice_is_one_participant() {
+        for kind in ["group", "oneOnOne"] {
+            let chat: Chat = serde_json::from_value(json!({
+                "id": "19:chat@thread.v2",
+                "chatType": kind,
+                "members": [
+                    {"userId": "me", "displayName": "Me"},
+                    {"userId": "28:helper", "displayName": "Helper"},
+                ],
+                "bots": [{"userId": "28:helper", "displayName": "Helper"}],
+            }))
+            .unwrap();
+            let record = chat_record(&chat, "me");
+            let bots = record
+                .members
+                .iter()
+                .chain(&record.bots)
+                .filter(|member| member.is_bot())
+                .count();
+            assert_eq!(bots, 1, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_one_on_one_bot_in_the_bots_list_joins_the_members() {
+        let chat: Chat = serde_json::from_value(json!({
+            "id": "19:me_helper@unq.gbl.spaces",
+            "chatType": "oneOnOne",
+            "members": [{"userId": "me", "displayName": "Me"}],
+            "bots": [{"userId": "28:helper", "displayName": "Helper"}],
+        }))
+        .unwrap();
+        let record = chat_record(&chat, "me");
+        assert!(record.bots.is_empty());
+        assert_eq!(record.members.len(), 2);
+        assert!(record.members[1].is_bot());
+        assert_eq!(record.title, "Helper");
+        assert_eq!(record.member_summary, "Helper");
     }
 
     #[test]

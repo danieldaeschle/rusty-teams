@@ -260,6 +260,13 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    secondary_time_zone: "Iné časové pásmo"
+    secondary_time_zone_detail: "Zobrazí druhý stĺpec hodín vedľa miestneho času v zobrazení dňa a týždňa"
+    secondary_time_zone_none: "Žiadne"
+    show_secondary_time_zone: "Zobraziť v kalendári"
+    show_secondary_time_zone_detail: "Zobrazí druhé časové pásmo vedľa hodín v kalendári"
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
@@ -355,6 +362,8 @@ settings:
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
+    use_teams_sound: "Použiť zvuk Teams pre upozornenia"
+    use_teams_sound_detail: "Vypnuté: systém prehrá vlastný zvuk upozornenia pre pracovnú plochu"
     urgent_sounds: Prehrávať zvuky pri naliehavých upozorneniach a upozorneniach od prioritných kontaktov
     call_sounds: "Prehrávať zvuky pri prichádzajúcich hovoroch, žiadostiach o pripojenie a začiatku schôdzok"
     busy_sounds: "Prehrávať zvuky, keď mám stav Zaneprázdnený alebo som na schôdzke"
@@ -385,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
+    settings_file_read_only: "Súbor nastavení %{path} je len na čítanie; zmeny platia do reštartu."
+    settings_file_invalid: "Neplatné v %{path}, preto platí predvolená hodnota: %{keys}"
+    settings_file_unreadable: "%{path} sa nedá prečítať. Kým sa súbor neopraví, platia posledné nastavenia."
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
@@ -517,8 +529,12 @@ settings:
     out_of_date: "Neaktuálne – aktualizovať"
     port: "Port"
     port_detail: "Pripojiť sa môže iba tento počítač"
+    port_detail_proxy: "Pripojiť sa môže tento počítač a váš proxy"
     port_in_use: "Port %{port} používa iný program. Vyberte iný port a potom pri každom agentovi znova kliknite na Inštalovať."
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
+    proxy_host: "Hostiteľ reverzného proxy"
+    proxy_host_detail: "Voliteľné: presný názov hostiteľa vášho proxy, iba pre MCP. Ktokoľvek s tokenom potom môže zvonku používať všetko, čo je tu povolené"
+    proxy_host_invalid: "Zadajte jeden názov hostiteľa bez zástupných znakov, ciest alebo medzier. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
     organize: "Usporiadať môj zoznam chatov"
     organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Mení aj to, koho sledujete, a rýchlu voľbu. Nikto iný si to nevšimne"
@@ -531,7 +547,7 @@ settings:
     runs: "Spustenia agentov"
     runs_detail: "Príkaz „teams“ môže vypísať vašich agentov a ich spustenia v povolených chatoch, prečítať odpoveď spustenia a zastaviť ho. Spustiť žiadne nemôže"
     app_settings: "Nastavenia aplikácie"
-    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia oznámení, zvukov a systémovej lišty tohto zariadenia. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
+    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia tohto zariadenia, napríklad oznámenia, motív, jazyk, oblasť a kontrolu pravopisu. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"
@@ -615,6 +631,8 @@ quit:
   always_ask: Pred ukončením sa vždy opýtať
   hang_up_and_quit: Ukončiť hovor a aplikáciu
 tray:
+  upcoming_events: "Nadchádzajúce udalosti"
+  all_events: "Všetky udalosti"
   up_next: "Nasleduje"
   now: "Teraz"
   back_to_meeting: Späť na schôdzu
@@ -704,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Systém Windows blokuje kameru pre počítačové aplikácie. Povoľte ju v Nastaveniach Windowsu v časti Ochrana osobných údajov a zabezpečenie > Kamera."
   notice:
+    card_outdated: "Táto karta je neaktuálna. Nič sa nevykonalo."
     not_connected: Zatiaľ nie ste pripojení k Teams
     already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
@@ -865,6 +884,7 @@ calls:
     microphone: Mikrofón
     speaker: Reproduktor
     mute_speaker: "Stlmiť reproduktor"
+    unmute_speaker: "Zrušiť stlmenie reproduktora"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -1554,6 +1574,7 @@ agents:
     output: "Výstup"
     output_claude: "Claude stream-json – priebežné kroky"
     output_copilot: "Copilot JSON – priebežné kroky"
+    output_opencode: "OpenCode JSON"
     output_hint: "Obyčajný text zobrazuje iba čas a posledný riadok."
     output_text: "Obyčajný text – čas a posledný riadok"
     prompt: "Zadanie"
@@ -2084,6 +2105,7 @@ conversation:
   beginning: "Toto je začiatok konverzácie"
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
+  no_urgent: "V tomto chate nie je možné posielať naliehavé správy"
   send_and_allow: Odoslať a povoliť na
   pill_unreact: "odstrániť %{emoji}"
   pill_delete: "odstrániť túto správu"
@@ -2122,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} nie je pripojený: %{feedback}"
   write_myself: "Napísať sám"
 composer:
+  voice:
+    record: "Nahrať hlasovú správu"
+    send: "Odoslať hlasovú správu"
+    sending: "Odosiela sa hlasová správa"
+    discard: "Zahodiť nahrávku"
+    not_recorded: "Nahrávanie zlyhalo: %{detail}"
+    not_sent: "Hlasová správa nebola odoslaná: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
   message_to: "Správa pre %{name}"
@@ -2332,6 +2361,7 @@ composer:
     delete_column: "Odstrániť stĺpec"
     delete_table: "Odstrániť tabuľku"
   code_plain_text: "Obyčajný text"
+  code_auto_detect_language: "Automaticky zistiť jazyk"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité
@@ -2580,6 +2610,8 @@ state:
     now_available: "Teraz dostupný"
     now_offline: "Teraz offline"
     following: "Teraz sledujete stav prítomnosti používateľa %{name}"
+    follow_limit: "Môžete sledovať najviac %{count} ľudí."
+    unfollow_failed: "Používateľa %{name} stále sledujete, vypnutie zlyhalo. Skúste to znova."
     unfollowing: "Už nesledujete stav prítomnosti používateľa %{name}"
     out_of_office: "Mimo kancelárie"
     in_call: "Práve telefonuje"
@@ -2901,6 +2933,10 @@ meeting_proposal:
 members:
   add_people: "Pridať ľudí"
   people_count: "Ľudia (%{count})"
+  participants: "Účastníci"
+  participants_count: "Účastníci (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agent"
   remove_detail: "Naďalej budú mať prístup k histórii chatu."
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
@@ -3045,6 +3081,11 @@ shared_tab:
   refresh: "Obnoviť priečinok"
   sort_ascending: "Vzostupne"
   sort_descending: "Zostupne"
+  upload_conflict_title: "%{name} už existuje"
+  upload_conflict_body: "V tomto priečinku už existuje súbor s týmto názvom. Chcete ho nahradiť alebo nahrať kópiu?"
+  upload_conflict_folder_body: "V tomto priečinku už existuje priečinok s názvom \"%{name}\". Chcete nahrať kópiu pod iným názvom?"
+  replace: "Nahradiť"
+  upload_a_copy: "Nahrať kópiu"
   change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
   rename: "Premenovať"
   delete_title: "Odstrániť „%{name}“?"
@@ -3074,6 +3115,19 @@ shared_tab:
   open_sharepoint: "Otvoriť v SharePointe ↗"
   saved: "Uložené"
   size: "Veľkosť"
+  move_to: "Presunúť do"
+  copy_to: "Kopírovať do"
+  move_title: "Presunúť %{name} do"
+  copy_title: "Kopírovať %{name} do"
+  move_here: "Presunúť sem"
+  copy_here: "Kopírovať sem"
+  move_same_library: "Presúvať sa dá len v rámci tej istej knižnice. Súbory radšej skopírujte."
+  transfer_empty: "Žiadne podpriečinky"
+  other_channels: "Kanály"
+  moved_count: "Presunuté: %{count}"
+  copied_count: "Skopírované: %{count}"
+  transfer_partial: "Hotovo: %{succeeded}, zlyhalo: %{failed}. %{reason}"
+  transfer_items: "Položky: %{count}"
 switcher:
   created_by: "Autor: %{author}"
   find_in_this_channel: "Hľadať v tomto kanáli"
@@ -3212,6 +3266,8 @@ agent_api:
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams beží na tomto počítači bez okna. Najprv ho ukončite (teams app quit) a potom znova spustite."
   gifs_disabled: "GIF-y sú organizáciou zakázané"
   core:
     cannot_write: "nemožno zapísať súbor: %{error}"
@@ -3295,6 +3351,7 @@ errors:
     delivery_failed: "doručenie zlyhalo: %{error}"
     exited_with_code: "ukončené s kódom %{code}"
   browser:
+    no_window: "toto spustenie neotvára okno na prihlásenie. Spustite Rusty Teams raz s oknom"
     no_browser: "na adrese %{endpoint} nie je dostupný prehliadač"
     chrome_not_found: "Chrome sa nenašiel: %{error}"
     environment: "nemožno načítať prostredie Windows: %{error}"
@@ -3332,3 +3389,10 @@ out_of_office:
   saving: "Ukladá sa..."
   save_failed: "Nastavenia neprítomnosti sa nepodarilo uložiť"
   conflict: "Nastavenia neprítomnosti sa zmenili v Outlooku. Načítali sa najnovšie nastavenia."
+voice_note:
+  play: "Prehrať hlasovú správu"
+  pause: "Pozastaviť"
+  loading: "Načítava sa hlasová správa"
+  retry: "Skúsiť znova"
+  failed: "Hlasovú správu sa nedá prehrať"
+  position: "Pozícia v hlasovej správe"

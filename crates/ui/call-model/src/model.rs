@@ -24,6 +24,7 @@ use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
 use super::report::SharedRecorder;
 use super::share_view::ShareStage;
+use super::speaker_level::SpeakerLevel;
 use super::stage_layout::{
     FILMSTRIP_MAX, GALLERY_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size,
     split_overflow,
@@ -91,6 +92,7 @@ pub struct ActiveCall {
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
+    pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
     pub timer_draft_ms: u64,
@@ -202,6 +204,7 @@ impl ActiveCall {
             pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
+            speaker: SpeakerLevel::default(),
             report: None,
             timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
             timer_setup_open: false,
@@ -373,6 +376,8 @@ pub struct CallModel {
     pub share_picker: SharePicker,
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
+    /// Counts the lists that came, so a command knows when a new one is there.
+    pub share_lists: u64,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
     pub share_apps: Vec<(u64, ListedApp)>,
     /// A click on a person while content is shared: the people fill the stage and the content is
@@ -457,6 +462,7 @@ impl CallModel {
             share_picker: SharePicker::List,
             local_share_source: None,
             share_sources: Vec::new(),
+            share_lists: 0,
             share_thumbnails: Vec::new(),
             share_apps: Vec::new(),
             content_aside: false,
@@ -621,6 +627,7 @@ impl CallModel {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
+                self.share_lists += 1;
             }
             CallUpdate::ShareApps(apps) => {
                 self.share_apps = apps

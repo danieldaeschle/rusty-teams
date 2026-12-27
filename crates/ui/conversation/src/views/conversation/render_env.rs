@@ -33,6 +33,7 @@ use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
+use crate::views::voice_note::voice_note_card;
 
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
@@ -453,6 +454,16 @@ impl RenderEnv {
             .as_ref()
             .map(|snapshot| self.row_select(snapshot, message));
         let selecting = select.is_some();
+        let voice = (!message.deleted)
+            .then_some(&message.voice_notes)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, note)| {
+                let id = format!("voice-{}-{index}", message.key);
+                voice_note_card(&self.app, note, &id, !selecting, cx)
+            })
+            .collect();
         RowActions {
             select,
             bot,
@@ -469,6 +480,7 @@ impl RenderEnv {
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
+            voice,
             highlight: self
                 .highlight
                 .clone()
@@ -619,6 +631,12 @@ impl RenderEnv {
             _ => None,
         };
         Some(TranslationActions { translate, never })
+    }
+
+    pub fn open_thread_of(&self, message: &MessageRow) -> PostAction {
+        self.open_by_root(message.key.clone(), |this, root_key, window, cx| {
+            this.open_thread(root_key, window, cx)
+        })
     }
 
     fn open_by_root(

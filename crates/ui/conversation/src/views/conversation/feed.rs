@@ -222,9 +222,11 @@ impl ConversationView {
             InputEvent::PressEnter { .. } => self
                 .composer
                 .update(cx, |composer, cx| composer.focus(window, cx)),
-            InputEvent::Change => self
-                .composer
-                .update(cx, |composer, cx| composer.schedule_draft_save(cx)),
+            InputEvent::Change => self.composer.update(cx, |composer, cx| {
+                #[cfg(target_os = "macos")]
+                composer.apply_macos_subject_typing_aid(window, cx);
+                composer.schedule_draft_save(cx);
+            }),
             _ => {}
         }
     }
@@ -700,7 +702,7 @@ impl ConversationView {
     ) {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
-        if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
+        if self.in_chat() || self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
             // The thread opens beside the posts, in a view with a composer of its own. An edit
             // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {

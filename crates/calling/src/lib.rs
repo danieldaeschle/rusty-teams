@@ -14,6 +14,9 @@ pub mod camera_default;
 pub(crate) mod camera_dshow;
 #[cfg(windows)]
 mod camera_dshow_windows;
+pub(crate) mod camera_pipewire;
+#[cfg(target_os = "linux")]
+mod camera_pipewire_linux;
 pub mod candidates;
 pub mod captions;
 pub mod capture;
@@ -98,7 +101,9 @@ pub mod video_quality;
 pub mod video_receive;
 pub mod video_send;
 pub mod voice_bands;
+mod voice_file;
 pub mod voice_high_pass;
+pub mod voice_recording;
 pub mod wav_dump;
 #[cfg(target_os = "linux")]
 pub mod wayland_dmabuf;

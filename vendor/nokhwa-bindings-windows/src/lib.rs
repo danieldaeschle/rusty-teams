@@ -44,6 +44,7 @@ fn whole_frame_mask(
     cells: &[u8],
     (width, height): (i32, i32),
     [left, top, right, bottom]: [i32; 4],
+    person: [i32; 4],
     (frame_width, frame_height): (u32, u32),
 ) -> Option<nokhwa_core::buffer::PersonMask> {
     let (width, height) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
@@ -54,10 +55,39 @@ fn whole_frame_mask(
     if !(near(left, 0) && near(top, 0) && near(right, frame_width) && near(bottom, frame_height)) {
         return None;
     }
+    let cells = cells.get(..count)?;
+    // The mask covers `left..right` of the frame, which can be a few pixels less than all of it.
+    let source = |size: usize, frame: u32, from: i32, to: i32| -> Vec<usize> {
+        let (from, length) = (from as f32, (to - from).max(1) as f32);
+        (0..size)
+            .map(|cell| {
+                let pixel = (cell as f32 + 0.5) * frame as f32 / size as f32;
+                let at = (pixel - from) / length * size as f32;
+                (at.max(0.) as usize).min(size - 1)
+            })
+            .collect()
+    };
+    let columns = source(width, frame_width, left, right);
+    let rows = source(height, frame_height, top, bottom);
+    // Cells outside this box count as background whatever they say. An empty box is not filled in.
+    let [person_left, person_top, person_right, person_bottom] = person;
+    let known = person_right > person_left && person_bottom > person_top;
+    let within = |column: usize, row: usize| {
+        !known
+            || (person_left..=person_right).contains(&(column as i32))
+                && (person_top..=person_bottom).contains(&(row as i32))
+    };
+    let mut placed = Vec::with_capacity(count);
+    for &row in &rows {
+        for &column in &columns {
+            let cell = cells[row * width + column];
+            placed.push(if within(column, row) { cell } else { 0 });
+        }
+    }
     Some(nokhwa_core::buffer::PersonMask {
         width,
         height,
-        cells: cells.get(..count)?.to_vec(),
+        cells: placed,
     })
 }
 
@@ -99,7 +129,7 @@ mod tests {
     #[test]
     fn a_system_mask_counts_only_when_it_is_complete_and_covers_the_frame() {
         let cells = [255u8; 8];
-        let mask = |size, area| super::whole_frame_mask(&cells, size, area, (1280, 720));
+        let mask = |size, area| super::whole_frame_mask(&cells, size, area, [0; 4], (1280, 720));
         let full = [0, 0, 1280, 720];
         assert_eq!(mask((4, 2), full).unwrap().cells.len(), 8);
         assert!(mask((4, 2), [0, 0, 1279, 719]).is_some());
@@ -107,6 +137,25 @@ mod tests {
         assert!(mask((0, 2), full).is_none());
         assert!(mask((-4, 2), full).is_none());
         assert!(mask((4, 2), [320, 0, 960, 720]).is_none(), "only the middle");
+    }
+
+    #[test]
+    fn a_system_mask_lies_where_the_camera_says() {
+        let cells: Vec<u8> = (0..10).map(|cell| cell * 10 + 5).collect();
+        let place = |covered, person| {
+            super::whole_frame_mask(&cells, (10, 1), covered, person, (1280, 10))
+                .unwrap()
+                .cells
+        };
+        assert_eq!(place([0, 0, 1280, 10], [0; 4]), cells);
+        assert_eq!(place([0, 0, 1280, 10], [0, 0, 9, 0]), cells);
+        let cut = place([0, 0, 1280, 10], [2, 0, 4, 1]);
+        assert_eq!(cut, [0, 0, 25, 35, 45, 0, 0, 0, 0, 0]);
+        // 448 cells over 16..1264: the cell at pixel 30 of the frame is the fifth, not the tenth.
+        let fine: Vec<u8> = (0..448u32).map(|cell| (cell % 256) as u8).collect();
+        let moved =
+            super::whole_frame_mask(&fine, (448, 1), [16, 0, 1264, 10], [0; 4], (1280, 10));
+        assert_eq!(moved.unwrap().cells[10], 5);
     }
 
     #[test]
@@ -582,10 +631,12 @@ pub mod wmf {
                 .read_unaligned()
         };
         let covered = header.MaskCoverageBoundingBox;
+        let person = header.ForegroundBoundingBox;
         super::whole_frame_mask(
             &blob[std::mem::offset_of!(KSCAMERA_METADATA_BACKGROUNDSEGMENTATIONMASK, MaskData)..],
             (header.MaskResolution.cx, header.MaskResolution.cy),
             [covered.left, covered.top, covered.right, covered.bottom],
+            [person.left, person.top, person.right, person.bottom],
             (format.width(), format.height()),
         )
     }

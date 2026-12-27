@@ -16,6 +16,7 @@ use crate::forwarded::{
 use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
 use crate::spans::{Span, html_to_spans};
+use crate::voice_notes::VOICE_CARD_TYPE;
 
 const EMOJI_ITEMTYPE: &str = "schema.skype.com/Emoji";
 const REPLY_ITEMTYPE: &str = "schema.skype.com/Reply";
@@ -933,13 +934,14 @@ pub(crate) fn push_plain(text: &mut String, spans: &[Span]) {
     }
 }
 
-/// Own, not deleted. Whether the conversation supports the write is the engine's call.
+/// Own, not deleted. Whether the conversation supports the write is the engine's call. The text of a
+/// voice message is empty, and saving it would drop the recording.
 pub fn can_edit(record: &MessageRecord, my_user_id: &str) -> bool {
-    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
+    can_delete(record, my_user_id) && !record.attachments_json.contains(VOICE_CARD_TYPE)
 }
 
 pub fn can_delete(record: &MessageRecord, my_user_id: &str) -> bool {
-    can_edit(record, my_user_id)
+    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
 }
 
 /// Position in the message plus an FNV-1a hash of the URL, so two GIFs from the same host never share an id.

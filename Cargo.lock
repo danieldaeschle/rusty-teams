@@ -630,6 +630,7 @@ version = "0.12.0"
 dependencies = [
  "app-agents-state",
  "app-base",
+ "app-calendar-state",
  "app-desktop",
  "app-state",
  "app-ui-kit",
@@ -731,8 +732,11 @@ dependencies = [
  "image",
  "keyring",
  "log",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "regex",
  "reqwest 0.13.5",
+ "rusqlite",
  "serde",
  "serde_json",
  "session",
@@ -768,6 +772,7 @@ dependencies = [
  "store",
  "teams-core",
  "tempfile",
+ "toml_edit 0.22.27",
  "unicode-bidi",
  "unicode-segmentation",
  "windows 0.62.2",
@@ -1640,6 +1645,7 @@ name = "calling"
 version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
+ "cc",
  "chatsvc",
  "chrono",
  "cpal",
@@ -1658,8 +1664,10 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "ort",
+ "pkg-config",
  "pollster 0.2.5",
  "realfft",
+ "rusty_aac",
  "serde",
  "serde_json",
  "session",
@@ -1941,20 +1949,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
-name = "cli"
-version = "0.12.0"
-dependencies = [
- "chatsvc",
- "chrono",
- "clap",
- "graph",
- "session",
- "store",
- "teams-core",
- "tokio",
-]
-
-[[package]]
 name = "clipboard-win"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2090,6 +2084,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde_json",
  "store",
+ "teams-core",
  "tempfile",
  "tokio",
 ]
@@ -6185,6 +6180,7 @@ dependencies = [
  "sha2 0.10.9",
  "store",
  "subtle",
+ "teams-core",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8972,6 +8968,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty_aac"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad17919c00d7ccf33302170fb417709c4090fd76d4c9e842a94043ca371aa33e"
+
+[[package]]
 name = "rustybuzz"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9869,7 +9871,9 @@ checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-mp3",
+ "symphonia-codec-aac",
  "symphonia-core",
+ "symphonia-format-isomp4",
  "symphonia-metadata",
 ]
 
@@ -9886,6 +9890,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-codec-aac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c263845aa86881416849c1729a54c7f55164f8b96111dba59de46849e73a790"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
 name = "symphonia-core"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9899,6 +9914,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-format-isomp4"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243739585d11f81daf8dac8d9f3d18cc7898f6c09a259675fc364b382c30e0a5"
+dependencies = [
+ "encoding_rs",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
+]
+
+[[package]]
 name = "symphonia-metadata"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9908,6 +9936,16 @@ dependencies = [
  "lazy_static",
  "log",
  "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-utils-xiph"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16"
+dependencies = [
+ "symphonia-core",
+ "symphonia-metadata",
 ]
 
 [[package]]

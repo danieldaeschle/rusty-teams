@@ -200,12 +200,13 @@ pub fn system_high_contrast() -> bool {
 }
 
 pub fn load(store: &Store) -> AppearanceSettings {
-    store
-        .meta(META_KEY)
-        .ok()
-        .flatten()
-        .map(|text| parse(&text))
-        .unwrap_or_default()
+    saved(store).unwrap_or_default()
+}
+
+/// `None` when nothing was ever changed in this account.
+pub fn saved(store: &Store) -> Option<AppearanceSettings> {
+    let text = store.meta(META_KEY).ok().flatten()?;
+    Some(parse(&text))
 }
 
 pub fn save(store: &Store, settings: &AppearanceSettings) {
