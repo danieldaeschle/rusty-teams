@@ -1193,6 +1193,8 @@ impl CalendarView {
                                         let event = events.get(bar.event_index)?.clone();
                                         let color = *colors.get(bar.event_index)?;
                                         let look = event_look(&event);
+                                        let subject_tag =
+                                            format!("calendar-event/{}", event.subject);
                                         let tooltip = self
                                             .event_drag
                                             .is_none()
@@ -1218,6 +1220,7 @@ impl CalendarView {
                                                 .child(
                                                     div()
                                                         .id(id)
+                                                        .debug_selector(move || subject_tag)
                                                         .h(px(chip_height))
                                                         .flex()
                                                         .items_center()
@@ -2756,6 +2759,7 @@ mod tests {
         header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::call::week_grid::CalendarSpan;
     use crate::views::calendar_event_dialog::EVENT_TOOLTIP_TAG;
     use crate::views::new_meeting_dialog::NEW_MEETING_SEND_TAG;
     use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
@@ -3041,6 +3045,48 @@ mod tests {
         settle(&mut visual);
         assert!(view.read_with(&visual, |view, _| view.event_drag.is_some()));
         assert!(visual.debug_bounds(EVENT_TOOLTIP_TAG).is_none(), "drag");
+    }
+
+    #[gpui_kit::test]
+    fn hovering_an_all_day_bar_or_a_month_chip_shows_its_tooltip(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let tags = |all_day: bool, cx: &mut TestAppContext| {
+            calendar.read_with(cx, |state, _| {
+                let events = state.calendar_week.events.iter();
+                events
+                    .filter(|event| event.all_day == all_day)
+                    .map(|event| &*format!("calendar-event/{}", event.subject).leak())
+                    .collect::<Vec<&'static str>>()
+            })
+        };
+        let hover = |tags: Vec<&'static str>, cx: &mut TestAppContext| {
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let settle = |visual: &mut VisualTestContext| {
+                visual.executor().advance_clock(Duration::from_secs(1));
+                visual.run_until_parked();
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+            };
+            visual.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+            settle(&mut visual);
+            assert!(visual.debug_bounds(EVENT_TOOLTIP_TAG).is_none());
+            let drawn = tags.into_iter().find_map(|tag| visual.debug_bounds(tag));
+            visual.simulate_mouse_move(drawn.unwrap().center(), None, Modifiers::default());
+            settle(&mut visual);
+            visual.debug_bounds(EVENT_TOOLTIP_TAG).is_some()
+        };
+
+        let bars = tags(true, cx);
+        assert!(hover(bars, cx), "all-day bar");
+
+        calendar.update(cx, |state, cx| {
+            state.set_calendar_span(CalendarSpan::Month, cx)
+        });
+        cx.run_until_parked();
+        let chips = tags(false, cx);
+        assert!(hover(chips, cx), "month chip");
     }
 
     #[gpui_kit::test]

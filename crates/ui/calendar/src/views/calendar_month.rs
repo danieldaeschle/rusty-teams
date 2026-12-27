@@ -72,8 +72,10 @@ fn event_chip(
         }
     };
     let time = start.map(|start| clock_label(&start));
+    let subject_tag = format!("calendar-event/{}", event.subject);
     h_flex()
         .id(id)
+        .debug_selector(move || subject_tag)
         .h(px(CHIP_HEIGHT))
         .flex_none()
         .w_full()
