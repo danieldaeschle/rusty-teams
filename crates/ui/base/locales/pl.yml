@@ -260,6 +260,13 @@ settings:
     weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
+    secondary_time_zone: "Inna strefa czasowa"
+    secondary_time_zone_detail: "Pokazuje drugą kolumnę godzin obok czasu lokalnego w widoku dnia i tygodnia"
+    secondary_time_zone_none: "Brak"
+    show_secondary_time_zone: "Pokaż w kalendarzu"
+    show_secondary_time_zone_detail: "Pokazuje drugą strefę czasową obok godzin w kalendarzu"
+    show_week_numbers: Pokaż numery tygodni
+    show_week_numbers_detail: "W widoku miesiąca i selektorze daty, zapisano na tym urządzeniu"
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
     open_expanded_detail: Kliknięcie spotkania pomija małą kartę
     work_hours_not_saved: Godziny pracy nie zostały zapisane w skrzynce.
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
+    settings_file_read_only: "Plik ustawień %{path} jest tylko do odczytu; zmiany działają do ponownego uruchomienia."
+    settings_file_invalid: "Nieprawidłowe w %{path}, użyto wartości domyślnej: %{keys}"
+    settings_file_unreadable: "Nie można odczytać %{path}. Do czasu poprawienia pliku obowiązują ostatnie ustawienia."
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
     color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "Nieaktualne - zaktualizuj"
     port: "Port"
     port_detail: "Połączyć się może tylko ten komputer"
+    port_detail_proxy: "Mogą się łączyć ten komputer i Twoje proxy"
     port_in_use: "Port %{port} jest używany przez inny program. Wybierz inny port, a potem naciśnij Zainstaluj ponownie dla każdego agenta."
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
+    proxy_host: "Host odwrotnego proxy"
+    proxy_host_detail: "Opcjonalnie: dokładna nazwa hosta własnego proxy, tylko dla MCP. Każdy, kto ma token, może wtedy z zewnątrz korzystać ze wszystkiego, co jest tu dozwolone"
+    proxy_host_invalid: "Wpisz jedną nazwę hosta bez symboli wieloznacznych, ścieżek i spacji. Nic nie zostało zapisane."
     removing: "Usuwanie..."
     organize: "Porządkowanie mojej listy czatów"
     organize_detail: "Polecenie „teams” może przypinać, wyciszać i ukrywać konwersacje, zmieniać sekcje, zapisywać wiadomości oraz odczytywać i zapisywać wersje robocze. Zmienia też, kogo obserwujesz, oraz szybkie wybieranie. Nikt inny tego nie widzi"

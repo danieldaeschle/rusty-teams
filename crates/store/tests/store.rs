@@ -3403,3 +3403,30 @@ fn a_reminder_is_kept_soonest_first_replaced_per_message_deleted_and_synced() {
     store.replace_reminders(&synced).unwrap();
     assert_eq!(store.reminders().unwrap(), synced);
 }
+
+#[test]
+fn a_read_only_store_reads_and_changes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("teams.db");
+    Store::open(&path)
+        .unwrap()
+        .set_meta("greeting", "hello")
+        .unwrap();
+    let store = Store::open_read_only(&path).unwrap().unwrap();
+    assert_eq!(store.meta("greeting").unwrap().as_deref(), Some("hello"));
+    assert!(store.set_meta("greeting", "bye").is_err());
+    drop(store);
+
+    let version = |version: i64| {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+    };
+    let current = Store::open(&path).unwrap().schema_version().unwrap();
+    version(current - 1);
+    assert!(Store::open_read_only(&path).unwrap().is_none());
+    version(current + 1);
+    assert!(Store::open_read_only(&path).is_err());
+    assert!(Store::open_read_only(&folder.path().join("missing.db")).is_err());
+}

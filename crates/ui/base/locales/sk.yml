@@ -260,6 +260,13 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    secondary_time_zone: "Iné časové pásmo"
+    secondary_time_zone_detail: "Zobrazí druhý stĺpec hodín vedľa miestneho času v zobrazení dňa a týždňa"
+    secondary_time_zone_none: "Žiadne"
+    show_secondary_time_zone: "Zobraziť v kalendári"
+    show_secondary_time_zone_detail: "Zobrazí druhé časové pásmo vedľa hodín v kalendári"
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
+    settings_file_read_only: "Súbor nastavení %{path} je len na čítanie; zmeny platia do reštartu."
+    settings_file_invalid: "Neplatné v %{path}, preto platí predvolená hodnota: %{keys}"
+    settings_file_unreadable: "%{path} sa nedá prečítať. Kým sa súbor neopraví, platia posledné nastavenia."
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "Neaktuálne – aktualizovať"
     port: "Port"
     port_detail: "Pripojiť sa môže iba tento počítač"
+    port_detail_proxy: "Pripojiť sa môže tento počítač a váš proxy"
     port_in_use: "Port %{port} používa iný program. Vyberte iný port a potom pri každom agentovi znova kliknite na Inštalovať."
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
+    proxy_host: "Hostiteľ reverzného proxy"
+    proxy_host_detail: "Voliteľné: presný názov hostiteľa vášho proxy, iba pre MCP. Ktokoľvek s tokenom potom môže zvonku používať všetko, čo je tu povolené"
+    proxy_host_invalid: "Zadajte jeden názov hostiteľa bez zástupných znakov, ciest alebo medzier. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
     organize: "Usporiadať môj zoznam chatov"
     organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Mení aj to, koho sledujete, a rýchlu voľbu. Nikto iný si to nevšimne"

@@ -1,8 +1,8 @@
-use mcp::{
+use crate::{
     FileInfo, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, MentionInfo, MessageExtras, QuoteInfo,
     ReactionInfo,
 };
-use store::MessageRecord;
+use store::{MessageRecord, Store};
 use teams_core::{FileCard, FileKind, MentionTarget};
 
 pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
@@ -69,6 +69,33 @@ pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> Messa
             })
             .collect(),
     }
+}
+
+/// With the names the store knows for the people whose messages were forwarded.
+pub fn message_extras_with_names(
+    store: &Store,
+    record: &MessageRecord,
+    my_user_id: Option<&str>,
+) -> MessageExtras {
+    let mut extras = message_extras(record, my_user_id);
+    let mut unnamed: Vec<_> = extras
+        .forwarded
+        .iter_mut()
+        .filter(|forward| forward.sender.is_none())
+        .collect();
+    let ids: Vec<String> = unnamed
+        .iter()
+        .filter_map(|forward| forward.sender_id.clone())
+        .collect();
+    if ids.is_empty() {
+        return extras;
+    }
+    let names = store.display_names(&ids).unwrap_or_default();
+    for forward in &mut unnamed {
+        let name = forward.sender_id.as_ref().and_then(|id| names.get(id));
+        forward.sender = name.cloned();
+    }
+    extras
 }
 
 /// The files of the message itself, not of an original it forwards, with the attachment id that

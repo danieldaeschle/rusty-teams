@@ -15,13 +15,13 @@ use teams_core::CoreEvent;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::body::body_blocks;
-use super::extras::message_extras;
 use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
 use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};
 use crate::runtime;
+use mcp::extras::message_extras;
 
 const PREVIEW_CHARACTERS: usize = 200;
 const NEW_MESSAGE_BATCH: usize = 50;

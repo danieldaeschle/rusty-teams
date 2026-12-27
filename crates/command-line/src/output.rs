@@ -55,7 +55,10 @@ impl Printer {
         match self.format {
             Format::Json => {
                 let items = std::mem::take(&mut self.held);
-                let list = json!({"items": items, "next_cursor": next_cursor});
+                let mut list = json!({"items": items, "next_cursor": next_cursor});
+                if crate::offline::answered() {
+                    list["offline"] = json!(true);
+                }
                 writeln!(std::io::stdout(), "{list}")?;
             }
             Format::Text | Format::Jsonl => {

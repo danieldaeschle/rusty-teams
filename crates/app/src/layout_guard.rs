@@ -5955,6 +5955,60 @@ pub(crate) mod frames {
         assert!(visual.update(|_, cx| state.read(cx).calendar_accounts() == kept));
     }
 
+    /// Both are off by default, so the general check never lays them out.
+    #[gpui_kit::test]
+    fn week_numbers_and_a_second_time_zone_fit_into_the_calendar(cx: &mut TestAppContext) {
+        use app_calendar::views::calendar_month::MONTH_GRID_TAG;
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1024.), px(640.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        let state = visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx)
+        });
+        let first_day = visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.update_calendar_behaviour(
+                    |prefs| {
+                        prefs.show_week_numbers = true;
+                        prefs.secondary_time_zone = Some("India Standard Time".to_owned());
+                        prefs.show_secondary_time_zone = true;
+                    },
+                    cx,
+                );
+                state.calendar_layout().first_day
+            })
+        });
+        let bounds = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            visual.debug_bounds(tag).expect(tag)
+        };
+        let pane = bounds(&mut visual, CALENDAR_PANE_TAG);
+        let today = chrono::Local::now().date_naive();
+        let start = app_base::month_grid::month_grid_start(today, first_day);
+        for day in [start, start + chrono::Duration::days(6)] {
+            let tag: &'static str = format!("calendar-mini-{day}").leak();
+            let cell = bounds(&mut visual, tag);
+            assert!(
+                cell.left() >= pane.left() && cell.right() <= pane.right(),
+                "{day}: {cell:?} in {pane:?}"
+            );
+        }
+        let panels = bounds(&mut visual, CALENDAR_PANELS_TAG);
+        let days = bounds(&mut visual, CALENDAR_DAY_HEADERS_TAG);
+        assert_eq!(days.size.width, panels.size.width, "one calendar fits");
+
+        calendar_keys(&mut visual, "alt-shift-4");
+        let month = bounds(&mut visual, MONTH_GRID_TAG);
+        let island = bounds(&mut visual, CALENDAR);
+        assert!(
+            month.left() >= pane.right() && month.right() <= island.right() + px(TOLERANCE),
+            "{month:?} in {island:?}"
+        );
+    }
+
     /// A list of people that did not load says so in the calendar list, also when there is no
     /// earlier list to show.
     #[gpui_kit::test]
@@ -9284,6 +9338,72 @@ pub(crate) mod frames {
         calendar_keys(&mut visual, "escape");
         calendar_keys(&mut visual, "alt-shift-1");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Day);
+    }
+
+    #[gpui_kit::test]
+    fn calendar_month_and_mini_month_with_week_numbers_fit_a_narrow_window(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::call::week_grid::CalendarSpan;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app_calendar_state::calendar(&state, cx).update(cx, |cal, cx| {
+                cal.update_calendar_behaviour(|prefs| prefs.show_week_numbers = true, cx)
+            });
+        });
+        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "alt-shift-4");
+        assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
+
+        // Narrow window where the calendar pane and mini month are still shown.
+        let width = crate::views::calendar_view::COMPACT_HEADER_WIDTH.max(800.);
+        visual.simulate_resize(size(px(width), px(640.)));
+        visual.run_until_parked();
+        let tags = collect(&mut visual, None);
+        let found = violations(
+            &tags,
+            rectangle(0., 0., width, 640.),
+            &[
+                CALENDAR,
+                CALENDAR_HEADER_TAG,
+                CALENDAR_PANE_TAG,
+                MINI_MONTH_TAG,
+            ],
+        );
+        assert!(
+            found.is_empty(),
+            "narrow month with week numbers: {found:#?}"
+        );
+        let month = visual
+            .debug_bounds("shell/islands/calendar/month")
+            .expect("month grid");
+        assert!(
+            month.size.width > px(0.) && month.origin.x + month.size.width <= px(width),
+            "month grid out of bounds: {month:?}"
+        );
+
+        // Minimum window width with the toolbar date picker open.
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.run_until_parked();
+        click_control(&mut visual, "calendar-date-title");
+        let tags = collect(&mut visual, None);
+        let picker = visual
+            .debug_bounds("shell/islands/calendar/date-picker")
+            .expect("date picker");
+        assert!(
+            picker.size.width > px(0.) && picker.origin.x + picker.size.width <= px(640.),
+            "date picker out of bounds: {picker:?}"
+        );
+        let found = violations(
+            &tags,
+            rectangle(0., 0., 640., 480.),
+            &[CALENDAR, CALENDAR_HEADER_TAG],
+        );
+        assert!(
+            found.is_empty(),
+            "date picker with week numbers: {found:#?}"
+        );
     }
 
     #[gpui_kit::test]
