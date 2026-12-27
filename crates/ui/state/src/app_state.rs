@@ -464,6 +464,8 @@ pub struct AppState {
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
+    /// The call has the sound choice of one share, not the saved one.
+    pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
@@ -968,6 +970,7 @@ impl AppState {
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
+            call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
             account_sounds: None,
@@ -1411,6 +1414,7 @@ impl AppState {
                 if state.fetch_avatars_from_backend(to_fetch, cx) {
                     changed = true;
                 }
+                state.release_retired_avatar_textures(cx);
                 if changed {
                     cx.emit(AppEvent::Directory);
                     cx.notify();
@@ -1429,6 +1433,7 @@ impl AppState {
             let done = data::fetch_avatars(&engine, keys.clone());
             self.on_done(done, cx, move |state, cx| {
                 state.resolve_pending_avatars(&keys);
+                state.release_retired_avatar_textures(cx);
                 cx.emit(AppEvent::Directory);
                 cx.notify();
             });
@@ -1520,6 +1525,7 @@ impl AppState {
                             }
                             None => false,
                         };
+                        state.release_retired_avatar_textures(cx);
                         if changed {
                             cx.emit(AppEvent::Directory);
                             cx.notify();
@@ -2039,6 +2045,20 @@ impl AppState {
         )
     }
 
+    pub(crate) fn release_retired_avatar_textures(&mut self, cx: &mut Context<Self>) {
+        let retired = self.directory.drain_retired_avatar_textures();
+        if retired.is_empty() {
+            return;
+        }
+        // Invalidate cached scenes before freeing atlas tiles, matching emoticon picker eviction.
+        cx.refresh_windows();
+        cx.defer(move |cx| {
+            for texture in retired {
+                cx.drop_image(texture, None);
+            }
+        });
+    }
+
     fn resolve_pending_avatars(&mut self, requested: &[String]) {
         for user_id in self.directory.pending_avatars() {
             match self.cached_avatar_for_mode(&user_id).state {
@@ -2050,7 +2070,13 @@ impl AppState {
     }
 
     fn sync_presence(&mut self) -> Vec<String> {
-        let user_ids = self.directory.requested_presence_ids();
+        let mut user_ids = self.directory.requested_presence_ids();
+        let mut seen: HashSet<String> = user_ids.iter().cloned().collect();
+        for person in &self.followed_presence {
+            if seen.insert(person.user_id.clone()) {
+                user_ids.push(person.user_id.clone());
+            }
+        }
         self.sync_presence_for(&user_ids, true)
     }
 
@@ -2558,6 +2584,7 @@ impl AppState {
         {
             return;
         }
+        self.directory.trim_requested_presence();
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         for id in self.directory.requested_presence_ids() {
@@ -2691,6 +2718,7 @@ impl AppState {
             let failed = section_change_failed(saved.await);
             this.update(cx, |state, cx| {
                 state.reload_directory();
+                state.release_retired_avatar_textures(cx);
                 if failed {
                     state.raise_notice(app_base::ui_locale::tr("chat_menu.move_failed"), None, cx);
                 }
@@ -2841,7 +2869,9 @@ impl AppState {
                 state
                     .work_read_marks
                     .finish(&conversation_id, sent, std::time::Instant::now());
-                state.reload_sidebar(cx);
+                // Discard stale loads so they cannot restore the unread badge.
+                state.sidebar_load.local_change();
+                state.reload_sidebar_after_sync(cx);
                 match result {
                     Ok(Ok(Ok(()))) => {}
                     Ok(Ok(Err(error))) => log::warn!(
@@ -3227,6 +3257,7 @@ impl AppState {
         self.calls_list.invalidate();
         if !self.mode.demo {
             self.reload_directory();
+            self.release_retired_avatar_textures(cx);
             self.load_own_time_zone(cx);
         }
         cx.emit(AppEvent::Sidebar);
@@ -3245,6 +3276,7 @@ impl AppState {
         let mut presence_changed = false;
         if !self.mode.demo {
             presence_changed = self.reload_directory_without_unread();
+            self.release_retired_avatar_textures(cx);
             self.ensure_personal_call_launcher(cx);
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
@@ -3389,6 +3421,7 @@ impl AppState {
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
                 self.fetch_avatars_from_backend(waiting_avatars, cx);
                 self.watch_followed_presence(cx);
+                self.sync_followed(cx);
                 self.refresh_own_status(cx);
                 cx.emit(AppEvent::Status);
             }
@@ -3476,6 +3509,7 @@ impl AppState {
                                     changed = true;
                                 }
                             }
+                            state.release_retired_avatar_textures(cx);
                             if changed {
                                 cx.emit(AppEvent::Directory);
                                 cx.notify();
@@ -3495,10 +3529,12 @@ impl AppState {
             BackendEvent::Core(CoreEvent::PresenceStatusChanged(status)) => {
                 self.apply_own_status(status, cx);
                 self.reload_directory();
+                self.release_retired_avatar_textures(cx);
             }
             BackendEvent::Core(_) => {
                 if !self.mode.demo {
                     self.reload_directory();
+                    self.release_retired_avatar_textures(cx);
                 }
                 cx.emit(AppEvent::Directory);
             }

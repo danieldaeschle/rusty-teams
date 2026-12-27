@@ -696,7 +696,7 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
         .iter()
         .find(|chat| chat.id == conversation_id)
     {
-        for member in &chat.members {
+        for member in chat.members.iter().chain(&chat.bots) {
             if let Some(user_id) = &member.user_id {
                 push(user_id, &member.display_name);
             }

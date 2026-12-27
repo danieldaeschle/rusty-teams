@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "يحظر Windows الكاميرا على تطبيقات سطح المكتب. اسمح بها في إعدادات Windows ضمن الخصوصية والأمان > الكاميرا."
   notice:
+    card_outdated: "هذه البطاقة قديمة. لم يتم تنفيذ أي شيء."
     not_connected: لم يتم الاتصال بـ Teams بعد
     already_in_call: "أنت بالفعل في مكالمة"
     call_elsewhere: "أنت بالفعل في مكالمة ضمن منظمة أخرى"
@@ -2143,6 +2144,13 @@ proposal:
   revision_unheard: "%{agent} غير متصل: %{feedback}"
   write_myself: "سأكتبه بنفسي"
 composer:
+  voice:
+    record: "تسجيل رسالة صوتية"
+    send: "إرسال الرسالة الصوتية"
+    sending: "جارٍ إرسال الرسالة الصوتية"
+    discard: "تجاهل التسجيل"
+    not_recorded: "تعذّر التسجيل: %{detail}"
+    not_sent: "لم يتم إرسال الرسالة الصوتية: %{detail}"
   emoji_gifs_stickers: "الرموز التعبيرية، GIFs، والملصقات"
   placeholder: اكتب رسالة
   message_to: "رسالة إلى %{name}"
@@ -2353,6 +2361,7 @@ composer:
     delete_column: "حذف عمود"
     delete_table: "حذف جدول"
   code_plain_text: "نص عادي"
+  code_auto_detect_language: "الكشف التلقائي عن اللغة"
 fun_picker:
   popular: شائع
   recent: مستخدم مؤخرًا
@@ -2529,6 +2538,7 @@ state:
     count_one: "%{count} رد"
     count_other: "%{count} ردود"
     last_reply: "آخر رد %{time}"
+    replied_in_thread: "تم الرد في سلسلة المحادثة:"
     from_one: "%{count} رد من %{people}"
     from_other: "%{count} ردود من %{people}"
     two: "%{first} و%{second}"
@@ -2601,6 +2611,8 @@ state:
     now_available: "متوفر الآن"
     now_offline: "غير متصل الآن"
     following: "أنت الآن تتابع حالة %{name}"
+    follow_limit: "يمكنك متابعة %{count} شخصًا كحد أقصى."
+    unfollow_failed: "لم يتم إيقاف متابعة %{name}. حاول مرة أخرى."
     unfollowing: "لم تعد تتابع حالة %{name}"
     out_of_office: "خارج المكتب"
     in_call: "في مكالمة"
@@ -2922,7 +2934,12 @@ meeting_proposal:
 members:
   add_people: "إضافة أشخاص"
   people_count: "أشخاص (%{count})"
+  participants: "المشاركون"
+  participants_count: "المشاركون (%{count})"
+  agents_count: "الوكلاء (%{count})"
+  agent: "وكيل"
   remove_detail: "سيظل لديهم وصول إلى سجل المحادثة."
+  remove_agent_detail: "ستتم إزالة تطبيق الوكيل من هذه المحادثة."
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
@@ -3066,6 +3083,11 @@ shared_tab:
   refresh: "تحديث المجلد"
   sort_ascending: "تصاعدي"
   sort_descending: "تنازلي"
+  upload_conflict_title: "%{name} موجود بالفعل"
+  upload_conflict_body: "يوجد ملف بهذا الاسم في هذا المجلد. هل تريد استبدال الملف الموجود أم تحميل نسخة؟"
+  upload_conflict_folder_body: "يوجد مجلد باسم \"%{name}\" في هذا المجلد. هل تريد تحميل نسخة باسم آخر؟"
+  replace: "استبدال"
+  upload_a_copy: "تحميل نسخة"
   change_running: "تغيير آخر قيد التنفيذ، حاول مرة أخرى بعد لحظات"
   rename: "إعادة تسمية"
   delete_title: "هل تريد حذف \"%{name}\"؟"
@@ -3095,6 +3117,19 @@ shared_tab:
   open_sharepoint: "فتح في SharePoint ↗"
   saved: "تم الحفظ"
   size: "الحجم"
+  move_to: "نقل إلى"
+  copy_to: "نسخ إلى"
+  move_title: "نقل %{name} إلى"
+  copy_title: "نسخ %{name} إلى"
+  move_here: "نقل إلى هنا"
+  copy_here: "نسخ إلى هنا"
+  move_same_library: "يمكن النقل داخل المكتبة نفسها فقط. انسخ الملفات بدلاً من ذلك."
+  transfer_empty: "لا توجد مجلدات فرعية"
+  other_channels: "القنوات"
+  moved_count: "تم النقل: %{count}"
+  copied_count: "تم النسخ: %{count}"
+  transfer_partial: "تم: %{succeeded}، فشل: %{failed}. %{reason}"
+  transfer_items: "%{count} عناصر"
 switcher:
   created_by: "تم الإنشاء بواسطة %{author}"
   find_in_this_channel: "البحث في هذه القناة"
@@ -3250,6 +3285,7 @@ errors:
     picture_too_big_to_shrink: "لا يمكن تصغير الصورة بما يكفي"
     posted_without_banner: "تم النشر بدون الشريط العلوي"
     stale_older_link: "رابط سجل المحادثة الأقدم لم يعد صالحًا للاستخدام"
+    no_agent_entitlement: "لا يوجد تطبيق لهذا الوكيل في المحادثة لإزالته"
   chatsvc:
     unexpected_answer: "إجابة خدمة غير متوقعة: %{error}"
     stale_link: "رابط الصفحة الأقدم لم يعد صالحًا للاستخدام: %{error}"
@@ -3356,3 +3392,10 @@ out_of_office:
   saving: "جارٍ الحفظ..."
   save_failed: "تعذر حفظ إعدادات خارج المكتب"
   conflict: "تغيرت إعدادات خارج المكتب في Outlook. أُعيد تحميل أحدث الإعدادات."
+voice_note:
+  play: "تشغيل الرسالة الصوتية"
+  pause: "إيقاف مؤقت"
+  loading: "جارٍ تحميل الرسالة الصوتية"
+  retry: "إعادة المحاولة"
+  failed: "تعذّر تشغيل الرسالة الصوتية"
+  position: "الموضع في الرسالة الصوتية"

@@ -183,6 +183,13 @@ static void on_registry_global(
     const char *friendly = node_desc ? node_desc : (node_nick ? node_nick : (node_name ? node_name : ""));
     const char *device_api = spa_dict_lookup(props, PW_KEY_DEVICE_API);
     const char *v4l2_path = spa_dict_lookup(props, "api.v4l2.path");
+    const char *object_path = spa_dict_lookup(props, "object.path");
+    if ((!v4l2_path || !v4l2_path[0]) && object_path && strncmp(object_path, "v4l2:", 5) == 0 && object_path[5] != '\0') {
+        v4l2_path = object_path + 5;
+        if (!device_api || !device_api[0]) {
+            device_api = "v4l2";
+        }
+    }
 
     state->cb(
         id,

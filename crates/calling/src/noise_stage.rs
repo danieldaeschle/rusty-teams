@@ -251,6 +251,12 @@ fn capture_hook(channel_index: usize, samples: &mut [f32]) {
         return;
     };
     stage.process(channel_index, samples, work, overloaded());
+    if channel_index == 0 {
+        with_pcm(&mut stage.pcm, samples, |pcm| {
+            crate::voice_meter::SENT.hear(pcm);
+            false
+        });
+    }
 }
 
 /// The calls that share the one capture hook.

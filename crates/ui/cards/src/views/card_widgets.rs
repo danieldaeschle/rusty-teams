@@ -170,7 +170,9 @@ pub(super) fn progress_bar_view(bar: &CardProgressBar, id: &str) -> AnyElement {
                     .bg(fill)
                     .with_animation(
                         ElementId::Name(format!("{id}-pulse").into()),
-                        Animation::new(INDETERMINATE_PERIOD).repeat(),
+                        Animation::new(INDETERMINATE_PERIOD)
+                            .repeat()
+                            .with_max_fps(CARD_PROGRESS_BAR_FPS),
                         |segment, delta| {
                             let travel = 1. + INDETERMINATE_WIDTH;
                             segment.left(relative(
@@ -182,6 +184,9 @@ pub(super) fn progress_bar_view(bar: &CardProgressBar, id: &str) -> AnyElement {
             .into_any_element(),
     }
 }
+
+const CARD_PROGRESS_BAR_FPS: f32 = 20.;
+const CARD_RING_FPS: f32 = 12.;
 
 fn ring_pixels(size: RingSize) -> f32 {
     match size {
@@ -196,7 +201,9 @@ pub(super) fn progress_ring_view(ring: &CardProgressRing, id: &str) -> AnyElemen
     let pixels = ring_pixels(ring.size);
     let spinner = icon(IconName::Loader, pixels, theme::accent_text()).with_animation(
         ElementId::Name(format!("{id}-spin").into()),
-        Animation::new(RING_PERIOD).repeat(),
+        Animation::new(RING_PERIOD)
+            .repeat()
+            .with_max_fps(CARD_RING_FPS),
         |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
     );
     let label = ring.label.clone().map(|label| {

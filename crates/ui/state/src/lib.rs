@@ -94,6 +94,7 @@ pub mod translation;
 pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
+pub mod voice_messages;
 mod warm_chats;
 #[cfg(windows)]
 pub mod webview_sign_in;

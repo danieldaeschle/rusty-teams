@@ -23,7 +23,7 @@ use crate::gpu_compositor::{
 };
 use crate::mask::Mask;
 use crate::matte::{
-    CERTAINTY_RAMP, CHROMA_WEIGHT, Planes, RefineSettings, coefficients, guide_factor, small_guide,
+    CERTAINTY_RAMP, CHROMA_WEIGHT, GuideScratch, Planes, RefineSettings, guide_factor,
 };
 
 /// `0` keeps camera effects on the CPU.
@@ -87,6 +87,8 @@ fn groups(count: usize, per_group: u32) -> u32 {
 #[derive(Default)]
 struct Pool {
     buffers: HashMap<&'static str, wgpu::Buffer>,
+    /// Incremented whenever any buffer is created or discarded so cached bind groups rebuild.
+    generation: u64,
 }
 
 impl Pool {
@@ -112,12 +114,46 @@ impl Pool {
             mapped_at_creation: false,
         });
         self.buffers.insert(name, buffer.clone());
+        self.generation = self.generation.wrapping_add(1);
         buffer
     }
 
     fn discard(&mut self, name: &'static str) {
-        self.buffers.remove(name);
+        if self.buffers.remove(name).is_some() {
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlanKey {
+    width: usize,
+    height: usize,
+    luma_pitch: usize,
+    chroma_pitch: usize,
+    plane_sizes: [usize; 3],
+    small_width: usize,
+    small_height: usize,
+    mode: u32,
+    picture_id: Option<u64>,
+    pool_generation: u64,
+}
+
+/// Cached bind groups and buffer handles for steady-state frames with unchanged layout and
+/// backdrop, avoiding ~20 `create_bind_group` calls and 7 constant uniform uploads per frame.
+struct FramePlan {
+    key: PlanKey,
+    fitted: wgpu::Buffer,
+    prior: wgpu::Buffer,
+    planes: [wgpu::Buffer; 3],
+    outputs: [wgpu::Buffer; 3],
+    output_readback: wgpu::Buffer,
+    matte_group: wgpu::BindGroup,
+    cells_group: wgpu::BindGroup,
+    prep_group: wgpu::BindGroup,
+    box_passes: Vec<(wgpu::BindGroup, wgpu::BindGroup)>,
+    finalize_group: wgpu::BindGroup,
+    composite_groups: [(wgpu::BindGroup, usize, usize); 3],
 }
 
 /// The chosen picture, uploaded once.
@@ -194,8 +230,13 @@ pub struct GpuEffects {
     open_info: GpuOpenInfo,
     pool: Pool,
     picture: Option<PictureOnGpu>,
+    plan: Option<FramePlan>,
+    #[cfg(test)]
+    plan_rebuilds: usize,
     /// Reusable staging buffer for uploading packed `f32` slices without per-frame allocations.
     upload_scratch: Vec<u8>,
+    /// Reusable scratch buffers for CPU-side guide downscaling and guided-filter coefficients.
+    guide_scratch: GuideScratch,
 }
 
 /// Linux [`GpuCompositorFactory`] backed by [`GpuEffects`].
@@ -539,7 +580,11 @@ impl GpuEffects {
             open_info,
             pool: Pool::default(),
             picture: None,
+            plan: None,
+            #[cfg(test)]
+            plan_rebuilds: 0,
             upload_scratch: Vec::new(),
+            guide_scratch: GuideScratch::default(),
         })
     }
 
@@ -638,103 +683,58 @@ impl GpuEffects {
         });
     }
 
-    /// `matte::refine` and `composite::composite` of `mask` over `buffer`, with `picture` as the
-    /// backdrop or the blurred background without one.
-    pub fn compose(
-        &mut self,
-        buffer: &mut I420Buffer,
-        mask: &Mask,
-        picture: Option<&PicturePlanes>,
-    ) -> Result<(), GpuError> {
-        self.check()?;
-        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
-        let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
-        if !handles(buffer) {
-            return Err(GpuError::Layout);
-        }
-        let (luma_pitch, chroma_pitch, _) = buffer.strides();
-        let (luma_pitch, chroma_pitch) = (luma_pitch as usize, chroma_pitch as usize);
-        let picture = picture.filter(|picture| picture.fits(width, height));
-        let (cells_width, cells_height) = (
-            width.div_ceil(BACKGROUND_SCALE),
-            height.div_ceil(BACKGROUND_SCALE),
-        );
-        // composite.wgsl samples the picture's soft planes with the background grid's weights.
-        if picture.is_some_and(|picture| {
-            picture.soft.iter().any(|(_, soft_width, soft_height)| {
-                (*soft_width, *soft_height) != (cells_width, cells_height)
-            })
-        }) {
-            return Err(GpuError::Layout);
-        }
-
-        // Prevent an overlapping camera worker (e.g. after a detached EffectsThread::drop)
-        // from submitting concurrently onto the same shared wgpu::Queue.
-        let shared = self.gpu.clone();
-        let mut in_flight = try_lock_compose(&shared.in_flight)?;
-        if shared.poll_in_flight(&mut in_flight)? == GpuPollStatus::Pending {
-            // Counts as a timeout once it hangs, so that a new camera also gets to the rebuild.
-            let hangs = in_flight
-                .as_ref()
-                .is_some_and(|work| work.since.elapsed() > IN_FLIGHT_MAX_WAIT);
-            return Err(if hangs {
-                GpuError::Timeout
-            } else {
-                GpuError::Busy
-            });
-        }
-
-        // The matte and the cell means it and the planes have on the background grid.
-        let settings = RefineSettings::default();
-        let (fitted_buf, prior_buf, (small_width, small_height), mode) = if mask.matte {
-            let fitted = self.upload("coefficients", &[0u8; 16], UPLOAD);
-            fill_float_bytes(&mut self.upload_scratch, &mask.values);
-            let prior = self
-                .pool
-                .get(&self.gpu.device, "prior", self.upload_scratch.len(), UPLOAD);
-            self.gpu.queue.write_buffer(&prior, 0, &self.upload_scratch);
-            (fitted, prior, (mask.width, mask.height), 1)
+    fn write_padded(&mut self, buffer: &wgpu::Buffer, data: &[u8]) {
+        if data.len().is_multiple_of(4) {
+            self.gpu.queue.write_buffer(buffer, 0, data);
         } else {
-            let planes = Planes::of(buffer);
-            let (guide, small_width, small_height) =
-                small_guide(&planes, guide_factor(width, &settings));
-            let prior_values = mask.resampled(small_width, small_height);
-            let fitted_values = coefficients(&guide, &prior_values, small_width, small_height);
             self.upload_scratch.clear();
-            self.upload_scratch.reserve(small_width * small_height * 16);
-            for index in 0..small_width * small_height {
-                self.upload_scratch
-                    .extend_from_slice(&fitted_values.slope[0][index].to_le_bytes());
-                self.upload_scratch
-                    .extend_from_slice(&fitted_values.slope[1][index].to_le_bytes());
-                self.upload_scratch
-                    .extend_from_slice(&fitted_values.slope[2][index].to_le_bytes());
-                self.upload_scratch
-                    .extend_from_slice(&fitted_values.offset[index].to_le_bytes());
-            }
-            let fitted = self.pool.get(
-                &self.gpu.device,
-                "coefficients",
-                self.upload_scratch.len(),
-                UPLOAD,
-            );
-            self.gpu
-                .queue
-                .write_buffer(&fitted, 0, &self.upload_scratch);
-            fill_float_bytes(&mut self.upload_scratch, &prior_values);
-            let prior = self
-                .pool
-                .get(&self.gpu.device, "prior", self.upload_scratch.len(), UPLOAD);
-            self.gpu.queue.write_buffer(&prior, 0, &self.upload_scratch);
-            (fitted, prior, (small_width, small_height), 0)
+            self.upload_scratch.extend_from_slice(data);
+            self.upload_scratch
+                .resize(data.len().next_multiple_of(4), 0);
+            self.gpu.queue.write_buffer(buffer, 0, &self.upload_scratch);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_plan(
+        &mut self,
+        width: usize,
+        height: usize,
+        chroma_width: usize,
+        chroma_height: usize,
+        luma_pitch: usize,
+        chroma_pitch: usize,
+        plane_sizes: [usize; 3],
+        cells_width: usize,
+        cells_height: usize,
+        small_width: usize,
+        small_height: usize,
+        mode: u32,
+        picture_id: Option<u64>,
+        settings: &RefineSettings,
+    ) -> FramePlan {
+        let fitted_size = if mode == 1 {
+            16
+        } else {
+            small_width * small_height * 16
         };
-        let (luma, blue, red) = buffer.data();
+        let prior_size = small_width * small_height * 4;
+        let fitted = self
+            .pool
+            .get(&self.gpu.device, "coefficients", fitted_size, UPLOAD);
+        if mode == 1 {
+            self.gpu.queue.write_buffer(&fitted, 0, &[0u8; 16]);
+        }
+        let prior = self.pool.get(&self.gpu.device, "prior", prior_size, UPLOAD);
         let planes = [
-            self.upload("luma", luma, UPLOAD),
-            self.upload("blue", blue, UPLOAD),
-            self.upload("red", red, UPLOAD),
+            self.pool
+                .get(&self.gpu.device, "luma", plane_sizes[0], UPLOAD),
+            self.pool
+                .get(&self.gpu.device, "blue", plane_sizes[1], UPLOAD),
+            self.pool
+                .get(&self.gpu.device, "red", plane_sizes[2], UPLOAD),
         ];
-        let plane_sizes = [luma.len(), blue.len(), red.len()];
+
         let matte_bytes = write_uniform(&[
             Field::U(width as u32),
             Field::U(height as u32),
@@ -765,7 +765,7 @@ impl GpuEffects {
             Field::U(cells_height as u32),
         ]);
         let cell_params = self.upload("cell params", &cell_bytes[..32], UNIFORM);
-        let has_picture = picture.is_some();
+        let has_picture = picture_id.is_some();
         let (radius, passes) = reach(has_picture);
         let estimate_bytes = write_uniform(&[
             Field::U(cells_width as u32),
@@ -858,10 +858,19 @@ impl GpuEffects {
         } else {
             (None, None)
         };
-        if let Some(picture) = picture {
-            self.refresh_picture(picture);
-        }
         let dummy = self.pool.get(&self.gpu.device, "dummy", 16, UPLOAD);
+        let total = plane_sizes.iter().sum::<usize>();
+        let output_readback = self
+            .pool
+            .get(&self.gpu.device, "output readback", total, READBACK);
+        let outputs: [wgpu::Buffer; 3] = [
+            self.pool
+                .get(&self.gpu.device, "output luma", plane_sizes[0], RESULT),
+            self.pool
+                .get(&self.gpu.device, "output blue", plane_sizes[1], RESULT),
+            self.pool
+                .get(&self.gpu.device, "output red", plane_sizes[2], RESULT),
+        ];
 
         let matte_group = self.bind(
             &self.gpu.matte,
@@ -870,8 +879,8 @@ impl GpuEffects {
                 &planes[0],
                 &planes[1],
                 &planes[2],
-                &fitted_buf,
-                &prior_buf,
+                &fitted,
+                &prior,
                 &matte,
             ],
         );
@@ -888,48 +897,13 @@ impl GpuEffects {
         );
         let prep_group = self.bind(&self.gpu.prep, &[&estimate_params, &cells, &weighted_a]);
 
-        let cell_gx = groups(cells_width, WORKGROUP);
-        let cell_gy = groups(cells_height, WORKGROUP);
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.gpu.matte);
-            pass.set_bind_group(0, &matte_group, &[]);
-            pass.dispatch_workgroups(
-                groups(luma_pitch / 4, WORKGROUP),
-                groups(height, WORKGROUP),
-                1,
-            );
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.gpu.cells);
-            pass.set_bind_group(0, &cells_group, &[]);
-            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
-        }
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.gpu.prep);
-            pass.set_bind_group(0, &prep_group, &[]);
-            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
-        }
-
-        let mut dispatch_box =
+        let mut box_passes =
+            Vec::with_capacity(passes * 2 + if has_picture { WRAP_PASSES } else { 0 });
+        let mut push_box =
             |params_buf: &wgpu::Buffer, src_buf: &wgpu::Buffer, dst_buf: &wgpu::Buffer| {
                 let h_group = self.bind(&self.gpu.box_h, &[params_buf, src_buf, &estimate_tmp]);
                 let v_group = self.bind(&self.gpu.box_v, &[params_buf, &estimate_tmp, dst_buf]);
-                {
-                    let mut pass = encoder.begin_compute_pass(&Default::default());
-                    pass.set_pipeline(&self.gpu.box_h);
-                    pass.set_bind_group(0, &h_group, &[]);
-                    pass.dispatch_workgroups(cell_gx, cell_gy, 1);
-                }
-                {
-                    let mut pass = encoder.begin_compute_pass(&Default::default());
-                    pass.set_pipeline(&self.gpu.box_v);
-                    pass.set_bind_group(0, &v_group, &[]);
-                    pass.dispatch_workgroups(cell_gx, cell_gy, 1);
-                }
+                box_passes.push((h_group, v_group));
             };
 
         let mut weighted_cur = &weighted_a;
@@ -937,9 +911,9 @@ impl GpuEffects {
         let mut plain_cur = &cells;
         let mut plain_next = &plain_a;
         for pass_index in 0..passes {
-            dispatch_box(&estimate_params, weighted_cur, weighted_next);
+            push_box(&estimate_params, weighted_cur, weighted_next);
             std::mem::swap(&mut weighted_cur, &mut weighted_next);
-            dispatch_box(&estimate_params, plain_cur, plain_next);
+            push_box(&estimate_params, plain_cur, plain_next);
             plain_cur = plain_next;
             plain_next = if pass_index % 2 == 0 {
                 &plain_b
@@ -954,7 +928,7 @@ impl GpuEffects {
             let mut wrap_cur = &cells;
             let mut wrap_next = wrap_a;
             for pass_index in 0..WRAP_PASSES {
-                dispatch_box(wrap_params, wrap_cur, wrap_next);
+                push_box(wrap_params, wrap_cur, wrap_next);
                 wrap_cur = wrap_next;
                 wrap_next = if pass_index % 2 == 0 { wrap_b } else { wrap_a };
             }
@@ -973,30 +947,9 @@ impl GpuEffects {
                 wrap_final,
             ],
         );
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.gpu.finalize);
-            pass.set_bind_group(0, &finalize_group, &[]);
-            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
-        }
 
-        // The composite of each plane, read back into the frame in the same submission.
-        let offsets = [0, plane_sizes[0], plane_sizes[0] + plane_sizes[1]];
-        let total = plane_sizes.iter().sum::<usize>();
-        let output_readback = self
-            .pool
-            .get(&self.gpu.device, "output readback", total, READBACK);
-        let outputs: [wgpu::Buffer; 3] = [
-            self.pool
-                .get(&self.gpu.device, "output luma", plane_sizes[0], RESULT),
-            self.pool
-                .get(&self.gpu.device, "output blue", plane_sizes[1], RESULT),
-            self.pool
-                .get(&self.gpu.device, "output red", plane_sizes[2], RESULT),
-        ];
         const PARAMS: [&str; 3] = ["composite luma", "composite blue", "composite red"];
-        let mut groups_by_plane = Vec::with_capacity(3);
-        for index in 0..3 {
+        let composite_groups = std::array::from_fn(|index| {
             let chroma = index > 0;
             let (plane_width, plane_height, pitch) = if chroma {
                 (chroma_width, chroma_height, chroma_pitch)
@@ -1038,12 +991,224 @@ impl GpuEffects {
                     &outputs[index],
                 ],
             );
-            groups_by_plane.push((group, pitch, plane_height));
+            (group, pitch, plane_height)
+        });
+
+        FramePlan {
+            key: PlanKey {
+                width,
+                height,
+                luma_pitch,
+                chroma_pitch,
+                plane_sizes,
+                small_width,
+                small_height,
+                mode,
+                picture_id,
+                pool_generation: self.pool.generation,
+            },
+            fitted,
+            prior,
+            planes,
+            outputs,
+            output_readback,
+            matte_group,
+            cells_group,
+            prep_group,
+            box_passes,
+            finalize_group,
+            composite_groups,
+        }
+    }
+
+    /// `matte::refine` and `composite::composite` of `mask` over `buffer`, with `picture` as the
+    /// backdrop or the blurred background without one.
+    pub fn compose(
+        &mut self,
+        buffer: &mut I420Buffer,
+        mask: &Mask,
+        picture: Option<&PicturePlanes>,
+    ) -> Result<(), GpuError> {
+        self.check()?;
+        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+        let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+        if !handles(buffer) {
+            return Err(GpuError::Layout);
+        }
+        let (luma_pitch, chroma_pitch, _) = buffer.strides();
+        let (luma_pitch, chroma_pitch) = (luma_pitch as usize, chroma_pitch as usize);
+        let picture = picture.filter(|picture| picture.fits(width, height));
+        let (cells_width, cells_height) = (
+            width.div_ceil(BACKGROUND_SCALE),
+            height.div_ceil(BACKGROUND_SCALE),
+        );
+        // composite.wgsl samples the picture's soft planes with the background grid's weights.
+        if picture.is_some_and(|picture| {
+            picture.soft.iter().any(|(_, soft_width, soft_height)| {
+                (*soft_width, *soft_height) != (cells_width, cells_height)
+            })
+        }) {
+            return Err(GpuError::Layout);
+        }
+
+        // Prevent an overlapping camera worker (e.g. after a detached EffectsThread::drop)
+        // from submitting concurrently onto the same shared wgpu::Queue.
+        let shared = self.gpu.clone();
+        let mut in_flight = try_lock_compose(&shared.in_flight)?;
+        if shared.poll_in_flight(&mut in_flight)? == GpuPollStatus::Pending {
+            // Counts as a timeout once it hangs, so that a new camera also gets to the rebuild.
+            let hangs = in_flight
+                .as_ref()
+                .is_some_and(|work| work.since.elapsed() > IN_FLIGHT_MAX_WAIT);
+            return Err(if hangs {
+                GpuError::Timeout
+            } else {
+                GpuError::Busy
+            });
+        }
+
+        if let Some(picture) = picture {
+            self.refresh_picture(picture);
+        }
+
+        let settings = RefineSettings::default();
+        let ((small_width, small_height), mode) = if mask.matte {
+            ((mask.width, mask.height), 1)
+        } else {
+            let planes = Planes::of(buffer);
+            (
+                self.guide_scratch
+                    .compute(&planes, guide_factor(width, &settings), mask),
+                0,
+            )
+        };
+        let (luma, blue, red) = buffer.data();
+        let plane_sizes = [luma.len(), blue.len(), red.len()];
+        let picture_id = picture.map(|picture| picture.id);
+        let wanted_key = PlanKey {
+            width,
+            height,
+            luma_pitch,
+            chroma_pitch,
+            plane_sizes,
+            small_width,
+            small_height,
+            mode,
+            picture_id,
+            pool_generation: self.pool.generation,
+        };
+        if self.plan.as_ref().is_none_or(|plan| plan.key != wanted_key) {
+            let plan = self.build_plan(
+                width,
+                height,
+                chroma_width,
+                chroma_height,
+                luma_pitch,
+                chroma_pitch,
+                plane_sizes,
+                cells_width,
+                cells_height,
+                small_width,
+                small_height,
+                mode,
+                picture_id,
+                &settings,
+            );
+            self.plan = Some(plan);
+            #[cfg(test)]
+            {
+                self.plan_rebuilds += 1;
+            }
+        }
+
+        // Upload only the per-frame dynamic buffers; uniforms and bind groups stay cached.
+        let (fitted_buf, prior_buf, plane_bufs) = {
+            let plan = self.plan.as_ref().expect("frame plan built above");
+            (plan.fitted.clone(), plan.prior.clone(), plan.planes.clone())
+        };
+        if mode == 1 {
+            fill_float_bytes(&mut self.upload_scratch, &mask.values);
+            self.gpu
+                .queue
+                .write_buffer(&prior_buf, 0, &self.upload_scratch);
+        } else {
+            let slope = self.guide_scratch.slope();
+            let offset = self.guide_scratch.offset();
+            let count = small_width * small_height;
+            self.upload_scratch.clear();
+            self.upload_scratch.reserve(count * 16);
+            for index in 0..count {
+                self.upload_scratch
+                    .extend_from_slice(&slope[0][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&slope[1][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&slope[2][index].to_le_bytes());
+                self.upload_scratch
+                    .extend_from_slice(&offset[index].to_le_bytes());
+            }
+            self.gpu
+                .queue
+                .write_buffer(&fitted_buf, 0, &self.upload_scratch);
+            fill_float_bytes(&mut self.upload_scratch, self.guide_scratch.prior());
+            self.gpu
+                .queue
+                .write_buffer(&prior_buf, 0, &self.upload_scratch);
+        }
+        self.write_padded(&plane_bufs[0], luma);
+        self.write_padded(&plane_bufs[1], blue);
+        self.write_padded(&plane_bufs[2], red);
+
+        let plan = self.plan.as_ref().expect("frame plan built above");
+        let cell_gx = groups(cells_width, WORKGROUP);
+        let cell_gy = groups(cells_height, WORKGROUP);
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.matte);
+            pass.set_bind_group(0, &plan.matte_group, &[]);
+            pass.dispatch_workgroups(
+                groups(luma_pitch / 4, WORKGROUP),
+                groups(height, WORKGROUP),
+                1,
+            );
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.cells);
+            pass.set_bind_group(0, &plan.cells_group, &[]);
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.prep);
+            pass.set_bind_group(0, &plan.prep_group, &[]);
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+        }
+        for (h_group, v_group) in &plan.box_passes {
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&self.gpu.box_h);
+                pass.set_bind_group(0, h_group, &[]);
+                pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&self.gpu.box_v);
+                pass.set_bind_group(0, v_group, &[]);
+                pass.dispatch_workgroups(cell_gx, cell_gy, 1);
+            }
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.gpu.finalize);
+            pass.set_bind_group(0, &plan.finalize_group, &[]);
+            pass.dispatch_workgroups(cell_gx, cell_gy, 1);
         }
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.gpu.composite);
-            for (group, pitch, plane_height) in &groups_by_plane {
+            for (group, pitch, plane_height) in &plan.composite_groups {
                 pass.set_bind_group(0, group, &[]);
                 pass.dispatch_workgroups(
                     groups(pitch / 4, WORKGROUP),
@@ -1052,25 +1217,33 @@ impl GpuEffects {
                 );
             }
         }
+
+        let offsets = [0, plane_sizes[0], plane_sizes[0] + plane_sizes[1]];
+        let total = plane_sizes.iter().sum::<usize>();
         for index in 0..3 {
             encoder.copy_buffer_to_buffer(
-                &outputs[index],
+                &plan.outputs[index],
                 0,
-                &output_readback,
+                &plan.output_readback,
                 offsets[index] as u64,
                 plane_sizes[index] as u64,
             );
         }
         let (luma, blue, red) = buffer.data_mut();
-        let result = self
-            .gpu
-            .finish(encoder, &output_readback, total, &mut in_flight, |bytes| {
+        let result = self.gpu.finish(
+            encoder,
+            &plan.output_readback,
+            total,
+            &mut in_flight,
+            |bytes| {
                 for (index, plane) in [luma, blue, red].into_iter().enumerate() {
                     copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
                 }
-            });
+            },
+        );
         if matches!(result, Err(GpuError::Timeout)) {
             self.pool.discard("output readback");
+            self.plan = None;
         }
         result
     }

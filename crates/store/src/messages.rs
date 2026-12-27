@@ -23,6 +23,21 @@ pub struct MessageChanges {
     pub kept: HashSet<String>,
 }
 
+// Left alone, SQLite walks every message of the conversation for these three. The first names its
+// index; the others have an open lower bound for `created_at`, because their index is optional and
+// naming a missing one is an error.
+const HAS_MESSAGE_FROM: &str = "SELECT EXISTS(
+         SELECT 1 FROM messages INDEXED BY messages_by_sender_time
+         WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL)";
+const RECORDING_EVENTS: &str =
+    "SELECT COUNT(*), MAX(created_at), SUM(length(call_event_json)) FROM messages
+     WHERE conversation_id = ?1 AND created_at >= ?2 AND call_event_json IS NOT NULL
+       AND json_valid(call_event_json)
+       AND json_extract(call_event_json, '$.recording') IS NOT NULL";
+const CALL_EVENTS_NAMING: &str = "SELECT call_event_json FROM messages
+     WHERE conversation_id = ?1 AND created_at >= ?2 AND call_event_json IS NOT NULL
+       AND instr(call_event_json, ?3) > 0";
+
 impl Store {
     pub fn upsert_messages(&self, messages: &[MessageRecord]) -> Result<()> {
         self.upsert_message_changes(messages, false).map(|_| ())
@@ -61,7 +76,9 @@ impl Store {
         let mut connection = self.lock()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (prior_newest, prior_oldest): (Option<i64>, Option<i64>) = transaction.query_row(
-            "SELECT MAX(created_at), MIN(created_at) FROM messages WHERE conversation_id = ?1",
+            // Together in one SELECT they read the whole conversation.
+            "SELECT (SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1),
+                    (SELECT MIN(created_at) FROM messages WHERE conversation_id = ?1)",
             [conversation_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
@@ -168,10 +185,7 @@ impl Store {
     /// Whether `user_id` wrote in the conversation, over the whole cached history.
     pub fn has_message_from(&self, conversation_id: &str, user_id: &str) -> Result<bool> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM messages
-             WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL)",
-        )?;
+        let mut statement = connection.prepare_cached(HAS_MESSAGE_FROM)?;
         Ok(statement.query_row(params![conversation_id, user_id], |row| row.get(0))?)
     }
 
@@ -184,11 +198,8 @@ impl Store {
     ) -> Result<(u64, Option<DateTime<Utc>>, u64)> {
         let connection = self.read()?;
         let (count, newest, size): (i64, Option<i64>, Option<i64>) = connection.query_row(
-            "SELECT COUNT(*), MAX(created_at), SUM(length(call_event_json)) FROM messages
-             WHERE conversation_id = ?1 AND call_event_json IS NOT NULL
-               AND json_valid(call_event_json)
-               AND json_extract(call_event_json, '$.recording') IS NOT NULL",
-            params![conversation_id],
+            RECORDING_EVENTS,
+            params![conversation_id, i64::MIN],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         Ok((
@@ -271,14 +282,10 @@ impl Store {
     /// The call events of the conversation that name `user_id`, over the whole cached history.
     pub fn call_events_naming(&self, conversation_id: &str, user_id: &str) -> Result<Vec<String>> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT call_event_json FROM messages
-             WHERE conversation_id = ?1 AND call_event_json IS NOT NULL
-               AND instr(call_event_json, ?2) > 0",
-        )?;
+        let mut statement = connection.prepare_cached(CALL_EVENTS_NAMING)?;
         let quoted = format!("\"{user_id}\"");
         let events = statement
-            .query_map(params![conversation_id, quoted], |row| row.get(0))?
+            .query_map(params![conversation_id, i64::MIN, quoted], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         Ok(events)
     }
@@ -915,13 +922,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_search_through_a_whole_conversation_uses_its_index() {
+        let store = Store::open_in_memory().unwrap();
+        for (sql, index) in [
+            (super::HAS_MESSAGE_FROM, "messages_by_sender_time"),
+            (super::RECORDING_EVENTS, "messages_by_call_event"),
+            (super::CALL_EVENTS_NAMING, "messages_by_call_event"),
+        ] {
+            let plan = explain_plan(&store, sql);
+            assert!(plan.iter().any(|line| line.contains(index)), "{plan:?}");
+        }
+    }
+
     fn explain_plan(store: &Store, sql: &str) -> Vec<String> {
         let connection = store.read().unwrap();
         let mut statement = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap();
+        let parameters = vec![rusqlite::types::Null; statement.parameter_count()];
         statement
-            .query_map([], |row| row.get::<_, String>(3))
+            .query_map(rusqlite::params_from_iter(parameters), |row| {
+                row.get::<_, String>(3)
+            })
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
