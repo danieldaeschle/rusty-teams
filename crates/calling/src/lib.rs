@@ -14,6 +14,9 @@ pub mod camera_default;
 pub(crate) mod camera_dshow;
 #[cfg(windows)]
 mod camera_dshow_windows;
+pub(crate) mod camera_pipewire;
+#[cfg(target_os = "linux")]
+mod camera_pipewire_linux;
 pub mod candidates;
 pub mod captions;
 pub mod capture;

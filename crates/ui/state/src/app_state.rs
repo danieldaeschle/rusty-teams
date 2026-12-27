@@ -222,6 +222,8 @@ pub struct ColdStartAccountChange {
 pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
+    /// Nobody sits in front of this start: no window, no calls, no status of its own.
+    pub no_window: bool,
     pub demo_sync: Option<std::time::Duration>,
     /// Active Teams product path (ADR 0031). Default is work.
     pub context: crate::account_context::TeamsContext,
@@ -462,6 +464,8 @@ pub struct AppState {
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
+    /// The call has the sound choice of one share, not the saved one.
+    pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
@@ -966,6 +970,7 @@ impl AppState {
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
+            call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
             account_sounds: None,
@@ -2199,7 +2204,7 @@ impl AppState {
     }
 
     fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
-        if self.call_launcher.is_some() || self.mode.read_only {
+        if self.call_launcher.is_some() || self.mode.read_only || self.mode.no_window {
             return;
         }
         let Some(session) = self.personal_session.clone() else {
@@ -2260,6 +2265,7 @@ impl AppState {
             return;
         }
         let generation = self.personal_realtime_generation;
+        let somebody_there = !self.mode.no_window;
         cx.spawn(async move |this, cx| {
             let retry = Arc::new(tokio::sync::Notify::new());
             let start_retry = retry.clone();
@@ -2268,6 +2274,7 @@ impl AppState {
             let started = app_base::runtime::spawn(async move {
                 let config = RealtimeConfig {
                     retry: Some(start_retry),
+                    initially_active: somebody_there,
                     ..RealtimeConfig::personal()
                 };
                 Realtime::start_with(&session, config).await

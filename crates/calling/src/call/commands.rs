@@ -1654,8 +1654,9 @@ pub(super) async fn on_command(
             if cleared_switch {
                 s.switch_held = false;
             }
-            if !s.remote_set {
-                if !hold && (cleared_switch || s.hold_requested == Some(true)) {
+            // A hold asked for this early stays requested until the other side has answered.
+            if !s.remote_set && !hold {
+                if cleared_switch || s.hold_requested == Some(true) {
                     s.hold_requested = None;
                     mic_start::silence_sent_audio(s, live, control);
                     settle_direct_hold(s, control);

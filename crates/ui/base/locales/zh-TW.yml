@@ -260,6 +260,13 @@ settings:
     weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
     weekend_next: 顯示下週
     weekend_this: 顯示本週
+    secondary_time_zone: "其他時區"
+    secondary_time_zone_detail: "在日檢視和週檢視中，於當地時間旁顯示第二欄時間"
+    secondary_time_zone_none: "無"
+    show_secondary_time_zone: "在行事曆中顯示"
+    show_secondary_time_zone_detail: "在行事曆的時間旁顯示第二個時區"
+    show_week_numbers: 顯示週數
+    show_week_numbers_detail: 在月檢視和日期選擇器中顯示，儲存在此裝置上
     open_expanded: 在完整檢視中開啟會議詳細資料
     open_expanded_detail: 點按會議時略過小型資訊卡
     work_hours_not_saved: 無法將工作時間儲存至您的信箱。
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
+    settings_file_read_only: "設定檔 %{path} 為唯讀；此處的變更在重新啟動前有效。"
+    settings_file_invalid: "%{path} 中的下列值無效，已使用預設值：%{keys}"
+    settings_file_unreadable: "無法讀取 %{path}。在檔案更正之前，會繼續使用上次的設定。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "已有新版本 - 更新"
     port: "連接埠"
     port_detail: "僅限這台電腦連線"
+    port_detail_proxy: "此電腦和您的代理可以連線"
     port_in_use: "連接埠 %{port} 已被其他程式佔用。請選擇另一個連接埠，並為每個代理程式重新按一次安裝。"
     port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
+    proxy_host: "反向代理主機"
+    proxy_host_detail: "選用：您自己的代理的確切主機名稱，僅用於 MCP。持有權杖的任何人都可以從外部使用此處允許的所有功能"
+    proxy_host_invalid: "請輸入單一主機名稱，不要包含萬用字元、路徑或空格。未儲存任何內容。"
     removing: "正在移除..."
     organize: "整理我的聊天清單"
     organize_detail: "\"teams\" 命令可以釘選、靜音及隱藏對話，變更區段，儲存訊息，並讀寫您的草稿。它也可以變更您追蹤的人員和快速撥號。其他人不會察覺"
@@ -533,7 +547,7 @@ settings:
     runs: "代理程式執行紀錄"
     runs_detail: "\"teams\" 命令可以列出您的代理程式及其在允許的聊天中的執行、讀取執行的回答並停止執行。它無法啟動執行"
     app_settings: "應用程式設定"
-    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的通知、音效、系統匣、佈景主題和語言設定。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
+    app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的設定，例如通知、佈景主題、語言、地區和拼字檢查。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
     review: "傳送前先審核"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
@@ -617,6 +631,8 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  upcoming_events: "即將舉行的活動"
+  all_events: "所有活動"
   up_next: "接下來"
   now: "現在"
   back_to_meeting: 返回會議
@@ -706,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
+    card_outdated: "此卡片已過期。未執行任何動作。"
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"
@@ -3218,6 +3235,8 @@ agent_api:
   reaction_to: "%{glyph} 回應給：%{excerpt}"
   not_in_contacts: "%{name}（不在您的聯絡人清單中）"
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此電腦上以無視窗方式執行。請先結束（teams app quit），然後重新啟動。"
   gifs_disabled: "組織已停用 GIF 功能"
   core:
     cannot_write: "無法寫入檔案：%{error}"
@@ -3301,6 +3320,7 @@ errors:
     delivery_failed: "傳遞失敗：%{error}"
     exited_with_code: "結束代碼為 %{code}"
   browser:
+    no_window: "此次啟動不會開啟登入視窗。請先以有視窗的方式啟動一次 Rusty Teams"
     no_browser: "%{endpoint} 上找不到瀏覽器"
     chrome_not_found: "找不到 Chrome：%{error}"
     environment: "無法讀取 Windows 環境設定：%{error}"

@@ -260,6 +260,13 @@ settings:
     weekend_detail: "Was Heute in der Arbeitswoche zeigt, wenn heute kein Arbeitstag ist"
     weekend_next: Nächste Woche zeigen
     weekend_this: Diese Woche zeigen
+    secondary_time_zone: "Weitere Zeitzone"
+    secondary_time_zone_detail: "Zeigt in der Tages- und Wochenansicht eine zweite Stundenspalte neben Ihrer Ortszeit"
+    secondary_time_zone_none: "Keine"
+    show_secondary_time_zone: "Im Kalender anzeigen"
+    show_secondary_time_zone_detail: "Zeigt die zweite Zeitzone neben den Stunden im Kalender"
+    show_week_numbers: Wochennummern anzeigen
+    show_week_numbers_detail: In der Monatsansicht und der Datumsauswahl, auf diesem Gerät gespeichert
     open_expanded: Besprechungsdetails in der vollen Ansicht öffnen
     open_expanded_detail: Ein Klick auf eine Besprechung überspringt die kleine Karte
     work_hours_not_saved: Die Arbeitszeit wurde nicht im Postfach gespeichert.
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
+    settings_file_invalid: "Ungültig in %{path}, deshalb gilt der Standard: %{keys}"
+    settings_file_unreadable: "%{path} kann nicht gelesen werden. Die letzten Einstellungen gelten weiter, bis die Datei korrigiert ist."
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "Veraltet - Aktualisieren"
     port: "Port"
     port_detail: "Nur dieser Computer kann sich verbinden"
+    port_detail_proxy: "Dieser Computer und Ihr Proxy können sich verbinden"
     port_in_use: "Port %{port} wird von einem anderen Programm verwendet. Wählen Sie einen anderen Port und drücken Sie für jeden Agenten erneut auf Installieren."
     port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."
+    proxy_host: "Reverse-Proxy-Host"
+    proxy_host_detail: "Optional: der genaue Hostname Ihres eigenen Proxys, nur für MCP. Wer das Token hat, kann dann alles, was hier erlaubt ist, von aussen nutzen"
+    proxy_host_invalid: "Einen Hostnamen ohne Platzhalter, Pfade oder Leerzeichen eingeben. Nichts wurde gespeichert."
     removing: "Wird entfernt..."
     organize: "Meine Chatliste ordnen"
     organize_detail: "Der Befehl «teams» kann Unterhaltungen anheften, stummschalten und ausblenden, Ihre Abschnitte ändern, Nachrichten speichern sowie Ihre Entwürfe lesen und schreiben. Er ändert auch, wem Sie folgen, und Ihre Kurzwahl. Niemand sonst merkt es"
@@ -533,7 +547,7 @@ settings:
     runs: "Agent-Ausführungen"
     runs_detail: "Der Befehl «teams» kann Ihre Agents und deren Ausführungen in den erlaubten Chats auflisten, die Antwort einer Ausführung lesen und sie stoppen. Starten kann er keine"
     app_settings: "App-Einstellungen"
-    app_settings_detail: "Der Befehl «teams» kann die Einstellungen dieses Geräts für Benachrichtigungen, Töne, Infobereich, Design und Sprache lesen und ändern. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
+    app_settings_detail: "Der Befehl «teams» kann Einstellungen dieses Geräts lesen und ändern, zum Beispiel Benachrichtigungen, Design, Sprache, Region und Rechtschreibprüfung. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
     review: "Vor dem Senden prüfen"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"
@@ -617,6 +631,8 @@ quit:
   always_ask: Vor dem Beenden immer fragen
   hang_up_and_quit: Auflegen und beenden
 tray:
+  upcoming_events: "Bevorstehende Ereignisse"
+  all_events: "Alle Ereignisse"
   up_next: "Als Nächstes"
   now: "Jetzt"
   back_to_meeting: Zurück zur Besprechung
@@ -706,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows sperrt die Kamera für Desktop-Apps. Erlauben Sie sie in den Windows-Einstellungen unter Datenschutz und Sicherheit > Kamera."
   notice:
+    card_outdated: "Diese Karte ist veraltet. Es wurde nichts getan."
     not_connected: Noch nicht mit Teams verbunden
     already_in_call: "Sie sind schon in einem Anruf"
     call_elsewhere: "Sie sind schon in einem Anruf in einer anderen Organisation"
@@ -3218,6 +3235,8 @@ agent_api:
   reaction_to: "%{glyph} auf: %{excerpt}"
   not_in_contacts: "%{name} (nicht in Ihren Kontakten)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams läuft auf diesem Computer ohne Fenster. Beenden Sie es zuerst (teams app quit) und starten Sie es dann neu."
   gifs_disabled: "GIFs sind von der Organisation deaktiviert"
   core:
     cannot_write: "Die Datei kann nicht geschrieben werden: %{error}"
@@ -3301,6 +3320,7 @@ errors:
     delivery_failed: "Zustellung fehlgeschlagen: %{error}"
     exited_with_code: "mit Code %{code} beendet"
   browser:
+    no_window: "dieser Start öffnet kein Fenster für die Anmeldung. Starten Sie Rusty Teams einmal mit Fenster"
     no_browser: "kein Browser auf %{endpoint}"
     chrome_not_found: "Chrome nicht gefunden: %{error}"
     environment: "Die Windows-Umgebung kann nicht gelesen werden: %{error}"

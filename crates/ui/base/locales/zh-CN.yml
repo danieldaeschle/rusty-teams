@@ -260,6 +260,13 @@ settings:
     weekend_detail: 在非工作日的“工作周”视图中选择“今天”时，显示哪一周
     weekend_next: 显示下周
     weekend_this: 显示本周
+    secondary_time_zone: "其他时区"
+    secondary_time_zone_detail: "在日视图和周视图中，在本地时间旁显示第二列时间"
+    secondary_time_zone_none: "无"
+    show_secondary_time_zone: "在日历中显示"
+    show_secondary_time_zone_detail: "在日历的时间旁显示第二个时区"
+    show_week_numbers: 显示周数
+    show_week_numbers_detail: 在月视图和日期选择器中显示，保存在此设备上
     open_expanded: 以完整视图打开会议详细信息
     open_expanded_detail: 单击会议时跳过小卡片
     work_hours_not_saved: 未能将工作时间保存到你的邮箱。
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
+    settings_file_read_only: "设置文件 %{path} 为只读；此处的更改在重启前有效。"
+    settings_file_invalid: "%{path} 中的以下值无效，已使用默认值：%{keys}"
+    settings_file_unreadable: "无法读取 %{path}。在文件更正之前，将继续使用上次的设置。"
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "版本已过期，请更新"
     port: "端口"
     port_detail: "仅限本机连接"
+    port_detail_proxy: "此计算机和你的代理可以连接"
     port_in_use: "端口 %{port} 已被其他程序占用。请选择其他端口，然后为每个智能体重新单击“安装”。"
     port_invalid: "请输入 1 到 65535 之间的端口号。更改未保存。"
+    proxy_host: "反向代理主机"
+    proxy_host_detail: "可选：你自己的代理的确切主机名，仅用于 MCP。持有令牌的任何人都可以从外部使用此处允许的所有功能"
+    proxy_host_invalid: "请输入单个主机名，不要包含通配符、路径或空格。未保存任何内容。"
     removing: "正在移除…"
     organize: "整理我的聊天列表"
     organize_detail: "\"teams\" 命令可以固定、静音和隐藏对话，更改分区，保存消息，并读写您的草稿。它还可以更改您关注的人和快速拨号。其他人不会察觉"
@@ -533,7 +547,7 @@ settings:
     runs: "智能体运行"
     runs_detail: "\"teams\" 命令可以列出您的智能体及其在允许的聊天中的运行、读取运行的回答并停止运行。它无法启动运行"
     app_settings: "应用设置"
-    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的通知、声音、托盘、主题和语言设置。它还可以退出应用和安装更新。它无法更改此处允许的内容"
+    app_settings_detail: "\"teams\" 命令可以读取和更改此设备的设置，例如通知、主题、语言、区域和拼写检查。它还可以退出应用和安装更新。它无法更改此处允许的内容"
     review: "发送前审核"
     review_off: "已关闭，智能体会直接以你的身份发送消息和表情回应"
     review_on: "撰写框上方会显示卡片，消息下方会显示提示。由你决定是否发送"
@@ -617,6 +631,8 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  upcoming_events: "即将进行的活动"
+  all_events: "所有活动"
   up_next: "接下来"
   now: "现在"
   back_to_meeting: 返回会议
@@ -706,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
+    card_outdated: "此卡片已过期。未执行任何操作。"
     not_connected: 尚未连接到 Teams
     already_in_call: "你已在通话中"
     call_elsewhere: "你已在另一个组织中通话"
@@ -3218,6 +3235,8 @@ agent_api:
   reaction_to: "用 %{glyph} 回应：%{excerpt}"
   not_in_contacts: "%{name}（不在你的联系人中）"
 errors:
+  app:
+    runs_without_window: "Rusty Teams 正在此计算机上无窗口运行。请先退出（teams app quit），然后重新启动。"
   gifs_disabled: "组织已禁用 GIF"
   core:
     cannot_write: "无法写入文件：%{error}"
@@ -3301,6 +3320,7 @@ errors:
     delivery_failed: "送达失败：%{error}"
     exited_with_code: "已退出，退出代码为 %{code}"
   browser:
+    no_window: "此次启动不会打开登录窗口。请先以有窗口的方式启动一次 Rusty Teams"
     no_browser: "在 %{endpoint} 上找不到浏览器"
     chrome_not_found: "未找到 Chrome：%{error}"
     environment: "无法读取 Windows 环境：%{error}"

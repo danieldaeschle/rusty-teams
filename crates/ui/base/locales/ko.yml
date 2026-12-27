@@ -260,6 +260,13 @@ settings:
     weekend_detail: "오늘이 근무일이 아닐 때 작업 주 보기에서 오늘을 누르면 표시할 주"
     weekend_next: "다음 주 표시"
     weekend_this: "이번 주 표시"
+    secondary_time_zone: "다른 표준 시간대"
+    secondary_time_zone_detail: "일 및 주 보기에서 현지 시간 옆에 두 번째 시간 열을 표시합니다"
+    secondary_time_zone_none: "없음"
+    show_secondary_time_zone: "일정에 표시"
+    show_secondary_time_zone_detail: "일정의 시간 옆에 두 번째 표준 시간대를 표시합니다"
+    show_week_numbers: "주 번호 표시"
+    show_week_numbers_detail: "월 보기 및 날짜 선택기에 표시, 이 기기에 저장됨"
     open_expanded: "모임 세부 정보를 전체 보기로 열기"
     open_expanded_detail: "모임을 클릭하면 작은 카드를 거치지 않고 바로 엽니다"
     work_hours_not_saved: "근무 시간을 사서함에 저장하지 못했습니다."
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "앱 바 자동 접기"
     app_bar_auto_collapse_detail: "앱을 선택하면 앱 바가 접힙니다. 왼쪽 위의 메뉴 단추로 앱 바를 엽니다."
+    settings_file_read_only: "설정 파일 %{path}이(가) 읽기 전용이므로 변경 사항은 다시 시작할 때까지만 유지됩니다."
+    settings_file_invalid: "%{path}에서 잘못된 값에는 기본값을 사용합니다: %{keys}"
+    settings_file_unreadable: "%{path}을(를) 읽을 수 없습니다. 수정될 때까지 마지막 설정을 사용합니다."
     color_scheme: "색 구성표"
     color_scheme_detail: "Rusty Teams에 사용할 색"
     color_scheme_detail_custom: "Rusty Teams에 사용할 색. %{path}에 .toml 파일로 직접 추가할 수 있습니다"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "오래된 버전 - 업데이트"
     port: "포트"
     port_detail: "이 컴퓨터에서만 연결할 수 있습니다"
+    port_detail_proxy: "이 컴퓨터와 내 프록시만 연결할 수 있습니다"
     port_in_use: "%{port} 포트를 다른 프로그램에서 사용하고 있습니다. 다른 포트를 선택한 다음 각 에이전트에서 설치를 다시 누르세요."
     port_invalid: "1에서 65535 사이의 포트를 입력하세요. 아무것도 저장되지 않았습니다."
+    proxy_host: "리버스 프록시 호스트"
+    proxy_host_detail: "선택 사항: 내 프록시의 정확한 호스트 이름이며 MCP에만 사용됩니다. 토큰을 가진 사람은 여기에서 허용한 모든 기능을 외부에서 사용할 수 있습니다"
+    proxy_host_invalid: "와일드카드, 경로, 공백 없이 하나의 호스트 이름을 입력하세요. 아무것도 저장되지 않았습니다."
     removing: "제거 중..."
     organize: "내 채팅 목록 정리"
     organize_detail: "\"teams\" 명령으로 대화를 고정하고, 음소거하고, 숨기고, 섹션을 변경하고, 메시지를 저장하고, 초안을 읽고 쓸 수 있습니다. 팔로우하는 사람과 단축번호도 변경합니다. 다른 사람은 알 수 없습니다"
@@ -533,7 +547,7 @@ settings:
     runs: "에이전트 실행"
     runs_detail: "\"teams\" 명령으로 에이전트와 허용한 채팅의 실행 목록을 보고, 실행의 답변을 읽고, 실행을 중지할 수 있습니다. 시작할 수는 없습니다"
     app_settings: "앱 설정"
-    app_settings_detail: "\"teams\" 명령으로 이 장치의 알림, 소리, 트레이, 테마, 언어 설정을 읽고 변경할 수 있습니다. 앱을 종료하고 업데이트를 설치할 수도 있습니다. 여기에서 허용한 항목은 변경할 수 없습니다"
+    app_settings_detail: "\"teams\" 명령으로 알림, 테마, 언어, 지역, 맞춤법 검사 등 이 장치의 설정을 읽고 변경할 수 있습니다. 앱을 종료하고 업데이트를 설치할 수도 있습니다. 여기에서 허용한 항목은 변경할 수 없습니다"
     review: "보내기 전에 검토"
     review_off: "꺼짐: 에이전트가 내 이름으로 바로 보내고 반응합니다"
     review_on: "작성 상자 위에 카드, 메시지 아래에 메모가 표시됩니다. 결정은 직접 합니다"
@@ -617,6 +631,8 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  upcoming_events: "예정된 일정"
+  all_events: "모든 일정"
   up_next: "다음 일정"
   now: "지금"
   back_to_meeting: 모임으로 돌아가기
@@ -706,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows에서 데스크톱 앱의 카메라 사용을 차단하고 있습니다. Windows 설정의 개인 정보 및 보안 > 카메라에서 허용하세요."
   notice:
+    card_outdated: "이 카드는 더 이상 유효하지 않습니다. 아무 작업도 수행되지 않았습니다."
     not_connected: "아직 Teams에 연결되지 않았습니다"
     already_in_call: "이미 통화 중입니다"
     call_elsewhere: "이미 다른 조직에서 통화 중입니다"
@@ -3218,6 +3235,8 @@ agent_api:
   reaction_to: "%{glyph} 반응: %{excerpt}"
   not_in_contacts: "%{name}(내 연락처에 없음)"
 errors:
+  app:
+    runs_without_window: "이 컴퓨터에서 Rusty Teams가 창 없이 실행 중입니다. 먼저 종료(teams app quit)한 다음 다시 시작하세요."
   gifs_disabled: "조직에서 GIF를 사용하지 않도록 설정했습니다"
   core:
     cannot_write: "파일을 쓸 수 없습니다: %{error}"
@@ -3301,6 +3320,7 @@ errors:
     delivery_failed: "전달하지 못했습니다: %{error}"
     exited_with_code: "종료되었습니다(코드 %{code})"
   browser:
+    no_window: "이 실행에서는 로그인 창을 열지 않습니다. Rusty Teams를 창과 함께 한 번 시작하세요"
     no_browser: "%{endpoint}에 브라우저가 없습니다"
     chrome_not_found: "Chrome을 찾을 수 없습니다: %{error}"
     environment: "Windows 환경을 읽을 수 없습니다: %{error}"

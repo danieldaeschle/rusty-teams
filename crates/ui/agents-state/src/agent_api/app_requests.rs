@@ -3,11 +3,11 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::CallSummary;
+use state::call::summary::{CallParticipantsSnapshot, CallSummary, ShareSnapshot};
 use state::notify::settings as device_settings;
 use store::Store;
 
-use crate::app_state::AppEvent;
+use crate::app_state::{AppEvent, AppState};
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -48,6 +48,15 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
+    let no_window = app.read(cx).mode.no_window;
+    if no_window
+        && matches!(
+            request,
+            AppRequest::Show { .. } | AppRequest::Join(_) | AppRequest::AskToRun { .. }
+        )
+    {
+        return Err(mcp::NO_WINDOW.to_owned());
+    }
     if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
@@ -56,7 +65,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
-        AppRequest::Settings => return Ok(settings(&app.read(cx).store, cx)),
+        AppRequest::Settings => return Ok(settings(app.read(cx), cx)),
         AppRequest::SetSetting { key, value } => {
             if let Some(control) = cx.try_global::<AppControl>().copied()
                 && (control.settings)(cx).iter().any(|(known, _)| known == key)
@@ -74,10 +83,22 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     "off" => "false",
                     other => other,
                 };
+                if let Some(now) = super::app_settings::value(state, key) {
+                    if now != wanted && !super::app_settings::set(state, key, wanted, cx) {
+                        return Value::Null;
+                    }
+                    let now = super::app_settings::value(state, key).unwrap_or_default();
+                    return json!({"key": key, "value": shown(&now)});
+                }
                 let Some(changed) = device_settings::changed(&current, key, wanted) else {
                     return Value::Null;
                 };
-                cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                // The notification centre saves them, and it comes with the window.
+                if no_window {
+                    device_settings::save(&state.store, &changed);
+                } else {
+                    cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                }
                 json!({"key": key, "value": shown(wanted)})
             }));
         }
@@ -96,6 +117,18 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
+        AppRequest::ShareSources { refresh } => {
+            let state = app.read(cx);
+            if *refresh {
+                state.list_share_sources();
+            }
+            return Ok((state.share_snapshot()).map_or(Value::Null, share_json));
+        }
+        AppRequest::CallParticipants => {
+            let snapshot = app.read(cx).call_participants_snapshot();
+            return serde_json::to_value(snapshot.map(participants_json))
+                .map_err(|error| error.to_string());
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -115,6 +148,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
+            AppRequest::ShareSources { .. } | AppRequest::CallParticipants => None,
+            AppRequest::StopShare => {
+                let summary = state.call_summary();
+                if summary.is_some() {
+                    state.stop_call_share(cx);
+                }
+                summary.map(|summary| CallSummary {
+                    sharing: false,
+                    ..summary
+                })
+            }
             AppRequest::Leave => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -175,16 +219,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     serde_json::to_value(call).map_err(|error| error.to_string())
 }
 
-fn settings(store: &Store, cx: &App) -> Value {
+fn settings(state: &AppState, cx: &App) -> Value {
     let of_program = cx
         .try_global::<AppControl>()
         .map(|control| (control.settings)(cx))
         .unwrap_or_default();
     let of_program = of_program
         .into_iter()
+        .chain(super::app_settings::items(state))
         .map(|(key, value)| (key.to_owned(), value));
     of_program
-        .chain(device_settings::items(&device_settings::load(store)))
+        .chain(device_settings::items(&device_settings::load(&state.store)))
         .map(|(key, value)| json!({"key": key, "value": shown(&value)}))
         .collect()
 }
@@ -207,6 +252,52 @@ fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
         })
     });
     items.collect()
+}
+
+fn share_json(share: ShareSnapshot) -> Value {
+    let sources = share
+        .sources
+        .into_iter()
+        .map(|source| json!({"id": source.id, "kind": source.kind, "title": source.title}));
+    json!({
+        "call_id": share.call_id,
+        "title": share.title,
+        "can_share": share.can_share,
+        "portal": share.portal,
+        "listed": share.listed,
+        "sources": sources.collect::<Vec<_>>(),
+    })
+}
+
+fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
+    let participants: Vec<Value> = snapshot
+        .participants
+        .into_iter()
+        .map(|person| {
+            json!({
+                "id": person.id,
+                "user_id": person.user_id,
+                "name": person.name,
+                "state": person.state,
+                "role": person.role,
+                "muted": person.muted,
+                "hand_raised": person.hand_raised,
+                "spotlighted": person.spotlighted,
+                "self": person.is_self,
+            })
+        })
+        .collect();
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_invite": snapshot.can_invite,
+        "direct": snapshot.direct,
+        "can_manage": snapshot.can_manage,
+        "can_lower_hands": snapshot.can_lower_hands,
+        "can_admit": snapshot.can_admit,
+        "can_change_roles": snapshot.can_change_roles,
+        "participants": participants,
+    })
 }
 
 fn call_now(call: CallSummary) -> CallNow {

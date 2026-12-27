@@ -260,6 +260,13 @@ settings:
     weekend_detail: What Today shows in Work week when today is not a work day
     weekend_next: Show next week
     weekend_this: Show this week
+    secondary_time_zone: Other time zone
+    secondary_time_zone_detail: Show a second hour column beside your local time in day and week views
+    secondary_time_zone_none: None
+    show_secondary_time_zone: Show in calendar
+    show_secondary_time_zone_detail: Display the second time zone in the calendar time strip
+    show_week_numbers: Show week numbers
+    show_week_numbers_detail: In the month view and the date picker, saved on this device
     open_expanded: Open meeting details in the full view
     open_expanded_detail: A click on a meeting skips the small card
     work_hours_not_saved: Work hours were not saved to your mailbox.
@@ -387,6 +394,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
+    settings_file_read_only: "Settings file %{path} is read-only; changes here last until restart."
+    settings_file_invalid: "Not valid in %{path}, so the default is used: %{keys}"
+    settings_file_unreadable: "%{path} cannot be read. The last settings stay in use until it is corrected."
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
@@ -519,8 +529,12 @@ settings:
     out_of_date: "Out of date - Update"
     port: "Port"
     port_detail: "Only this computer can connect"
+    port_detail_proxy: "This computer and your proxy can connect"
     port_in_use: "Port %{port} is in use by another program. Pick another port, then press Install again for each agent."
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
+    proxy_host: "Reverse proxy host"
+    proxy_host_detail: "Optional: the exact hostname of your own proxy, for MCP only. Whoever has the token can then use everything allowed here from outside"
+    proxy_host_invalid: "Enter one hostname without wildcards, paths, or spaces. Nothing was saved."
     removing: "Removing..."
     organize: "Organize my chat list"
     organize_detail: "The \"teams\" command can pin, mute and hide conversations, change your sections, save messages, and read and write your drafts. It also changes whom you follow and your speed dial. Nobody else notices"
@@ -533,7 +547,7 @@ settings:
     runs: "Agent runs"
     runs_detail: "The \"teams\" command can list your agents and their runs in the chats you allowed, read what a run answered, and stop it. It cannot start one"
     app_settings: "App settings"
-    app_settings_detail: "The \"teams\" command can read and change the notification, sound, tray, theme and language settings of this device. It can also quit the app and install updates. It cannot change what is allowed here"
+    app_settings_detail: "The \"teams\" command can read and change settings of this device, such as notifications, theme, language, region and spell check. It can also quit the app and install updates. It cannot change what is allowed here"
     review: "Review before sending"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"
@@ -617,6 +631,8 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  upcoming_events: "Upcoming events"
+  all_events: "All events"
   up_next: "Up next"
   now: "Now"
   back_to_meeting: Back to meeting
@@ -706,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
+    card_outdated: "This card is outdated. Nothing was done."
     not_connected: Not connected to Teams yet
     already_in_call: "You're already in a call"
     call_elsewhere: "You're already in a call in another org"
@@ -3218,6 +3235,8 @@ agent_api:
   reaction_to: "%{glyph} to: %{excerpt}"
   not_in_contacts: "%{name} (not in your contacts)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams runs without a window on this computer. Quit it first (teams app quit), then start it again."
   gifs_disabled: "GIFs are disabled by the organization"
   core:
     cannot_write: "cannot write the file: %{error}"
@@ -3301,6 +3320,7 @@ errors:
     delivery_failed: "delivery failed: %{error}"
     exited_with_code: "exited with code %{code}"
   browser:
+    no_window: "this start opens no window to sign in. Start Rusty Teams once with a window"
     no_browser: "no browser on %{endpoint}"
     chrome_not_found: "chrome not found: %{error}"
     environment: "cannot read Windows environment: %{error}"

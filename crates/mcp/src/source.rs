@@ -513,6 +513,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Whether older messages than the stored ones can be loaded at all.
+    fn loads_older(&self) -> bool {
+        true
+    }
+
     /// Loads the next older page of a conversation into the store, as scrolling up does.
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 

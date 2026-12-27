@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, RecordingVerb,
-    TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
+    RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -147,6 +147,16 @@ pub enum Noun {
     Call {
         #[command(subcommand)]
         verb: CallVerb,
+    },
+    /// Your screen or a window in the call that runs now.
+    Share {
+        #[command(subcommand)]
+        verb: ShareVerb,
+    },
+    /// People in the call that runs now.
+    Participant {
+        #[command(subcommand)]
+        verb: ParticipantVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -804,7 +814,13 @@ pub async fn app(verb: AppVerb, printer: &mut Printer) -> Result<(), Failure> {
                 Err(failure) => Err(failure),
             };
             match status {
-                Ok(status) => printer.single(&status, status_text),
+                Ok(status) => {
+                    printer.single(&status, status_text)?;
+                    if status["signed_in"] == false {
+                        return Err(Failure::new("signed_out", "not signed in to Teams"));
+                    }
+                    Ok(())
+                }
                 Err(failure) => {
                     // A script reads the state here too, not only from the exit code.
                     let state = json!({"running": false, "reason": failure.code});
@@ -823,6 +839,7 @@ fn status_text(status: &Value) -> String {
         "running": status["running"],
         "version": status["version"],
         "connected": status["connected"],
+        "signed_in": status["signed_in"],
     });
     let allowed = fields(&status["allowed"]).replace('\n', "\n  ");
     format!("{}\nallowed:\n  {allowed}", fields(&own))
@@ -1706,5 +1723,36 @@ mod tests {
         assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+    }
+
+    #[test]
+    fn parses_share_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams share list"));
+        assert!(parses("teams share start window:42"));
+        assert!(parses("teams share start window:42 --sound"));
+        assert!(!parses("teams share start"));
+        assert!(parses("teams share stop"));
+    }
+
+    #[test]
+    fn parses_participant_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams participant list"));
+        assert!(parses("teams participant add 8:orgid:a 8:orgid:b"));
+        assert!(!parses("teams participant add"));
+        assert!(parses("teams participant remove 8:orgid:a"));
+        assert!(!parses("teams participant remove"));
+        assert!(parses(
+            "teams participant set 8:orgid:a --muted on --hand off --spotlight on --role presenter"
+        ));
+        assert!(parses("teams participant set --everyone --muted on"));
+        assert!(!parses("teams participant set 8:orgid:a --muted off"));
+        assert!(!parses("teams participant set 8:orgid:a --hand on"));
+        assert!(!parses("teams participant set 8:orgid:a"));
+        assert!(parses("teams participant admit --everyone"));
+        assert!(parses("teams participant admit 8:orgid:g"));
+        assert!(parses("teams participant deny 8:orgid:g"));
+        assert!(!parses("teams participant deny"));
     }
 }

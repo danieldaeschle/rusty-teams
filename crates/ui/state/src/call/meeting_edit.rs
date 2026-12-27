@@ -50,14 +50,14 @@ impl MeetingEdit {
         }
     }
 
-    /// The meeting starting at `start` instead, everything else as it was.
+    /// The meeting from `start` to `end` instead, everything else as it was.
     fn moved_draft(
         &self,
         start: DateTime<Utc>,
+        end: DateTime<Utc>,
         zone: &impl TimeZone,
         time_zone_name: Option<String>,
     ) -> MeetingDraft {
-        let end = start + (self.original_end - self.original_start);
         let local = |moment: DateTime<Utc>| {
             in_mailbox_zone(time_zone_name.as_deref(), moment)
                 .unwrap_or_else(|| moment.with_timezone(zone).naive_local())
@@ -258,15 +258,16 @@ impl AppState {
         receiver
     }
 
-    /// Saves a meeting dragged to `start` the way the edit form does.
+    /// Saves a meeting dragged to `start` and `end` the way the edit form does.
     pub fn move_meeting(
         &mut self,
         event: &CalendarEvent,
         start: DateTime<Utc>,
+        end: DateTime<Utc>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let edit = edit_for(event, &Local);
-        let moved = edit.moved_draft(start, &Local, self.own_time_zone.clone());
+        let moved = edit.moved_draft(start, end, &Local, self.own_time_zone.clone());
         self.update_meeting(edit, moved, cx)
     }
 
@@ -447,7 +448,8 @@ mod tests {
     fn a_moved_meeting_changes_only_its_times() {
         let edit = edit_for(&own_meeting(), &plus_one());
         let start = Utc.with_ymd_and_hms(2026, 12, 15, 8, 0, 0).unwrap();
-        let moved = edit.moved_draft(start, &plus_one(), None);
+        let end = start + chrono::Duration::hours(1);
+        let moved = edit.moved_draft(start, end, &plus_one(), None);
         assert_eq!(moved.start, start);
         assert_eq!(moved.end, start + chrono::Duration::hours(1));
         assert_eq!(moved.local_start.to_string(), "2026-12-15 09:00:00");
