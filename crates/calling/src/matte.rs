@@ -260,14 +260,19 @@ fn box_filter(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<
     output
 }
 
-fn cell_means(
+#[allow(clippy::too_many_arguments)]
+fn cell_means_into(
     plane: &[u8],
     stride: usize,
     subsampling: usize,
     (plane_width, plane_height): (usize, usize),
     factor: usize,
     (small_width, small_height): (usize, usize),
-) -> Vec<f32> {
+    columns: &mut Vec<std::ops::Range<usize>>,
+    sums: &mut Vec<u32>,
+    output: &mut Vec<f32>,
+    transform: impl Fn(f32) -> f32,
+) {
     let span = |cell: usize, limit: usize| {
         let first = (cell * factor / subsampling).min(limit - 1);
         first
@@ -275,11 +280,11 @@ fn cell_means(
                 .div_ceil(subsampling)
                 .clamp(first + 1, limit)
     };
-    let columns: Vec<_> = (0..small_width)
-        .map(|column| span(column, plane_width))
-        .collect();
-    let mut means = Vec::with_capacity(small_width * small_height);
-    let mut sums = vec![0u32; plane_width];
+    columns.clear();
+    columns.extend((0..small_width).map(|column| span(column, plane_width)));
+    output.clear();
+    output.reserve(small_width * small_height);
+    sums.resize(plane_width, 0);
     for row in 0..small_height {
         let rows = span(row, plane_height);
         sums.fill(0);
@@ -288,47 +293,220 @@ fn cell_means(
                 .zip(&plane[line * stride..][..plane_width])
                 .for_each(|(sum, &value)| *sum += u32::from(value));
         }
-        for range in &columns {
-            means.push(
-                sums[range.clone()].iter().sum::<u32>() as f32 / (rows.len() * range.len()) as f32,
-            );
+        for range in columns.iter() {
+            let mean =
+                sums[range.clone()].iter().sum::<u32>() as f32 / (rows.len() * range.len()) as f32;
+            output.push(transform(mean));
         }
     }
-    means
 }
 
 pub(crate) fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, usize) {
-    let small = (
-        planes.width.div_ceil(factor),
-        planes.height.div_ceil(factor),
-    );
-    let chroma = (planes.width.div_ceil(2), planes.height.div_ceil(2));
-    let luma = cell_means(
-        planes.luma,
-        planes.luma_stride,
-        1,
-        (planes.width, planes.height),
-        factor,
-        small,
-    )
-    .into_iter()
-    .map(|value| value / 255.)
-    .collect();
-    let colour = |plane: &[u8], stride: usize| {
-        cell_means(plane, stride, 2, chroma, factor, small)
-            .into_iter()
-            .map(|value| (value - 128.) * CHROMA_WEIGHT / 255.)
-            .collect()
-    };
-    (
-        [
-            luma,
-            colour(planes.blue, planes.blue_stride),
-            colour(planes.red, planes.red_stride),
-        ],
-        small.0,
-        small.1,
-    )
+    let mut scratch = GuideScratch::default();
+    let (small_width, small_height) = scratch.fill_small_guide(planes, factor);
+    (scratch.guide, small_width, small_height)
+}
+
+/// Reusable scratch buffers for computing the downscaled guide image, resampled prior mask,
+/// and guided-filter linear coefficients without per-frame heap allocations.
+#[derive(Default)]
+pub(crate) struct GuideScratch {
+    columns: Vec<std::ops::Range<usize>>,
+    sums: Vec<u32>,
+    guide: [Vec<f32>; CHANNELS],
+    prior: Vec<f32>,
+    box_scratch: BoxScratch,
+    product: Vec<f32>,
+    mean_guide: [Vec<f32>; CHANNELS],
+    mean_person: Vec<f32>,
+    mean_product: [Vec<f32>; CHANNELS],
+    mean_pair: [Vec<f32>; 6],
+    slope: [Vec<f32>; CHANNELS],
+    raw_offset: Vec<f32>,
+    smooth_slope: [Vec<f32>; CHANNELS],
+    offset: Vec<f32>,
+}
+
+impl GuideScratch {
+    fn fill_small_guide(&mut self, planes: &Planes, factor: usize) -> (usize, usize) {
+        let small = (
+            planes.width.div_ceil(factor),
+            planes.height.div_ceil(factor),
+        );
+        let chroma = (planes.width.div_ceil(2), planes.height.div_ceil(2));
+        cell_means_into(
+            planes.luma,
+            planes.luma_stride,
+            1,
+            (planes.width, planes.height),
+            factor,
+            small,
+            &mut self.columns,
+            &mut self.sums,
+            &mut self.guide[0],
+            |value| value / 255.,
+        );
+        let chroma_scale = |value: f32| (value - 128.) * CHROMA_WEIGHT / 255.;
+        cell_means_into(
+            planes.blue,
+            planes.blue_stride,
+            2,
+            chroma,
+            factor,
+            small,
+            &mut self.columns,
+            &mut self.sums,
+            &mut self.guide[1],
+            chroma_scale,
+        );
+        cell_means_into(
+            planes.red,
+            planes.red_stride,
+            2,
+            chroma,
+            factor,
+            small,
+            &mut self.columns,
+            &mut self.sums,
+            &mut self.guide[2],
+            chroma_scale,
+        );
+        small
+    }
+
+    fn compute_coefficients_from_guide(&mut self, width: usize, height: usize) {
+        let length = self.prior.len();
+        self.product.resize(length, 0.);
+        for channel in 0..CHANNELS {
+            self.mean_guide[channel].resize(length, 0.);
+            box_filter_into(
+                &self.guide[channel],
+                &mut self.mean_guide[channel],
+                &mut self.box_scratch,
+                width,
+                height,
+                FILTER_RADIUS,
+            );
+        }
+        self.mean_person.resize(length, 0.);
+        box_filter_into(
+            &self.prior,
+            &mut self.mean_person,
+            &mut self.box_scratch,
+            width,
+            height,
+            FILTER_RADIUS,
+        );
+        for channel in 0..CHANNELS {
+            for ((destination, &guide_value), &person_value) in self
+                .product
+                .iter_mut()
+                .zip(&self.guide[channel])
+                .zip(&self.prior)
+            {
+                *destination = guide_value * person_value;
+            }
+            self.mean_product[channel].resize(length, 0.);
+            box_filter_into(
+                &self.product,
+                &mut self.mean_product[channel],
+                &mut self.box_scratch,
+                width,
+                height,
+                FILTER_RADIUS,
+            );
+        }
+        let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
+        for (pair_index, &(first, second)) in pairs.iter().enumerate() {
+            for ((destination, &first_value), &second_value) in self
+                .product
+                .iter_mut()
+                .zip(&self.guide[first])
+                .zip(&self.guide[second])
+            {
+                *destination = first_value * second_value;
+            }
+            self.mean_pair[pair_index].resize(length, 0.);
+            box_filter_into(
+                &self.product,
+                &mut self.mean_pair[pair_index],
+                &mut self.box_scratch,
+                width,
+                height,
+                FILTER_RADIUS,
+            );
+        }
+        for slope in &mut self.slope {
+            slope.resize(length, 0.);
+        }
+        self.raw_offset.resize(length, 0.);
+        for index in 0..length {
+            let mut covariance = [[0f32; CHANNELS]; CHANNELS];
+            for (&(first, second), pair) in pairs.iter().zip(&self.mean_pair) {
+                let value = pair[index]
+                    - self.mean_guide[first][index] * self.mean_guide[second][index]
+                    + if first == second { FILTER_EPSILON } else { 0. };
+                covariance[first][second] = value;
+                covariance[second][first] = value;
+            }
+            let target = std::array::from_fn(|channel| {
+                self.mean_product[channel][index]
+                    - self.mean_guide[channel][index] * self.mean_person[index]
+            });
+            let solution = solve(covariance, target);
+            self.raw_offset[index] = self.mean_person[index]
+                - (0..CHANNELS)
+                    .map(|channel| solution[channel] * self.mean_guide[channel][index])
+                    .sum::<f32>();
+            for channel in 0..CHANNELS {
+                self.slope[channel][index] = solution[channel];
+            }
+        }
+        for channel in 0..CHANNELS {
+            self.smooth_slope[channel].resize(length, 0.);
+            box_filter_into(
+                &self.slope[channel],
+                &mut self.smooth_slope[channel],
+                &mut self.box_scratch,
+                width,
+                height,
+                FILTER_RADIUS,
+            );
+        }
+        self.offset.resize(length, 0.);
+        box_filter_into(
+            &self.raw_offset,
+            &mut self.offset,
+            &mut self.box_scratch,
+            width,
+            height,
+            FILTER_RADIUS,
+        );
+    }
+
+    pub(crate) fn compute(
+        &mut self,
+        planes: &Planes,
+        factor: usize,
+        mask: &Mask,
+    ) -> (usize, usize) {
+        let (small_width, small_height) = self.fill_small_guide(planes, factor);
+        mask.resampled_into(small_width, small_height, &mut self.prior);
+        self.compute_coefficients_from_guide(small_width, small_height);
+        (small_width, small_height)
+    }
+
+    pub(crate) fn prior(&self) -> &[f32] {
+        &self.prior
+    }
+
+    pub(crate) fn slope(&self) -> &[Vec<f32>; CHANNELS] {
+        &self.smooth_slope
+    }
+
+    pub(crate) fn offset(&self) -> &[f32] {
+        &self.offset
+    }
 }
 
 pub(crate) struct Coefficients {
@@ -359,68 +537,15 @@ pub(crate) fn coefficients(
     width: usize,
     height: usize,
 ) -> Coefficients {
-    let length = person.len();
-    let mut scratch = BoxScratch::default();
-    let mut product = vec![0f32; length];
-    let mut mean_into = |values: &[f32], output: &mut [f32]| {
-        box_filter_into(values, output, &mut scratch, width, height, FILTER_RADIUS);
-    };
-    let mut mean_guide: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    let mut scratch = GuideScratch::default();
     for channel in 0..CHANNELS {
-        mean_into(&guide[channel], &mut mean_guide[channel]);
+        scratch.guide[channel].extend_from_slice(&guide[channel]);
     }
-    let mut mean_person = vec![0f32; length];
-    mean_into(person, &mut mean_person);
-    let mut mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
-    for channel in 0..CHANNELS {
-        for ((destination, &guide_value), &person_value) in
-            product.iter_mut().zip(&guide[channel]).zip(person)
-        {
-            *destination = guide_value * person_value;
-        }
-        mean_into(&product, &mut mean_product[channel]);
-    }
-    let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
-    let mut mean_pair: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0f32; length]);
-    for (pair_index, &(first, second)) in pairs.iter().enumerate() {
-        for ((destination, &first_value), &second_value) in
-            product.iter_mut().zip(&guide[first]).zip(&guide[second])
-        {
-            *destination = first_value * second_value;
-        }
-        mean_into(&product, &mut mean_pair[pair_index]);
-    }
-    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
-    let mut offset = vec![0f32; length];
-    for index in 0..length {
-        let mut covariance = [[0f32; CHANNELS]; CHANNELS];
-        for (&(first, second), pair) in pairs.iter().zip(&mean_pair) {
-            let value = pair[index] - mean_guide[first][index] * mean_guide[second][index]
-                + if first == second { FILTER_EPSILON } else { 0. };
-            covariance[first][second] = value;
-            covariance[second][first] = value;
-        }
-        let target = std::array::from_fn(|channel| {
-            mean_product[channel][index] - mean_guide[channel][index] * mean_person[index]
-        });
-        let solution = solve(covariance, target);
-        offset[index] = mean_person[index]
-            - (0..CHANNELS)
-                .map(|channel| solution[channel] * mean_guide[channel][index])
-                .sum::<f32>();
-        for channel in 0..CHANNELS {
-            slope[channel][index] = solution[channel];
-        }
-    }
-    let mut smooth_slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
-    for channel in 0..CHANNELS {
-        mean_into(&slope[channel], &mut smooth_slope[channel]);
-    }
-    let mut smooth_offset = vec![0f32; length];
-    mean_into(&offset, &mut smooth_offset);
+    scratch.prior.extend_from_slice(person);
+    scratch.compute_coefficients_from_guide(width, height);
     Coefficients {
-        slope: smooth_slope,
-        offset: smooth_offset,
+        slope: scratch.smooth_slope,
+        offset: scratch.offset,
         width,
     }
 }
@@ -815,5 +940,70 @@ mod tests {
         assert_eq!(filtered, vec![1.5, 3., 6., 7.5]);
         let tall = box_filter(&[0., 3., 6., 9.], 1, 4, 1);
         assert_eq!(tall, vec![1.5, 3., 6., 7.5]);
+    }
+
+    #[test]
+    fn guide_scratch_matches_fresh_computation_and_reuses_buffers() {
+        let mut frame = I420Buffer::new(320, 180);
+        let (y, u, v) = frame.data_mut();
+        for (index, pixel) in y.iter_mut().enumerate() {
+            *pixel = ((index * 13 + 7) % 256) as u8;
+        }
+        for (index, pixel) in u.iter_mut().enumerate() {
+            *pixel = ((index * 5 + 90) % 256) as u8;
+        }
+        for (index, pixel) in v.iter_mut().enumerate() {
+            *pixel = ((index * 7 + 140) % 256) as u8;
+        }
+        let mask_values: Vec<f32> = (0..64 * 36)
+            .map(|index| ((index % 17) as f32) / 16.)
+            .collect();
+        let mask = Mask::new(64, 36, mask_values);
+        let planes = Planes::of(&frame);
+        let factor = guide_factor(320, &RefineSettings::default());
+
+        let (guide, small_width, small_height) = small_guide(&planes, factor);
+        let expected_prior = mask.resampled(small_width, small_height);
+        let expected_coeff = coefficients(&guide, &expected_prior, small_width, small_height);
+
+        let mut scratch = GuideScratch::default();
+        let (got_w, got_h) = scratch.compute(&planes, factor, &mask);
+        assert_eq!((got_w, got_h), (small_width, small_height));
+        assert_eq!(scratch.prior(), expected_prior.as_slice());
+        assert_eq!(scratch.slope(), &expected_coeff.slope);
+        assert_eq!(scratch.offset(), expected_coeff.offset.as_slice());
+
+        let prior_ptr = scratch.prior().as_ptr();
+        let offset_ptr = scratch.offset().as_ptr();
+        let (got_w2, got_h2) = scratch.compute(&planes, factor, &mask);
+        assert_eq!((got_w2, got_h2), (small_width, small_height));
+        assert_eq!(scratch.prior().as_ptr(), prior_ptr);
+        assert_eq!(scratch.offset().as_ptr(), offset_ptr);
+        assert_eq!(scratch.offset(), expected_coeff.offset.as_slice());
+
+        // Shrink to an odd resolution and grow back: no stale tail or stride mismatch.
+        let mut smaller = I420Buffer::new(161, 91);
+        let (sy, su, sv) = smaller.data_mut();
+        for (index, pixel) in sy.iter_mut().enumerate() {
+            *pixel = ((index * 11 + 3) % 256) as u8;
+        }
+        su.fill(120);
+        sv.fill(136);
+        let small_planes = Planes::of(&smaller);
+        let small_factor = guide_factor(161, &RefineSettings::default());
+        let (exp_guide_s, exp_ws, exp_hs) = small_guide(&small_planes, small_factor);
+        let exp_prior_s = mask.resampled(exp_ws, exp_hs);
+        let exp_coeff_s = coefficients(&exp_guide_s, &exp_prior_s, exp_ws, exp_hs);
+
+        let (got_ws, got_hs) = scratch.compute(&small_planes, small_factor, &mask);
+        assert_eq!((got_ws, got_hs), (exp_ws, exp_hs));
+        assert_eq!(scratch.prior(), exp_prior_s.as_slice());
+        assert_eq!(scratch.slope(), &exp_coeff_s.slope);
+        assert_eq!(scratch.offset(), exp_coeff_s.offset.as_slice());
+
+        let (got_w3, got_h3) = scratch.compute(&planes, factor, &mask);
+        assert_eq!((got_w3, got_h3), (small_width, small_height));
+        assert_eq!(scratch.prior(), expected_prior.as_slice());
+        assert_eq!(scratch.offset(), expected_coeff.offset.as_slice());
     }
 }
