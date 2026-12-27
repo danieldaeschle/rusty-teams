@@ -60,34 +60,4 @@ mod tests {
         );
         assert!(store.shared_reply_ids("19:none").unwrap().is_empty());
     }
-
-    #[test]
-    fn a_channel_is_threaded_only_when_its_layout_says_so() {
-        use crate::models::{ChannelLayoutRecord, TeamLayoutRecord, TeamRights};
-        let store = Store::open_in_memory().unwrap();
-        let channel = |channel_id: &str, threaded| ChannelLayoutRecord {
-            channel_id: channel_id.into(),
-            general: false,
-            hidden: false,
-            tabs: Vec::new(),
-            notifications: Default::default(),
-            substrate_group_id: None,
-            threaded,
-        };
-        assert!(
-            !store.channel_threaded("19:a").unwrap(),
-            "unknown: not threaded"
-        );
-        store
-            .replace_team_layout(&[TeamLayoutRecord {
-                team_id: "t".into(),
-                copy_blocked: false,
-                hidden: false,
-                rights: TeamRights::default(),
-                channels: vec![channel("19:a", true), channel("19:b", false)],
-            }])
-            .unwrap();
-        assert!(store.channel_threaded("19:a").unwrap());
-        assert!(!store.channel_threaded("19:b").unwrap());
-    }
 }

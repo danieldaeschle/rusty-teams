@@ -17,16 +17,22 @@ impl<R: Remote> SyncEngine<R> {
         let Ok(Some(team_thread_id)) = self.store.team_thread_id(team_id) else {
             return;
         };
-        let Ok(found) = self
+        let found = match self
             .remote
             .shared_reply_ids(&team_thread_id, channel_id)
             .await
-        else {
-            return;
+        {
+            Ok(found) => found,
+            Err(error) => {
+                log::debug!("replies shared to {channel_id} not read: {error}");
+                return;
+            }
         };
         let Ok(known) = self.store.shared_reply_ids(channel_id) else {
             return;
         };
+        // Only to tell whether anything changed: marking a known id again would change nothing, but
+        // it would still make the view build its rows again.
         let new: Vec<String> = found.into_iter().filter(|id| !known.contains(id)).collect();
         if new.is_empty() || self.store.mark_shared_replies(channel_id, &new).is_err() {
             return;

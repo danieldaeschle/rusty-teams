@@ -6720,6 +6720,15 @@ pub(crate) mod frames {
         visual.simulate_click(line.center(), Default::default());
         collect(&mut visual, Some(THREAD_PANE_TAG));
         assert!(visual.debug_bounds(THREAD_PANE_TAG).is_some());
+        // The thread of the post, not a thread of the reply: the channel reopens on it.
+        let open = visual.update(|_, cx| {
+            state
+                .read(cx)
+                .store
+                .meta("ui.thread_pane.demo-channel-1-2")
+                .unwrap()
+        });
+        assert_eq!(open.as_deref(), Some("i3"));
     }
 
     #[gpui_kit::test]

@@ -702,11 +702,36 @@ mod tests {
                 view.post_follow("i3", cx).is_some(),
                 "the post can be followed"
             );
+            // `i3r2` is in the rows (asserted above), so None is the guard and not a missing key.
             assert_eq!(
                 view.post_follow("i3r2", cx),
                 None,
                 "a reply has no follow state of its own, following it would write to Teams"
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn every_way_to_open_the_thread_of_a_shared_reply_opens_the_one_of_its_post(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::rows::Row;
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let key_of = |id: &str| {
+                rows.iter()
+                    .find_map(|row| match row {
+                        Row::Post(post) if post.root.key == id => {
+                            Some(super::super::render_env::thread_key(&post.root))
+                        }
+                        _ => None,
+                    })
+                    .expect("a post of that message")
+            };
+            // The right-click menu and the toolbar take the thread from here.
+            assert_eq!(key_of("i3r2"), "i3");
+            assert_eq!(key_of("i3"), "i3");
         });
     }
 

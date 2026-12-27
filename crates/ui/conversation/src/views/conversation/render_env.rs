@@ -35,6 +35,15 @@ use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 use crate::views::voice_note::voice_note_card;
 
+/// The thread a post of a Threads feed opens: its own, and for a reply that is also a post of the
+/// channel the one of its root.
+pub(super) fn thread_key(message: &MessageRow) -> String {
+    message
+        .reply_root
+        .clone()
+        .unwrap_or_else(|| message.key.clone())
+}
+
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
     pub app: Entity<AppState>,
@@ -348,7 +357,7 @@ impl RenderEnv {
                 if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
                     // The same as the toolbar: Teams has only Reply in thread on these posts.
                     menu.reply = None;
-                    let (view, key) = (view.clone(), message.key.clone());
+                    let (view, key) = (view.clone(), thread_key(message));
                     menu.open_thread = Some(Rc::new(move |window, cx| {
                         view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
                             .ok();
@@ -677,7 +686,7 @@ impl RenderEnv {
         let is_local = message_key.starts_with(PENDING_KEY_PREFIX)
             || message_key.starts_with(SCHEDULED_KEY_PREFIX);
         // A reply that was also sent to the channel is a post here, and its thread is its root's.
-        let root_key = post.root.reply_root.clone().unwrap_or(message_key);
+        let root_key = thread_key(&post.root);
         let open_thread = Some(
             self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                 this.open_thread(root_key, window, cx)
