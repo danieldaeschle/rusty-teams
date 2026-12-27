@@ -208,6 +208,7 @@ pub struct McpView {
     picker: Option<Scope>,
     port_input: Entity<InputState>,
     port_invalid: bool,
+    folder_invalid: bool,
     proxy_host_input: Entity<InputState>,
     proxy_host_invalid: bool,
     search_input: Entity<InputState>,
@@ -250,6 +251,7 @@ impl McpView {
             picker: None,
             port_input,
             port_invalid: false,
+            folder_invalid: false,
             proxy_host_input,
             proxy_host_invalid: false,
             search_input,
@@ -955,6 +957,100 @@ impl McpView {
             )
     }
 
+    fn add_attachment_folder(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        let owner = agent_api::handle(cx);
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let folder = cx
+                .background_executor()
+                .spawn(async move { AgentPolicy::attachment_folder(&path) })
+                .await;
+            this.update(cx, |this, cx| {
+                if agent_api::handle(cx) != owner {
+                    return;
+                }
+                this.folder_invalid = folder.is_none();
+                if let Some(folder) = folder {
+                    agent_api::update_policy(cx, |policy| {
+                        policy.attachment_folders.insert(folder);
+                    });
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn attachment_access(&self, policy: &AgentPolicy, cx: &mut Context<Self>) -> Div {
+        let recent = agent_api::recent_attachment_sends(cx);
+        v_flex()
+            .w_full()
+            .child(
+                toggle_row(
+                    "mcp-local-attachments",
+                    tr("settings.mcp.local_attachments"),
+                    tr("settings.mcp.local_warning"),
+                    theme::amber(),
+                    policy.send_local_attachments,
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    agent_api::update_policy(cx, |p| {
+                        p.send_local_attachments = !p.send_local_attachments
+                    });
+                })),
+            )
+            .when(
+                policy.send_local_attachments || !policy.attachment_folders.is_empty(),
+                |column| {
+                    column
+                        .child(control_row(
+                            tr("settings.mcp.allowed_folders"),
+                            tr("settings.mcp.folder_rules"),
+                            small_button("mcp-add-folder", tr("settings.mcp.add_folder")).on_click(
+                                cx.listener(|this, _, _, cx| this.add_attachment_folder(cx)),
+                            ),
+                        ))
+                        .when(self.folder_invalid, |column| {
+                            column.child(note_box(tr("settings.mcp.invalid_folder"), 0.))
+                        })
+                        .children(policy.attachment_folders.iter().enumerate().map(
+                            |(index, path)| {
+                                let folder = path.clone();
+                                control_row(
+                                    path.clone(),
+                                    "",
+                                    small_button(("mcp-remove-folder", index), tr("common.remove"))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            agent_api::update_policy(cx, |p| {
+                                                p.attachment_folders.remove(&folder);
+                                            });
+                                        })),
+                                )
+                            },
+                        ))
+                },
+            )
+            .when(!recent.is_empty(), |column| {
+                column
+                    .child(caption(tr("settings.mcp.recent_sends")))
+                    .children(recent.into_iter().map(|(writer, paths)| {
+                        note_box(v_flex().child(writer).children(paths), 0.)
+                    }))
+            })
+    }
+
     fn access_tab(&self, cx: &mut Context<Self>) -> Div {
         let policy = agent_api::policy(cx);
         let titles: HashMap<String, String> = candidates_from(self.app.read(cx))
@@ -1119,6 +1215,15 @@ impl McpView {
                                 }))
                                 .into_any_element()
                         };
+                        if id == "mcp-review" {
+                            return Some(
+                                v_flex()
+                                    .w_full()
+                                    .child(row)
+                                    .child(self.attachment_access(&policy, cx))
+                                    .into_any_element(),
+                            );
+                        }
                         Some(row)
                     }),
             )

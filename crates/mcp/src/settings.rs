@@ -109,6 +109,14 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("channels", serialize_access(&policy.channels)),
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
+        (
+            "send_local_attachments",
+            policy.send_local_attachments.to_string(),
+        ),
+        (
+            "attachment_folders",
+            serde_json::to_string(&policy.attachment_folders).unwrap_or_default(),
+        ),
         ("calendar", policy.calendar.to_string()),
         ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
@@ -144,6 +152,10 @@ fn parse(text: &str) -> AgentPolicy {
             "channels" => policy.channels = parse_access(value),
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
+            "send_local_attachments" => policy.send_local_attachments = flag,
+            "attachment_folders" => {
+                policy.attachment_folders = serde_json::from_str(value).unwrap_or_default()
+            }
             "calendar" => policy.calendar = flag,
             "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
@@ -182,6 +194,8 @@ mod tests {
             channels: Access::All,
             write: true,
             review: false,
+            send_local_attachments: true,
+            attachment_folders: BTreeSet::from(["/home/me/Reports, 2026".to_owned()]),
             calendar: true,
             calendar_details: true,
             transcripts: true,

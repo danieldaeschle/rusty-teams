@@ -781,9 +781,18 @@ pub fn expect_delivery(proposal_id: &str, outbox_id: &str, cx: &App) {
     }
 }
 
-pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &App) {
+pub fn recent_attachment_sends(cx: &App) -> Vec<(String, Vec<String>)> {
+    handle(cx)
+        .map(|api| api.read(cx).hub.recent_attachment_sends())
+        .unwrap_or_default()
+}
+
+pub fn settle_delivery(outbox_id: &str, result: mcp::DeliveryResult, cx: &mut App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.settle_delivery(outbox_id, result);
+        api.update(cx, |api, cx| {
+            api.hub.settle_delivery(outbox_id, result);
+            cx.notify();
+        });
     }
 }
 

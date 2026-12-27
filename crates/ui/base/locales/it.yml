@@ -549,6 +549,13 @@ settings:
     app_settings: "Impostazioni dell'app"
     app_settings_detail: "Il comando \"teams\" può leggere e modificare le impostazioni di questo dispositivo, ad esempio notifiche, tema, lingua, area geografica e controllo ortografico. Può anche chiudere l'app e installare gli aggiornamenti. Non può modificare ciò che è consentito qui"
     review: Controlla prima di inviare
+    local_attachments: "Invia file e immagini dalle cartelle consentite senza revisione"
+    local_warning: "Un agente ingannato può inviare file privati a tuo nome. Usa una cartella dedicata. Chi può scriverci può modificare ciò che viene inviato."
+    allowed_folders: "Cartelle consentite"
+    folder_rules: "Sono incluse le sottocartelle. Se l’elenco è vuoto, la revisione è sempre necessaria. Altrimenti deve essere disattivata o deve esserci un’autorizzazione temporanea attiva."
+    add_folder: "Aggiungi cartella"
+    invalid_folder: "Scegli una cartella accessibile. Sono escluse le cartelle nascoste, i percorsi sensibili e le radici delle unità."
+    recent_sends: "Invii recenti senza revisione su questo dispositivo"
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"
     running: "Gli agenti e il comando \"teams\" su questo computer possono raggiungere Rusty Teams"

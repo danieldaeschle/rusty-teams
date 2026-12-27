@@ -1,0 +1,20 @@
+---
+status: proposed
+date: 2026-12-28
+---
+
+# ADR 0112: Allow automatic sends from selected folders
+
+## Context
+
+[0071](0071-mcp-file-attachments.md) and [0093](0093-mcp-image-path.md) require a click for every local path. That protects against a misled agent but also stops unattended reports from a dedicated output folder.
+
+## Decision
+
+Keep that default. Allow an explicit exception for a local list of folders, shared by writers who can already send without review. Only the settings UI grants this permission. It is independent of which writer holds a temporary window. The exception applies to message attachments, including the CLI, and leaves channel file management unchanged.
+
+Save each folder’s canonical path when selected. Compare the path of the open file against those saved components. Check every attachment together, then recheck the saved policy with the existing upload and outbox checks. Keep the snapshot and size rules of 0071 and 0093.
+
+## Consequences
+
+Any program with write access can put sensitive data in an allowed folder. Rejecting hidden names, common secret locations and multiple hard links reduces risk but cannot identify sensitive contents. The warning recommends a dedicated folder. Recent confirmed sends appear only in the local settings view, using the existing bounded delivery history. Restarting clears that history and restores pending drafts for review.

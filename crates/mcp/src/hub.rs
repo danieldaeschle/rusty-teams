@@ -177,6 +177,20 @@ pub struct ForwardedFrom {
 }
 
 impl Proposal {
+    fn local_paths(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter_map(|file| file.path.as_deref())
+            .chain(self.images.iter().filter_map(|image| image.path.as_deref()))
+    }
+
+    fn may_skip_review(&self, state: &HubState) -> bool {
+        !needs_review(state, &self.conversation_id, self.writer.as_deref())
+            && self
+                .local_paths()
+                .all(|path| state.policy.allows_attachment(path))
+    }
+
     /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
     /// be edited there, and it stays a draft until Teams has taken it.
     pub fn goes_as_it_is(&self) -> bool {
@@ -1052,6 +1066,8 @@ struct Delivery {
     proposal_id: String,
     outbox_id: String,
     result: Option<DeliveryResult>,
+    // Only for the local settings view. Never put these paths in MCP events or on the wire.
+    local_attachments: Option<(String, Vec<String>)>,
 }
 
 /// The id Teams gave the message, when it told one, or why it was not sent.
@@ -1507,15 +1523,7 @@ impl AgentHub {
     }
 
     pub fn add_proposal(&self, new: NewProposal) -> Result<Proposal, String> {
-        // The app may read files the agent itself may not, so the user sees them before they leave.
-        let direct = new.direct
-            && new.files.iter().all(|file| file.path.is_none())
-            && new.images.iter().all(|image| image.path.is_none())
-            && !self.needs_review(&new.conversation_id, new.writer.as_deref());
-        if !direct && self.is_headless() {
-            return Err(NO_WINDOW.to_owned());
-        }
-        let proposal = Proposal {
+        let mut proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             reply_to_message_id: new.reply_to_message_id,
@@ -1534,8 +1542,12 @@ impl AgentHub {
             writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
-            direct,
+            direct: new.direct,
         };
+        proposal.direct = proposal.direct && proposal.may_skip_review(&self.lock());
+        if !proposal.direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         if is_uploading(&self.lock(), &proposal.conversation_id) {
             return Err(UPLOAD_RUNNING.to_owned());
         }
@@ -1698,7 +1710,7 @@ impl AgentHub {
         };
         let conversation_id = &proposal.conversation_id;
         effective_policy(&state).can_write(kind, conversation_id)
-            && !needs_review(&state, conversation_id, proposal.writer.as_deref())
+            && proposal.may_skip_review(&state)
     }
 
     /// Lets go of a draft that goes out without a review, as sent. Checked under the lock that
@@ -1736,7 +1748,7 @@ impl AgentHub {
             .into_iter()
             .any(|kind| policy.can_write(kind, conversation_id)),
         };
-        can_write && !needs_review(state, conversation_id, proposal.writer.as_deref())
+        can_write && proposal.may_skip_review(state)
     }
 
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
@@ -1824,8 +1836,21 @@ impl AgentHub {
         state.deliveries.push_back(Delivery {
             proposal_id: proposal_id.to_owned(),
             outbox_id: outbox_id.to_owned(),
+            local_attachments: None,
             result: None,
         });
+    }
+
+    /// Recent confirmed sends by path, with the writer identity used by write windows.
+    pub fn recent_attachment_sends(&self) -> Vec<(String, Vec<String>)> {
+        self.lock()
+            .deliveries
+            .iter()
+            .rev()
+            .filter(|delivery| matches!(delivery.result, Some(Ok(_))))
+            .filter_map(|delivery| delivery.local_attachments.clone())
+            .take(5)
+            .collect()
     }
 
     /// Does nothing for a message that no draft was tied to.
@@ -2979,6 +3004,20 @@ impl AgentHub {
         feedback: Option<String>,
         suppress_outcome: bool,
     ) {
+        if proposal.direct
+            && outcome == Outcome::Sent
+            && let Some(writer) = &proposal.writer
+            && let Some(delivery) = state
+                .deliveries
+                .iter_mut()
+                .rev()
+                .find(|d| d.proposal_id == proposal.id)
+        {
+            let paths: Vec<_> = proposal.local_paths().map(str::to_owned).collect();
+            if !paths.is_empty() {
+                delivery.local_attachments = Some((writer.clone(), paths));
+            }
+        }
         push_event(
             state,
             EventKind::ProposalResolved {
@@ -3060,7 +3099,7 @@ fn may_upload(state: &HubState, proposal: &Proposal, target: store::OutboxTarget
         .is_some_and(|current| current.id == proposal.id)
         && (!proposal.direct
             || (effective_policy(state).can_write(kind, conversation_id)
-                && !needs_review(state, conversation_id, proposal.writer.as_deref())))
+                && proposal.may_skip_review(state)))
 }
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
@@ -4455,7 +4494,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_with_a_path_is_never_direct() {
+    fn an_image_with_a_path_needs_review_by_default() {
         let policy = AgentPolicy {
             review: false,
             ..open_policy()

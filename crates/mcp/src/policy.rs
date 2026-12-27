@@ -36,6 +36,9 @@ pub struct AgentPolicy {
     pub channels: Access,
     pub write: bool,
     pub review: bool,
+    pub send_local_attachments: bool,
+    /// Canonical paths captured by the folder picker, never resolved again at send time.
+    pub attachment_folders: BTreeSet<String>,
     pub calendar: bool,
     pub calendar_details: bool,
     pub transcripts: bool,
@@ -68,6 +71,8 @@ impl Default for AgentPolicy {
             channels: Access::None,
             write: false,
             review: true,
+            send_local_attachments: false,
+            attachment_folders: BTreeSet::new(),
             calendar: false,
             calendar_details: false,
             transcripts: false,
@@ -103,7 +108,54 @@ pub fn normalize_allowed_host(raw: &str) -> Option<String> {
     (!authority.host().is_empty() && port_is_valid).then(|| host.to_owned())
 }
 
+pub(crate) fn sensitive(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    path.components().any(|part| match part {
+        Component::ParentDir => true,
+        Component::Normal(name) => {
+            let name = name.to_string_lossy().to_lowercase();
+            name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "keychains" | "keychain" | "credentials" | "id_rsa" | "id_ed25519"
+                )
+                || [".keychain", ".keychain-db", ".pem", ".p12", ".pfx", ".key"]
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix))
+        }
+        _ => false,
+    })
+}
+
 impl AgentPolicy {
+    /// The path comes from the open handle that supplied the bytes. Compare components
+    /// so a sibling like "reports-old" cannot match "reports".
+    pub(crate) fn allows_attachment(&self, path: &str) -> bool {
+        let path = std::path::Path::new(path);
+        self.send_local_attachments
+            && path.is_absolute()
+            && !sensitive(path)
+            && self.attachment_folders.iter().any(|folder| {
+                let folder = std::path::Path::new(folder);
+                folder.parent().is_some() && path.parent().is_some_and(|p| p.starts_with(folder))
+            })
+    }
+
+    /// Allow only the folder selected by the user. If it was a link, show and save its
+    /// target so redirecting that link later cannot grant another directory.
+    pub fn attachment_folder(path: &std::path::Path) -> Option<String> {
+        let real = path.canonicalize().ok()?;
+        let shown = real.to_str()?;
+        if !real.is_dir()
+            || real.parent().is_none()
+            || sensitive(&real)
+            || crate::without_hidden_characters(shown) != shown
+        {
+            return None;
+        }
+        Some(shown.strip_prefix(r"\\?\").unwrap_or(shown).to_owned())
+    }
+
     pub fn access(&self, kind: ConversationKind) -> &Access {
         match kind {
             ConversationKind::Chat | ConversationKind::Meeting => &self.chats,
