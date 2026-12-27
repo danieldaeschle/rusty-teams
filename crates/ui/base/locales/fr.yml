@@ -2538,6 +2538,7 @@ state:
     count_one: "%{count} réponse"
     count_other: "%{count} réponses"
     last_reply: "Dernière réponse %{time}"
+    replied_in_thread: "Réponse dans le fil de discussion :"
     from_one: "%{count} réponse de %{people}"
     from_other: "%{count} réponses de %{people}"
     two: "%{first} et %{second}"

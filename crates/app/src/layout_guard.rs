@@ -224,6 +224,7 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
+    use crate::views::jump_highlight::JUMP_TINT_TAG;
     use crate::views::message_actions::{
         MESSAGE_TOOLBAR_TAG, TOOLBAR_EDIT_TAG, TOOLBAR_REPLY_TAG, TOOLBAR_THREAD_TAG,
     };
@@ -261,7 +262,7 @@ pub(crate) mod frames {
         TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
         open_with_text_for_test,
     };
-    use crate::views::thread_post::THREAD_FOOTER_TAG;
+    use crate::views::thread_post::{THREAD_FOOTER_TAG, THREAD_REPLIED_IN_TAG};
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -6695,6 +6696,70 @@ pub(crate) mod frames {
         assert!(
             footer.right() <= pane.left() + px(INSET_TOLERANCE),
             "the channel column {footer:?} must end where the pane {pane:?} starts"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_line_of_a_shared_reply_ends_in_a_dots_inside_a_narrow_timeline(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(900.), px(820.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_REPLIED_IN_TAG));
+        let line = visual
+            .debug_bounds(THREAD_REPLIED_IN_TAG)
+            .expect("the line of the shared reply");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            line.right() <= timeline.right(),
+            "the line {line:?} must not run past the timeline {timeline:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_line_of_a_shared_reply_opens_the_thread_it_belongs_to(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_REPLIED_IN_TAG));
+        let line = visual
+            .debug_bounds(THREAD_REPLIED_IN_TAG)
+            .expect("the line of the shared reply");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            line.left() >= timeline.left() && line.right() <= timeline.right(),
+            "the line {line:?} must stay inside the timeline {timeline:?}"
+        );
+        visual.simulate_click(line.center(), Default::default());
+        collect(&mut visual, Some(THREAD_PANE_TAG));
+        assert!(visual.debug_bounds(THREAD_PANE_TAG).is_some());
+        // The thread of the post, not a thread of the reply: the channel reopens on it.
+        let open = visual.update(|_, cx| {
+            state
+                .read(cx)
+                .store
+                .meta("ui.thread_pane.demo-channel-1-2")
+                .unwrap()
+        });
+        assert_eq!(open.as_deref(), Some("i3"));
+        // The reply is shown in the pane the way a jump to it shows it.
+        collect(&mut visual, Some(JUMP_TINT_TAG));
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).unwrap();
+        let tint = visual
+            .debug_bounds(JUMP_TINT_TAG)
+            .expect("the reply is highlighted");
+        assert!(
+            tint.left() >= pane.left(),
+            "the highlight {tint:?} is in the pane {pane:?}, not on the post in the channel"
         );
     }
 

@@ -2538,6 +2538,7 @@ state:
     count_one: "%{count} відповідь"
     count_other: "Відповідей: %{count}"
     last_reply: "Остання відповідь %{time}"
+    replied_in_thread: "Відповідь у гілці:"
     from_one: "%{count} відповідь · %{people}"
     from_other: "Відповідей: %{count} · %{people}"
     two: "%{first} і %{second}"

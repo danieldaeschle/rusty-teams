@@ -126,6 +126,8 @@ pub(crate) struct Fake {
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) delta_items: Mutex<Vec<Message>>,
     pub(crate) thread_replies: Mutex<Vec<Message>>,
+    /// What the channel feed names as sent to the channel as well; none makes the feed fail.
+    pub(crate) feed_shared_replies: Mutex<Option<Vec<String>>>,
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
@@ -1560,6 +1562,18 @@ impl Remote for Handle {
             gate.notified().await;
         }
         Ok(self.link_pages.lock().unwrap().clone())
+    }
+
+    async fn shared_reply_ids(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<Vec<String>> {
+        self.record(format!("channel_feed {team_thread_id} {channel_id}"));
+        match self.feed_shared_replies.lock().unwrap().clone() {
+            Some(shared_reply_ids) => Ok(shared_reply_ids),
+            None => unsupported(),
+        }
     }
 
     async fn message_emotions(

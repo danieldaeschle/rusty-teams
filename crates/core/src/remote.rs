@@ -675,6 +675,16 @@ pub trait Remote {
         Err(Error::Unsupported("chat service reactions"))
     }
 
+    /// Ids of the replies of a Threads channel that were also sent to the channel: Graph does not
+    /// tell, the feed of the Teams web client does.
+    async fn shared_reply_ids(
+        &self,
+        _team_thread_id: &str,
+        _channel_id: &str,
+    ) -> Result<Vec<String>> {
+        Err(Error::Unsupported("replies shared to a channel"))
+    }
+
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
         Err(Error::Unsupported("link previews"))
     }
@@ -1926,6 +1936,16 @@ impl Remote for Graph {
                 newest_message_id,
                 page_size,
             )
+            .await?)
+    }
+
+    async fn shared_reply_ids(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<Vec<String>> {
+        Ok(Pins::new(self.session())
+            .shared_reply_ids(team_thread_id, channel_id)
             .await?)
     }
 

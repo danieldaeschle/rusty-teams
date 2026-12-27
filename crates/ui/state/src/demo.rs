@@ -1322,6 +1322,8 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
     let _ = store.upsert_messages(&threads_channel_messages());
+    // Jonas sent this reply to the channel as well, so it is a post of the channel too.
+    let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.upsert_messages(&meeting_link_messages());

@@ -26,6 +26,7 @@ mod proposals;
 mod read_horizons;
 mod reminders;
 mod search;
+mod shared_replies;
 mod sidebar;
 mod store;
 mod sync_state;
