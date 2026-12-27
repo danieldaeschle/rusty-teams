@@ -25,6 +25,8 @@ pub struct CallParticipantsSnapshot {
     pub call_id: u64,
     pub title: String,
     pub can_invite: bool,
+    /// A call of two, which becomes a group call with the first person added.
+    pub direct: bool,
     pub can_manage: bool,
     pub can_lower_hands: bool,
     pub can_admit: bool,
@@ -109,6 +111,7 @@ impl AppState {
             call_id: call.id,
             title: model.title.clone(),
             can_invite: model.can_invite(),
+            direct: call.model.kind == super::model::CallKind::Direct,
             can_manage: model.can_manage(),
             can_lower_hands: model.can_lower_hands(),
             can_admit: model.can_admit(),

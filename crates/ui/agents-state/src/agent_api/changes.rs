@@ -14,7 +14,7 @@ use mcp::{
     MeetingAnswer, ReviewedChange, StatusChange, StatusChoice, TeamsSource,
 };
 use state::call::features::TransferCandidate;
-use state::call::model::TileState;
+use state::call::model::{CallKind, TileState};
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
@@ -60,7 +60,11 @@ pub fn action_label(change: &ReviewedChange) -> String {
             CallParticipantAction::Remove { .. } => "common.remove",
             CallParticipantAction::Admit { .. } => "common.admit",
             CallParticipantAction::Deny { .. } => "common.deny",
-            CallParticipantAction::Set { .. } => "common.save",
+            // One change is on the button, more of them are in the lines above it.
+            CallParticipantAction::Set { .. } => match changes_of_participants(action)[..] {
+                [change] => change,
+                _ => "common.save",
+            },
         },
     })
 }
@@ -433,6 +437,9 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         let (outcome, feedback) = if applied {
             (ChangeOutcome::Done, None)
         } else {
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
+            });
             (
                 ChangeOutcome::Stale,
                 Some("the call or participants changed".to_owned()),
@@ -518,60 +525,55 @@ fn mention_names(people: &[mcp::ProposalMention]) -> String {
 }
 
 fn call_participants_detail(call_title: &str, action: &CallParticipantAction) -> String {
-    let mut lines = Vec::new();
-    if !call_title.is_empty() {
-        lines.push(call_title.to_owned());
-    }
-    match action {
+    let (people, everyone) = match action {
         CallParticipantAction::Add { people }
         | CallParticipantAction::Remove { people }
-        | CallParticipantAction::Deny { people } => lines.push(mention_names(people)),
-        CallParticipantAction::Admit { people, everyone } => {
-            lines.push(if *everyone {
-                "Everyone in lobby".to_owned()
-            } else {
-                mention_names(people)
-            });
-        }
-        CallParticipantAction::Set {
-            people,
-            everyone,
-            muted,
-            hand,
-            spotlight,
-            role,
-        } => {
-            lines.push(if *everyone {
-                "Everyone in call".to_owned()
-            } else {
-                mention_names(people)
-            });
-            let mut changes = Vec::new();
-            if *muted == Some(true) {
-                changes.push("mute");
-            }
-            if *hand == Some(false) {
-                changes.push("lower hand");
-            }
-            if let Some(spot) = spotlight {
-                changes.push(if *spot {
-                    "spotlight on"
-                } else {
-                    "spotlight off"
-                });
-            }
-            if let Some(role) = role {
-                changes.push(match role {
-                    CallParticipantRole::Presenter => "role: presenter",
-                    CallParticipantRole::Attendee => "role: attendee",
-                });
-            }
-            if !changes.is_empty() {
-                lines.push(changes.join(", "));
-            }
-        }
-    }
+        | CallParticipantAction::Deny { people } => (people, false),
+        CallParticipantAction::Admit { people, everyone }
+        | CallParticipantAction::Set {
+            people, everyone, ..
+        } => (people, *everyone),
+    };
+    let who = if everyone {
+        tr("calls.options.choice.everyone")
+    } else {
+        mention_names(people)
+    };
+    let title = (!call_title.is_empty()).then(|| call_title.to_owned());
+    let changes = (changes_of_participants(action).into_iter().map(tr)).collect::<Vec<_>>();
+    let changes = (!changes.is_empty()).then(|| changes.join(", "));
+    let lines: Vec<String> = title.into_iter().chain([who]).chain(changes).collect();
     lines.join("\n")
+}
+
+fn changes_of_participants(action: &CallParticipantAction) -> Vec<&'static str> {
+    let CallParticipantAction::Set {
+        muted,
+        hand,
+        spotlight,
+        role,
+        ..
+    } = action
+    else {
+        return Vec::new();
+    };
+    let spotlight = spotlight.map(|on| {
+        if on {
+            "calls.organizer.spotlight"
+        } else {
+            "calls.organizer.stop_spotlight"
+        }
+    });
+    let role = role.map(|role| match role {
+        CallParticipantRole::Presenter => "calls.organizer.make_presenter",
+        CallParticipantRole::Attendee => "calls.organizer.make_attendee",
+    });
+    let muted = (*muted == Some(true)).then_some("calls.organizer.mute");
+    let hand = (*hand == Some(false)).then_some("calls.chrome.lower_hand");
+    [muted, hand, spotlight, role]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn resolve_call_mri(
@@ -603,7 +605,11 @@ fn apply_call_participants(
     let model = &call.model;
     match action {
         CallParticipantAction::Add { people } => {
-            if !model.can_invite() || people.is_empty() {
+            // Each person added to a call of two would open a group of its own.
+            if !model.can_invite()
+                || people.is_empty()
+                || people.len() > 1 && model.kind == CallKind::Direct
+            {
                 return false;
             }
             let candidates: Vec<TransferCandidate> = people
@@ -860,6 +866,29 @@ mod tests {
         assert_eq!(off.internal_message, "Away");
         let text = detail(&ReviewedChange::SetAbsence(change)).unwrap();
         assert!(text.starts_with("Away\n"), "{text}");
+    }
+
+    #[test]
+    fn a_card_for_people_in_a_call_says_what_it_does() {
+        use mcp::{CallParticipantAction, CallParticipantRole};
+        let card = |muted, role| ReviewedChange::CallParticipants {
+            call_id: 1,
+            call_title: "Standup".to_owned(),
+            action: CallParticipantAction::Set {
+                people: Vec::new(),
+                everyone: true,
+                muted,
+                hand: None,
+                spotlight: None,
+                role,
+            },
+        };
+        let one = card(Some(true), None);
+        assert_eq!(action_label(&one), "Mute");
+        assert_eq!(detail(&one).unwrap(), "Standup\nEveryone\nMute");
+        let two = card(Some(true), Some(CallParticipantRole::Attendee));
+        assert_eq!(action_label(&two), "Save");
+        assert!(detail(&two).unwrap().ends_with("Mute, Make attendee"));
     }
 
     #[gpui_kit::test]

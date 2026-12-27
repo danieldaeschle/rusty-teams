@@ -722,6 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
+    card_outdated: "通話或其中的人員已變更。未執行任何動作。"
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"
     call_elsewhere: "您已在另一個組織的通話中"

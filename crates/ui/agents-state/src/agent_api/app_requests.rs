@@ -259,6 +259,7 @@ fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
         "call_id": snapshot.call_id,
         "title": snapshot.title,
         "can_invite": snapshot.can_invite,
+        "direct": snapshot.direct,
         "can_manage": snapshot.can_manage,
         "can_lower_hands": snapshot.can_lower_hands,
         "can_admit": snapshot.can_admit,

@@ -3123,6 +3123,11 @@ impl Commands {
         if !snapshot["can_invite"].as_bool().unwrap_or(false) {
             return Err(Failure::argument("you cannot invite people to this call"));
         }
+        if snapshot["direct"] == true && asked.people.len() > 1 {
+            return Err(Failure::argument(
+                "this is a call of two: add one person, then the others",
+            ));
+        }
         let current = snapshot["participants"].as_array();
         let known = self.known_people()?;
         let people = self.named(asked.people, |id| {
