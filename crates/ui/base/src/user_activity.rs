@@ -129,6 +129,12 @@ pub fn activity_change(
     (current != previous).then_some(current)
 }
 
+/// For a start without a window: never active, and never a change.
+pub fn nobody_there() -> watch::Receiver<bool> {
+    static NEVER: std::sync::OnceLock<watch::Sender<bool>> = std::sync::OnceLock::new();
+    NEVER.get_or_init(|| watch::channel(false).0).subscribe()
+}
+
 /// Whether the user is here, for the presence: waits as long as the user chose, and `Never` counts
 /// as here even before any input.
 pub fn track_presence(input: Arc<UserInput>) -> watch::Receiver<bool> {

@@ -82,10 +82,6 @@ const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
 const NO_WINDOW_MARKER: &str = "no-window.lock";
 
-pub struct NoWindow;
-
-impl Global for NoWindow {}
-
 #[derive(Default)]
 struct Arguments {
     demo: bool,
@@ -403,9 +399,9 @@ fn main() {
                 std::process::exit(1);
             }
             if marker.is_file() {
-                eprintln!(
-                    "Rusty Teams is already running without a window for this account; quit it first to open a window"
-                );
+                app_desktop::message::show(&app_base::ui_locale::tr(
+                    "errors.app.runs_without_window",
+                ));
                 std::process::exit(1);
             }
             return;
@@ -435,6 +431,10 @@ fn main() {
     #[cfg(windows)]
     if !arguments.demo {
         console_starter::keep_beside_app();
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if arguments.no_window {
+        browser::open_no_windows();
     }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
@@ -605,12 +605,9 @@ fn main() {
             mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
-            if arguments.no_window {
-                cx.set_global(NoWindow);
-            }
             if mode.capabilities().mcp_agents {
                 agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
-                agent_api::set_headless(cx, arguments.no_window);
+                agent_api::follow_state(&state, cx);
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
@@ -667,10 +664,10 @@ fn main() {
                 .detach();
             }
             #[cfg(target_os = "linux")]
-            if !arguments.demo {
+            if !arguments.demo && !arguments.no_window {
                 linux_install::start(cx);
             }
-            if !arguments.demo {
+            if !arguments.demo && !arguments.no_window {
                 linux_update::start(cx);
             }
             if !arguments.autostart && !arguments.no_window {

@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} şuna: %{excerpt}"
   not_in_contacts: "%{name} (kişilerinizde değil)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams bu bilgisayarda penceresiz çalışıyor. Önce kapatın (teams app quit), sonra yeniden başlatın."
   gifs_disabled: GIF'ler kuruluş tarafından devre dışı bırakıldı
   core:
     cannot_write: "dosya yazılamıyor: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "teslim başarısız oldu: %{error}"
     exited_with_code: "%{code} koduyla çıktı"
   browser:
+    no_window: "bu başlatma oturum açma penceresi açmaz. Rusty Teams'i bir kez pencereyle başlatın"
     no_browser: "%{endpoint} üzerinde tarayıcı yok"
     chrome_not_found: "chrome bulunamadı: %{error}"
     environment: "Windows ortamı okunamıyor: %{error}"

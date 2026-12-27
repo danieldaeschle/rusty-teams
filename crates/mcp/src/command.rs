@@ -175,7 +175,7 @@ impl IntoResponse for Failure {
             "invalid_argument" => StatusCode::BAD_REQUEST,
             "not_found" | "unknown_command" => StatusCode::NOT_FOUND,
             "unavailable" => StatusCode::BAD_GATEWAY,
-            "access_off" => StatusCode::FORBIDDEN,
+            "access_off" | "no_window" => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let body = json!({"error": {"code": self.code, "message": self.message}});
@@ -230,6 +230,15 @@ async fn answer(
 }
 
 async fn run_command(commands: &Commands, noun: &str, verb: &str, body: &str) -> Answer {
+    dispatched(commands, noun, verb, body)
+        .await
+        .map_err(|failure| match failure.message.as_str() {
+            crate::hub::NO_WINDOW => Failure::new("no_window", failure.message),
+            _ => failure,
+        })
+}
+
+async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> Answer {
     match (noun, verb) {
         ("app", "status") => commands.status(),
         ("app", "quit") => commands.control_app(AppRequest::Quit).await,
@@ -1049,7 +1058,7 @@ impl Commands {
             "running": true,
             "version": env!("CARGO_PKG_VERSION"),
             "connected": self.source.connected(),
-            "signed_in": self.source.me_id().is_some(),
+            "signed_in": self.source.me_id().is_some() && !self.hub.sign_in_needed(),
             "headless": self.hub.is_headless(),
             "allowed": {
                 "chats": access_word(&policy.chats),

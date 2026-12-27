@@ -21,8 +21,8 @@ pub use hub::{
     AbsenceChange, AgentHub, AppAnswer, AppRequest, AppSession, CallNow, CaptionLine,
     ChangeOutcome, ChangeProposal, ChosenMeeting, DeliveryResult, DraftPerson, Event, EventKind,
     FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk, MeetingAnswer, MeetingEdit,
-    MeetingForward, MeetingOutcome, MeetingProposal, MeetingResponse, MessageAction, NewChatDraft,
-    NewProposal, NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage,
+    MeetingForward, MeetingOutcome, MeetingProposal, MeetingResponse, MessageAction, NO_WINDOW,
+    NewChatDraft, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalFile, ProposalImage,
     ProposalMention, ReactionOutcome, ReactionProposal, ReviewedChange, Revision, StatusChange,
     StatusChoice, UiEvent, Wakeup, stored_attachments,
 };

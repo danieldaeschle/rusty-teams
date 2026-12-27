@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams działa na tym komputerze bez okna. Najpierw zakończ go (teams app quit), a potem uruchom ponownie."
   gifs_disabled: "GIF-y są wyłączone przez organizację"
   core:
     cannot_write: "nie można zapisać pliku: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "dostarczanie nie powiodło się: %{error}"
     exited_with_code: "zakończono z kodem %{code}"
   browser:
+    no_window: "to uruchomienie nie otwiera okna logowania. Uruchom raz Rusty Teams z oknem"
     no_browser: "brak przeglądarki pod %{endpoint}"
     chrome_not_found: "nie znaleziono Chrome: %{error}"
     environment: "nie można odczytać środowiska Windows: %{error}"

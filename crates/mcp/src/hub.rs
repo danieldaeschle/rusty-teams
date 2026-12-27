@@ -1001,8 +1001,9 @@ struct Delivery {
 pub type DeliveryResult = Result<Option<String>, String>;
 
 const DELIVERIES_KEPT: usize = 100;
-const HEADLESS_REVIEW_REFUSED: &str =
-    "Rusty Teams runs without a window, so changes that need a review are turned off";
+/// For everything a person would have to confirm or look at.
+pub const NO_WINDOW: &str =
+    "Rusty Teams runs without a window, so nobody can confirm or see this there";
 
 pub struct AgentHub {
     state: Mutex<HubState>,
@@ -1013,6 +1014,7 @@ pub struct AgentHub {
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
     headless: std::sync::atomic::AtomicBool,
+    sign_in_needed: std::sync::atomic::AtomicBool,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
     epoch: String,
 }
@@ -1030,6 +1032,7 @@ impl AgentHub {
             store,
             ui,
             headless: std::sync::atomic::AtomicBool::new(false),
+            sign_in_needed: std::sync::atomic::AtomicBool::new(false),
             epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
@@ -1037,6 +1040,16 @@ impl AgentHub {
     pub fn set_headless(&self, headless: bool) {
         self.headless
             .store(headless, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_sign_in_needed(&self, needed: bool) {
+        self.sign_in_needed
+            .store(needed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn sign_in_needed(&self) -> bool {
+        self.sign_in_needed
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn is_headless(&self) -> bool {
@@ -1443,7 +1456,7 @@ impl AgentHub {
             && new.images.iter().all(|image| image.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         if !direct && self.is_headless() {
-            return Err(HEADLESS_REVIEW_REFUSED.to_owned());
+            return Err(NO_WINDOW.to_owned());
         }
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -2080,7 +2093,7 @@ impl AgentHub {
     ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         if !direct && self.is_headless() {
-            return Err(HEADLESS_REVIEW_REFUSED.to_owned());
+            return Err(NO_WINDOW.to_owned());
         }
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -2531,7 +2544,7 @@ impl AgentHub {
         session_id: Option<String>,
     ) -> Result<MeetingProposal, String> {
         if self.is_headless() {
-            return Err(HEADLESS_REVIEW_REFUSED.to_owned());
+            return Err(NO_WINDOW.to_owned());
         }
         let mut state = self.lock();
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
@@ -2624,7 +2637,7 @@ impl AgentHub {
         agent: Option<String>,
     ) -> Result<ChangeProposal, String> {
         if self.is_headless() {
-            return Err(HEADLESS_REVIEW_REFUSED.to_owned());
+            return Err(NO_WINDOW.to_owned());
         }
         let mut state = self.lock();
         if state.pending_changes.len() >= MAX_PENDING_CHANGES {
@@ -5099,7 +5112,7 @@ mod tests {
                 Some("claude".to_owned()),
             )
             .unwrap_err();
-        assert_eq!(err, HEADLESS_REVIEW_REFUSED);
+        assert_eq!(err, NO_WINDOW);
 
         let direct = hub
             .add_proposal(NewProposal {

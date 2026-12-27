@@ -188,10 +188,22 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
 
 pub use mcp::normalize_allowed_host;
 
-pub fn set_headless(cx: &App, headless: bool) {
-    if let Some(api) = cx.try_global::<AgentApiHandle>().map(|it| &it.0) {
-        api.read(cx).hub.set_headless(headless);
-    }
+/// Tells the hub what this start can do and whether Teams wants a new sign-in.
+pub fn follow_state(state: &Entity<AppState>, cx: &mut App) {
+    let Some(hub) = cx
+        .try_global::<AgentApiHandle>()
+        .map(|api| api.0.read(cx).hub.clone())
+    else {
+        return;
+    };
+    hub.set_headless(state.read(cx).mode.no_window);
+    let tell = move |state: &AppState| {
+        let needed = state.connection == crate::backend::ConnectionState::LoginRequired;
+        hub.set_sign_in_needed(needed);
+    };
+    tell(state.read(cx));
+    cx.observe(state, move |state, cx| tell(state.read(cx)))
+        .detach();
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {

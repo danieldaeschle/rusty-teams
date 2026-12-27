@@ -3231,6 +3231,8 @@ agent_api:
   reaction_to: "%{glyph} إلى: %{excerpt}"
   not_in_contacts: "%{name} (غير موجود في جهات اتصالك)"
 errors:
+  app:
+    runs_without_window: "يعمل Rusty Teams على هذا الكمبيوتر بدون نافذة. أغلقه أولاً (teams app quit) ثم أعد تشغيله."
   gifs_disabled: "تم تعطيل ملفات GIF بواسطة المنظمة"
   core:
     cannot_write: "لا يمكن كتابة الملف: %{error}"
@@ -3314,6 +3316,7 @@ errors:
     delivery_failed: "فشل التسليم: %{error}"
     exited_with_code: "خرج بكود %{code}"
   browser:
+    no_window: "لا يفتح هذا التشغيل نافذة لتسجيل الدخول. شغّل Rusty Teams مرة واحدة بنافذة"
     no_browser: "لا يوجد متصفح على %{endpoint}"
     chrome_not_found: "لم يتم العثور على chrome: %{error}"
     environment: "لا يمكن قراءة بيئة Windows: %{error}"

@@ -48,6 +48,15 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
+    let no_window = app.read(cx).mode.no_window;
+    if no_window
+        && matches!(
+            request,
+            AppRequest::Show { .. } | AppRequest::Join(_) | AppRequest::AskToRun { .. }
+        )
+    {
+        return Err(mcp::NO_WINDOW.to_owned());
+    }
     if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
@@ -84,7 +93,12 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                 let Some(changed) = device_settings::changed(&current, key, wanted) else {
                     return Value::Null;
                 };
-                cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                // The notification centre saves them, and it comes with the window.
+                if no_window {
+                    device_settings::save(&state.store, &changed);
+                } else {
+                    cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                }
                 json!({"key": key, "value": shown(wanted)})
             }));
         }

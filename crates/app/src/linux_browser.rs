@@ -108,6 +108,7 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::SessionTaken(port) => {
             tr_with("errors.browser.session_taken", &[("port", &number(port))])
         }
+        BrowserError::NoWindow => tr("errors.browser.no_window"),
         BrowserError::Http(detail) => tr_with("errors.browser.http", &[("error", detail)]),
         BrowserError::Cdp(detail) => tr_with("errors.browser.devtools", &[("error", detail)]),
         BrowserError::Parse(detail) => tr_with("errors.browser.parse", &[("error", detail)]),

@@ -126,6 +126,7 @@ impl AccountSession {
         let mode = Mode {
             demo: arguments.demo,
             read_only: arguments.read_only,
+            no_window: arguments.no_window,
             demo_sync: arguments.demo_sync,
             context,
             needs_email_prompt,
@@ -230,8 +231,12 @@ impl AccountSession {
             self.account.clone(),
             self.store.clone(),
             transport,
-            !arguments.read_only && self.mode.capabilities().work_presence,
-            user_activity::track_presence(user_input.clone()),
+            !arguments.read_only && !arguments.no_window && self.mode.capabilities().work_presence,
+            if arguments.no_window {
+                user_activity::nobody_there()
+            } else {
+                user_activity::track_presence(user_input.clone())
+            },
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
@@ -387,7 +392,7 @@ impl SessionEvents {
     }
 
     pub fn forward(self, state: Entity<AppState>, cx: &mut App) {
-        let no_window = cx.try_global::<crate::NoWindow>().is_some();
+        let no_window = state.read(cx).mode.no_window;
         let SessionEvents {
             mut receiver,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
