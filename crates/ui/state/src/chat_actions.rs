@@ -447,6 +447,7 @@ impl AppState {
                 &teams_core::chat_picture_key(&url),
                 crate::data::avatar_state_from("image/jpeg", picture.jpeg, false),
             );
+            self.release_retired_avatar_textures(cx);
             chat.picture_url = Some(url);
             chat.picture_known = true;
             let _ = self.store.upsert_chats(std::slice::from_ref(&chat));

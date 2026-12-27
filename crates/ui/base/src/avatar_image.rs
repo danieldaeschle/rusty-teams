@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{App, RenderImage};
@@ -10,12 +11,14 @@ const MAX_TEXTURES: usize = 8;
 const SOURCE_SIDE: u32 = 240;
 const SOURCE_LIMIT: u32 = 2 * SOURCE_SIDE;
 pub const TEXTURE_MARGIN: u32 = 2;
+static NEXT_AVATAR_USE: AtomicU64 = AtomicU64::new(1);
 
 pub struct AvatarPhoto {
     bytes: Vec<u8>,
     textures: Mutex<Vec<(u32, Arc<RenderImage>)>>,
     decoding: Mutex<HashSet<u32>>,
     failed: Mutex<HashSet<u32>>,
+    last_used: AtomicU64,
 }
 
 pub struct Texture {
@@ -47,10 +50,32 @@ impl AvatarPhoto {
             textures: Mutex::new(Vec::new()),
             decoding: Mutex::new(HashSet::new()),
             failed: Mutex::new(HashSet::new()),
+            last_used: AtomicU64::new(NEXT_AVATAR_USE.fetch_add(1, Ordering::Relaxed)),
         })
     }
 
+    pub fn touch(&self) {
+        self.last_used.store(
+            NEXT_AVATAR_USE.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub fn last_used(&self) -> u64 {
+        self.last_used.load(Ordering::Relaxed)
+    }
+
+    /// Drains all cached GPU textures so the caller can drop them from window sprite atlases
+    /// when this avatar is replaced or evicted.
+    pub fn take_textures(&self) -> Vec<Arc<RenderImage>> {
+        self.textures
+            .lock()
+            .map(|mut textures| textures.drain(..).map(|(_, image)| image).collect())
+            .unwrap_or_default()
+    }
+
     pub fn cached_texture(&self, side: u32) -> Option<Texture> {
+        self.touch();
         let mut textures = self.textures.lock().ok()?;
         let position = textures.iter().position(|(cached, _)| *cached == side)?;
         let entry = textures.remove(position);
@@ -63,6 +88,7 @@ impl AvatarPhoto {
     }
 
     pub fn schedule_texture(self: &Arc<Self>, side: u32, cx: &mut App) {
+        self.touch();
         if self
             .textures
             .lock()
@@ -131,6 +157,7 @@ impl AvatarPhoto {
     }
 
     pub fn texture(&self, side: u32) -> Option<Texture> {
+        self.touch();
         let mut textures = self.textures.lock().ok()?;
         if let Some(position) = textures.iter().position(|(cached, _)| *cached == side) {
             let entry = textures.remove(position);
@@ -340,5 +367,23 @@ mod tests {
         assert_eq!(evicted.id, first_id);
         assert!(photo.cached_texture(20).is_none());
         assert!(photo.cached_texture(99).is_some());
+    }
+
+    #[test]
+    fn take_textures_drains_cached_textures_and_touch_advances_last_used() {
+        let first = AvatarPhoto::from_bytes(solid_jpeg(48, 48)).unwrap();
+        let second = AvatarPhoto::from_bytes(solid_jpeg(48, 48)).unwrap();
+        assert!(second.last_used() > first.last_used());
+        let tex_24 = first.texture(24).unwrap().image.id;
+        let tex_48 = first.texture(48).unwrap().image.id;
+        assert!(first.last_used() > second.last_used());
+        let drained: Vec<_> = first
+            .take_textures()
+            .into_iter()
+            .map(|img| img.id)
+            .collect();
+        assert_eq!(drained, vec![tex_24, tex_48]);
+        assert!(first.cached_texture(24).is_none());
+        assert!(first.take_textures().is_empty());
     }
 }
