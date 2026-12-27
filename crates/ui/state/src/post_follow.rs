@@ -67,6 +67,12 @@ fn resolve_follow(
     known.or_else(|| stored.and_then(stored_follow))
 }
 
+/// Whether the channel feed already said something about following this thread (also that Teams
+/// has none), so `getrcmetadata` has nothing to add.
+fn feed_knows_follow(record: Option<&store::ThreadStateRecord>) -> bool {
+    record.is_some_and(|record| record.follow.is_some())
+}
+
 /// Whether a thread has replies the feed marked unread: its newest reply is above the bookmark
 /// Teams writes when a reply is marked unread (the bookmark is gone once the thread is read).
 pub fn thread_has_unread(record: &store::ThreadStateRecord, newest_reply_id: i64) -> bool {
@@ -90,8 +96,9 @@ impl AppState {
         resolve_follow(None, stored.as_ref())
     }
 
-    /// The roots of the threads of a channel that Teams says are followed, by the last channel feed
-    /// read. A thread of the channel that is not in it (older than its page) is not listed.
+    /// The roots of the threads of a channel that Teams said are followed when the channel feed was
+    /// last read for them. A cache: a thread that has since left the newest page of the feed keeps
+    /// the state it had, so it may be listed although it was unfollowed on another device.
     pub fn followed_thread_roots(&self, channel_id: &str) -> Vec<String> {
         self.store
             .thread_states(channel_id)
@@ -125,7 +132,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let key = post_key(channel_id, root_id);
-        if !self.post_follows.requested.insert(key) {
+        let stored = self.store.thread_state(channel_id, root_id).ok().flatten();
+        if feed_knows_follow(stored.as_ref()) || !self.post_follows.requested.insert(key) {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -218,8 +226,8 @@ mod tests {
     use teams_core::PostFollowState;
 
     use super::{
-        follow_failure, follow_label, follow_notice, post_followed, resolve_follow, stored_follow,
-        thread_has_unread,
+        feed_knows_follow, follow_failure, follow_label, follow_notice, post_followed,
+        resolve_follow, stored_follow, thread_has_unread,
     };
 
     fn record(follow: Option<i64>, unread_after: Option<i64>) -> store::ThreadStateRecord {
@@ -243,6 +251,20 @@ mod tests {
         );
         assert_eq!(stored_follow(&record(None, None)), None);
         assert_eq!(stored_follow(&record(Some(99), None)), None);
+    }
+
+    #[test]
+    fn a_thread_the_feed_said_something_about_needs_no_metadata_request() {
+        assert!(feed_knows_follow(Some(&record(Some(2), None))));
+        assert!(
+            feed_knows_follow(Some(&record(Some(0), None))),
+            "Teams has none: also known"
+        );
+        assert!(
+            !feed_knows_follow(Some(&record(None, Some(40)))),
+            "markers only"
+        );
+        assert!(!feed_knows_follow(None));
     }
 
     #[test]

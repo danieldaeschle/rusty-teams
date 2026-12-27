@@ -1011,6 +1011,12 @@ async fn the_feed_is_not_read_for_a_posts_channel() {
     assert!(engine.store().thread_states(CHANNEL).unwrap().is_empty());
 }
 
+/// The first page of the channel holds no post, so a sync cannot bring a reply by itself and only
+/// the feed can make the view hear of something.
+fn without_bootstrap_reply(fake: &Fake) {
+    *fake.channel_pages.lock().unwrap() = vec![Vec::new()];
+}
+
 fn thread_state(root: &str, follow: chatsvc::FeedFollow) -> chatsvc::ThreadState {
     chatsvc::ThreadState {
         root_id: root.to_owned(),
@@ -1024,6 +1030,7 @@ fn thread_state(root: &str, follow: chatsvc::FeedFollow) -> chatsvc::ThreadState
 async fn the_first_sync_of_a_threads_channel_reads_the_feed_once_even_without_a_reply() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
     make_threaded(&engine);
     *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
     *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
@@ -1044,6 +1051,7 @@ async fn the_first_sync_of_a_threads_channel_reads_the_feed_once_even_without_a_
 async fn a_feed_that_failed_is_read_again_by_the_next_sync_without_a_reply() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
     make_threaded(&engine);
     *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
     engine.fetch_newer(CHANNEL).await.unwrap();
@@ -1065,6 +1073,7 @@ async fn the_state_of_the_threads_in_the_feed_is_stored_replaced_and_announced()
     use chatsvc::PostFollowState::{ExplicitFollow, ImplicitFollow};
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
     make_threaded(&engine);
     *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
     *fake.feed_threads.lock().unwrap() = vec![
@@ -1159,5 +1168,49 @@ async fn an_unchanged_feed_does_not_announce_again_and_a_follow_the_feed_leaves_
     assert_eq!(
         with_feed, alone,
         "an unchanged feed announces nothing of its own"
+    );
+}
+
+#[tokio::test]
+async fn a_feed_that_fails_after_a_good_read_is_read_again_by_a_sync_without_a_reply() {
+    use chatsvc::FeedFollow;
+    use chatsvc::PostFollowState::ImplicitFollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() =
+        vec![thread_state("1100", FeedFollow::State(ImplicitFollow))];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 1);
+
+    // The next sync brings a reply and the feed fails: the state stays as it was.
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "the reply made it ask, and it failed");
+
+    // A sync after that brings nothing, and the feed is asked again because the last read failed.
+    *fake.delta_items.lock().unwrap() = Vec::new();
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() = vec![chatsvc::ThreadState {
+        unread_after: Some(99),
+        ..thread_state("1100", FeedFollow::State(ImplicitFollow))
+    }];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 3, "read again without a reply");
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(
+        stored[0].unread_after,
+        Some(99),
+        "and the new state is stored"
+    );
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        feed_calls(&fake),
+        3,
+        "once it worked, a sync without a reply leaves it"
     );
 }

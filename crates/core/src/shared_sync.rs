@@ -31,6 +31,7 @@ impl<R: Remote> SyncEngine<R> {
             Ok(feed) => feed,
             Err(error) => {
                 log::debug!("feed of a channel not read: {error}");
+                self.forget_feed_read(channel_id);
                 return;
             }
         };
@@ -66,14 +67,23 @@ impl<R: Remote> SyncEngine<R> {
             })
             .collect();
         let stated = self.store.upsert_thread_states(channel_id, &states);
-        // Only a read that was stored counts as read; a failed write is tried again by the next sync.
+        // Only a read that was stored counts as read. After a failed read or a failed write the
+        // channel is read again by the next sync, also one without a reply.
         if marked.is_ok() && stated.is_ok() {
             if let Ok(mut read) = self.feed_read.lock() {
                 read.insert(channel_id.to_owned());
             }
+        } else {
+            self.forget_feed_read(channel_id);
         }
         if marked.unwrap_or(false) || stated.unwrap_or(false) {
             self.announce(channel_id, true);
+        }
+    }
+
+    fn forget_feed_read(&self, channel_id: &str) {
+        if let Ok(mut read) = self.feed_read.lock() {
+            read.remove(channel_id);
         }
     }
 }

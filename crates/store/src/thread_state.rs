@@ -29,7 +29,11 @@ impl Store {
         if states.is_empty() {
             return Ok(false);
         }
-        let known = self.thread_states(conversation_id)?;
+        // Read, merge and write in one transaction on the one writing connection: two refreshes of
+        // a channel cannot merge against a state the other has already replaced.
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        let known = read_states(&transaction, conversation_id)?;
         let changed: Vec<ThreadStateRecord> = states
             .iter()
             .map(|state| {
@@ -46,8 +50,6 @@ impl Store {
         if changed.is_empty() {
             return Ok(false);
         }
-        let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
         {
             let mut upsert = transaction.prepare(
                 "INSERT INTO thread_state (conversation_id, root_id, follow, seen_reply_id, unread_after)
@@ -94,22 +96,29 @@ impl Store {
 
     pub fn thread_states(&self, conversation_id: &str) -> Result<Vec<ThreadStateRecord>> {
         let connection = self.read()?;
-        let mut statement = connection.prepare(
-            "SELECT root_id, follow, seen_reply_id, unread_after FROM thread_state
-             WHERE conversation_id = ?1 ORDER BY root_id",
-        )?;
-        let states = statement
-            .query_map(params![conversation_id], |row| {
-                Ok(ThreadStateRecord {
-                    root_id: row.get(0)?,
-                    follow: row.get(1)?,
-                    seen_reply_id: row.get(2)?,
-                    unread_after: row.get(3)?,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(states)
+        read_states(&connection, conversation_id)
     }
+}
+
+fn read_states(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<Vec<ThreadStateRecord>> {
+    let mut statement = connection.prepare(
+        "SELECT root_id, follow, seen_reply_id, unread_after FROM thread_state
+         WHERE conversation_id = ?1 ORDER BY root_id",
+    )?;
+    let states = statement
+        .query_map(params![conversation_id], |row| {
+            Ok(ThreadStateRecord {
+                root_id: row.get(0)?,
+                follow: row.get(1)?,
+                seen_reply_id: row.get(2)?,
+                unread_after: row.get(3)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(states)
 }
 
 #[cfg(test)]
