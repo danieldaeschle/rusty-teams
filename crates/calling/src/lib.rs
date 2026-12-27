@@ -103,6 +103,7 @@ pub mod video_send;
 pub mod voice_bands;
 mod voice_file;
 pub mod voice_high_pass;
+mod voice_meter;
 pub mod voice_recording;
 pub mod wav_dump;
 #[cfg(target_os = "linux")]
