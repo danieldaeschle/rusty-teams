@@ -87,7 +87,6 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
-    running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
     demo: bool,
@@ -187,19 +186,10 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
     }
 }
 
-pub fn set_allowed_host(store: &Store, raw_host: &str) -> Result<(), String> {
-    let normalized = if raw_host.trim().is_empty() {
-        None
-    } else {
-        Some(
-            mcp::normalize_allowed_host(raw_host)
-                .ok_or_else(|| format!("invalid --allowed-host value: {raw_host:?}"))?,
-        )
-    };
-    let mut policy = mcp::load_policy(store);
-    policy.allowed_host = normalized;
-    mcp::save_policy(store, &policy);
-    Ok(())
+pub fn set_headless(cx: &App, headless: bool) {
+    if let Some(api) = cx.try_global::<AgentApiHandle>().map(|it| &it.0) {
+        api.read(cx).hub.set_headless(headless);
+    }
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
@@ -226,7 +216,6 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
-        running_host: None,
         generation: 0,
         reinstall_note: None,
         demo,
@@ -1230,8 +1219,7 @@ impl AgentApi {
         match (wanted, &self.status) {
             (false, ServerStatus::Off) => {}
             (false, _) => self.stop_server(cx),
-            (true, ServerStatus::Running(port))
-                if *port == policy.port && self.running_host == policy.allowed_host => {}
+            (true, ServerStatus::Running(port)) if *port == policy.port => {}
             (true, _) => self.start_server(cx),
         }
     }
@@ -1241,7 +1229,6 @@ impl AgentApi {
         if let Some(server) = self.server.take() {
             drop(runtime::spawn(server.shutdown()));
         }
-        self.running_host = None;
         self.status = ServerStatus::Off;
         cx.notify();
     }
@@ -1255,9 +1242,7 @@ impl AgentApi {
             self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
         }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
-        let policy = self.hub.policy();
-        let port = policy.port;
-        let host = policy.allowed_host;
+        let port = self.hub.policy().port;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
@@ -1270,7 +1255,7 @@ impl AgentApi {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.finish_start(generation, port, host, result, cx)
+                this.finish_start(generation, port, result, cx)
             })
             .ok();
         })
@@ -1282,7 +1267,6 @@ impl AgentApi {
         &mut self,
         generation: u64,
         port: u16,
-        host: Option<String>,
         result: Result<ServerHandle, mcp::ServerError>,
         cx: &mut Context<Self>,
     ) {
@@ -1298,7 +1282,6 @@ impl AgentApi {
                     println!("mcp: {} token={}", endpoint_url(port), self.token);
                 }
                 self.server = Some(server);
-                self.running_host = host;
                 self.status = ServerStatus::Running(port);
             }
             Err(mcp::ServerError::PortInUse { port }) => {

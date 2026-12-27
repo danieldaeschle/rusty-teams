@@ -1030,6 +1030,8 @@ impl Commands {
             "running": true,
             "version": env!("CARGO_PKG_VERSION"),
             "connected": self.source.connected(),
+            "signed_in": self.source.me_id().is_some(),
+            "headless": self.hub.is_headless(),
             "allowed": {
                 "chats": access_word(&policy.chats),
                 "channels": access_word(&policy.channels),

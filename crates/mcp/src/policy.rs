@@ -53,8 +53,6 @@ pub struct AgentPolicy {
     pub runs: bool,
     /// Read and change the settings of the app on this device.
     pub settings: bool,
-    /// Optional extra hostname (for a user's own reverse proxy, #690).
-    pub allowed_host: Option<String>,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -78,29 +76,9 @@ impl Default for AgentPolicy {
             calls: false,
             runs: false,
             settings: false,
-            allowed_host: None,
             granted: BTreeSet::new(),
         }
     }
-}
-
-/// Strips an optional `http://` or `https://` scheme and trailing slash from a reverse-proxy
-/// hostname, lowercasing the result. Returns `None` when empty or invalid.
-pub fn normalize_allowed_host(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let without_scheme = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-        .unwrap_or(&lower);
-    let host = without_scheme.trim_end_matches('/');
-    if host.is_empty()
-        || host.contains(['/', '?', '#', '@'])
-        || host.chars().any(|ch| ch.is_whitespace() || ch.is_control())
-    {
-        return None;
-    }
-    Some(host.to_owned())
 }
 
 impl AgentPolicy {
@@ -319,24 +297,5 @@ mod tests {
             policy.readable_ids(ConversationKind::Chat, ["a", "b", "c"]),
             ["a", "c"]
         );
-    }
-
-    #[test]
-    fn normalize_allowed_host_cleans_and_rejects_invalid_values() {
-        assert_eq!(
-            normalize_allowed_host("HTTPS://Teams.Example.com/"),
-            Some("teams.example.com".to_owned())
-        );
-        assert_eq!(
-            normalize_allowed_host("teams.example.com:8443"),
-            Some("teams.example.com:8443".to_owned())
-        );
-        assert_eq!(normalize_allowed_host(""), None);
-        assert_eq!(
-            normalize_allowed_host("https://teams.example.com/mcp"),
-            None
-        );
-        assert_eq!(normalize_allowed_host("user@teams.example.com"), None);
-        assert_eq!(normalize_allowed_host("teams.example.com?a=1"), None);
     }
 }

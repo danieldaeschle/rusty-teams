@@ -80,6 +80,11 @@ const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
+const NO_WINDOW_MARKER: &str = "no-window.lock";
+
+pub struct NoWindow;
+
+impl Global for NoWindow {}
 
 #[derive(Default)]
 struct Arguments {
@@ -91,7 +96,6 @@ struct Arguments {
     account: Option<String>,
     read_only: bool,
     no_window: bool,
-    allowed_host: Option<String>,
     database: Option<PathBuf>,
     endpoint: Option<String>,
     open_target: Option<OpenTarget>,
@@ -132,10 +136,6 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
             "--no-window" => arguments.no_window = true,
-            "--allowed-host" => match input.next() {
-                Some(host) => arguments.allowed_host = Some(host),
-                None => return Err("--allowed-host requires a hostname".into()),
-            },
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
             }
@@ -394,8 +394,26 @@ fn main() {
             |launch| single_instance::claim(&name, relaunched, launch),
             single_instance::queue_command,
         );
+        let marker = data_path(NO_WINDOW_MARKER);
         if claimed == Claim::Forwarded {
+            if arguments.no_window {
+                eprintln!(
+                    "Rusty Teams is already running for this account; quit it first to start with --no-window"
+                );
+                std::process::exit(1);
+            }
+            if marker.is_file() {
+                eprintln!(
+                    "Rusty Teams is already running without a window for this account; quit it first to open a window"
+                );
+                std::process::exit(1);
+            }
             return;
+        }
+        if arguments.no_window {
+            let _ = std::fs::write(&marker, std::process::id().to_string());
+        } else {
+            let _ = std::fs::remove_file(&marker);
         }
         sign_out_notice = sign_out::finish_pending(&account);
         // A browser of its own cannot sign in with the email the change is for.
@@ -420,12 +438,6 @@ fn main() {
     }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
-    if let Some(raw_host) = arguments.allowed_host.as_deref()
-        && let Err(error) = agent_api::set_allowed_host(&store, raw_host)
-    {
-        eprintln!("{error}");
-        std::process::exit(2);
-    }
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)
         .ok()
@@ -510,6 +522,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
             cx.on_app_quit(move |cx| {
+                if arguments.no_window {
+                    let _ = std::fs::remove_file(data_path(NO_WINDOW_MARKER));
+                }
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
                 let states = loaded_orgs::handle(cx)
@@ -579,8 +594,12 @@ fn main() {
             mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
+            if arguments.no_window {
+                cx.set_global(NoWindow);
+            }
             if mode.capabilities().mcp_agents {
                 agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
+                agent_api::set_headless(cx, arguments.no_window);
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
@@ -878,9 +897,7 @@ mod tests {
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
 
-        let headless = parse(&["--no-window", "--allowed-host", "teams.example.com"]).unwrap();
+        let headless = parse(&["--no-window"]).unwrap();
         assert!(headless.no_window);
-        assert_eq!(headless.allowed_host.as_deref(), Some("teams.example.com"));
-        assert!(parse(&["--allowed-host"]).is_err());
     }
 }

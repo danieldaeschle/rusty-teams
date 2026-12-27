@@ -36,34 +36,22 @@ pub struct AuthState {
 
 impl AuthState {
     pub fn allowed_hosts(&self) -> Vec<String> {
-        let mut hosts: Vec<String> = LOOPBACK_HOSTS
+        LOOPBACK_HOSTS
             .iter()
             .map(|host| format!("{host}:{}", self.port))
-            .collect();
-        if let Some(extra) = self.hub.policy().allowed_host {
-            hosts.push(extra);
-        }
-        hosts
+            .collect()
     }
 
     pub fn allowed_origins(&self) -> Vec<String> {
-        let mut origins: Vec<String> = LOOPBACK_HOSTS
-            .iter()
-            .map(|host| format!("http://{host}:{}", self.port))
-            .collect();
-        if let Some(extra) = self.hub.policy().allowed_host {
-            origins.push(format!("https://{extra}"));
-            origins.push(format!("http://{extra}"));
-        }
-        origins
+        self.allowed_hosts()
+            .into_iter()
+            .map(|authority| format!("http://{authority}"))
+            .collect()
     }
 
     fn host_allowed(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, HOST).is_some_and(|host| {
-            self.allowed_hosts()
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(host))
-        })
+        header_text(headers, HOST)
+            .is_some_and(|host| self.allowed_hosts().iter().any(|allowed| allowed == host))
     }
 
     fn origin_allowed(&self, headers: &HeaderMap) -> bool {
@@ -72,7 +60,7 @@ impl AuthState {
             Some(origin) => origin.to_str().is_ok_and(|origin| {
                 self.allowed_origins()
                     .iter()
-                    .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+                    .any(|allowed| allowed == origin)
             }),
         }
     }
@@ -200,18 +188,5 @@ mod tests {
             ..auth()
         };
         assert!(!without_token.token_valid(&headers(&[(AUTHORIZATION, "Bearer ")])));
-    }
-
-    #[test]
-    fn extra_allowed_host_allows_proxy_host_and_origin() {
-        let state = auth();
-        state.hub.set_policy(crate::AgentPolicy {
-            enabled: true,
-            allowed_host: Some("teams.example.com".to_owned()),
-            ..crate::AgentPolicy::default()
-        });
-        assert!(state.host_allowed(&headers(&[(HOST, "teams.example.com")])));
-        assert!(state.origin_allowed(&headers(&[(ORIGIN, "https://teams.example.com")])));
-        assert!(!state.host_allowed(&headers(&[(HOST, "other.example.com")])));
     }
 }
