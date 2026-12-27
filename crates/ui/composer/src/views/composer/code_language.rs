@@ -42,7 +42,11 @@ impl Composer {
         self.detect_code_languages(window, cx);
     }
 
-    fn insert_missing_code_headers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn insert_missing_code_headers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tokens: Vec<_> = self
             .input
             .read(cx)
@@ -96,20 +100,30 @@ impl Composer {
         self.manual_code_headers
             .retain(|id| live_headers.iter().any(|(_, live)| live == id));
 
+        let ranges = (!live_headers.is_empty()).then(|| self.draft.line_ranges());
         let mut detected_any = false;
         for (at, token_id) in live_headers {
             if self.manual_code_headers.contains(&token_id) {
                 continue;
             }
-            let line = self.draft.line_at(at);
-            let current = match self.draft.lines().get(line) {
+            let Some(block) = self.draft.code_block_at(at) else {
+                continue;
+            };
+            let current = match self.draft.lines().get(block.start) {
                 Some(LineKind::Code(lang)) => lang.clone(),
                 _ => continue,
             };
-            let Some(code) = self.draft.code_block_text(at) else {
+            let Some(ranges) = ranges.as_ref() else {
                 continue;
             };
-            let detected = teams_core::detect_code_language(&code).map(|lang| lang.id.to_owned());
+            let start = ranges[block.start].start;
+            let max_end = ranges[block.end - 1].end;
+            let mut end = max_end.min(start + 4100);
+            while end < max_end && !self.draft.text().is_char_boundary(end) {
+                end += 1;
+            }
+            let code = &self.draft.text()[start..end];
+            let detected = teams_core::detect_code_language(code).map(|lang| lang.id.to_owned());
             if detected != current {
                 self.draft.set_code_language(at, detected);
                 let edits = self.draft.take_edits();
@@ -268,17 +282,17 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.insert_missing_code_headers(window, cx);
+        let language = (id != PLAIN_LANGUAGE).then(|| id.to_owned());
+        self.draft.set_code_language(at, language);
         if let Some(token_id) = self.code_header_token_at(at, cx) {
             self.manual_code_headers.insert(token_id);
         }
-        let language = (id != PLAIN_LANGUAGE).then(|| id.to_owned());
-        self.draft.set_code_language(at, language);
         self.code_language_menu = None;
         self.commit(None, window, cx);
         cx.notify();
     }
 
-    fn code_header_token_at(&self, at: usize, cx: &App) -> Option<String> {
+    pub(super) fn code_header_token_at(&self, at: usize, cx: &App) -> Option<String> {
         let block = self.draft.code_block_at(at)?;
         let start = self.draft.line_ranges().get(block.start)?.start;
         self.input

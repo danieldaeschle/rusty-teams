@@ -6753,6 +6753,21 @@ two https://c.d"
         typist.type_text(" pub fn extra() {}");
         assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
     }
+
+    #[gpui_kit::test]
+    fn an_explicit_plaintext_fence_stays_plain_text(cx: &mut TestAppContext) {
+        let mut plain = markdown_typist(cx);
+        plain.type_text("```plaintext");
+        plain.press("shift-enter");
+        plain.type_text("fn main() { println!(\"hi\"); }");
+        assert!(
+            plain
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(None))
+        );
+    }
 }
 
 // Dictation apps such as Spokenly paste only when the focused element is a text field.

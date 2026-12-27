@@ -665,11 +665,23 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         let before = self.draft.clone();
+        let fence_line = before.line_at(cursor.saturating_sub(1));
+        let explicit_plain_fence = before
+            .line_ranges()
+            .get(fence_line)
+            .and_then(|range| before.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         let Some((cursor, style)) = self.draft.convert_typed(cursor) else {
             self.draft.take_edits();
             return false;
         };
         self.finish_conversion(before, cursor, window, cx);
+        if explicit_plain_fence && let Some(token_id) = self.code_header_token_at(cursor, cx) {
+            self.manual_code_headers.insert(token_id);
+            if let Some(last) = self.history.last_mut() {
+                last.manual_code_headers = self.manual_code_headers.clone();
+            }
+        }
         self.pending_style = (!style.is_empty()).then_some(style);
         true
     }
@@ -910,10 +922,25 @@ impl Composer {
         if !selection.is_empty() {
             return false;
         }
+        let line = self.draft.line_at(selection.start);
+        let explicit_plain_fence = self
+            .draft
+            .line_ranges()
+            .get(line)
+            .and_then(|range| self.draft.text().get(range.clone()))
+            .is_some_and(teams_core::is_explicit_plain_fence);
         match self.draft.break_line(selection.start, shift) {
             Some(cursor) => {
                 self.draft.link_word_ending_at(selection.start);
                 self.commit(Some(cursor), window, cx);
+                if explicit_plain_fence
+                    && let Some(token_id) = self.code_header_token_at(cursor, cx)
+                {
+                    self.manual_code_headers.insert(token_id);
+                    if let Some(last) = self.history.last_mut() {
+                        last.manual_code_headers = self.manual_code_headers.clone();
+                    }
+                }
                 true
             }
             None => false,

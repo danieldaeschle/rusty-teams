@@ -172,6 +172,7 @@ pub use default_reactions::{
     store_account_default_reactions,
 };
 pub use download::LibraryFile;
+pub use draft::is_explicit_plain_fence;
 pub use draft::{
     CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, FONT_COLORS, FormatState,
     HIGHLIGHT_COLORS, INDENT_PIXELS, LineKind, MAX_DEPTH, MAX_INDENT, Mark, MarkKind, OBJECT_MARK,
