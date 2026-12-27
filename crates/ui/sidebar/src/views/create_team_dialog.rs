@@ -23,6 +23,8 @@ struct CreateTeamForm {
     description: Entity<InputState>,
     privacy: TeamPrivacy,
     creating: bool,
+    /// Teams has the team: another click must not ask for a second one.
+    created: bool,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -42,6 +44,7 @@ impl CreateTeamForm {
             description,
             privacy: TeamPrivacy::Private,
             creating: false,
+            created: false,
             error: None,
             _subscriptions: subscriptions,
         }
@@ -63,7 +66,7 @@ impl CreateTeamForm {
     }
 
     fn can_create(&self, cx: &App) -> bool {
-        !self.creating && can_create_team(&self.name.read(cx).value())
+        !self.creating && !self.created && can_create_team(&self.name.read(cx).value())
     }
 
     /// The dialog stays until Teams answers: it may refuse the name.
@@ -84,6 +87,7 @@ impl CreateTeamForm {
             let created = created.await;
             let told = form.update_in(cx, |form, window, cx| {
                 form.creating = false;
+                form.created = created.is_ok();
                 form.error = created.as_ref().err().cloned();
                 if let Ok(channel_id) = &created {
                     window.close_dialog(cx);

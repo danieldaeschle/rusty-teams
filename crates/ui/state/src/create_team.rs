@@ -1,5 +1,7 @@
 //! "Create team": offered only where the organization lets the user create teams.
 
+use std::sync::Arc;
+
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::*;
 use teams_core::{CreateTeamOutcome, MAX_TEAM_NAME_LENGTH, TeamPrivacy};
@@ -46,7 +48,8 @@ impl AppState {
         let Some(engine) = self.engine.clone().filter(|_| !self.team_creation_known) else {
             return;
         };
-        let receiver = runtime::spawn(async move { engine.team_creation().await });
+        let asked = engine.clone();
+        let receiver = runtime::spawn(async move { asked.team_creation().await });
         cx.spawn(async move |this, cx| {
             let creation = match receiver.await {
                 Ok(Ok(creation)) => creation,
@@ -57,6 +60,14 @@ impl AppState {
                 Err(_) => return,
             };
             this.update(cx, |state, cx| {
+                // An answer for the organization that was open before.
+                if !state
+                    .engine
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &engine))
+                {
+                    return;
+                }
                 state.team_creation = creation;
                 state.team_creation_known = true;
                 cx.emit(AppEvent::Sidebar);

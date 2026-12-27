@@ -3405,6 +3405,8 @@ impl AppState {
                     .is_some_and(|previous| !Arc::ptr_eq(previous, &engine))
                 {
                     self.cancel_org_foreground_operations();
+                    self.team_creation = None;
+                    self.team_creation_known = false;
                 }
                 self.engine = Some(engine);
                 if !self.custom_emoji.is_empty() {

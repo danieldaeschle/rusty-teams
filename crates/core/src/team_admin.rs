@@ -217,8 +217,10 @@ impl<R: Remote> SyncEngine<R> {
                 check_name,
             })
             .await?;
-        if let CreateTeamOutcome::Created { group_id, .. } = &outcome {
-            self.show_joined_team(group_id.as_deref()).await?;
+        // Without the group: a team that was left meanwhile stays off the list, and nothing that
+        // fails here can hide that Teams created it.
+        if let CreateTeamOutcome::Created { .. } = &outcome {
+            self.show_joined_team(None).await?;
         }
         Ok(outcome)
     }
