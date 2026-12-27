@@ -896,6 +896,9 @@ impl ImageViewer {
             .pr(px(SIDE_PADDING))
             .gap(px(12.))
             .items_center()
+            .when(!window.is_fullscreen(), |header| {
+                header.window_control_area(WindowControlArea::Drag)
+            })
             .child(sender_heading(
                 &self.app.read(cx).directory,
                 sender_id.as_deref(),
@@ -905,6 +908,7 @@ impl ImageViewer {
             .child(
                 h_flex()
                     .flex_none()
+                    .occlude()
                     .gap(px(2.))
                     .items_center()
                     .child(control_button(
@@ -1888,6 +1892,20 @@ mod tests {
                 .expect("an image on the clipboard");
             let decoded = image::load_from_memory(copied.bytes()).unwrap();
             assert_eq!((decoded.width(), decoded.height()), (60, 30));
+        }
+
+        #[gpui_kit::test]
+        fn resizing_window_keeps_viewer_open_and_updates_stage(cx: &mut TestAppContext) {
+            let opened = open(cx, false);
+            let mut visual = VisualTestContext::from_window(opened.handle, cx);
+            visual.run_until_parked();
+            let initial_stage = visual.update(|window, _| ImageViewer::stage_size(window));
+            visual.simulate_resize(size(px(800.), px(600.)));
+            visual.run_until_parked();
+            let resized_stage = visual.update(|window, _| ImageViewer::stage_size(window));
+            assert_eq!(opened.closes.get(), 0);
+            assert!(resized_stage.0 > initial_stage.0);
+            assert!(resized_stage.1 > initial_stage.1);
         }
     }
 }
