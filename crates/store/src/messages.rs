@@ -407,6 +407,33 @@ impl Store {
         Ok(messages)
     }
 
+    /// How many messages the newest page needs to reach back to `message_id`, itself included.
+    /// 0 when it is not stored or takes more than `limit`.
+    pub fn messages_back_to(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        limit: usize,
+    ) -> Result<usize> {
+        let connection = self.read()?;
+        let count: i64 = connection
+            .prepare_cached(
+                "SELECT COUNT(*) FROM (
+                     SELECT 1 FROM messages
+                     WHERE conversation_id = ?1 AND (created_at, message_id) >= (
+                         SELECT created_at, message_id FROM messages
+                         WHERE conversation_id = ?1 AND message_id = ?2
+                     ) LIMIT ?3
+                 )",
+            )?
+            .query_row(
+                params![conversation_id, message_id, limit as i64 + 1],
+                |row| row.get(0),
+            )?;
+        let count = count as usize;
+        Ok(if count > limit { 0 } else { count })
+    }
+
     pub fn messages_between(
         &self,
         conversation_id: &str,
