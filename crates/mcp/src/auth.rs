@@ -36,17 +36,26 @@ pub struct AuthState {
 
 impl AuthState {
     pub fn allowed_hosts(&self) -> Vec<String> {
-        LOOPBACK_HOSTS
+        let mut hosts: Vec<String> = LOOPBACK_HOSTS
             .iter()
             .map(|host| format!("{host}:{}", self.port))
-            .collect()
+            .collect();
+        if let Some(extra) = self.hub.policy().allowed_host {
+            hosts.push(extra);
+        }
+        hosts
     }
 
     pub fn allowed_origins(&self) -> Vec<String> {
-        self.allowed_hosts()
-            .into_iter()
-            .map(|authority| format!("http://{authority}"))
-            .collect()
+        let mut origins: Vec<String> = LOOPBACK_HOSTS
+            .iter()
+            .map(|host| format!("http://{host}:{}", self.port))
+            .collect();
+        if let Some(extra) = self.hub.policy().allowed_host {
+            origins.push(format!("https://{extra}"));
+            origins.push(format!("http://{extra}"));
+        }
+        origins
     }
 
     fn host_allowed(&self, headers: &HeaderMap) -> bool {
@@ -188,5 +197,18 @@ mod tests {
             ..auth()
         };
         assert!(!without_token.token_valid(&headers(&[(AUTHORIZATION, "Bearer ")])));
+    }
+
+    #[test]
+    fn extra_allowed_host_allows_proxy_host_and_origin() {
+        let state = auth();
+        state.hub.set_policy(crate::AgentPolicy {
+            enabled: true,
+            allowed_host: Some("teams.example.com".to_owned()),
+            ..crate::AgentPolicy::default()
+        });
+        assert!(state.host_allowed(&headers(&[(HOST, "teams.example.com")])));
+        assert!(state.origin_allowed(&headers(&[(ORIGIN, "https://teams.example.com")])));
+        assert!(!state.host_allowed(&headers(&[(HOST, "other.example.com")])));
     }
 }

@@ -53,6 +53,8 @@ pub struct AgentPolicy {
     pub runs: bool,
     /// Read and change the settings of the app on this device.
     pub settings: bool,
+    /// Optional extra hostname (for a user's own reverse proxy, #690).
+    pub allowed_host: Option<String>,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
 }
@@ -76,9 +78,25 @@ impl Default for AgentPolicy {
             calls: false,
             runs: false,
             settings: false,
+            allowed_host: None,
             granted: BTreeSet::new(),
         }
     }
+}
+
+/// Strips an optional `http://` or `https://` scheme and trailing slash from a reverse-proxy
+/// hostname. Returns `None` when empty or containing spaces or path segments.
+pub fn normalize_allowed_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = without_scheme.trim_end_matches('/');
+    if host.is_empty() || host.contains('/') || host.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(host.to_owned())
 }
 
 impl AgentPolicy {
