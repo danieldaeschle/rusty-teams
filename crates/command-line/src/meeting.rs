@@ -202,6 +202,24 @@ pub enum ParticipantRole {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ShareVerb {
+    /// The screens and windows you can share in the call.
+    List,
+    /// Shares one of them. You confirm it in the app.
+    Start {
+        /// Its `id` in `share list`.
+        source: String,
+        /// With the sound of the computer, only for this share.
+        #[arg(long)]
+        sound: bool,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Stops sharing.
+    Stop,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ParticipantVerb {
     /// People in the call that runs now, or waiting in its lobby.
     List,
@@ -509,6 +527,34 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
     };
     let call = client.ask("call", verb, &request).await?;
     printer.single(&call, fields)
+}
+
+pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        ShareVerb::List => {
+            let mut answer = client.ask("share", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                format!("{}  {}", text_of(item, "id"), text_of(item, "title"))
+            })?;
+            printer.end(None)
+        }
+        ShareVerb::Start {
+            source,
+            sound,
+            review,
+        } => {
+            let asked = json!({"source": source, "sound": sound});
+            write::run(&client, ["share", "start"], &asked, &review, printer).await
+        }
+        ShareVerb::Stop => {
+            let answer = client.ask("share", "stop", &json!({})).await?;
+            printer.single(&answer, fields)
+        }
+    }
 }
 
 pub async fn participant(verb: ParticipantVerb, printer: &mut Printer) -> Result<(), Failure> {

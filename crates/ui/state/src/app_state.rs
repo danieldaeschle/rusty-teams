@@ -464,6 +464,8 @@ pub struct AppState {
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
+    /// The call has the sound choice of one share, not the saved one.
+    pub(crate) call_share_sound_once: bool,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
@@ -968,6 +970,7 @@ impl AppState {
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
+            call_share_sound_once: false,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
             account_sounds: None,

@@ -722,7 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows bloque la caméra pour les applications de bureau. Autorisez-la dans les paramètres Windows, sous Confidentialité et sécurité > Caméra."
   notice:
-    card_outdated: "L'appel ou ses participants ont changé. Rien n'a été fait."
+    card_outdated: "Cette carte n'est plus à jour. Rien n'a été fait."
     not_connected: Pas encore connecté à Teams
     already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"

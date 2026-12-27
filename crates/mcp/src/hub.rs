@@ -348,6 +348,12 @@ pub enum AppRequest {
     Report,
     /// The running call, or null.
     Get,
+    /// The screens and windows the running call can share, or null. `refresh` lists them anew,
+    /// and `listed` in the answer changes when that is done.
+    ShareSources {
+        refresh: bool,
+    },
+    StopShare,
     /// The participants of the running call, or null.
     CallParticipants,
     Leave,
@@ -528,6 +534,15 @@ pub enum ReviewedChange {
     /// Of the chat it waits in: its people ring.
     Call {
         video: bool,
+    },
+    /// Shares a screen or window in the active call; outdated if the call or the window changes.
+    CallShare {
+        call_id: u64,
+        call_title: String,
+        source_id: String,
+        source_title: String,
+        screen: bool,
+        sound: bool,
     },
     /// Changes to the active call's participants; outdated if the call or people change.
     CallParticipants {
@@ -2735,7 +2750,7 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    /// Marks any pending call-participant cards whose `call_id` no longer matches `active_call_id`
+    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`
     /// as stale so they cannot act on another call.
     pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
         let mut expired = Vec::new();
@@ -2746,6 +2761,7 @@ impl AgentHub {
                 let stale = matches!(
                     &state.pending_changes[i].change,
                     ReviewedChange::CallParticipants { call_id, .. }
+                        | ReviewedChange::CallShare { call_id, .. }
                         if Some(*call_id) != active_call_id
                 );
                 if stale {

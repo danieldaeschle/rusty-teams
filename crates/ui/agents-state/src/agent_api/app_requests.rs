@@ -3,7 +3,7 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::{CallParticipantsSnapshot, CallSummary};
+use state::call::summary::{CallParticipantsSnapshot, CallSummary, ShareSnapshot};
 use state::notify::settings as device_settings;
 use store::Store;
 
@@ -117,6 +117,13 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return Ok(super::agent_runs::ask_to_run(&app, request, cx));
         }
         AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
+        AppRequest::ShareSources { refresh } => {
+            let state = app.read(cx);
+            if *refresh {
+                state.list_share_sources();
+            }
+            return Ok((state.share_snapshot()).map_or(Value::Null, share_json));
+        }
         AppRequest::CallParticipants => {
             let snapshot = app.read(cx).call_participants_snapshot();
             return serde_json::to_value(snapshot.map(participants_json))
@@ -141,7 +148,17 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
-            AppRequest::CallParticipants => None,
+            AppRequest::ShareSources { .. } | AppRequest::CallParticipants => None,
+            AppRequest::StopShare => {
+                let summary = state.call_summary();
+                if summary.is_some() {
+                    state.stop_call_share(cx);
+                }
+                summary.map(|summary| CallSummary {
+                    sharing: false,
+                    ..summary
+                })
+            }
             AppRequest::Leave => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -235,6 +252,21 @@ fn orgs(orgs: &app_base::orgs::Orgs) -> Value {
         })
     });
     items.collect()
+}
+
+fn share_json(share: ShareSnapshot) -> Value {
+    let sources = share
+        .sources
+        .into_iter()
+        .map(|source| json!({"id": source.id, "kind": source.kind, "title": source.title}));
+    json!({
+        "call_id": share.call_id,
+        "title": share.title,
+        "can_share": share.can_share,
+        "portal": share.portal,
+        "listed": share.listed,
+        "sources": sources.collect::<Vec<_>>(),
+    })
 }
 
 fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {

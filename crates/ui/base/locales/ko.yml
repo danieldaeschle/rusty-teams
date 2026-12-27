@@ -722,7 +722,7 @@ install:
 calls:
   camera_blocked_by_windows: "Windows에서 데스크톱 앱의 카메라 사용을 차단하고 있습니다. Windows 설정의 개인 정보 및 보안 > 카메라에서 허용하세요."
   notice:
-    card_outdated: "통화 또는 참가자가 변경되었습니다. 아무 작업도 수행하지 않았습니다."
+    card_outdated: "이 카드는 더 이상 유효하지 않습니다. 아무 작업도 수행되지 않았습니다."
     not_connected: "아직 Teams에 연결되지 않았습니다"
     already_in_call: "이미 통화 중입니다"
     call_elsewhere: "이미 다른 조직에서 통화 중입니다"

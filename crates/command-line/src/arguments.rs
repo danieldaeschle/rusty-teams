@@ -9,7 +9,7 @@ use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
     AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
-    RecordingVerb, TranscriptVerb,
+    RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -147,6 +147,11 @@ pub enum Noun {
     Call {
         #[command(subcommand)]
         verb: CallVerb,
+    },
+    /// Your screen or a window in the call that runs now.
+    Share {
+        #[command(subcommand)]
+        verb: ShareVerb,
     },
     /// People in the call that runs now.
     Participant {
@@ -1718,6 +1723,16 @@ mod tests {
         assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+    }
+
+    #[test]
+    fn parses_share_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams share list"));
+        assert!(parses("teams share start window:42"));
+        assert!(parses("teams share start window:42 --sound"));
+        assert!(!parses("teams share start"));
+        assert!(parses("teams share stop"));
     }
 
     #[test]

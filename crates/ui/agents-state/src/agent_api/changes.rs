@@ -55,6 +55,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::AddFiles { .. } => "composer.attach.upload",
         ReviewedChange::Call { video: true } => "calls.chrome.video_call",
         ReviewedChange::Call { video: false } => "calls.chrome.audio_call",
+        ReviewedChange::CallShare { .. } => "calls.chrome.share",
         ReviewedChange::CallParticipants { action, .. } => match action {
             CallParticipantAction::Add { .. } => "state.label.add_people",
             CallParticipantAction::Remove { .. } => "common.remove",
@@ -304,6 +305,13 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         | ReviewedChange::ResetStatus
         | ReviewedChange::ClearAbsence
         | ReviewedChange::Call { .. } => None,
+        ReviewedChange::CallShare {
+            call_title,
+            source_title,
+            screen,
+            sound,
+            ..
+        } => Some(call_share_detail(call_title, source_title, *screen, *sound)),
         ReviewedChange::CallParticipants {
             call_title, action, ..
         } => Some(call_participants_detail(call_title, action)),
@@ -427,6 +435,34 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, None);
         return;
     }
+    if let ReviewedChange::CallShare {
+        call_id,
+        source_id,
+        source_title,
+        sound,
+        ..
+    } = change
+    {
+        let shared = app.update(cx, |state, cx| {
+            let target = (state.active_call_id() == Some(call_id))
+                .then(|| state.share_target(&source_id, &source_title))
+                .flatten();
+            let Some(target) = target else {
+                state.raise_notice(tr("calls.notice.card_outdated"), None, cx);
+                return false;
+            };
+            state.start_share_once(target, sound, cx);
+            true
+        });
+        let (outcome, feedback) = if shared {
+            (ChangeOutcome::Done, None)
+        } else {
+            let feedback = "the call, the screen or the window changed, or the call is on hold";
+            (ChangeOutcome::Stale, Some(feedback.to_owned()))
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
     if let ReviewedChange::CallParticipants {
         call_id, action, ..
     } = change
@@ -514,6 +550,24 @@ fn run(
             Err(error) => Err(short_error(&error)),
         }
     })
+}
+
+fn call_share_detail(call_title: &str, source_title: &str, screen: bool, sound: bool) -> String {
+    let what = tr(if screen {
+        "calls.chrome.share_entire_screen"
+    } else {
+        "calls.chrome.share_window"
+    });
+    // Where the system asks for the window, there is no title yet.
+    let what = if source_title.is_empty() || source_title == what {
+        what
+    } else {
+        format!("{what}: {source_title}")
+    };
+    let title = (!call_title.is_empty()).then(|| call_title.to_owned());
+    let sound = sound.then(|| tr("calls.chrome.include_computer_sound"));
+    let lines: Vec<String> = title.into_iter().chain([what]).chain(sound).collect();
+    lines.join("\n")
 }
 
 fn mention_names(people: &[mcp::ProposalMention]) -> String {
@@ -701,11 +755,22 @@ fn apply_call_participants(
                 if others.is_empty() {
                     return false;
                 }
+                // "Lower all hands" would lower the own one too.
+                let raised: Vec<String> = (model.tiles.iter())
+                    .filter(|tile| {
+                        tile.state == TileState::Present
+                            && tile.hand.is_some()
+                            && model.own_mri.as_deref() != Some(tile.mri.as_str())
+                    })
+                    .map(|tile| tile.mri.clone())
+                    .collect();
                 if *muted == Some(true) {
                     state.mute_all_call(cx);
                 }
                 if *hand == Some(false) {
-                    state.lower_all_call_hands(cx);
+                    for mri in raised {
+                        state.lower_call_hand(mri, cx);
+                    }
                 }
                 for (mri, is_spotlit) in others {
                     if let Some(spot) = spotlight
@@ -988,5 +1053,28 @@ mod tests {
         });
         assert!(!after_leave);
         assert!(control.try_recv_command().is_none());
+    }
+
+    #[test]
+    fn a_card_for_a_share_names_the_window_and_the_sound() {
+        let share = |title: &str, screen, sound| {
+            detail(&ReviewedChange::CallShare {
+                call_id: 1,
+                call_title: "Standup".to_owned(),
+                source_id: "window:7".to_owned(),
+                source_title: title.to_owned(),
+                screen,
+                sound,
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            share("Editor", false, false),
+            "Standup\nShare a window: Editor"
+        );
+        assert_eq!(
+            share("", true, true),
+            "Standup\nShare entire screen\nInclude computer sound"
+        );
     }
 }

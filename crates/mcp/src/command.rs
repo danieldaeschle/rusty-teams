@@ -441,6 +441,12 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("share", "list") => commands.share_list().await,
+        ("share", "start") => match parse(&body) {
+            Ok(asked) => commands.start_share(asked).await,
+            Err(error) => Err(error),
+        },
+        ("share", "stop") => commands.call(AppRequest::StopShare).await,
         ("participant", "list") => commands.participants().await,
         ("participant", "add") => match parse(&body) {
             Ok(asked) => commands.add_participants(asked).await,
@@ -678,6 +684,13 @@ struct StartCallAsked {
     conversation: String,
     #[serde(default)]
     video: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartShareAsked {
+    source: String,
+    #[serde(default)]
+    sound: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3099,6 +3112,62 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    /// The app lists the screens and windows anew; that takes a moment and comes with the call.
+    async fn share_sources(&self) -> Answer {
+        let asked = self
+            .call(AppRequest::ShareSources { refresh: true })
+            .await?;
+        if asked["portal"] == true {
+            return Ok(asked);
+        }
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let now = self
+                .call(AppRequest::ShareSources { refresh: false })
+                .await?;
+            if now["listed"] != asked["listed"] || now["call_id"] != asked["call_id"] {
+                return Ok(now);
+            }
+        }
+        Err(Failure::internal(
+            "the app could not list the screens and windows",
+        ))
+    }
+
+    async fn share_list(&self) -> Answer {
+        let mut snapshot = self.share_sources().await?;
+        Ok(json!({"items": snapshot["sources"].take(), "next_cursor": null}))
+    }
+
+    async fn start_share(&self, asked: StartShareAsked) -> Answer {
+        let snapshot = self.share_sources().await?;
+        if snapshot["can_share"] != true {
+            return Err(Failure::argument(
+                "you can share once the call is connected and not on hold",
+            ));
+        }
+        let chosen = (snapshot["sources"].as_array().into_iter().flatten())
+            .find(|source| source["id"] == asked.source.as_str());
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no screen or window {}, see `teams share list`",
+                asked.source
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallShare {
+                call_id,
+                call_title,
+                screen: chosen["kind"] == "screen",
+                source_title: chosen["title"].as_str().unwrap_or_default().to_owned(),
+                source_id: asked.source,
+                sound: asked.sound,
+            },
+        )
     }
 
     async fn call_participants_snapshot(&self) -> Result<Value, Failure> {
