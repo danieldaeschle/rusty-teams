@@ -1093,6 +1093,8 @@ async fn unread_count_uses_cached_messages_after_the_read_time() {
     assert_eq!(engine.unread_count(CHAT), 1);
     engine.fetch_newer(CHAT).await.unwrap();
     assert_eq!(engine.unread_count(CHAT), 3);
+    let counts = engine.unread_counts(&engine.store().sidebar().unwrap().chats);
+    assert_eq!(counts.get(CHAT), Some(&3));
     assert_eq!(engine.unread_count("unknown"), 0);
     engine.mark_read(CHAT).await.unwrap();
     assert_eq!(engine.unread_count(CHAT), 0);

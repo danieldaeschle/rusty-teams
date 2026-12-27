@@ -6,7 +6,8 @@ use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
 use chrono::{DateTime, Duration, Utc};
 use graph::{DriveFolder, Graph, MESSAGE_PAGE_SIZE, Message};
 use store::{
-    ImageFileCache, MessageChanges, MessageImportance, MessageRecord, Sidebar, Store, SyncState,
+    ChatRecord, ImageFileCache, MessageChanges, MessageImportance, MessageRecord, Sidebar, Store,
+    SyncState,
 };
 use tokio::sync::{OnceCell, broadcast};
 
@@ -522,17 +523,38 @@ impl<R: Remote> SyncEngine<R> {
         unread_count().map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX))
     }
 
-    pub fn unread_importance(&self, conversation_id: &str) -> MessageImportance {
-        let importance = || -> Result<MessageImportance> {
-            let Some(chat) = self.store.chat(conversation_id)?.filter(|chat| chat.unread) else {
-                return Ok(MessageImportance::Normal);
-            };
-            let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
+    /// [`Self::unread_count`] of each unread chat among `chats`, which come fresh from the store.
+    pub fn unread_counts(&self, chats: &[ChatRecord]) -> HashMap<String, u32> {
+        self.of_unread(chats, |chat, my_user_id| {
+            let cached = self
+                .store
+                .count_messages_after(&chat.id, chat.last_read_at, my_user_id)
+                .map_or(0, |count| count.max(1));
+            u32::try_from(cached).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// The importance of the last message of each unread chat among `chats`.
+    pub fn unread_importance(&self, chats: &[ChatRecord]) -> HashMap<String, MessageImportance> {
+        self.of_unread(chats, |chat, my_user_id| {
             self.store
-                .unread_last_message_importance(conversation_id, chat.last_read_at, &my_user_id)
-                .map_err(Into::into)
-        };
-        importance().unwrap_or_default()
+                .unread_last_message_importance(&chat.id, chat.last_read_at, my_user_id)
+                .unwrap_or_default()
+        })
+    }
+
+    fn of_unread<T>(
+        &self,
+        chats: &[ChatRecord],
+        value: impl Fn(&ChatRecord, &str) -> T,
+    ) -> HashMap<String, T> {
+        let my_user_id = self.store.meta(META_USER_ID).ok().flatten();
+        let my_user_id = my_user_id.unwrap_or_default();
+        chats
+            .iter()
+            .filter(|chat| chat.unread)
+            .map(|chat| (chat.id.clone(), value(chat, &my_user_id)))
+            .collect()
     }
 
     pub(crate) async fn my_user_id(&self) -> Result<String> {

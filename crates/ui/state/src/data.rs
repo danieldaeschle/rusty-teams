@@ -999,11 +999,7 @@ pub fn unread_count(directory: &Directory, chat: &ChatRecord) -> Option<u32> {
 }
 
 pub fn unread_counts(engine: &Engine, chats: &[ChatRecord]) -> HashMap<String, u32> {
-    chats
-        .iter()
-        .filter(|chat| chat.unread)
-        .map(|chat| (chat.id.clone(), engine.unread_count(&chat.id)))
-        .collect()
+    engine.unread_counts(chats)
 }
 
 pub fn unread_importance_of(directory: &Directory, chat: &ChatRecord) -> MessageImportance {
@@ -1018,12 +1014,9 @@ pub fn unread_importance(
     engine: &Engine,
     chats: &[ChatRecord],
 ) -> HashMap<String, MessageImportance> {
-    chats
-        .iter()
-        .filter(|chat| chat.unread)
-        .map(|chat| (chat.id.clone(), engine.unread_importance(&chat.id)))
-        .filter(|(_, importance)| importance.is_marked())
-        .collect()
+    let mut importance = engine.unread_importance(chats);
+    importance.retain(|_, importance| importance.is_marked());
+    importance
 }
 
 /// "Last seen 14:02", or the date before today.
