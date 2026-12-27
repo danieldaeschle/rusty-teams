@@ -302,17 +302,24 @@ impl Render for TransferPicker {
                         .text_color(theme::text_muted())
                         .child(tr("shared_tab.other_channels")),
                 )
-                .child(h_flex().w_full().flex_wrap().gap(px(4.)).children(
-                    channels.into_iter().enumerate().map(|(idx, (id, label))| {
-                        Button::new(("transfer-channel", idx))
-                            .ghost()
-                            .compact()
-                            .label(label.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_channel(id.clone(), label.clone(), cx);
-                            }))
-                    }),
-                ))
+                .child(
+                    h_flex()
+                        .id("transfer-channels")
+                        .w_full()
+                        .max_h(px(96.))
+                        .overflow_y_scrollbar()
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .children(channels.into_iter().enumerate().map(|(idx, (id, label))| {
+                            Button::new(("transfer-channel", idx))
+                                .ghost()
+                                .compact()
+                                .label(label.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_channel(id.clone(), label.clone(), cx);
+                                }))
+                        })),
+                )
         });
 
         let cross_library_note = self.cross_library_move_blocked().then(|| {
@@ -368,12 +375,6 @@ pub(super) fn open_transfer_picker(
                     channel.id.clone(),
                     format!("{} / {}", team.team.name, channel.name),
                 ));
-                if list.len() >= 8 {
-                    break;
-                }
-            }
-            if list.len() >= 8 {
-                break;
             }
         }
         list

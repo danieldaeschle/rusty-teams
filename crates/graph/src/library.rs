@@ -301,7 +301,8 @@ impl Graph {
         Ok(())
     }
 
-    /// Copy an item to `destination` (same drive or cross-drive).
+    /// Copy an item to `destination` (same drive or cross-drive), polling the
+    /// async monitor URL when Graph responds with `202 Accepted`.
     pub async fn copy_library_item(
         &self,
         entry: &DriveEntry,
@@ -315,6 +316,7 @@ impl Graph {
         {
             return Err(Error::LibraryItemChanged);
         }
+        let scope = Scope::graph(FILES_SCOPE);
         let request = Request::with_body(
             Method::Post,
             urls::drive_item_copy(&entry.drive_id, &entry.id),
@@ -325,10 +327,51 @@ impl Graph {
                 }
             }),
         );
-        self.session()
-            .send(request, &Scope::graph(FILES_SCOPE))
-            .await?;
-        Ok(())
+        let answer = self.session().send(request, &scope).await?;
+        if answer.status != 202 {
+            return Ok(());
+        }
+        let monitor_url = answer
+            .body
+            .get("location")
+            .and_then(serde_json::Value::as_str)
+            .filter(|url| !url.is_empty())
+            .ok_or(Error::LibraryMutationUnconfirmed)?
+            .to_owned();
+        const MAX_COPY_POLLS: usize = 120;
+        for attempt in 0..MAX_COPY_POLLS {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            let monitor = self
+                .session()
+                .send(
+                    Request {
+                        anonymous: true,
+                        ..Request::get(monitor_url.clone())
+                    },
+                    &scope,
+                )
+                .await?;
+            match monitor
+                .body
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("completed") => return Ok(()),
+                Some("failed" | "cancelled") => {
+                    let message = monitor
+                        .body
+                        .pointer("/error/message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("copy failed")
+                        .to_owned();
+                    return Err(Error::Upload(message));
+                }
+                _ => continue,
+            }
+        }
+        Err(Error::LibraryMutationUnconfirmed)
     }
 
     /// Batch deletion is for files only. A cancellation observed before
@@ -1298,14 +1341,47 @@ mod tests {
             );
             assert!(command.begin_dispatch());
             command.respond(Ok(json!({
-                "result": {"value": {"results": [{"status": 202, "body": {}}]}}
+                "result": {"value": {"results": [{"status": 202, "body": {"location": "https://monitor.example/copy-1"}}]}}
+            })));
+
+            let mut poll = tab.commands.recv().await.expect("expected monitor poll");
+            let expression = poll.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let request = &payload["requests"][0];
+            assert_eq!(request["method"], "GET");
+            assert_eq!(request["url"], "https://monitor.example/copy-1");
+            assert_eq!(request["anonymous"], true);
+            assert!(poll.begin_dispatch());
+            poll.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 200, "body": {"status": "completed"}}]}}
+            })));
+
+            // Second copy fails at monitor stage.
+            let mut command2 = tab.commands.recv().await.expect("expected Graph request");
+            assert!(command2.begin_dispatch());
+            command2.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 202, "body": {"location": "https://monitor.example/copy-2"}}]}}
+            })));
+            let mut poll2 = tab.commands.recv().await.expect("expected monitor poll");
+            assert!(poll2.begin_dispatch());
+            poll2.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 200, "body": {"status": "failed", "error": {"message": "locked"}}}]}}
             })));
         };
-        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(graph.copy_library_item(&entry, &destination), serve)
+        let work = async {
+            graph.copy_library_item(&entry, &destination).await.unwrap();
+            let err = graph
+                .copy_library_item(&entry, &destination)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, Error::Upload(msg) if msg == "locked"));
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(work, serve)
         })
         .await
         .expect("scripted copy did not finish");
-        result.unwrap();
     }
 }

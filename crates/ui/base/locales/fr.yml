@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Français
 common:
+  loading: "Loading..."
   cancel: Annuler
   save: Enregistrer
   upload: Importer
@@ -3046,6 +3047,18 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   folder_archive_download: "Télécharger le dossier (ZIP)"
   folder_archive_destination: "Choisir un dossier pour le ZIP (%{count} fichiers, %{size})"
   folder_archive_busy: "Une archive de dossier est déjà en préparation ou en téléchargement."

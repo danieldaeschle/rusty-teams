@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  loading: "Loading..."
   copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
@@ -991,6 +992,7 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  move_to: "Move to"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
   folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
@@ -1018,6 +1020,17 @@ shared_tab:
   sort_descending: "Aflopend"
   change_running: "Er loopt nog een andere wijziging, probeer het zo opnieuw"
   rename: "Naam wijzigen"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   delete_title: "‘%{name}’ verwijderen?"
   delete_body: "Het item en de mapinhoud gaan naar de prullenbak."
   change_failed: "De bibliotheekwijziging kon niet worden voltooid."

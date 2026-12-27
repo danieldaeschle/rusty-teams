@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: 简体中文
 common:
+  loading: "Loading..."
   cancel: 取消
   save: 保存
   upload: 上传
@@ -3046,6 +3047,18 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   folder_archive_download: "下载文件夹 (ZIP)"
   folder_archive_destination: "选择 ZIP 保存文件夹（%{count} 个文件，%{size}）"
   folder_archive_busy: "正在准备或下载另一个文件夹归档。"

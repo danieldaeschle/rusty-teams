@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: 繁體中文
 common:
+  loading: "Loading..."
   cancel: 取消
   save: 儲存
   upload: 上傳
@@ -3046,6 +3047,18 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   folder_archive_download: "下載資料夾 (ZIP)"
   folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
   folder_archive_busy: "正在準備或下載另一個資料夾封存檔。"

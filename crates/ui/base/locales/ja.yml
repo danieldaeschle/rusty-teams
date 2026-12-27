@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: 日本語
 common:
+  loading: "Loading..."
   cancel: キャンセル
   save: 保存
   upload: アップロード
@@ -2697,6 +2698,18 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
   folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"

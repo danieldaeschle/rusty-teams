@@ -812,10 +812,11 @@ impl ConversationView {
                                 .shared
                                 .selected_mutable_entries(self.shared.generation)
                                 .is_some(),
-                        can_copy_selected: self
-                            .shared
-                            .selected_copyable_entries(self.shared.generation)
-                            .is_some(),
+                        can_copy_selected: !state.mode.read_only
+                            && self
+                                .shared
+                                .selected_copyable_entries(self.shared.generation)
+                                .is_some(),
                         can_delete_selected: self.library_mutation_allowed(cx)
                             && self
                                 .shared
@@ -2057,6 +2058,16 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app.read(cx).mode.read_only {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr("conversation.notice.read_only_nothing_changed"),
+                    None,
+                    cx,
+                )
+            });
+            return;
+        }
         let Some(path) = self.shared.path.clone() else {
             return;
         };
@@ -2074,6 +2085,16 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if entries.is_empty() {
+            return;
+        }
+        if self.app.read(cx).mode.read_only {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(
+                    tr("conversation.notice.read_only_nothing_changed"),
+                    None,
+                    cx,
+                )
+            });
             return;
         }
         if kind == TransferKind::Move && !self.library_mutation_allowed(cx) {
@@ -2130,11 +2151,14 @@ impl ConversationView {
             cx.notify();
             return;
         };
-        if kind == TransferKind::Move {
+        let operation = if kind == TransferKind::Move {
             self.shared.invalidate_library_generation();
-        }
-        let operation = self.shared.generation;
-        self.shared.mutation_running = Some(operation);
+            let op = self.shared.generation;
+            self.shared.mutation_running = Some(op);
+            Some(op)
+        } else {
+            None
+        };
         self.shared.clear_edit();
         cx.notify();
         let receiver = runtime::spawn(async move {
@@ -2191,7 +2215,9 @@ impl ConversationView {
                 };
                 this.app
                     .update(cx, |state, cx| state.raise_notice(notice, None, cx));
-                if this.shared.mutation_running == Some(operation) {
+                if let Some(op) = operation
+                    && this.shared.mutation_running == Some(op)
+                {
                     this.shared.mutation_running = None;
                 }
                 if kind == TransferKind::Move && this.channel_id().is_some() {

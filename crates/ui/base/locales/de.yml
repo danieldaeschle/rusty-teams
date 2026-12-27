@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Deutsch
 common:
+  loading: "Loading..."
   cancel: Abbrechen
   save: Speichern
   upload: Hochladen
@@ -3076,6 +3077,18 @@ shared_tab:
   upload_conflict_folder_body: "In diesem Ordner gibt es schon einen Ordner namens «%{name}». Möchten Sie eine Kopie mit einem anderen Namen hochladen?"
   replace: "Ersetzen"
   upload_a_copy: "Kopie hochladen"
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   change_running: "Eine andere Änderung läuft noch, versuchen Sie es gleich erneut"
   rename: "Umbenennen"
   delete_title: "«%{name}» löschen?"

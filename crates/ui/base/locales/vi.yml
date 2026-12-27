@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: "Tiếng Việt"
 common:
+  loading: "Loading..."
   cancel: "Hủy"
   save: "Lưu"
   upload: "Tải lên"
@@ -3046,6 +3047,18 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  move_to: "Move to"
+  copy_to: "Copy to"
+  move_title: "Move %{name} to"
+  copy_title: "Copy %{name} to"
+  move_here: "Move here"
+  copy_here: "Copy here"
+  move_same_library: "Moving is only supported within the same library."
+  transfer_empty: "No subfolders in this folder."
+  other_channels: "Other channels"
+  moved_count: "Moved %{count} item(s)."
+  copied_count: "Copied %{count} item(s)."
+  transfer_partial: "%{succeeded} succeeded, %{failed} failed: %{reason}"
   folder_archive_download: "Tải xuống thư mục (ZIP)"
   folder_archive_destination: "Chọn thư mục cho ZIP (%{count} tệp, %{size})"
   folder_archive_busy: "Một tệp nén thư mục đang được chuẩn bị hoặc tải xuống."

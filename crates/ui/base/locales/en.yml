@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: English
 common:
+  loading: "Loading..."
   cancel: Cancel
   save: Save
   upload: Upload
