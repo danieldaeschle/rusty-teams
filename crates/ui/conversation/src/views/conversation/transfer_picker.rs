@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
 use teams_core::{DriveEntry, DriveFolder};
 
@@ -20,6 +20,8 @@ use super::shared::library_mutation_error;
 
 const DIALOG_WIDTH: f32 = 460.;
 const LIST_HEIGHT: f32 = 240.;
+/// Three lines and a bit, so it shows that there is more.
+const CHANNELS_HEIGHT: f32 = 110.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TransferKind {
@@ -30,8 +32,11 @@ pub(super) enum TransferKind {
 impl TransferKind {
     fn title(self, items: &[DriveEntry]) -> String {
         let label = match items {
-            [single] => format!("\u{201c}{}\u{201d}", single.name),
-            many => format!("{} items", many.len()),
+            [single] => single.name.clone(),
+            many => tr_with(
+                "shared_tab.transfer_items",
+                &[("count", &many.len().to_string())],
+            ),
         };
         let key = match self {
             Self::Move => "shared_tab.move_title",
@@ -175,7 +180,8 @@ impl TransferPicker {
         self.error = None;
         self.folders.clear();
         cx.notify();
-        let receiver = runtime::spawn(async move { engine.channel_library_root(&channel_id).await });
+        let receiver =
+            runtime::spawn(async move { engine.channel_library_root(&channel_id).await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(root)) => Ok(root),
@@ -303,7 +309,10 @@ impl Render for TransferPicker {
                 )
                 .child(
                     h_flex()
+                        .id("transfer-channels")
                         .w_full()
+                        .max_h(px(CHANNELS_HEIGHT))
+                        .overflow_y_scroll()
                         .flex_wrap()
                         .gap(px(4.))
                         .children(channels.into_iter().enumerate().map(|(idx, (id, label))| {
@@ -372,12 +381,6 @@ pub(super) fn open_transfer_picker(
                     channel.id.clone(),
                     format!("{} / {}", team.team.name, channel.name),
                 ));
-                if list.len() >= 8 {
-                    break;
-                }
-            }
-            if list.len() >= 8 {
-                break;
             }
         }
         list

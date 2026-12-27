@@ -812,10 +812,11 @@ impl ConversationView {
                                 .shared
                                 .selected_mutable_entries(self.shared.generation)
                                 .is_some(),
-                        can_copy_selected: self
-                            .shared
-                            .selected_copyable_entries(self.shared.generation)
-                            .is_some(),
+                        can_copy_selected: self.library_mutation_allowed(cx)
+                            && self
+                                .shared
+                                .selected_copyable_entries(self.shared.generation)
+                                .is_some(),
                         can_delete_selected: self.library_mutation_allowed(cx)
                             && self
                                 .shared
@@ -947,7 +948,9 @@ impl ConversationView {
                 }
             }
             SharedCommand::CopySelected(generation) => {
-                if let Some(entries) = self.shared.selected_copyable_entries(generation) {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entries) = self.shared.selected_copyable_entries(generation)
+                {
                     self.open_transfer_dialog(TransferKind::Copy, entries, window, cx);
                 }
             }
@@ -1026,7 +1029,8 @@ impl ConversationView {
                 }
             }
             SharedCommand::Copy(index, generation) => {
-                if let Some(entry) = self.library_entry(index, generation)
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.library_entry(index, generation)
                     && !entry.drive_id.is_empty()
                     && !entry.id.is_empty()
                 {
@@ -2062,15 +2066,7 @@ impl ConversationView {
         };
         let source_folder = path.current().clone();
         self.close_new_folder(cx);
-        open_transfer_picker(
-            cx.entity(),
-            kind,
-            source_folder,
-            path,
-            entries,
-            window,
-            cx,
-        );
+        open_transfer_picker(cx.entity(), kind, source_folder, path, entries, window, cx);
     }
 
     pub(super) fn start_library_transfer(
@@ -2084,7 +2080,7 @@ impl ConversationView {
         if entries.is_empty() {
             return;
         }
-        if kind == TransferKind::Move && !self.library_mutation_allowed(cx) {
+        if !self.library_mutation_allowed(cx) {
             return;
         }
         let state = self.app.read(cx);
@@ -2862,6 +2858,7 @@ fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
             }
         }
         teams_core::Error::Graph(graph::Error::LibraryItemChanged) => "shared_tab.item_changed",
+        teams_core::Error::Graph(graph::Error::LibraryNameTaken) => "shared_tab.name_conflict",
         teams_core::Error::Graph(graph::Error::LibraryMutationUnconfirmed) => {
             "shared_tab.change_unconfirmed"
         }

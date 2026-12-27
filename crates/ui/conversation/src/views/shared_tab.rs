@@ -862,7 +862,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .ghost()
                         .compact()
                         .icon(IconName::ArrowRight)
-                        .label(format!("{} ({})", tr("shared_tab.move_to"), view.selected.len()))
+                        .label(format!(
+                            "{} ({})",
+                            tr("shared_tab.move_to"),
+                            view.selected.len()
+                        ))
                         .disabled(!view.can_move_selected)
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
@@ -874,7 +878,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .ghost()
                         .compact()
                         .icon(IconName::Copy)
-                        .label(format!("{} ({})", tr("shared_tab.copy_to"), view.selected.len()))
+                        .label(format!(
+                            "{} ({})",
+                            tr("shared_tab.copy_to"),
+                            view.selected.len()
+                        ))
                         .disabled(!view.can_copy_selected)
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {

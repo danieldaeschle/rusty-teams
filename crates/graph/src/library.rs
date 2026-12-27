@@ -1,3 +1,4 @@
+use std::time::Duration;
 mod folder_manifest;
 pub use folder_manifest::{
     FolderDownloadError, FolderDownloadOperation, FolderPublicationGuard, LibraryFolderManifest,
@@ -245,6 +246,9 @@ fn same_library_version(parent: &DriveFolder, listed: &DriveEntry, current: &Dri
         && current.e_tag == listed.e_tag
 }
 
+/// Seconds between the looks for a finished copy, two minutes in all.
+const COPY_CHECKS: [u64; 12] = [0, 1, 2, 3, 5, 8, 11, 15, 15, 20, 20, 20];
+
 impl Graph {
     /// Graph DELETE of a driveItem sends it to the SharePoint recycle bin.
     /// PATCH updates only the name. Never use a path or a wildcard version for a mutation.
@@ -301,7 +305,8 @@ impl Graph {
         Ok(())
     }
 
-    /// Copy an item to `destination` (same drive or cross-drive).
+    /// Copy an item to `destination` (same drive or cross-drive). Graph only takes the order and
+    /// copies later, so this waits until the copy is there.
     pub async fn copy_library_item(
         &self,
         entry: &DriveEntry,
@@ -314,6 +319,10 @@ impl Graph {
             || destination.item_id == entry.id
         {
             return Err(Error::LibraryItemChanged);
+        }
+        // The order itself is taken either way, and fails later without telling.
+        if (self.find_folder_item(destination, &entry.name).await?).is_some() {
+            return Err(Error::LibraryNameTaken);
         }
         let request = Request::with_body(
             Method::Post,
@@ -328,7 +337,14 @@ impl Graph {
         self.session()
             .send(request, &Scope::graph(FILES_SCOPE))
             .await?;
-        Ok(())
+        for wait in COPY_CHECKS {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            // A failed look says nothing about the copy.
+            if let Ok(Some(_)) = self.find_folder_item(destination, &entry.name).await {
+                return Ok(());
+            }
+        }
+        Err(Error::LibraryMutationUnconfirmed)
     }
 
     /// Batch deletion is for files only. A cancellation observed before
@@ -1238,7 +1254,10 @@ mod tests {
             }
         };
         let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(graph.move_library_item(&parent, &entry, &destination), serve)
+            tokio::join!(
+                graph.move_library_item(&parent, &entry, &destination),
+                serve
+            )
         })
         .await
         .expect("scripted move did not finish");
@@ -1279,27 +1298,57 @@ mod tests {
             item_id: "dest".into(),
         };
         let (graph, mut tab) = test_graph().await;
+        let taken = json!({"id": "x", "name": "report.docx", "file": {}, "parentReference": {"driveId": "d2", "id": "dest"}});
+        let looked = urls::folder_item("d2", "dest", &entry.name);
         let serve = async {
-            let mut command = tab.commands.recv().await.expect("expected Graph request");
-            let expression = command.params["expression"].as_str().unwrap();
-            let offset = expression.rfind(")({").unwrap() + 2;
-            let payload: serde_json::Value =
-                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
-            let request = &payload["requests"][0];
-            assert_eq!(request["method"], "POST");
-            assert_eq!(request["url"], urls::drive_item_copy("drive", "item"));
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(request["body"].as_str().unwrap())
-                    .unwrap(),
-                json!({"parentReference": {"driveId": "d2", "id": "dest"}})
-            );
-            assert!(command.begin_dispatch());
-            command.respond(Ok(json!({
-                "result": {"value": {"results": [{"status": 202, "body": {}}]}}
-            })));
+            for (method, url, status, body) in [
+                (
+                    "GET",
+                    looked.clone(),
+                    404,
+                    json!({"error": {"code": "itemNotFound"}}),
+                ),
+                (
+                    "POST",
+                    urls::drive_item_copy("drive", "item"),
+                    202,
+                    json!({}),
+                ),
+                ("GET", looked.clone(), 200, taken.clone()),
+                // The second copy finds the first one.
+                ("GET", looked.clone(), 200, taken.clone()),
+            ] {
+                let mut command = tab.commands.recv().await.expect("expected Graph request");
+                let expression = command.params["expression"].as_str().unwrap();
+                let offset = expression.rfind(")({").unwrap() + 2;
+                let payload: serde_json::Value =
+                    serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+                let request = &payload["requests"][0];
+                assert_eq!(
+                    (&request["method"], &request["url"]),
+                    (&json!(method), &json!(url))
+                );
+                if method == "POST" {
+                    let sent = request["body"].as_str().unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(sent).unwrap(),
+                        json!({"parentReference": {"driveId": "d2", "id": "dest"}})
+                    );
+                }
+                assert!(command.begin_dispatch());
+                command.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": status, "body": body}]}}
+                })));
+            }
         };
         let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(graph.copy_library_item(&entry, &destination), serve)
+            let copies = async {
+                let first = graph.copy_library_item(&entry, &destination).await;
+                let second = graph.copy_library_item(&entry, &destination).await;
+                assert!(matches!(second, Err(Error::LibraryNameTaken)));
+                first
+            };
+            tokio::join!(copies, serve)
         })
         .await
         .expect("scripted copy did not finish");
