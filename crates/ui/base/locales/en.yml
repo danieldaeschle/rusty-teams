@@ -2938,6 +2938,7 @@ members:
   agents_count: "Agents (%{count})"
   agent: "Agent"
   remove_detail: "They'll still have access to the chat history."
+  remove_agent_detail: "The agent's app is removed from this chat."
   remove_from_chat: "Remove from chat"
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "the picture cannot be made small enough"
     posted_without_banner: "posted without the banner"
     stale_older_link: "the older chat history link is no longer usable"
+    no_agent_entitlement: "this agent has no app in the chat to remove"
   chatsvc:
     unexpected_answer: "unexpected service answer: %{error}"
     stale_link: "older page link no longer usable: %{error}"

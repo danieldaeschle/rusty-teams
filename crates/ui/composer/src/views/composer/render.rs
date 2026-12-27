@@ -1086,6 +1086,7 @@ impl Render for Composer {
                             )
                             .children(post_header)
                             .children(format_bar)
+                            .children(self.render_chat_subject(cx))
                             .children(self.render_importance_label(cx))
                             .children(tray)
                             .child(

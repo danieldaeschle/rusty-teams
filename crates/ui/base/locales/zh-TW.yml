@@ -2938,6 +2938,7 @@ members:
   agents_count: "代理程式 (%{count})"
   agent: "代理程式"
   remove_detail: "對方仍可存取先前的聊天記錄。"
+  remove_agent_detail: "該代理程式的應用程式將從此聊天中移除。"
   remove_from_chat: "從聊天中移除"
   remove_title: "要將 %{name} 從對話中移除嗎？"
   view_and_add: "檢視與新增參與者"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "圖片無法縮小至符合限制的大小"
     posted_without_banner: "已發佈，但未包含橫幅圖片"
     stale_older_link: "較舊聊天記錄的連結已無法使用"
+    no_agent_entitlement: "此代理程式在聊天中沒有可移除的應用程式"
   chatsvc:
     unexpected_answer: "非預期的服務回應：%{error}"
     stale_link: "較舊分頁連結已無法使用：%{error}"

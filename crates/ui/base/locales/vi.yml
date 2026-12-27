@@ -2938,6 +2938,7 @@ members:
   agents_count: "Trợ lý AI (%{count})"
   agent: "Trợ lý AI"
   remove_detail: "Họ vẫn có quyền truy nhập lịch sử trò chuyện."
+  remove_agent_detail: "Ứng dụng của trợ lý sẽ bị xóa khỏi cuộc trò chuyện này."
   remove_from_chat: "Xóa khỏi cuộc trò chuyện"
   remove_title: "Xóa %{name} khỏi cuộc hội thoại?"
   view_and_add: "Xem và thêm người tham gia"
@@ -3283,6 +3284,7 @@ errors:
     picture_too_big_to_shrink: "không thu nhỏ được ảnh đến mức cần thiết"
     posted_without_banner: "đã đăng mà không có biểu ngữ"
     stale_older_link: "liên kết đến lịch sử trò chuyện cũ hơn không còn dùng được"
+    no_agent_entitlement: "trợ lý này không có ứng dụng nào trong cuộc trò chuyện để xóa"
   chatsvc:
     unexpected_answer: "phản hồi bất ngờ từ dịch vụ: %{error}"
     stale_link: "liên kết trang cũ hơn không còn dùng được: %{error}"

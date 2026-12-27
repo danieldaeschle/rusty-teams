@@ -197,7 +197,7 @@ pub(crate) mod frames {
     };
     use crate::views::composer::plus_menu::{COMPOSER_PLUS_TAG, PlusAction};
     use crate::views::composer::{
-        COMPOSER_ACTIONS_TAG, COMPOSER_BOX_TAG, COMPOSER_FORMAT_BAR_TAG,
+        CHAT_SUBJECT_TAG, COMPOSER_ACTIONS_TAG, COMPOSER_BOX_TAG, COMPOSER_FORMAT_BAR_TAG,
         COMPOSER_FORMAT_DIVIDER_TAG, COMPOSER_FORMAT_TAG, COMPOSER_INPUT_TAG, COMPOSER_SEND_TAG,
         COMPOSER_STACKED_ACTIONS_TAG, POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG,
         POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG, POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG,
@@ -6643,7 +6643,7 @@ pub(crate) mod frames {
     ) {
         use crate::chat_settings_actions::ChannelPostOrder;
 
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
@@ -6661,7 +6661,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn the_footer_of_a_threads_post_opens_its_thread(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
@@ -6689,10 +6689,12 @@ pub(crate) mod frames {
             pane.top() >= main.top() && pane.bottom() <= main.bottom() + px(INSET_TOLERANCE),
             "pane {pane:?} must stay inside the main island {main:?}"
         );
-        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        // The pane has a timeline and a composer with the same tags as the channel, so the footer
+        // of a post stands for the column of the channel.
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
         assert!(
-            composer.right() <= pane.left() + px(INSET_TOLERANCE),
-            "the channel composer {composer:?} must end where the pane {pane:?} starts"
+            footer.right() <= pane.left() + px(INSET_TOLERANCE),
+            "the channel column {footer:?} must end where the pane {pane:?} starts"
         );
     }
 
@@ -6767,6 +6769,166 @@ pub(crate) mod frames {
         assert!((width(&mut visual) - 360.).abs() <= 1.5);
     }
 
+    /// The lowest message bubble that starts at or right of `from`, which tells the pane from the posts.
+    fn lowest_bubble(visual: &mut VisualTestContext, from: Pixels) -> Option<Bounds<Pixels>> {
+        BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .filter(|bubble| bubble.left() >= from)
+            .max_by_key(|bubble| bubble.bottom())
+    }
+
+    #[gpui_kit::test]
+    fn a_short_threads_channel_rests_against_its_composer(cx: &mut TestAppContext) {
+        let composer_tag = COMPOSER_BOX_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // Tall enough that the few demo posts do not fill it.
+        visual.simulate_resize(size(px(1280.), px(1600.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        let last = lowest_bubble(&mut visual, timeline.left()).expect("a post");
+        let first = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .min_by_key(|bubble| bubble.top())
+            .expect("a post");
+        assert!(
+            composer.top() - last.bottom() < px(80.),
+            "the last post {last:?} must end right above the composer {composer:?}"
+        );
+        assert!(
+            first.top() - timeline.top() > px(200.),
+            "the free room belongs above the first post {first:?}, not below the last"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_subject_line_of_a_threads_channel_sits_under_the_format_bar_inside_the_composer(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(COMPOSER_FORMAT_TAG));
+        assert!(
+            visual.debug_bounds(CHAT_SUBJECT_TAG).is_none(),
+            "the empty subject line is shown with the format bar closed"
+        );
+        let toggle = visual
+            .debug_bounds(COMPOSER_FORMAT_TAG)
+            .expect("format toggle");
+        visual.simulate_click(toggle.center(), Default::default());
+        collect(&mut visual, Some(CHAT_SUBJECT_TAG));
+        let mut bounds_of = |path: &'static str| {
+            visual
+                .debug_bounds(path)
+                .unwrap_or_else(|| panic!("{path} missing"))
+        };
+        let composer = bounds_of(COMPOSER_BOX_TAG);
+        let format_bar = bounds_of(COMPOSER_FORMAT_BAR_TAG);
+        let subject = bounds_of(CHAT_SUBJECT_TAG);
+        let input = bounds_of(COMPOSER_INPUT_TAG);
+        let timeline = bounds_of(TIMELINE_TAG);
+        // Subject, then format bar, then the text, all inside the composer and under the posts.
+        assert!(subject.top() >= composer.top() && subject.bottom() <= composer.bottom());
+        assert!(
+            format_bar.bottom() <= subject.top() + px(1.),
+            "the subject line {subject:?} must sit under the format bar {format_bar:?}"
+        );
+        assert!(
+            subject.bottom() <= input.top() + px(1.),
+            "the subject line {subject:?} must end above the text {input:?}"
+        );
+        assert!(
+            composer.top() >= timeline.bottom() - px(1.),
+            "the grown composer {composer:?} must not cover the posts {timeline:?}"
+        );
+        assert!(subject.left() >= composer.left() && subject.right() <= composer.right());
+    }
+
+    #[gpui_kit::test]
+    fn a_long_threads_channel_still_fills_the_view(cx: &mut TestAppContext) {
+        let composer_tag = COMPOSER_BOX_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(560.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        let last = lowest_bubble(&mut visual, timeline.left()).expect("a post");
+        assert!(composer.top() >= timeline.bottom());
+        assert!(
+            last.bottom() <= timeline.bottom() + px(1.),
+            "the posts {last:?} must stay inside the timeline {timeline:?}"
+        );
+        // It rests on its newest post, not on the oldest ones.
+        assert!(
+            timeline.bottom() - last.bottom() < px(60.),
+            "the newest post {last:?} must end at the bottom of the timeline {timeline:?}"
+        );
+        // The list fills the view: no free room above the posts.
+        let first = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .filter(|bubble| bubble.left() >= timeline.left())
+            .min_by_key(|bubble| bubble.top())
+            .expect("a post");
+        assert!(
+            first.top() - timeline.top() < px(120.),
+            "the first post {first:?} must start at the top of the timeline {timeline:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_short_thread_rests_against_the_pane_composer(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(1600.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
+        visual.simulate_click(footer.center(), Default::default());
+        collect(&mut visual, Some(THREAD_PANE_TAG));
+        let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("thread pane");
+        let last = lowest_bubble(&mut visual, pane.left()).expect("a reply in the pane");
+        let first = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .filter(|bubble| bubble.left() >= pane.left())
+            .min_by_key(|bubble| bubble.top())
+            .expect("the post in the pane");
+        // The send-to line and the composer sit under the posts, about 130 px together.
+        assert!(
+            pane.bottom() - last.bottom() < px(260.),
+            "the last reply {last:?} must end right above the composer of the pane {pane:?}"
+        );
+        assert!(
+            first.top() - pane.top() > px(200.),
+            "the free room belongs above the thread {first:?}"
+        );
+    }
+
     #[gpui_kit::test]
     fn a_titled_post_of_a_threads_channel_shows_its_title_in_the_bubble(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
@@ -6789,7 +6951,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn a_threads_post_has_a_reply_in_thread_button_that_opens_its_thread(cx: &mut TestAppContext) {
-        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        let composer_tag = COMPOSER_BOX_TAG;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
@@ -9312,7 +9474,13 @@ pub(crate) mod frames {
         let grid = visual
             .debug_bounds("shell/islands/calendar/panels")
             .expect("week grid");
-        click_at(&mut visual, grid.center());
+        // In the free strip at the right of a day: elsewhere a meeting can lie, depending on the time
+        // of day the grid is scrolled to, and a click would open it.
+        let day = grid.size.width / 7.;
+        click_at(
+            &mut visual,
+            point(grid.right() - day - px(2.), grid.center().y),
+        );
         calendar_keys(&mut visual, "alt-shift-4");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
         calendar_keys(&mut visual, "alt-shift-1");

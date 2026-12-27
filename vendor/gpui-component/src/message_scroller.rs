@@ -69,13 +69,13 @@ impl MessageScrollerState {
 
     /// Return whether rows are hidden above the top of the viewport.
     pub fn is_scrolled_from_top(&self) -> bool {
-        let top = self.list_state.logical_scroll_top();
+        let top = self.list_state.shown_scroll_top();
         top.item_ix > 0 || top.offset_in_item > px(0.5)
     }
 
     /// Return the index of the row at the top of the viewport.
     pub fn top_item(&self) -> usize {
-        self.list_state.logical_scroll_top().item_ix
+        self.list_state.shown_scroll_top().item_ix
     }
 
     /// Window bounds of a row from the last layout, `None` when it was not rendered.
@@ -274,6 +274,7 @@ pub struct MessageScroller {
     jump_button_renderer: Option<Box<dyn FnOnce(Button) -> Button>>,
     jump_button_transition: Duration,
     bottom_fade: Option<Hsla>,
+    bottom_aligned: Option<bool>,
     top_inset: gpui::Pixels,
     scrollbar: bool,
     wheel_mask: bool,
@@ -308,6 +309,7 @@ impl MessageScroller {
             jump_button_renderer: None,
             jump_button_transition: JUMP_BUTTON_TRANSITION,
             bottom_fade: None,
+            bottom_aligned: None,
             top_inset: px(0.),
             scrollbar: true,
             wheel_mask: true,
@@ -411,6 +413,13 @@ impl MessageScroller {
         self
     }
 
+    /// Let a list shorter than the view rest at the bottom, with the free space above it, as in a
+    /// chat. A longer list fills the view and scrolls as before.
+    pub fn bottom_aligned(mut self, aligned: bool) -> Self {
+        self.bottom_aligned = Some(aligned);
+        self
+    }
+
     /// Keep `inset` free above the first row for an overlay at the top.
     ///
     /// The rows scroll behind the overlay, and the inset scrolls with the
@@ -492,6 +501,15 @@ impl RenderOnce for MessageScroller {
         // borrow of its state while rendering rows, so the closure must not
         // borrow it again. The count is stable within one render pass.
         let item_count = list_state.item_count();
+        // A list shorter than its view rests against the bottom, like a chat; a longer one is unchanged.
+        // A scroller that never asks keeps the alignment its state was created with.
+        if let Some(bottom_aligned) = self.bottom_aligned {
+            list_state.set_alignment(if bottom_aligned {
+                ListAlignment::Bottom
+            } else {
+                ListAlignment::Top
+            });
+        }
         let list = list(list_state.clone(), move |index, window, cx| {
             div()
                 .w_full()

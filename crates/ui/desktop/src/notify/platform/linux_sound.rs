@@ -340,6 +340,36 @@ fn shared_device_stream_config(
     }
 }
 
+/// The speaker of the calls, else the default one, with a stream that leaves a running call alone.
+#[cfg(target_os = "macos")]
+fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
+    let open = |device: rodio::cpal::Device| {
+        let state = device_uid(&device)
+            .as_deref()
+            .and_then(super::macos_audio_device::read_state);
+        open_shared_device_sink(device, state.map(|state| state.nominal_rate))
+    };
+    if let Some(key) = selected_output_key() {
+        match find_output_device(&key).map(open) {
+            Some(Ok(sink)) => return Ok(sink),
+            failed => note_missing_once(
+                &key,
+                match failed {
+                    Some(Err(error)) => {
+                        format!("sound: selected output failed ({error}), using system default")
+                    }
+                    _ => "sound: selected output not found, using system default".to_owned(),
+                },
+            ),
+        }
+    }
+    rodio::cpal::default_host()
+        .default_output_device()
+        .ok_or_else(|| "cannot open audio output: no output device".to_owned())
+        .and_then(open)
+        .map_err(|error| format!("cannot open audio output: {error}"))
+}
+
 #[cfg(target_os = "macos")]
 fn open_shared_device_sink(
     device: rodio::cpal::Device,

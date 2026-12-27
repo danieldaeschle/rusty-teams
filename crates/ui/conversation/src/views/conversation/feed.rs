@@ -112,12 +112,46 @@ impl ConversationView {
     }
 
     pub(super) fn open_new_announcement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Teams has no announcements in a Threads channel.
+        if self.chat_composer(cx) {
+            return;
+        }
         self.mark_new_post_open(cx);
         self.composer
             .update(cx, |composer, cx| composer.begin_announcement(window, cx));
     }
 
+    /// A Threads channel has no post card: its composer is the chat composer, with a subject line
+    /// under the format bar, and no announcement.
+    pub(super) fn chat_composer(&self, cx: &App) -> bool {
+        self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads
+    }
+
+    /// Gives the composer its subject line in a Threads channel and takes it away elsewhere.
+    pub(super) fn sync_chat_subject(&mut self, cx: &mut Context<Self>) {
+        let chat = self.chat_composer(cx);
+        let subject = chat.then(|| self.subject.clone());
+        self.composer.update(cx, |composer, cx| {
+            if chat {
+                // A card that was open when the channel became a Threads channel goes away.
+                composer.set_post_layout(None, cx);
+            }
+            composer.set_chat_subject(subject, cx)
+        });
+        if chat && self.new_post_open {
+            self.new_post_open = false;
+        }
+    }
+
     fn mark_new_post_open(&mut self, cx: &mut Context<Self>) {
+        if self.chat_composer(cx) {
+            // No card to open: a post layout left by a draft would turn it into one.
+            self.composer
+                .update(cx, |composer, cx| composer.set_post_layout(None, cx));
+            self.sync_chat_subject(cx);
+            cx.notify();
+            return;
+        }
         self.new_post_open = true;
         let subject = self.subject.clone();
         self.composer.update(cx, |composer, cx| {
@@ -447,6 +481,16 @@ impl ConversationView {
         let proposal_card = self
             .render_proposal_card(false, window, cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
+        if self.chat_composer(cx) {
+            return Some(
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .children(proposal_card)
+                    .child(div().w_full().pt(px(12.)).child(self.composer.clone()))
+                    .into_any_element(),
+            );
+        }
         if !self.new_post_open {
             let view = cx.entity().downgrade();
             let announce_view = view.clone();
