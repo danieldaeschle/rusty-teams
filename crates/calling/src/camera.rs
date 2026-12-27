@@ -1979,7 +1979,9 @@ impl SystemMask {
         mask.filter(|mask| mask.cells.len() == mask.width * mask.height)
             .map_or(CameraMask::Missing, |mask| {
                 let values = mask.cells.iter().map(|&cell| f32::from(cell) / 255.);
-                CameraMask::Ready(Mask::new(mask.width, mask.height, values.collect()).into_tight())
+                let mask = Mask::new(mask.width, mask.height, values.collect());
+                // Taken as it is: our edge filter is made for coarser masks and closes narrow gaps.
+                CameraMask::Ready(mask.into_tight().into_matte())
             })
     }
 }
@@ -2667,7 +2669,8 @@ mod tests {
         let CameraMask::Ready(ready) = mask.of_frame(Some(cells(2)), (1280, 720)) else {
             panic!("the mask fits");
         };
-        assert_eq!((ready.values, ready.tight), (vec![1., 1.], true));
+        assert!(ready.tight && ready.matte);
+        assert_eq!(ready.values, vec![1., 1.]);
         assert!(matches!(
             mask.of_frame(Some(cells(2)), (640, 480)),
             CameraMask::None

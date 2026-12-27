@@ -747,6 +747,23 @@ mod tests {
         );
     }
 
+    /// The camera of Windows delivers 448 cells across. Our filter closed the gap, because the
+    /// arm and the wall have the same brightness.
+    #[test]
+    fn a_finished_mask_keeps_a_narrow_gap_beside_an_arm() {
+        let gap = 600..612;
+        let mask = Mask::from_fn(448, 256, |x, _| {
+            f32::from(!gap.contains(&((x * WIDTH as f32) as usize)))
+        });
+        let alpha = |mask: &Mask| {
+            let matte = refine(mask, Planes::of(&frame(WIDTH, HEIGHT, |_, _| 100)));
+            matte.alpha[HEIGHT / 2 * WIDTH + 606]
+        };
+        assert!(alpha(&mask) > 200, "{}", alpha(&mask));
+        let finished = mask.into_matte();
+        assert!(alpha(&finished) < 60, "{}", alpha(&finished));
+    }
+
     #[test]
     fn tighten_edges_leaves_matting_masks_untouched() {
         let mut mask = Mask::from_fn(320, 192, |x, _| if x < 0.5 { 1. } else { 0. }).into_matte();
