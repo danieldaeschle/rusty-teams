@@ -829,6 +829,7 @@ impl<R: Remote> SyncEngine<R> {
                 && let Some(stored) = self.store.chat(&record.id)?
             {
                 record.members = stored.members;
+                record.bots = stored.bots;
             }
         }
         Ok(())

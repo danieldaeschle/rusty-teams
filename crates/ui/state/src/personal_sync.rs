@@ -58,7 +58,9 @@ const META_TENANT_ID: &str = "me_home_tenant_id";
 /// names the new message, so nothing else would tell that reading it failed.
 const META_TO_READ: &str = "personal.chats_to_read";
 /// The rosters of the last run. Reading them all takes many seconds with a hundred chats.
-const META_ROSTERS: &str = "personal.rosters";
+/// v2: rosters now also carry the chat's bots; a v1 cache would hide them
+/// until the roster version changes.
+const META_ROSTERS: &str = "personal.rosters_v2";
 /// Member names can change without a new roster version, so rosters this old are read again, a few
 /// in each pass.
 const ROSTER_MAX_AGE: chrono::Duration = chrono::Duration::days(1);
@@ -697,16 +699,21 @@ fn map_csa_chats(
         .into_iter()
         .flatten()
         .filter_map(|chat| {
-            let members = aggregator_members(chat)
+            let (bots, members): (Vec<_>, Vec<_>) = aggregator_members(chat)
                 .into_iter()
-                .map(|mut member| {
-                    if member.name.is_none() {
-                        member.name = name_hints.get(&member.user_id).cloned();
-                    }
-                    graph_member(&member, None)
-                })
-                .collect();
-            let graph = graph_chat_from_aggregator(chat, members)?;
+                .partition(|member| member.is_bot());
+            let named = |members: Vec<NativeMember>| {
+                members
+                    .into_iter()
+                    .map(|mut member| {
+                        if member.name.is_none() {
+                            member.name = name_hints.get(&member.user_id).cloned();
+                        }
+                        graph_member(&member, None)
+                    })
+                    .collect()
+            };
+            let graph = graph_chat_from_aggregator(chat, named(members), named(bots))?;
             let mut record = chat_record(&graph, my_user_id);
             record.read_from_server = false;
             keep_local_read(stored.get(store, &record.id).as_ref(), &mut record);
@@ -1013,16 +1020,19 @@ fn chat_record_from_conversation(
             target.remove("topic");
         }
     }
-    let graph_members = members
-        .into_iter()
-        .map(|mut member| {
-            if member.name.is_none() {
-                member.name = name_hints.get(&member.user_id).cloned();
-            }
-            graph_member(&member, None)
-        })
-        .collect();
-    let graph = graph_chat(&normalized, graph_members)?;
+    let (bots, members): (Vec<_>, Vec<_>) = members.into_iter().partition(|member| member.is_bot());
+    let named = |members: Vec<NativeMember>| {
+        members
+            .into_iter()
+            .map(|mut member| {
+                if member.name.is_none() {
+                    member.name = name_hints.get(&member.user_id).cloned();
+                }
+                graph_member(&member, None)
+            })
+            .collect()
+    };
+    let graph = graph_chat(&normalized, named(members), named(bots))?;
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -1040,6 +1050,7 @@ fn chat_record_from_conversation(
 fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
     chat.members
         .iter()
+        .chain(&chat.bots)
         .filter_map(|member| {
             let user_id = member.user_id.as_ref()?.clone();
             let name =
@@ -1078,6 +1089,7 @@ fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord
         || stored.title != incoming.title
         || stored.member_summary != incoming.member_summary
         || stored.members != incoming.members
+        || stored.bots != incoming.bots
         || !same_millis(stored.last_message_at, incoming.last_message_at)
         // The store keeps the line when the listed message has none of its own (a call, a
         // departure, a rename); its newer time still counts above.
@@ -1183,7 +1195,8 @@ fn remember_listed_mris(updates: &Value) {
 }
 
 /// Parses members from `GET /api/chatsvc/consumer/v1/threads/{id}`, accepting `8:live:…`,
-/// legacy Skype `8:<handle>`, and `8:orgid:…` MRIs.
+/// legacy Skype `8:<handle>`, and `8:orgid:…` MRIs. Bots (`28:…`) keep their
+/// prefix, which is how the rest tells them apart from people.
 fn personal_thread_members(thread: &Value) -> Vec<NativeMember> {
     thread
         .get("members")
@@ -1195,14 +1208,17 @@ fn personal_thread_members(thread: &Value) -> Vec<NativeMember> {
                 .get("id")
                 .or_else(|| member.get("mri"))
                 .and_then(Value::as_str)?;
-            if !mri.starts_with("8:") {
+            let user_id = if store::is_bot_id(mri) {
+                mri
+            } else if mri.starts_with("8:") {
+                chatsvc::personal::remember_mri(mri);
+                chatsvc::graph_events::user_id(mri)
+            } else {
                 return None;
-            }
-            let user_id = chatsvc::graph_events::user_id(mri);
+            };
             if user_id.is_empty() {
                 return None;
             }
-            chatsvc::personal::remember_mri(mri);
             Some(NativeMember {
                 user_id: user_id.to_owned(),
                 owner: member
@@ -1270,6 +1286,9 @@ fn merge_chats(
     for incoming in chatsvc_chats {
         match by_id.get_mut(&incoming.id) {
             Some(existing) => {
+                if existing.bots.is_empty() && !incoming.bots.is_empty() {
+                    existing.bots = incoming.bots;
+                }
                 if existing.members.is_empty() && !incoming.members.is_empty() {
                     existing.members = incoming.members;
                     if existing.member_summary.is_empty() {
@@ -3102,16 +3121,38 @@ mod tests {
             "members": [
                 {"id": "8:legacy_handle", "role": "Admin", "friendlyName": "Legacy Me"},
                 {"id": "8:live:.cid.abcd1234", "role": "User", "friendlyName": "Ada Peer"},
-                {"id": "28:bot-id", "role": "User"}
+                {"id": "28:bot-id", "role": "User", "friendlyName": "Helper"}
             ]
         });
         let members = personal_thread_members(&thread);
-        assert_eq!(members.len(), 2);
+        assert_eq!(members.len(), 3);
         assert_eq!(members[0].user_id, "legacy_handle");
         assert!(members[0].owner);
         assert_eq!(members[0].name.as_deref(), Some("Legacy Me"));
         assert_eq!(members[1].user_id, ".cid.abcd1234");
         assert_eq!(members[1].name.as_deref(), Some("Ada Peer"));
+        assert_eq!(members[2].user_id, "28:bot-id");
+        assert!(members[2].is_bot());
+        assert_eq!(members[2].name.as_deref(), Some("Helper"));
+    }
+
+    #[test]
+    fn a_bot_only_change_counts_as_changed() {
+        let stored = ChatRecord {
+            id: "19:g@thread.v2".to_owned(),
+            kind: "group".to_owned(),
+            ..ChatRecord::default()
+        };
+        assert!(!chat_changed(Some(&stored), &stored.clone()));
+        let with_bot = ChatRecord {
+            bots: vec![MemberRecord {
+                user_id: Some("28:helper".to_owned()),
+                display_name: "Helper".to_owned(),
+            }],
+            ..stored.clone()
+        };
+        assert!(chat_changed(Some(&stored), &with_bot));
+        assert!(chat_changed(Some(&with_bot), &stored));
     }
 
     #[test]

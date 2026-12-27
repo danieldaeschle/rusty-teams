@@ -196,6 +196,10 @@ pub struct Chat {
     pub last_updated_date_time: Option<DateTime<Utc>>,
     #[serde(default)]
     pub members: Vec<Member>,
+    /// Agents and bots in the chat, beside the people in `members`. Graph does
+    /// not send this; the chat service roster fills it.
+    #[serde(default)]
+    pub bots: Vec<Member>,
     pub last_message_preview: Option<Message>,
     pub viewpoint: Option<ChatViewpoint>,
     #[serde(default)]
@@ -227,6 +231,14 @@ impl Chat {
             .members
             .iter()
             .filter(|member| member.user_id.as_deref() != Some(my_user_id))
+            // A bot in a group chat does not name it; a 1:1 bot chat keeps its name.
+            .filter(|member| {
+                self.chat_type.eq_ignore_ascii_case("oneOnOne")
+                    || !member
+                        .user_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("28:"))
+            })
             .map(Member::name)
             .collect();
         if names.is_empty() {

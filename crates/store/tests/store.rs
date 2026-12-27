@@ -435,6 +435,29 @@ fn chats_round_trip_with_members() {
 }
 
 #[test]
+fn bots_round_trip_beside_the_people_and_a_bot_chat_keeps_its_bot() {
+    let store = Store::open_in_memory().unwrap();
+    let mut group = chat("chat-group", "Planning", Some(at(5)));
+    group.bots = vec![MemberRecord {
+        user_id: Some("28:helper".to_owned()),
+        display_name: "Helper".to_owned(),
+    }];
+    store.upsert_chats(std::slice::from_ref(&group)).unwrap();
+    assert_eq!(store.chat("chat-group").unwrap(), Some(group));
+    assert_eq!(store.recent_chats(10).unwrap()[0].bots.len(), 1);
+
+    // Stored before the split, a 1:1 bot sits among the members and stays there.
+    let mut direct = chat("chat-bot", "Helper", Some(at(6)));
+    direct.kind = "oneOnOne".to_owned();
+    direct.members.push(MemberRecord {
+        user_id: Some("28:helper".to_owned()),
+        display_name: "Helper".to_owned(),
+    });
+    store.upsert_chats(std::slice::from_ref(&direct)).unwrap();
+    assert_eq!(store.chat("chat-bot").unwrap(), Some(direct));
+}
+
+#[test]
 fn chat_upsert_replaces_fields_and_members() {
     let store = Store::open_in_memory().unwrap();
     store
