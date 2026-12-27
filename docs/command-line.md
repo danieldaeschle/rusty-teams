@@ -1,6 +1,6 @@
 # The `teams` command
 
-The Rusty Teams program is also a command line client. It asks the running app, so the app has to be open.
+The Rusty Teams program is also a command line client. It asks the running app. While the app is closed, it still reads [what the app stored](#while-the-app-is-closed).
 
 ```bash
 teams conversation list --kind meeting
@@ -103,6 +103,14 @@ teams absence clear
 
 These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
 
+## While the app is closed
+
+These commands then read what the app stored last: `conversation list` and `get`, `message list`, `get` and `search`, `team list`, `member list`, `folder list`, `tab list`, `file list`, `person search` and `recording list`. The choice of chats and channels in the settings holds as always.
+
+- Nothing newer is in it, and nothing older than the app has loaded. One line on the error output says so, and `json` has `"offline": true`.
+- Everything else ends with code 3, also `--saved`, `--pinned` and `--state scheduled`.
+- The command changes nothing in the data of the app. After an update of the app, start it once first.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
@@ -110,7 +118,7 @@ These are your automatic replies in Teams and Outlook, with the same setting and
 | 0 | Done | |
 | 1 | Unexpected error | Report it |
 | 2 | Wrong arguments, or the target file exists | Fix the command |
-| 3 | App closed, local access off, or an older version still runs | `teams app status` |
+| 3 | App closed (for commands that need it), local access off, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
 | 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |

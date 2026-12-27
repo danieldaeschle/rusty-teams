@@ -2,19 +2,25 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use store::{MessageRecord, Store};
-use teams_core::{FileKind, ImageKind as CoreImageKind, MentionTarget};
 use tokio::sync::mpsc;
 
 use mcp::{
-    AgentHub, EncodedImage, FileInfo, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, MentionInfo,
-    MessageExtras, PresenceInfo, QuoteInfo, ReactionInfo, SourceError, SourceFuture, TeamsSource,
+    AgentHub, EncodedImage, MessageExtras, PresenceInfo, SourceError, SourceFuture, TeamsSource,
 };
 
 use crate::client::app_closed;
 use crate::failure::Failure;
+
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// Whether something printed came from the store of the closed app.
+pub fn answered() -> bool {
+    ANSWERED.load(Ordering::Relaxed)
+}
 
 /// Whether `(noun, verb)` with `asked` can be answered from the local SQLite cache while the app
 /// is closed.
@@ -32,7 +38,7 @@ pub fn supports_offline(noun: &str, verb: &str, asked: &Value) -> bool {
         ("message", "list") => {
             !asked["saved"].as_bool().unwrap_or(false)
                 && !asked["pinned"].as_bool().unwrap_or(false)
-                && asked["state"].as_str() != Some("scheduled")
+                && !asked["scheduled"].as_bool().unwrap_or(false)
         }
         _ => false,
     }
@@ -59,8 +65,20 @@ pub async fn ask_database(
     if !supports_offline(noun, verb, asked) {
         return Err(app_closed());
     }
-    let store = Arc::new(Store::open(database).map_err(Failure::internal)?);
-    ask_store(store, noun, verb, asked).await
+    let Some(store) = Store::open_read_only(database).map_err(Failure::internal)? else {
+        return Err(Failure::new(
+            "app_closed",
+            "Rusty Teams was updated. Start it once, then the command can read what it stored",
+        ));
+    };
+    let mut answer = ask_store(Arc::new(store), noun, verb, asked).await?;
+    if !ANSWERED.swap(true, Ordering::Relaxed) {
+        eprintln!("Rusty Teams is closed. This is what it stored last, without anything newer");
+    }
+    if let Some(answer) = answer.as_object_mut() {
+        answer.insert("offline".to_owned(), Value::Bool(true));
+    }
+    Ok(answer)
 }
 
 pub(crate) async fn ask_store(
@@ -109,87 +127,7 @@ impl TeamsSource for OfflineSource {
     }
 
     fn message_extras(&self, record: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
-        let images = teams_core::images(record)
-            .into_iter()
-            .map(|image| ImageInfo {
-                kind: match image.kind() {
-                    CoreImageKind::Inline => ImageKind::Inline,
-                    CoreImageKind::Gif => ImageKind::Gif,
-                    CoreImageKind::Sticker => ImageKind::Sticker,
-                },
-                image_id: image.id,
-                alt: image.alt,
-            })
-            .collect();
-        let reactions = teams_core::reaction_summaries(record, my_user_id)
-            .into_iter()
-            .map(|summary| ReactionInfo {
-                emoji: summary.emoji,
-                count: summary.count,
-                mine: summary.mine,
-            })
-            .collect();
-        let mentions = teams_core::editable_mention_inputs(record)
-            .into_iter()
-            .filter_map(|input| match input.target {
-                MentionTarget::User { user_id } => Some(MentionInfo {
-                    user_id: Some(user_id),
-                    name: input.text,
-                }),
-                _ => None,
-            })
-            .collect();
-        let files = teams_core::attachments(record)
-            .iter()
-            .flat_map(|attachment| {
-                teams_core::files_from_attachments(std::slice::from_ref(attachment))
-                    .into_iter()
-                    .map(|file| {
-                        let file_id = attachment
-                            .id
-                            .clone()
-                            .filter(|_| file.kind != FileKind::Loop);
-                        FileInfo {
-                            file_id,
-                            name: file.name,
-                            size: file.size,
-                            file_type: Some(format!("{:?}", file.kind).to_lowercase()),
-                            link: file.open_url,
-                        }
-                    })
-            })
-            .collect();
-        MessageExtras {
-            text: teams_core::readable_text(record),
-            images,
-            reactions,
-            mentions,
-            files,
-            quote: teams_core::message_quote(record).map(|quote| QuoteInfo {
-                message_id: quote.message_id,
-                sender: quote.sender_name,
-                text: quote.preview,
-            }),
-            forwarded: teams_core::forwards(record)
-                .into_iter()
-                .map(|forward| ForwardedInfo {
-                    text: forward.text(),
-                    message_id: forward.message_id,
-                    conversation_id: forward.conversation_id,
-                    sender: forward.sender_name,
-                    sender_id: forward.sender_id,
-                    time: forward.sent_at.map(|time| time.to_rfc3339()),
-                })
-                .collect(),
-            cards: teams_core::card_texts(record),
-            links: teams_core::link_preview(record)
-                .into_iter()
-                .map(|preview| LinkInfo {
-                    url: preview.url,
-                    title: preview.title,
-                })
-                .collect(),
-        }
+        mcp::extras::message_extras_with_names(&self.store, record, my_user_id)
     }
 
     fn reaction_supported(&self, _emoji: &str) -> bool {
@@ -215,6 +153,10 @@ impl TeamsSource for OfflineSource {
 
     fn refresh_recent(&self, _conversations: Vec<String>) -> SourceFuture<'_, ()> {
         Box::pin(async { Err(SourceError::NotConnected) })
+    }
+
+    fn loads_older(&self) -> bool {
+        false
     }
 
     fn load_older(&self, _conversation_id: String) -> SourceFuture<'_, ()> {
@@ -286,6 +228,7 @@ mod tests {
         for (noun, verb, body) in [
             ("message", "send", json!({})),
             ("message", "list", json!({"saved": true})),
+            ("message", "list", json!({"scheduled": true})),
             ("member", "list", json!({"presence": true})),
             ("call", "get", json!({})),
         ] {
@@ -294,5 +237,93 @@ mod tests {
                 .unwrap_err();
             assert_eq!(denied.code, "app_closed", "{noun} {verb}");
         }
+    }
+
+    /// A file as the app leaves it: 150 messages stored, and more of them at Teams.
+    fn database(folder: &Path, policy: mcp::AgentPolicy) -> std::path::PathBuf {
+        let path = folder.join("teams.db");
+        let store = Store::open(&path).unwrap();
+        let chat = |id: &str| store::ChatRecord {
+            id: id.to_owned(),
+            kind: "group".to_owned(),
+            title: id.to_owned(),
+            ..Default::default()
+        };
+        store
+            .upsert_chats(&[chat("19:open@thread.v2"), chat("19:closed@thread.v2")])
+            .unwrap();
+        let start = Utc::now() - chrono::Duration::hours(5);
+        let messages: Vec<_> = (0..150)
+            .map(|index| MessageRecord {
+                conversation_id: "19:open@thread.v2".to_owned(),
+                message_id: (1_700_000_000_000_i64 + index).to_string(),
+                sender_id: Some("user-ada".to_owned()),
+                sender_name: Some("Ada".to_owned()),
+                created_at: start + chrono::Duration::minutes(index),
+                body_html: format!("<p>{index}</p>"),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&messages).unwrap();
+        mcp::save_policy(&store, &policy);
+        path
+    }
+
+    fn policy(chats: mcp::Access) -> mcp::AgentPolicy {
+        mcp::AgentPolicy {
+            enabled: true,
+            chats,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn everything_stored_is_read_to_its_end_and_marked() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = database(folder.path(), policy(mcp::Access::All));
+        let mut read = 0;
+        let mut cursor = Value::Null;
+        for _ in 0..10 {
+            let asked = json!({
+                "conversation": "19:open@thread.v2", "limit": 50, "cursor": cursor,
+            });
+            let page = ask_database(&path, "message", "list", &asked)
+                .await
+                .unwrap();
+            assert_eq!(page["offline"], true);
+            read += page["items"].as_array().unwrap().len();
+            cursor = page["next_cursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+        }
+        assert_eq!((read, cursor), (150, Value::Null));
+        assert!(answered());
+    }
+
+    #[tokio::test]
+    async fn the_choices_in_the_settings_hold_without_the_app_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let only = mcp::Access::Selected(["19:open@thread.v2".to_owned()].into());
+        let path = database(folder.path(), policy(only));
+        let read = |id: &str| json!({"conversation": id});
+        let ask = |asked: Value| {
+            let path = path.clone();
+            async move { ask_database(&path, "message", "list", &asked).await }
+        };
+        assert!(ask(read("19:open@thread.v2")).await.is_ok());
+        assert_eq!(
+            ask(read("19:closed@thread.v2")).await.unwrap_err().code,
+            "not_found"
+        );
+        let chats = ask_database(&path, "conversation", "list", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(chats["items"].as_array().unwrap().len(), 1);
+
+        let off = tempfile::tempdir().unwrap();
+        let path = database(off.path(), mcp::AgentPolicy::default());
+        let refused = ask_database(&path, "conversation", "list", &json!({})).await;
+        assert_eq!(refused.unwrap_err().code, "access_off");
     }
 }

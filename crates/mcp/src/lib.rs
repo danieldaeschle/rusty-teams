@@ -1,6 +1,7 @@
 mod auth;
 mod command;
 mod events;
+pub mod extras;
 mod history;
 mod hub;
 pub mod install;

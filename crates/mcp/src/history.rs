@@ -53,6 +53,10 @@ impl HistoryReader<'_> {
     /// Teams can't be reached the cached ones are returned; without any, that is an error.
     pub async fn page(&self, request: &HistoryRequest<'_>) -> Result<HistoryPage, String> {
         let mut page = cached_page(self.store, request)?;
+        if !self.source.loads_older() {
+            page.older_remain &= page.messages.len() >= request.limit;
+            return Ok(page);
+        }
         if request.kind == ConversationKind::Channel {
             return Ok(page);
         }
