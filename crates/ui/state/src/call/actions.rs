@@ -571,9 +571,11 @@ impl AppState {
             );
             return false;
         }
-        if self.mode.demo {
-            return true;
-        }
+        self.mode.demo || self.calls_available(cx)
+    }
+
+    /// Says why not when this start of the app cannot take part in calls.
+    fn calls_available(&mut self, cx: &mut Context<Self>) -> bool {
         if self.mode.read_only {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return false;
@@ -2403,6 +2405,15 @@ impl AppState {
             self.hold_for_incoming(ring_id, mode, cx);
             return;
         }
+        if !entry.demo && !self.calls_available(cx) {
+            // The call keeps ringing, here and on the other devices.
+            return;
+        }
+        self.accept_ring_now(ring_id, entry, mode, false, false, cx);
+    }
+
+    /// Only once the answered call is there: until then the answer can still fail.
+    fn hang_up_other_calls(&mut self, cx: &mut Context<Self>) {
         if self.call_elsewhere {
             cx.emit(crate::app_state::AppEvent::Org(
                 crate::org_actions::OrgRequest::HangUpElsewhere,
@@ -2411,7 +2422,6 @@ impl AppState {
         if let Some(held) = &self.held_call {
             let _ = held.commands.send(CallCommand::Hangup);
         }
-        self.accept_ring_now(ring_id, entry, mode, false, false, cx);
     }
 
     pub(super) fn accept_ring_now(
@@ -2423,7 +2433,6 @@ impl AppState {
         hold_is_ours: bool,
         cx: &mut Context<Self>,
     ) {
-        let previous_call_id = self.call.as_ref().map(|call| call.id);
         self.signal_ring(ring_id, RingSignal::Accept, cx);
         let (conversation_id, model) = self.incoming_call_model(&entry);
         if entry.demo {
@@ -2434,7 +2443,9 @@ impl AppState {
                 .unwrap_or_else(|| start_demo_call(DemoCall::Incoming(demo_caller())));
             #[cfg(not(test))]
             let handle = start_demo_call(DemoCall::Incoming(demo_caller()));
-            if park_previous && self.call.is_some() {
+            if !park_previous {
+                self.hang_up_other_calls(cx);
+            } else if self.call.is_some() {
                 self.park_meeting();
             }
             self.begin_call(handle, model, conversation_id, cx);
@@ -2457,16 +2468,38 @@ impl AppState {
             );
             return;
         };
-        let expected_launcher = launcher.clone();
+        let answered = crate::runtime::spawn(async move {
+            launcher.accept_ring(ring_id, mode, park_previous).await
+        });
+        self.follow_answer(
+            async move { answered.await.ok().flatten() },
+            model,
+            conversation_id,
+            park_previous,
+            hold_is_ours,
+            cx,
+        );
+    }
+
+    /// Shows the answered call once it is there, unless something else began in the meantime.
+    fn follow_answer(
+        &mut self,
+        answered: impl Future<Output = Option<CallHandle>> + 'static,
+        model: CallModel,
+        conversation_id: Option<String>,
+        park_previous: bool,
+        hold_is_ours: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_call_id = self.call.as_ref().map(|call| call.id);
+        let calls_before = self.call_count;
+        let expected_launcher = self.call_launcher.clone();
         let personal_generation = self
             .personal_session
             .is_some()
             .then_some(self.personal_realtime_generation);
-        let receiver = crate::runtime::spawn(async move {
-            launcher.accept_ring(ring_id, mode, park_previous).await
-        });
         cx.spawn(async move |this, cx| {
-            let handle = receiver.await.ok().flatten();
+            let handle = answered.await;
             this.update(cx, |state, cx| {
                 let guard_matches = !park_previous
                     || (state.call.is_none() && state.meeting_switch.is_none())
@@ -2486,13 +2519,15 @@ impl AppState {
                                 .call
                                 .as_ref()
                                 .is_some_and(|call| call.model.hold == calling::HoldState::Local)));
+                let same_launcher = match (&state.call_launcher, &expected_launcher) {
+                    (Some(current), Some(expected)) => std::sync::Arc::ptr_eq(current, expected),
+                    (current, expected) => current.is_none() && expected.is_none(),
+                };
                 let still_current = guard_matches
                     && call_unchanged
+                    && state.call_count == calls_before
                     && (!park_previous || state.held_call.is_none())
-                    && state
-                        .call_launcher
-                        .as_ref()
-                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_launcher))
+                    && same_launcher
                     && personal_generation
                         .is_none_or(|generation| state.personal_realtime_generation == generation);
                 if !still_current {
@@ -2511,6 +2546,9 @@ impl AppState {
                 }
                 match handle {
                     Some(handle) => {
+                        if !park_previous {
+                            state.hang_up_other_calls(cx);
+                        }
                         if park_previous {
                             if state.call.is_some() {
                                 state.park_meeting();
@@ -5652,6 +5690,96 @@ mod tests {
                 assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
             })
         });
+    }
+
+    /// One call on hold and one in another organization, and a third one rings.
+    fn ringing_beside_two_calls(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<AppState>,
+        CallControl,
+        std::rc::Rc<std::cell::Cell<bool>>,
+    ) {
+        let (app, held) = app_with_commands(cx, CallModel::test(), None);
+        let ended_elsewhere = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ended = ended_elsewhere.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event, _| {
+                if matches!(
+                    event,
+                    AppEvent::Org(crate::org_actions::OrgRequest::HangUpElsewhere)
+                ) {
+                    ended.set(true);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.held_call = state.call.take();
+                state.call_elsewhere = true;
+                let ring = calling::IncomingRing {
+                    ring_id: 55,
+                    ..demo_ring()
+                };
+                state.push_ring(ring, false, cx);
+            });
+        });
+        (app, held, ended_elsewhere)
+    }
+
+    fn hung_up(control: &mut CallControl) -> bool {
+        std::iter::from_fn(|| control.try_recv_command())
+            .any(|command| command == CallCommand::Hangup)
+    }
+
+    #[gpui_kit::test]
+    fn a_ring_that_cannot_be_answered_keeps_ringing_and_ends_no_call(cx: &mut TestAppContext) {
+        for read_only in [true, false] {
+            let (app, mut held, ended_elsewhere) = ringing_beside_two_calls(cx);
+            app.update(cx, |state, cx| {
+                state.mode.read_only = read_only;
+                state.accept_ring(55, calling::AcceptMode::Audio, cx);
+                assert!(state.rings.get(55).is_some());
+                assert!(state.held_call.is_some());
+                assert!(state.notice.is_some());
+            });
+            cx.run_until_parked();
+            assert!(!hung_up(&mut held));
+            assert!(!ended_elsewhere.get());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn other_calls_end_only_when_the_answered_call_is_there(cx: &mut TestAppContext) {
+        for (answers, new_call_meanwhile, ends) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let (app, mut held, ended_elsewhere) = ringing_beside_two_calls(cx);
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let (handle, mut control) = call_channel();
+            app.update(cx, |state, cx| {
+                let model = CallModel::test();
+                let answered = async move { answered.await.ok().flatten() };
+                state.follow_answer(answered, model, None, false, false, cx);
+            });
+            cx.run_until_parked();
+            assert!(!hung_up(&mut held));
+            if new_call_meanwhile {
+                app.update(cx, |state, cx| {
+                    let (handle, _) = call_channel();
+                    let model = CallModel::test();
+                    state.begin_call(handle, model, None, cx);
+                    state.call = None;
+                });
+            }
+            let _ = answer.send(answers.then_some(handle));
+            cx.run_until_parked();
+            assert_eq!(hung_up(&mut held), ends);
+            assert_eq!(ended_elsewhere.get(), ends);
+            assert_eq!(app.read_with(cx, |state, _| state.call.is_some()), ends);
+            assert_eq!(hung_up(&mut control), new_call_meanwhile);
+        }
     }
 
     #[gpui_kit::test]
