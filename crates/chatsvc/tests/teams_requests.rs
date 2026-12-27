@@ -125,14 +125,20 @@ async fn messages_are_written_as_teams_does() {
     ));
     check("send a message", &request);
     let quiet = Recorder::default;
-    let request = sent!(quiet(), |messages| messages.edit_message_with_mentions(
-        &chat,
-        "42",
-        "<p>hi</p>",
-        Some("[]"),
-        Some("Plan"),
-        Some("[]")
-    ));
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .edit_message_with_mentions(
+            &chat,
+            "42",
+            "<p>hi</p>",
+            Some("[]"),
+            Some("Plan"),
+            Some("[]"),
+        )
+        .await
+        .unwrap();
+    // The first request reads what the message has, so the edit keeps it.
+    let request = recorder.requests.lock().unwrap().pop().unwrap();
     check("edit a message", &request);
     let request = sent!(quiet(), |messages| messages
         .soft_delete_message(&chat, "42"));

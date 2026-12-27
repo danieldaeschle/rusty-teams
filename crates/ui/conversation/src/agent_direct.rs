@@ -11,11 +11,12 @@ use mcp::{
     ForwardedFrom, MessageAction, Outcome, Proposal, ProposalMention, ReactionOutcome,
     ReactionProposal,
 };
-use store::{MessageRecord, OutboxTarget};
+use store::{MessageImportance, MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
 use crate::app_state::AppState;
 use crate::backend::Engine;
+use crate::delivery_options::{UrgentAvailability, urgent_too_many_members};
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
@@ -113,6 +114,11 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         agent_api::fail_proposal(&conversation_id, reason, cx);
         return false;
     }
+    if let Some(reason) = urgent_refusal(state.read(cx), &entry.proposal) {
+        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::fail_proposal(&conversation_id, reason, cx);
+        return false;
+    }
     if let Some(from) = entry.proposal.forward.clone() {
         return forward(state, engine, entry.proposal, from, cx);
     }
@@ -167,15 +173,16 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         files::send(state, engine, entry.proposal, delivery, cx);
         return true;
     }
+    if !agent_api::take_for_sending(&entry.proposal, delivery.target, cx) {
+        return false;
+    }
     if !entry.proposal.messages.is_empty() {
-        agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
         send_batch(state, engine, entry.proposal, delivery, cx);
         return true;
     }
     if let Some(record) = delivery.record() {
         state.read(cx).store.put_outbox(&record).ok();
     }
-    agent_api::resolve_proposal(&delivery.conversation_id, Outcome::Sent, cx);
     deliver_queued(state, engine, delivery, cx);
     true
 }
@@ -188,6 +195,17 @@ pub(crate) fn files_refusal(
 ) -> Option<String> {
     let refused = !files.is_empty() && state.chat_has_external_member(conversation_id);
     refused.then(|| tr("attachments.files_external"))
+}
+
+/// Why an urgent draft cannot go: Teams offers Urgent only in some chats.
+pub(crate) fn urgent_refusal(state: &AppState, proposal: &Proposal) -> Option<String> {
+    let availability = state.urgent_availability(&proposal.conversation_id, false);
+    match availability {
+        _ if proposal.importance != MessageImportance::Urgent => None,
+        UrgentAvailability::Available => None,
+        UrgentAvailability::Disabled => Some(urgent_too_many_members()),
+        UrgentAvailability::Hidden => Some(tr("proposal.no_urgent")),
+    }
 }
 
 struct Delivery {
@@ -246,9 +264,9 @@ fn schedule(
     let Delivery {
         id: delivery_id,
         conversation_id,
+        target,
         thread_root_id,
         outgoing,
-        ..
     } = delivery;
     let html = outgoing.html();
     let mentions = outgoing.mentions;
@@ -281,6 +299,11 @@ fn schedule(
             Err(error) => Err(short_error(&error)),
         };
         cx.update(|cx| match result {
+            // The right to write without a review may have ended during the request.
+            Ok(draft) if !hub.may_upload(&proposal, target) => {
+                cancel(&state, engine, draft, cx);
+                agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+            }
             Ok(draft) if agent_api::take_sent(&proposal, cx) => {
                 state
                     .update(cx, |state, cx| state.scheduled_upserted(draft, cx))

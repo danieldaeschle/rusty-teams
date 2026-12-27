@@ -559,6 +559,8 @@ pub fn finish_google_token_cleanup(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Replaces everything that is stored, and signs out of each Google account that `accounts` does
+/// not have. To change something use [`update_calendar_accounts`]: what was read before can be old.
 pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
     let _writing = store
         .calendar_accounts_write
@@ -678,21 +680,20 @@ fn save_with_credentials(
 /// back would undo a calendar toggle the user made meanwhile, so only tokens are merged
 /// into the accounts as they are stored now.
 pub fn merge_google_tokens(store: &Store, fetched: &CalendarAccounts) -> Result<()> {
-    let mut current = load_calendar_accounts(store);
-    let mut changed = false;
-    for account in &mut current.google_accounts {
-        if let Some(fresh) = fetched.google_account(&account.id)
-            && fresh.tokens != account.tokens
-            && (!fresh.tokens.refresh_token.is_empty() || account.tokens.refresh_token.is_empty())
-        {
-            account.tokens = fresh.tokens.clone();
-            changed = true;
+    update_calendar_accounts(store, |mut current| {
+        let mut changed = false;
+        for account in &mut current.google_accounts {
+            if let Some(fresh) = fetched.google_account(&account.id)
+                && fresh.tokens != account.tokens
+                && (!fresh.tokens.refresh_token.is_empty()
+                    || account.tokens.refresh_token.is_empty())
+            {
+                account.tokens = fresh.tokens.clone();
+                changed = true;
+            }
         }
-    }
-    if changed {
-        save_calendar_accounts(store, &current)?;
-    }
-    Ok(())
+        changed.then_some(current)
+    })
 }
 
 /// Store a fresh list of the other Outlook calendars. Known calendars keep their check box,
@@ -703,96 +704,91 @@ pub fn merge_outlook_calendars(
     mailbox: Option<Vec<OutlookCalendarInfo>>,
     groups: Option<Vec<OutlookCalendarInfo>>,
 ) -> Result<CalendarAccounts> {
-    let mut accounts = load_calendar_accounts(store);
-    let previous = std::mem::take(&mut accounts.outlook_calendars);
-    let keep =
-        |listed: Option<Vec<OutlookCalendarInfo>>, group: bool| -> Vec<OutlookCalendarInfo> {
-            match listed {
-                None => previous
-                    .iter()
-                    .filter(|calendar| calendar.group == group)
-                    .cloned()
-                    .collect(),
-                Some(listed) => listed
-                    .into_iter()
-                    .map(|mut calendar| {
-                        if let Some(known) = previous
-                            .iter()
-                            .find(|known| known.id == calendar.id && known.group == calendar.group)
-                        {
-                            calendar.selected = known.selected;
-                            calendar.no_access = known.no_access;
-                        }
-                        calendar
-                    })
-                    .collect(),
-            }
-        };
-    let mut merged = keep(mailbox, false);
-    merged.extend(keep(groups, true));
-    if merged != previous {
+    let mut saved = CalendarAccounts::default();
+    update_calendar_accounts(store, |mut accounts| {
+        let previous = std::mem::take(&mut accounts.outlook_calendars);
+        let keep =
+            |listed: Option<Vec<OutlookCalendarInfo>>, group: bool| -> Vec<OutlookCalendarInfo> {
+                match listed {
+                    None => previous
+                        .iter()
+                        .filter(|calendar| calendar.group == group)
+                        .cloned()
+                        .collect(),
+                    Some(listed) => listed
+                        .into_iter()
+                        .map(|mut calendar| {
+                            if let Some(known) = previous.iter().find(|known| {
+                                known.id == calendar.id && known.group == calendar.group
+                            }) {
+                                calendar.selected = known.selected;
+                                calendar.no_access = known.no_access;
+                            }
+                            calendar
+                        })
+                        .collect(),
+                }
+            };
+        let mut merged = keep(mailbox, false);
+        merged.extend(keep(groups, true));
+        let changed = merged != previous;
         accounts.outlook_calendars = merged;
-        save_calendar_accounts(store, &accounts)?;
-    } else {
-        accounts.outlook_calendars = previous;
-    }
-    Ok(accounts)
+        saved = accounts.clone();
+        changed.then_some(accounts)
+    })?;
+    Ok(saved)
 }
 
 /// Record which other Outlook calendars were refused for lack of permission (`true`) or
 /// loaded (`false`). Saves only when a mark changed, so a toggle made meanwhile stays.
 pub fn set_outlook_calendar_access(store: &Store, marks: &[(String, bool, bool)]) -> Result<()> {
-    let mut accounts = load_calendar_accounts(store);
-    let mut changed = false;
-    for (id, group, no_access) in marks {
-        if let Some(calendar) = accounts
-            .outlook_calendars
-            .iter_mut()
-            .find(|calendar| &calendar.id == id && calendar.group == *group)
-            && calendar.no_access != *no_access
-        {
-            calendar.no_access = *no_access;
-            changed = true;
+    update_calendar_accounts(store, |mut accounts| {
+        let mut changed = false;
+        for (id, group, no_access) in marks {
+            if let Some(calendar) = accounts
+                .outlook_calendars
+                .iter_mut()
+                .find(|calendar| &calendar.id == id && calendar.group == *group)
+                && calendar.no_access != *no_access
+            {
+                calendar.no_access = *no_access;
+                changed = true;
+            }
         }
-    }
-    if changed {
-        save_calendar_accounts(store, &accounts)?;
-    }
-    Ok(())
+        changed.then_some(accounts)
+    })
 }
 
 /// Keep CalDAV metadata that a fetch refreshed without clobbering toggles.
 pub fn merge_caldav_metadata(store: &Store, fetched: &CalendarAccounts) -> Result<()> {
-    let mut current = load_calendar_accounts(store);
-    let mut changed = false;
-    for account in &mut current.caldav_accounts {
-        if let Some(fresh) = fetched.caldav_account(&account.id) {
-            if fresh.user_addresses != account.user_addresses {
-                account.user_addresses = fresh.user_addresses.clone();
-                changed = true;
-            }
-            if fresh.schedule_outbox != account.schedule_outbox {
-                account.schedule_outbox = fresh.schedule_outbox.clone();
-                changed = true;
-            }
-            for calendar in &mut account.calendars {
-                if let Some(fresh_cal) = fresh.calendars.iter().find(|c| c.id == calendar.id)
-                    && (fresh_cal.summary != calendar.summary
-                        || fresh_cal.writable != calendar.writable
-                        || fresh_cal.color != calendar.color)
-                {
-                    calendar.summary = fresh_cal.summary.clone();
-                    calendar.writable = fresh_cal.writable;
-                    calendar.color = fresh_cal.color.clone();
+    update_calendar_accounts(store, |mut current| {
+        let mut changed = false;
+        for account in &mut current.caldav_accounts {
+            if let Some(fresh) = fetched.caldav_account(&account.id) {
+                if fresh.user_addresses != account.user_addresses {
+                    account.user_addresses = fresh.user_addresses.clone();
                     changed = true;
+                }
+                if fresh.schedule_outbox != account.schedule_outbox {
+                    account.schedule_outbox = fresh.schedule_outbox.clone();
+                    changed = true;
+                }
+                for calendar in &mut account.calendars {
+                    if let Some(fresh_cal) = fresh.calendars.iter().find(|c| c.id == calendar.id)
+                        && (fresh_cal.summary != calendar.summary
+                            || fresh_cal.writable != calendar.writable
+                            || fresh_cal.color != calendar.color)
+                    {
+                        calendar.summary = fresh_cal.summary.clone();
+                        calendar.writable = fresh_cal.writable;
+                        calendar.color = fresh_cal.color.clone();
+                        changed = true;
+                    }
                 }
             }
         }
-    }
-    if changed {
-        save_calendar_accounts(store, &current)?;
-    }
-    Ok(())
+        changed.then_some(current)
+    })
 }
 
 #[cfg(test)]
@@ -1330,6 +1326,76 @@ mod tests {
         assert!(!accounts.has_caldav());
         assert_eq!(accounts.home.provider, CalendarProvider::Outlook);
         assert!(accounts.write_targets.is_empty());
+    }
+
+    /// Every merge starts while an account is being added, so it must not write what it read
+    /// before that.
+    #[test]
+    fn a_merge_keeps_an_account_added_meanwhile() {
+        type Merge = fn(&Store, &CalendarAccounts);
+        let merges: [Merge; 4] = [
+            |store, fetched| merge_google_tokens(store, fetched).unwrap(),
+            |store, fetched| merge_caldav_metadata(store, fetched).unwrap(),
+            |store, _| {
+                let listed = vec![OutlookCalendarInfo::new("new", "New", false)];
+                merge_outlook_calendars(store, Some(listed), None).unwrap();
+            },
+            |store, _| set_outlook_calendar_access(store, &[("b".into(), false, true)]).unwrap(),
+        ];
+        for (index, merge) in merges.into_iter().enumerate() {
+            let directory = tempdir().unwrap();
+            let store = Store::open(&directory.path().join("db.sqlite")).unwrap();
+            let caldav = CalDavAccount {
+                id: "c".into(),
+                url: String::new(),
+                username: String::new(),
+                display_name: String::new(),
+                calendars: Vec::new(),
+                user_addresses: Vec::new(),
+                schedule_outbox: None,
+            };
+            let before = CalendarAccounts {
+                caldav_accounts: vec![caldav.clone()],
+                google_accounts: vec![GoogleAccount {
+                    id: "g".into(),
+                    email: "a@example.com".into(),
+                    calendars: Vec::new(),
+                    tokens: GoogleTokenSet::default(),
+                }],
+                outlook_calendars: vec![OutlookCalendarInfo::new("b", "Birthdays", false)],
+                ..Default::default()
+            };
+            save_calendar_accounts(&store, &before).unwrap();
+            let mut fetched = before.clone();
+            fetched.google_accounts[0].tokens.access_token = "fresh".into();
+            fetched.caldav_accounts[0].user_addresses = vec!["a@example.com".into()];
+            std::thread::scope(|scope| {
+                let (store, fetched) = (&store, &fetched);
+                let mut other = None;
+                update_calendar_accounts(store, |mut now| {
+                    other = Some(scope.spawn(move || merge(store, fetched)));
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    now.ics_subscriptions.push(IcsSubscription {
+                        id: "added".into(),
+                        url: String::new(),
+                        summary: String::new(),
+                        selected: true,
+                    });
+                    Some(now)
+                })
+                .unwrap();
+                other.unwrap().join().unwrap();
+            });
+            let after = load_calendar_accounts(&store);
+            assert_eq!(after.ics_subscriptions.len(), 1, "merge {index}");
+            let changed = [
+                after.google_accounts[0].tokens.access_token == "fresh",
+                !after.caldav_accounts[0].user_addresses.is_empty(),
+                after.outlook_calendars[0].id == "new",
+                after.outlook_calendars[0].no_access,
+            ];
+            assert!(changed[index], "merge {index} saved its own change");
+        }
     }
 
     #[test]

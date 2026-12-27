@@ -6626,6 +6626,72 @@ two https://c.d"
             assert_eq!(style.at, composer.input.read(cx).cursor());
         });
     }
+
+    #[gpui_kit::test]
+    fn down_in_a_wrapped_code_line_goes_through_its_rows_first(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text(&"word ".repeat(80));
+        let caret = |typist: &mut Typist| {
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (composer.selection(cx).start, composer.draft.lines().len())
+            })
+        };
+        let (end, _) = caret(&mut typist);
+        typist.press("up");
+        typist.press("up");
+        let (above, _) = caret(&mut typist);
+        assert!(above < end);
+        typist.press("down");
+        let (between, lines) = caret(&mut typist);
+        assert!(above < between && between < end);
+        assert_eq!(lines, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 2);
+    }
+
+    #[gpui_kit::test]
+    fn down_on_the_last_line_of_a_code_block_opens_a_line_below(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("first");
+        typist.press("shift-enter");
+        typist.type_text("second");
+        typist.press("up");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None)
+                ]
+            );
+        });
+        typist.press("left");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Text
+                ]
+            );
+        });
+        typist.type_text("after");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>first<br>second</code></pre><p>after</p>"),
+            "{html:?}"
+        );
+    }
 }
 
 // Dictation apps such as Spokenly paste only when the focused element is a text field.

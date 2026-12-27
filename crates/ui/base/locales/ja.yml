@@ -329,6 +329,9 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の無効な値には既定値を使用します: %{keys}"
+    settings_file_unreadable: "%{path} を読み取れません。修正されるまで最後の設定を使用します。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ
@@ -454,6 +457,10 @@ settings:
     status_detail: "\"teams\" コマンドで状態、ステータス メッセージ、勤務場所を設定できます。変更のたびにチャット一覧の上のカードで確認します"
     calls: "通話"
     calls_detail: "\"teams\" コマンドで通話履歴と進行中の通話の確認、通話の終了、マイクとカメラのオフができます。オンにすることはできません。チャットへの発信は確認後にのみ行われます"
+    runs: "エージェントの実行"
+    runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
+    app_settings: "アプリの設定"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
@@ -767,6 +774,7 @@ calls:
     microphone: マイク
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -1362,6 +1370,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"
@@ -1815,6 +1824,7 @@ conversation:
   beginning: "ここから会話が始まります"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今

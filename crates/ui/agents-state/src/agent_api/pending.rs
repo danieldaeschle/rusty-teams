@@ -252,6 +252,8 @@ mod tests {
                 send_at: None,
                 forward: None,
                 messages: Vec::new(),
+                importance: Default::default(),
+                gif: None,
                 mentions: Vec::new(),
                 images: Vec::new(),
                 files: Vec::new(),

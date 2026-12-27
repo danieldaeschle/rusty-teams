@@ -6,6 +6,7 @@ const COPILOT_COMMAND: &str = "copilot -p {prompt} --output-format json --sessio
 pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check {prompt}";
 const DSH_COMMAND: &str = "dsh --profile headless {prompt}";
 const HERMES_COMMAND: &str = "hermes chat --oneshot -Q -q {prompt}";
+const OPENCODE_COMMAND: &str = "opencode run --format json {prompt}";
 pub(crate) const LEGACY_CLAUDE_WSL_OPEN_SESSION: &str =
     "wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}";
 pub(crate) const LEGACY_COPILOT_WSL_OPEN_SESSION: &str =
@@ -29,6 +30,7 @@ pub enum OutputFormat {
     #[default]
     ClaudeStreamJson,
     CopilotJsonl,
+    OpenCodeJsonl,
     Text,
 }
 
@@ -203,6 +205,20 @@ impl AgentProfile {
             environment: Environment::Host,
             command: HERMES_COMMAND.to_string(),
             output: OutputFormat::Text,
+            ..Self::default()
+        }
+    }
+
+    pub fn opencode_host() -> Self {
+        Self {
+            id: "opencode".to_string(),
+            name: "OpenCode".to_string(),
+            environment: Environment::Host,
+            command: OPENCODE_COMMAND.to_string(),
+            output: OutputFormat::OpenCodeJsonl,
+            open_session_command: windows_terminal(
+                "wt.exe -d {cwd} opencode --session {session_id}",
+            ),
             ..Self::default()
         }
     }

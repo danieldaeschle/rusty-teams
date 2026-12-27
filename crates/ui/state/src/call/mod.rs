@@ -24,7 +24,6 @@ pub mod schedule;
 pub mod scheduler;
 pub mod second_ringer;
 pub mod share_actions;
-pub mod speaker_level;
 pub mod speed_dial;
 pub mod summary;
 pub mod system_mic;
@@ -43,6 +42,7 @@ pub use actions::{
     load_share_sound, load_video_quality,
 };
 pub use agenda::{AgendaRow, fetch_window, join_available, response_label};
+pub use app_call_model::speaker_level::SpeakerLevel;
 pub use background::{
     BackgroundLibrary, BackgroundPick, default_cache_directory, demo_library, load_background,
     load_custom_backgrounds,
@@ -82,7 +82,6 @@ pub use schedule::{
 };
 pub use share_actions::{PanStep, ZoomStep};
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
-pub use speaker_level::SpeakerLevel;
 pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{

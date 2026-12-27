@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -21,11 +22,11 @@ use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
 use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput};
 
-use super::extras::{attached_files, image_kind, message_extras};
 use super::image_scale::downscale;
 use super::meeting_options;
 use crate::activity::{Kind, server::feed_of};
 use crate::backend::Engine;
+use mcp::extras::{attached_files, image_kind, message_extras_with_names};
 use state::call::schedule::options_target;
 use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
@@ -244,23 +245,7 @@ impl TeamsSource for AppSource {
     }
 
     fn message_extras(&self, message: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
-        let mut extras = message_extras(message, my_user_id);
-        let unnamed: Vec<String> = extras
-            .forwarded
-            .iter()
-            .filter(|forward| forward.sender.is_none())
-            .filter_map(|forward| forward.sender_id.clone())
-            .collect();
-        let names = crate::people::stored_names(&self.store, &unnamed);
-        for forward in &mut extras.forwarded {
-            if forward.sender.is_none() {
-                forward.sender = forward
-                    .sender_id
-                    .as_ref()
-                    .and_then(|sender_id| names.get(sender_id).cloned());
-            }
-        }
-        extras
+        message_extras_with_names(&self.store, message, my_user_id)
     }
 
     fn receipts_shown(&self) -> bool {
@@ -447,52 +432,90 @@ impl TeamsSource for AppSource {
         end: DateTime<Utc>,
         include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
+        if include_details {
+            return self.calendar_page(start, end, 0..usize::MAX);
+        }
+        Box::pin(async move {
+            let events = (self.calendar_api()?.calendar_view(start, end).await)
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(events
+                .into_iter()
+                .filter(|event| !event.cancelled)
+                .map(|event| meeting_from_event(event, false))
+                .collect())
+        })
+    }
+
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async move {
             let calendar = self.calendar_api()?;
             let mut events = calendar
                 .calendar_view(start, end)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            if include_details {
-                // Cancelled events also get details: a list payload can omit the iCal UID that
-                // a sync needs to match the deletion.
-                events = stream::iter(events)
-                    .map(|mut event| async {
-                        if let Ok(details) = calendar
-                            .event_details(&event.object_id, event.ical_uid.as_deref())
-                            .await
-                        {
-                            apply_event_details(&mut event, &details);
-                        }
-                        event
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .collect()
-                    .await;
-                let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(&events))
-                    .map(|master| async {
-                        let details = calendar.event_details(&master, None).await.ok()?;
-                        Some((master, agenda_only(&details)))
-                    })
-                    .buffered(DETAIL_REQUESTS)
-                    .filter_map(|agenda| async { agenda })
-                    .collect()
-                    .await;
-                for event in events.iter_mut().filter(|event| event.body_html.is_none()) {
-                    if let Some(agenda) = event
-                        .series_master_id
-                        .as_ref()
-                        .and_then(|master| agendas.get(master))
-                    {
-                        apply_event_details(event, agenda);
-                    }
+            let count = events.len();
+            let shown = &mut events[detailed.start.min(count)..detailed.end.min(count)];
+            // Cancelled events also get details: a list payload can omit the iCal UID that
+            // a sync needs to match the deletion.
+            let ids: Vec<(String, Option<String>)> = shown
+                .iter()
+                .map(|event| (event.object_id.clone(), event.ical_uid.clone()))
+                .collect();
+            let details: Vec<Option<Value>> = stream::iter(ids)
+                .map(|(id, ical_uid)| {
+                    let calendar = &calendar;
+                    async move { calendar.event_details(&id, ical_uid.as_deref()).await.ok() }
+                })
+                .buffered(DETAIL_REQUESTS)
+                .collect()
+                .await;
+            for (event, details) in shown.iter_mut().zip(&details) {
+                if let Some(details) = details {
+                    apply_event_details(event, details);
                 }
-            } else {
-                events.retain(|event| !event.cancelled);
+            }
+            let agendas: HashMap<String, Value> = stream::iter(masters_with_agenda(shown))
+                .map(|master| async {
+                    let details = calendar.event_details(&master, None).await.ok()?;
+                    Some((master, agenda_only(&details)))
+                })
+                .buffered(DETAIL_REQUESTS)
+                .filter_map(|agenda| async { agenda })
+                .collect()
+                .await;
+            for event in shown.iter_mut().filter(|event| event.body_html.is_none()) {
+                if let Some(agenda) = event
+                    .series_master_id
+                    .as_ref()
+                    .and_then(|master| agendas.get(master))
+                {
+                    apply_event_details(event, agenda);
+                }
             }
             Ok(events
                 .into_iter()
-                .map(|event| meeting_from_event(event, include_details))
+                .map(|event| meeting_from_event(event, true))
+                .collect())
+        })
+    }
+
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            let found = self.engine()?.search_gifs(&query).await;
+            let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(found
+                .into_iter()
+                .map(|gif| store::GifRecord {
+                    url: gif.url,
+                    title: gif.title,
+                    width: gif.width,
+                    height: gif.height,
+                })
                 .collect())
         })
     }

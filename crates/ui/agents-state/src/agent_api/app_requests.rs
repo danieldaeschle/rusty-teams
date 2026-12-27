@@ -1,14 +1,62 @@
 //! What the `teams` command asks the app itself, mostly about the running call.
 
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::CallSummary;
+use state::notify::settings as device_settings;
+use store::Store;
+
+use crate::app_state::{AppEvent, AppState};
+
+/// What the program itself does for the command. Each answers with what happens now.
+#[derive(Clone, Copy)]
+pub struct AppControl {
+    pub quit: fn(&mut App) -> &'static str,
+    pub update: fn(&mut App) -> Result<&'static str, &'static str>,
+    /// The settings that apply in the whole program, by key.
+    pub settings: fn(&App) -> Vec<(&'static str, String)>,
+    /// False when the setting cannot have this value.
+    pub set_setting: fn(&str, &str, &Store, &mut App) -> bool,
+}
+
+impl Global for AppControl {}
+
+fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
+    if !matches!(request, AppRequest::Quit | AppRequest::Update) {
+        return None;
+    }
+    let Some(control) = cx.try_global::<AppControl>().copied() else {
+        return Some(Err("the app is not ready yet".to_owned()));
+    };
+    let state = if matches!(request, AppRequest::Quit) {
+        Ok((control.quit)(cx))
+    } else {
+        (control.update)(cx)
+    };
+    Some(
+        state
+            .map(|state| json!({"state": state}))
+            .map_err(str::to_owned),
+    )
+}
 
 pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
+    if let Some(answer) = control(&request, cx) {
+        return answer;
+    }
     let Some(app) = super::changes::home(cx) else {
         return Err("another organization is open in Rusty Teams".to_owned());
     };
+    let no_window = app.read(cx).mode.no_window;
+    if no_window
+        && matches!(
+            request,
+            AppRequest::Show { .. } | AppRequest::Join(_) | AppRequest::AskToRun { .. }
+        )
+    {
+        return Err(mcp::NO_WINDOW.to_owned());
+    }
     if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
@@ -17,6 +65,58 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
+        AppRequest::Settings => return Ok(settings(app.read(cx), cx)),
+        AppRequest::SetSetting { key, value } => {
+            if let Some(control) = cx.try_global::<AppControl>().copied()
+                && (control.settings)(cx).iter().any(|(known, _)| known == key)
+            {
+                let store = app.read(cx).store.clone();
+                let set = (control.set_setting)(key, value, &store, cx);
+                return Ok(set
+                    .then(|| json!({"key": key, "value": value}))
+                    .unwrap_or_default());
+            }
+            return Ok(app.update(cx, |state, cx| {
+                let current = device_settings::load(&state.store);
+                let wanted = match value.as_str() {
+                    "on" => "true",
+                    "off" => "false",
+                    other => other,
+                };
+                if let Some(now) = super::app_settings::value(state, key) {
+                    if now != wanted && !super::app_settings::set(state, key, wanted, cx) {
+                        return Value::Null;
+                    }
+                    let now = super::app_settings::value(state, key).unwrap_or_default();
+                    return json!({"key": key, "value": shown(&now)});
+                }
+                let Some(changed) = device_settings::changed(&current, key, wanted) else {
+                    return Value::Null;
+                };
+                // The notification centre saves them, and it comes with the window.
+                if no_window {
+                    device_settings::save(&state.store, &changed);
+                } else {
+                    cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
+                }
+                json!({"key": key, "value": shown(wanted)})
+            }));
+        }
+        AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
+        AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
+        AppRequest::AskToRun {
+            action_id,
+            conversation_id,
+            message_id,
+        } => {
+            let request = crate::agents::runs::StartRequest {
+                action_id: action_id.clone(),
+                conversation_id: conversation_id.clone(),
+                message_id: message_id.clone(),
+            };
+            return Ok(super::agent_runs::ask_to_run(&app, request, cx));
+        }
+        AppRequest::StopRun(run_id) => return Ok(super::agent_runs::stop(*run_id, cx)),
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -25,7 +125,16 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     let call = app
         .update(cx, |state, cx| match request {
-            AppRequest::Orgs | AppRequest::Report => None,
+            AppRequest::Orgs
+            | AppRequest::Quit
+            | AppRequest::Update
+            | AppRequest::Report
+            | AppRequest::Agents
+            | AppRequest::Settings
+            | AppRequest::SetSetting { .. }
+            | AppRequest::Runs
+            | AppRequest::AskToRun { .. }
+            | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
             AppRequest::Leave => {
                 let summary = state.call_summary();
@@ -63,6 +172,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                 }
                 None
             }
+            AppRequest::ShowCalendar { calendar_id, shown } => {
+                cx.emit(AppEvent::ShowCalendar { calendar_id, shown });
+                None
+            }
             AppRequest::Show {
                 conversation_id,
                 message_id,
@@ -81,6 +194,29 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
         })
         .map(call_now);
     serde_json::to_value(call).map_err(|error| error.to_string())
+}
+
+fn settings(state: &AppState, cx: &App) -> Value {
+    let of_program = cx
+        .try_global::<AppControl>()
+        .map(|control| (control.settings)(cx))
+        .unwrap_or_default();
+    let of_program = of_program
+        .into_iter()
+        .chain(super::app_settings::items(state))
+        .map(|(key, value)| (key.to_owned(), value));
+    of_program
+        .chain(device_settings::items(&device_settings::load(&state.store)))
+        .map(|(key, value)| json!({"key": key, "value": shown(&value)}))
+        .collect()
+}
+
+fn shown(value: &str) -> &str {
+    match value {
+        "true" => "on",
+        "false" => "off",
+        other => other,
+    }
 }
 
 fn orgs(orgs: &app_base::orgs::Orgs) -> Value {

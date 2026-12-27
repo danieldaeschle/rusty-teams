@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -512,6 +513,11 @@ pub trait TeamsSource: Send + Sync + 'static {
     /// Fetches the newest messages of every conversation, and fails if one could not be fetched.
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// Whether older messages than the stored ones can be loaded at all.
+    fn loads_older(&self) -> bool {
+        true
+    }
+
     /// Loads the next older page of a conversation into the store, as scrolling up does.
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()>;
 
@@ -525,6 +531,17 @@ pub trait TeamsSource: Send + Sync + 'static {
         _include_details: bool,
     ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async { Err(SourceError::Unsupported("calendar")) })
+    }
+
+    /// [`TeamsSource::calendar`] with details, but complete ones only for the meetings at these
+    /// positions: they cost a request each.
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        _detailed: Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        self.calendar(start, end, true)
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
@@ -547,6 +564,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         _end: DateTime<Utc>,
     ) -> SourceFuture<'_, Vec<PersonAvailability>> {
         Box::pin(async { Err(SourceError::Unsupported("availability")) })
+    }
+
+    /// The GIFs the picker of the message box finds.
+    fn gifs(&self, _query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async { Err(SourceError::Unsupported("gifs")) })
     }
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {

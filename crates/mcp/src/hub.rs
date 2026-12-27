@@ -8,6 +8,7 @@ use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use store::{GifRecord, MessageImportance};
 use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore, oneshot};
@@ -23,6 +24,7 @@ const PENDING_STATE: &str = "pending";
 const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
+const MAX_FOUND_GIFS: usize = 500;
 const MAX_PENDING_CHANGES: usize = 5;
 const APP_ANSWER: Duration = Duration::from_secs(5);
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -116,6 +118,11 @@ pub struct Revision {
     pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
+    /// `high` or `urgent`, as Teams names them.
+    #[serde(default)]
+    pub importance: Option<String>,
+    #[serde(default)]
+    pub gif: Option<GifRecord>,
     /// The scheduled send the draft asked for, so the rewrite can keep it.
     #[serde(default)]
     pub send_at: Option<DateTime<Utc>>,
@@ -148,6 +155,8 @@ pub struct Proposal {
     pub forward: Option<ForwardedFrom>,
     /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -179,6 +188,9 @@ impl Proposal {
         if !self.text.is_empty() {
             return self.text.clone();
         }
+        if self.files.is_empty() && self.gif.is_some() {
+            return "GIF".to_owned();
+        }
         let names: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
         names.join(", ")
     }
@@ -187,7 +199,9 @@ impl Proposal {
 impl Revision {
     /// As `Proposal::summary`.
     pub fn summary(&self) -> String {
-        if self.original_text.is_empty() {
+        if self.original_text.is_empty() && self.files.is_empty() && self.gif.is_some() {
+            "GIF".to_owned()
+        } else if self.original_text.is_empty() {
             self.files.join(", ")
         } else {
             self.original_text.clone()
@@ -204,6 +218,8 @@ pub struct NewProposal {
     pub send_at: Option<DateTime<Utc>>,
     pub forward: Option<ForwardedFrom>,
     pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub files: Vec<ProposalFile>,
@@ -325,6 +341,9 @@ pub struct StatusChange {
 pub enum AppRequest {
     /// The orgs of the account.
     Orgs,
+    Quit,
+    /// Restarts into an update that is ready, or looks for one.
+    Update,
     /// Writes the files for a bug report and answers with their folder.
     Report,
     /// The running call, or null.
@@ -345,6 +364,30 @@ pub enum AppRequest {
         name: String,
         followed: Option<bool>,
         speed_dial: Option<bool>,
+    },
+    /// The settings of this device, each with `key` and `value`.
+    Settings,
+    /// Answers null when there is no such setting, or it cannot have this value.
+    SetSetting {
+        key: String,
+        value: String,
+    },
+    Agents,
+    /// The runs of the agents, the newest first.
+    Runs,
+    /// Opens the dialog where the user starts an agent on a message. Answers null without such an
+    /// action.
+    AskToRun {
+        action_id: String,
+        conversation_id: String,
+        message_id: String,
+    },
+    /// Answers null when there is no such run, or it is not running.
+    StopRun(u64),
+    /// Ticks one of the other calendars of the mailbox in the app's calendar, or unticks it.
+    ShowCalendar {
+        calendar_id: String,
+        shown: bool,
     },
     /// Shows a conversation in the main window, at a message or at its end.
     Show {
@@ -927,6 +970,8 @@ struct HubState {
     uploading: HashMap<String, String>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     executing_reactions: HashSet<String>,
+    /// What GIF searches found, by address.
+    found_gifs: HashMap<String, GifRecord>,
     events: VecDeque<Event>,
     last_seq: u64,
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
@@ -956,6 +1001,9 @@ struct Delivery {
 pub type DeliveryResult = Result<Option<String>, String>;
 
 const DELIVERIES_KEPT: usize = 100;
+/// For everything a person would have to confirm or look at.
+pub const NO_WINDOW: &str =
+    "Rusty Teams runs without a window, so nobody can confirm or see this there";
 
 pub struct AgentHub {
     state: Mutex<HubState>,
@@ -965,6 +1013,8 @@ pub struct AgentHub {
     older_loads: Arc<tokio::sync::Mutex<()>>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    headless: std::sync::atomic::AtomicBool,
+    sign_in_needed: std::sync::atomic::AtomicBool,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
     epoch: String,
 }
@@ -981,8 +1031,42 @@ impl AgentHub {
             older_loads: Arc::default(),
             store,
             ui,
+            headless: std::sync::atomic::AtomicBool::new(false),
+            sign_in_needed: std::sync::atomic::AtomicBool::new(false),
             epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
+    }
+
+    pub fn set_headless(&self, headless: bool) {
+        self.headless
+            .store(headless, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn set_sign_in_needed(&self, needed: bool) {
+        self.sign_in_needed
+            .store(needed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn sign_in_needed(&self) -> bool {
+        self.sign_in_needed
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Keeps what a search found, so a message can name one of them by its address.
+    pub(crate) fn found_gifs(&self, gifs: &[GifRecord]) {
+        let known = &mut self.lock().found_gifs;
+        if known.len() > MAX_FOUND_GIFS {
+            known.clear();
+        }
+        known.extend(gifs.iter().map(|gif| (gif.url.clone(), gif.clone())));
+    }
+
+    pub(crate) fn found_gif(&self, url: &str) -> Option<GifRecord> {
+        self.lock().found_gifs.get(url).cloned()
     }
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {
@@ -1371,6 +1455,9 @@ impl AgentHub {
             && new.files.iter().all(|file| file.path.is_none())
             && new.images.iter().all(|image| image.path.is_none())
             && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -1380,6 +1467,8 @@ impl AgentHub {
             send_at: new.send_at,
             forward: new.forward,
             messages: new.messages,
+            importance: new.importance,
+            gif: new.gif,
             mentions: new.mentions,
             images: new.images,
             files: new.files,
@@ -1410,6 +1499,8 @@ impl AgentHub {
                 forward: (proposal.forward.as_ref())
                     .map(|from| (from.conversation_id.clone(), from.message_id.clone())),
                 messages: proposal.messages.clone(),
+                importance: proposal.importance,
+                gif: proposal.gif.clone(),
                 mentions: proposal
                     .mentions
                     .iter()
@@ -1446,8 +1537,10 @@ impl AgentHub {
             .map_err(|error| error.to_string())
     }
 
-    fn accept_stored(&self, proposal: Proposal) -> Result<Proposal, String> {
+    fn accept_stored(&self, mut proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
+        // The user may have taken the right away while the draft was prepared and stored.
+        proposal.direct = proposal.direct && self.may_write_directly(&state, &proposal);
         if is_uploading(&state, &proposal.conversation_id) {
             drop(state);
             // Only frees the space of its files. The next start does it when this fails.
@@ -1549,6 +1642,44 @@ impl AgentHub {
         let conversation_id = &proposal.conversation_id;
         effective_policy(&state).can_write(kind, conversation_id)
             && !needs_review(&state, conversation_id, proposal.writer.as_deref())
+    }
+
+    /// Lets go of a draft that goes out without a review, as sent. Checked under the lock that
+    /// also holds the rights: false when they are gone meanwhile, the draft then waits for the
+    /// user.
+    pub fn take_direct(&self, proposal: &Proposal, target: store::OutboxTarget) -> bool {
+        let mut state = self.lock();
+        if !may_upload(&state, proposal, target) {
+            drop(state);
+            self.hold(&proposal.id);
+            return false;
+        }
+        let conversation_id = proposal.conversation_id.clone();
+        let Some(current) = state.pending.remove(&conversation_id) else {
+            return false;
+        };
+        state.uploading.remove(&conversation_id);
+        self.finish(&mut state, &current, Outcome::Sent, None, false);
+        let _ = self.ui.send(UiEvent::ProposalRemoved { conversation_id });
+        drop(state);
+        self.wake.notify_waiters();
+        true
+    }
+
+    fn may_write_directly(&self, state: &HubState, proposal: &Proposal) -> bool {
+        let conversation_id = &proposal.conversation_id;
+        let policy = effective_policy(state);
+        let kind = crate::tools::conversation_kind(&self.store, conversation_id);
+        let can_write = match kind.ok().flatten() {
+            Some(kind) => policy.can_write(kind, conversation_id),
+            None => [
+                crate::ConversationKind::Chat,
+                crate::ConversationKind::Channel,
+            ]
+            .into_iter()
+            .any(|kind| policy.can_write(kind, conversation_id)),
+        };
+        can_write && !needs_review(state, conversation_id, proposal.writer.as_deref())
     }
 
     /// Keeps the draft in place until `queue_uploaded` or `hold`: a message the user writes
@@ -1740,6 +1871,8 @@ impl AgentHub {
             ),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
             subject: proposal.subject.clone(),
+            importance: proposal.importance.stored().map(str::to_owned),
+            gif: proposal.gif.clone(),
             send_at: proposal.send_at,
             asked_at: now_millis(),
             delivered: false,
@@ -1959,6 +2092,9 @@ impl AgentHub {
         new: NewReactionProposal,
     ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
+        if !direct && self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -2407,6 +2543,9 @@ impl AgentHub {
         agent: Option<String>,
         session_id: Option<String>,
     ) -> Result<MeetingProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_meetings.len() >= MAX_PENDING_MEETINGS {
             return Err(format!(
@@ -2435,6 +2574,9 @@ impl AgentHub {
         &self,
         mut draft: NewChatDraft,
     ) -> Option<(String, oneshot::Receiver<Result<(), String>>)> {
+        if self.is_headless() {
+            return None;
+        }
         draft.id = uuid::Uuid::new_v4().simple().to_string();
         let (sender, receiver) = oneshot::channel();
         let id = draft.id.clone();
@@ -2494,6 +2636,9 @@ impl AgentHub {
         change: ReviewedChange,
         agent: Option<String>,
     ) -> Result<ChangeProposal, String> {
+        if self.is_headless() {
+            return Err(NO_WINDOW.to_owned());
+        }
         let mut state = self.lock();
         if state.pending_changes.len() >= MAX_PENDING_CHANGES {
             return Err(format!(
@@ -3049,6 +3194,8 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             message_id,
         }),
         messages: record.messages,
+        importance: record.importance,
+        gif: record.gif,
         mentions: record
             .mentions
             .into_iter()
@@ -3230,6 +3377,84 @@ mod tests {
         assert!(!hub.begin_direct_reaction_execution(&direct.id));
         assert!(!hub.pending_reactions("c1")[0].direct);
         assert!(hub.begin_reaction_execution(&direct.id));
+    }
+
+    /// A hub that sends without a review, and one draft for its chat.
+    fn direct_draft() -> (Arc<AgentHub>, UnboundedReceiver<UiEvent>, Proposal) {
+        let (hub, ui, store) = hub_with(AgentPolicy {
+            review: false,
+            ..open_policy()
+        });
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "c1".to_owned(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        let draft = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                direct: true,
+                ..NewProposal::default()
+            })
+            .unwrap();
+        assert!(draft.direct);
+        (hub, ui, draft)
+    }
+
+    fn rights_taken_away() -> [AgentPolicy; 4] {
+        let direct = AgentPolicy {
+            review: false,
+            ..open_policy()
+        };
+        [
+            open_policy(),
+            AgentPolicy {
+                write: false,
+                ..direct.clone()
+            },
+            AgentPolicy {
+                enabled: false,
+                ..direct.clone()
+            },
+            AgentPolicy {
+                chats: Access::None,
+                ..direct
+            },
+        ]
+    }
+
+    #[test]
+    fn a_draft_stored_after_the_right_is_gone_waits_for_the_user() {
+        for policy in rights_taken_away() {
+            let (hub, _ui, draft) = direct_draft();
+            hub.set_policy(policy.clone());
+            let later = Proposal {
+                id: "later".to_owned(),
+                ..draft
+            };
+            hub.store_proposal(&later).unwrap();
+            assert!(!hub.accept_stored(later).unwrap().direct, "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_direct_draft_goes_out_only_while_the_right_lasts() {
+        let flat = store::OutboxTarget::Flat;
+        let (hub, _ui, draft) = direct_draft();
+        assert!(hub.take_direct(&draft, flat));
+        assert!(hub.pending_proposal("c1").is_none());
+        assert!(!hub.take_direct(&draft, flat), "only once");
+        for policy in rights_taken_away() {
+            let (hub, _ui, draft) = direct_draft();
+            hub.set_policy(policy.clone());
+            assert!(!hub.take_direct(&draft, flat), "{policy:?}");
+            let waiting = hub
+                .pending_proposal("c1")
+                .expect("the draft is still there");
+            assert_eq!((waiting.id, waiting.direct), (draft.id, false));
+        }
     }
 
     #[test]
@@ -4442,6 +4667,8 @@ mod tests {
                 send_at: None,
                 forward: None,
                 messages: Vec::new(),
+                importance: Default::default(),
+                gif: None,
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {
                     name: "i".to_owned(),
@@ -4869,5 +5096,32 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(next, events[0].seq);
         assert!(start.elapsed() < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn headless_refuses_reviewed_proposals_even_when_review_is_off() {
+        let mut policy = open_policy();
+        policy.review = false;
+        let (hub, _events, _store) = hub_with(policy);
+        hub.set_headless(true);
+
+        let err = hub
+            .propose_change(
+                "19:chat@thread.v2".to_owned(),
+                ReviewedChange::Leave,
+                Some("claude".to_owned()),
+            )
+            .unwrap_err();
+        assert_eq!(err, NO_WINDOW);
+
+        let direct = hub
+            .add_proposal(NewProposal {
+                conversation_id: "19:chat@thread.v2".to_owned(),
+                text: "hello".to_owned(),
+                direct: true,
+                ..NewProposal::default()
+            })
+            .expect("direct message without review works headless");
+        assert!(direct.direct);
     }
 }

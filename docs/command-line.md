@@ -1,6 +1,6 @@
 # The `teams` command
 
-The Rusty Teams program is also a command line client. It asks the running app, so the app has to be open.
+The Rusty Teams program is also a command line client. It asks the running app. While the app is closed, it still reads [what the app stored](#while-the-app-is-closed).
 
 ```bash
 teams conversation list --kind meeting
@@ -12,6 +12,8 @@ teams message search "release notes" --from Mara
 `teams file add CHANNEL PATH...` puts files into the files of a channel. It needs the right to write there and waits on a card above the chat list.
 
 `teams org list` shows the organizations of your account. `teams app report` writes the files for a bug report on this computer and shows the folder.
+
+`teams app quit` quits the app; during a call it asks in its window first (`asking`). `teams app update` restarts the app into an update that is ready (`installing`), otherwise the app looks for one and shows the result in its window (`checking`). Both need **App settings**.
 
 `teams app open CONVERSATION [MESSAGE]` shows a conversation in the app, which marks it as read.
 
@@ -101,6 +103,18 @@ teams absence clear
 
 These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
 
+## Without a window
+
+`teams --no-window` starts the app for a computer that is always on, also one without a screen. Sign in once with a window before. The commands and MCP work as usual, but whatever needs your confirmation or a window is refused with exit code 3. Nothing rings there, and your status is not touched. `teams app quit` ends it.
+
+## While the app is closed
+
+These commands then read what the app stored last: `conversation list` and `get`, `message list`, `get` and `search`, `team list`, `member list`, `folder list`, `tab list`, `file list`, `person search` and `recording list`. The choice of chats and channels in the settings holds as always.
+
+- Nothing newer is in it, and nothing older than the app has loaded. One line on the error output says so, and `json` has `"offline": true`.
+- Everything else ends with code 3, also `--saved`, `--pinned` and `--state scheduled`.
+- The command changes nothing in the data of the app. After an update of the app, start it once first.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
@@ -108,7 +122,7 @@ These are your automatic replies in Teams and Outlook, with the same setting and
 | 0 | Done | |
 | 1 | Unexpected error | Report it |
 | 2 | Wrong arguments, or the target file exists | Fix the command |
-| 3 | App closed, local access off, or an older version still runs | `teams app status` |
+| 3 | App closed (for commands that need it), local access off, not signed in, no window there, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
 | 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |
@@ -122,6 +136,9 @@ With `json` and `jsonl` an error is one object on the error output: `{"error": {
 teams message send "19:abc@thread.v2" "The build is **green**"
 tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
 teams message send "19:abc@thread.v2" "Good morning" --at +12h
+teams message send "19:abc@thread.v2" "The server is down" --importance important
+teams gif search party --limit 5
+teams message send "19:abc@thread.v2" --gif "https://media1.giphy.com/media/abc/giphy.gif"
 teams message forward "19:abc@thread.v2" 1700000000000 --to "19:def@thread.v2" --comment "FYI"
 teams reaction add "19:abc@thread.v2" 1700000000000 👍
 ```
@@ -178,7 +195,7 @@ teams event watch -o jsonl --type new_message | jq -r '.preview'
 
 Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
 
-`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**, as do `meeting delete ID` and `meeting forward ID --to EMAIL...`, which wait on the same card. `meeting set ID` changes the title, time, place or text of a meeting you organize or invites more people; of a series it changes only that one. `meeting set ID --option NAME=VALUE...` changes the Teams options of a meeting you organize, of a series for all of them: `lobby` (`everyone`, `trusted`, `org`, `org-no-guests`, `invited`, `me`), `present` (`everyone`, `org`, `me`), `chat` (`on`, `meeting`, `off`), and `mic`, `camera`, `reactions`, `record` (`on`, `off`). It waits on the same card, and `meeting get ID` shows what is set now. `meeting set ID --category NAME...` colors a meeting in your own calendar; nobody else sees it, so it is done at once. Deleting a meeting you organize cancels it for everybody; deleting another one removes it from your calendar only. `calendar list` shows the other calendars of your mailbox and those of your groups, and `meeting list --calendar ID` what is in one of them. `meeting get ID` shows the people and the text and needs **Calendar details**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
+`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**, as do `meeting delete ID` and `meeting forward ID --to EMAIL...`, which wait on the same card. `meeting set ID` changes the title, time, place or text of a meeting you organize or invites more people; of a series it changes only that one. `meeting set ID --option NAME=VALUE...` changes the Teams options of a meeting you organize, of a series for all of them: `lobby` (`everyone`, `trusted`, `org`, `org-no-guests`, `invited`, `me`), `present` (`everyone`, `org`, `me`), `chat` (`on`, `meeting`, `off`), and `mic`, `camera`, `reactions`, `record` (`on`, `off`). It waits on the same card, and `meeting get ID` shows what is set now. `meeting set ID --category NAME...` colors a meeting in your own calendar; nobody else sees it, so it is done at once. Deleting a meeting you organize cancels it for everybody; deleting another one removes it from your calendar only. `calendar list` shows the other calendars of your mailbox and those of your groups, and `meeting list --calendar ID` what is in one of them. `calendar set ID --shown on|off` ticks one in the app's calendar or unticks it, which only you see; it also needs **Organize my chat list**. `meeting get ID` shows the people and the text and needs **Calendar details**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
 
 `event watch` runs until you stop it and shows only what happens from then on.
 
@@ -195,6 +212,44 @@ teams call start "19:abc@thread.v2"
 ```
 
 Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
+
+## Agents and their runs
+
+```bash
+teams agent list
+teams run list --running
+teams run get 7
+teams run stop 7
+teams run start answer "19:abc@thread.v2" "MESSAGE_ID"
+```
+
+Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. `run start` takes the `id` of an action from `agent list` and opens the dialog for this message in the app, where you start the agent yourself.
+
+## Settings of this device
+
+```bash
+teams setting list
+teams setting set all_off on
+teams setting set corner top_left
+teams setting set theme light
+teams setting set language de
+teams setting set zoom 110
+teams setting set clock 24h
+```
+
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and these, at once. A switch is `on` or `off`. What the command itself may do is not among them.
+
+| Key | Values |
+|---|---|
+| `theme` | `system`, `light`, `dark`, `contrast` |
+| `color_scheme` | `rusty-teams`, `teams` or the id of a scheme of yours |
+| `zoom` | A step of the app in percent: `50`, `67`, `75`, `80`, `90`, `100`, `110`, `125`, `150`, `175`, `200`, `250`, `300`, `400` |
+| `font` | `teams` or `system`, on Linux only |
+| `language` | `auto` or a code such as `de` |
+| `region` | `auto` or a country code such as `CH` |
+| `clock` | `auto`, `24h`, `12h` |
+| `first_day` | `auto`, `monday`, `sunday`, `saturday` |
+| `spellcheck`, `markdown`, `actions_on_right_click`, `app_bar_auto_collapse` | `on`, `off` |
 
 ## Export a chat with its pictures and files
 

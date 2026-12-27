@@ -1,9 +1,10 @@
+mod agent_runs;
 mod app_requests;
+mod app_settings;
 pub mod body;
 pub mod bridge;
 pub mod changes;
 mod demo;
-pub mod extras;
 pub mod files;
 pub mod image_scale;
 mod meeting_options;
@@ -27,6 +28,7 @@ use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
 use crate::runtime;
+pub use app_requests::AppControl;
 use pending::PendingProposal;
 use source::AppSource;
 use state::account_context::TeamsContext;
@@ -84,6 +86,7 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
+    running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
     demo: bool,
@@ -167,6 +170,7 @@ pub fn describe_server_error(error: &mcp::ServerError) -> String {
             "agent_api.cannot_start_server",
             &[("port", &port.to_string()), ("error", &source.to_string())],
         ),
+        mcp::ServerError::NoToken => error.to_string(),
     }
 }
 
@@ -180,6 +184,26 @@ pub fn agent_label(agent: Option<&str>) -> &'static str {
         Some("command-line") => "CLI",
         _ => "Agent",
     }
+}
+
+pub use mcp::normalize_allowed_host;
+
+/// Tells the hub what this start can do and whether Teams wants a new sign-in.
+pub fn follow_state(state: &Entity<AppState>, cx: &mut App) {
+    let Some(hub) = cx
+        .try_global::<AgentApiHandle>()
+        .map(|api| api.0.read(cx).hub.clone())
+    else {
+        return;
+    };
+    hub.set_headless(state.read(cx).mode.no_window);
+    let tell = move |state: &AppState| {
+        let needed = state.connection == crate::backend::ConnectionState::LoginRequired;
+        hub.set_sign_in_needed(needed);
+    };
+    tell(state.read(cx));
+    cx.observe(state, move |state, cx| tell(state.read(cx)))
+        .detach();
 }
 
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
@@ -206,6 +230,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
+        running_host: None,
         generation: 0,
         reinstall_note: None,
         demo,
@@ -546,6 +571,31 @@ pub fn take_sent(proposal: &Proposal, cx: &mut App) -> bool {
             api.proposals.remove(&proposal.conversation_id);
             cx.notify();
             true
+        })
+    })
+}
+
+/// Right before a draft goes out: resolves it as sent. False when the user took the right to
+/// write without a review away meanwhile; then it stays as a draft that waits for them.
+pub fn take_for_sending(proposal: &Proposal, target: store::OutboxTarget, cx: &mut App) -> bool {
+    if !proposal.direct {
+        resolve_proposal(&proposal.conversation_id, Outcome::Sent, cx);
+        return true;
+    }
+    handle(cx).is_some_and(|api| {
+        api.update(cx, |api, cx| {
+            let taken = api.hub.take_direct(proposal, target);
+            let conversation_id = &proposal.conversation_id;
+            let current = (api.proposals.get_mut(conversation_id))
+                .filter(|entry| entry.proposal.id == proposal.id);
+            if let Some(entry) = current {
+                entry.proposal.direct = false;
+                if taken {
+                    api.proposals.remove(conversation_id);
+                }
+            }
+            cx.notify();
+            taken
         })
     })
 }
@@ -1184,7 +1234,8 @@ impl AgentApi {
         match (wanted, &self.status) {
             (false, ServerStatus::Off) => {}
             (false, _) => self.stop_server(cx),
-            (true, ServerStatus::Running(port)) if *port == policy.port => {}
+            (true, ServerStatus::Running(port))
+                if *port == policy.port && self.running_host == policy.allowed_host => {}
             (true, _) => self.start_server(cx),
         }
     }
@@ -1194,6 +1245,7 @@ impl AgentApi {
         if let Some(server) = self.server.take() {
             drop(runtime::spawn(server.shutdown()));
         }
+        self.running_host = None;
         self.status = ServerStatus::Off;
         cx.notify();
     }
@@ -1202,8 +1254,14 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
+        if self.token.is_empty() {
+            // It could not be read or saved when the app started.
+            self.token = mcp::load_or_create_token(&self.store).unwrap_or_default();
+        }
         let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
-        let port = self.hub.policy().port;
+        let policy = self.hub.policy();
+        let port = policy.port;
+        let host = policy.allowed_host;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
@@ -1216,7 +1274,7 @@ impl AgentApi {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.finish_start(generation, port, result, cx)
+                this.finish_start(generation, port, host, result, cx)
             })
             .ok();
         })
@@ -1228,6 +1286,7 @@ impl AgentApi {
         &mut self,
         generation: u64,
         port: u16,
+        host: Option<String>,
         result: Result<ServerHandle, mcp::ServerError>,
         cx: &mut Context<Self>,
     ) {
@@ -1243,6 +1302,7 @@ impl AgentApi {
                     println!("mcp: {} token={}", endpoint_url(port), self.token);
                 }
                 self.server = Some(server);
+                self.running_host = host;
                 self.status = ServerStatus::Running(port);
             }
             Err(mcp::ServerError::PortInUse { port }) => {

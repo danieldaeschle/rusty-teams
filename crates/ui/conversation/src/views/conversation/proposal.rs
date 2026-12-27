@@ -6,12 +6,13 @@ use chrono::Utc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use mcp::{MessageAction, Outcome, ReactionOutcome};
+use store::MessageImportance;
 use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
-use crate::agent_direct::files_refusal;
+use crate::agent_direct::{files_refusal, urgent_refusal};
 use crate::i18n::tr;
 use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
@@ -206,10 +207,11 @@ impl ConversationView {
         if self.load_draft(
             &revision.original_text,
             &mentions,
-            (pictures, &files),
+            (pictures, &files, revision.gif.as_ref()),
             (
                 revision.reply_to_message_id.as_deref(),
                 revision.subject.as_deref(),
+                MessageImportance::from_stored(revision.importance.as_deref()),
             ),
             window,
             cx,
@@ -356,6 +358,10 @@ impl ConversationView {
             agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
             return false;
         }
+        if let Some(reason) = urgent_refusal(self.app.read(cx), &entry.proposal) {
+            agent_api::fail_proposal(&conversation_id, reason, cx);
+            return false;
+        }
         if !entry.proposal.files.is_empty() || entry.proposal.goes_as_it_is() {
             return crate::agent_direct::send_message(&self.app, entry, cx);
         }
@@ -496,8 +502,12 @@ impl ConversationView {
         let loaded = self.load_draft(
             &entry.proposal.text,
             &mentions,
-            (pictures, &entry.proposal.files),
-            (reply_to, entry.proposal.subject.as_deref()),
+            (pictures, &entry.proposal.files, entry.proposal.gif.as_ref()),
+            (
+                reply_to,
+                entry.proposal.subject.as_deref(),
+                entry.proposal.importance,
+            ),
             window,
             cx,
         );
@@ -510,8 +520,12 @@ impl ConversationView {
         &mut self,
         text: &str,
         mentions: &[MentionInput],
-        (pictures, files): (Vec<(String, Vec<u8>)>, &[mcp::ProposalFile]),
-        (reply_to, subject): (Option<&str>, Option<&str>),
+        (pictures, files, gif): (
+            Vec<(String, Vec<u8>)>,
+            &[mcp::ProposalFile],
+            Option<&store::GifRecord>,
+        ),
+        (reply_to, subject, importance): (Option<&str>, Option<&str>, MessageImportance),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -564,12 +578,19 @@ impl ConversationView {
                 composer.add_reply(quoted, cx);
             }
             // A revision is dismissed once loaded: keep it unless everything fits.
-            if !composer.has_room_for_proposal(pictures.len() + files.len(), cx) {
+            if !composer.has_room_for_proposal(
+                pictures.len() + files.len() + usize::from(gif.is_some()),
+                cx,
+            ) {
                 return false;
             }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
             // A draft with files left the agent already: keep them even if a picture is missing.
             composer.add_proposal_files(files, cx);
+            composer.set_importance(importance);
+            if let Some(gif) = gif {
+                composer.insert_remote_image(proposal_card::remote_gif(gif), window, cx);
+            }
             if !loaded || !composer.save_draft_now(cx) {
                 return false;
             }

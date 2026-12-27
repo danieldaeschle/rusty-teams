@@ -177,6 +177,13 @@ pub enum AppEvent {
     },
     /// For the calendar of this org, which lives above this crate.
     Calendar(CalendarRequest),
+    /// The `teams` command changed the notification settings of this device.
+    DeviceSettings(Box<crate::notify::rules::Settings>),
+    /// The `teams` command ticks or unticks one of the other Outlook calendars.
+    ShowCalendar {
+        calendar_id: String,
+        shown: bool,
+    },
     Settings(crate::settings_section::SettingsSection),
     Profile,
     Call,
@@ -215,6 +222,8 @@ pub struct ColdStartAccountChange {
 pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
+    /// Nobody sits in front of this start: no window, no calls, no status of its own.
+    pub no_window: bool,
     pub demo_sync: Option<std::time::Duration>,
     /// Active Teams product path (ADR 0031). Default is work.
     pub context: crate::account_context::TeamsContext,
@@ -487,7 +496,10 @@ pub struct AppState {
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
     pub call_output: calling::DeviceChoice,
-    pub call_speaker: crate::call::SpeakerLevel,
+    /// The volume of the last call, in percent. The next one starts with it, as in Teams.
+    pub(crate) call_volume: u8,
+    /// What the output plays at now, in percent. All calls share it.
+    pub(crate) call_heard: u8,
     /// The device that also rings on incoming calls.
     pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
     /// Whether the mute button of a USB headset mutes the call. Windows only.
@@ -988,7 +1000,8 @@ impl AppState {
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
             call_output: calling::DeviceChoice::SystemDefault,
-            call_speaker: crate::call::SpeakerLevel::default(),
+            call_volume: crate::call::SpeakerLevel::default().volume,
+            call_heard: crate::call::SpeakerLevel::default().heard(),
             second_ringer: None,
             headset_buttons: true,
             call_mic: calling::MicSettings::default(),
@@ -2188,7 +2201,7 @@ impl AppState {
     }
 
     fn ensure_personal_call_launcher(&mut self, cx: &mut Context<Self>) {
-        if self.call_launcher.is_some() || self.mode.read_only {
+        if self.call_launcher.is_some() || self.mode.read_only || self.mode.no_window {
             return;
         }
         let Some(session) = self.personal_session.clone() else {

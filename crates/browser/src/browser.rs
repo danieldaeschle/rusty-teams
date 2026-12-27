@@ -227,6 +227,13 @@ pub(crate) fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
+static NO_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+/// For a start without a screen: every sign-in window fails with [`BrowserError::NoWindow`].
+pub fn open_no_windows() {
+    NO_WINDOWS.store(true, Ordering::Relaxed);
+}
+
 impl Browser {
     pub fn detect() -> Result<Browser, BrowserError> {
         Ok(Browser::new(Config::detect()?))
@@ -1014,6 +1021,9 @@ impl Browser {
     }
 
     async fn open_window(&self, urls: Vec<String>, home: bool) -> Result<(), BrowserError> {
+        if NO_WINDOWS.load(Ordering::Relaxed) {
+            return Err(BrowserError::NoWindow);
+        }
         let _guard = self.inner.operation.lock().await;
         // a showing window can be in the middle of a sign-in, leave its storage alone
         if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {

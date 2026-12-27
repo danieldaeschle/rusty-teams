@@ -79,7 +79,11 @@ struct FakeSource {
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
+
+/// The positions of the meetings that were last asked for with details.
+type Detailed = Arc<Mutex<Option<std::ops::Range<usize>>>>;
 
 /// Message, first message of its thread, saved or not.
 type SavedChanges = Arc<Mutex<Vec<(String, Option<String>, bool)>>>;
@@ -622,6 +626,27 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
+    fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
+        Box::pin(async move {
+            Ok(vec![store::GifRecord {
+                url: format!("https://media.giphy.com/{query}.gif"),
+                title: query,
+                width: 200,
+                height: 100,
+            }])
+        })
+    }
+
+    fn calendar_page(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        detailed: std::ops::Range<usize>,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
+        *self.detailed.lock().unwrap() = Some(detailed);
+        self.calendar(start, end, true)
+    }
+
     fn calendar(
         &self,
         start: DateTime<Utc>,
@@ -829,6 +854,7 @@ struct Harness {
     ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
     list_changes: ListChanges,
     saved_changes: SavedChanges,
+    detailed: Detailed,
 }
 
 impl Harness {
@@ -880,6 +906,7 @@ impl Harness {
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let list_changes = ListChanges::default();
         let saved_changes = SavedChanges::default();
+        let detailed = Detailed::default();
         let server = mcp::start(
             hub.clone(),
             Arc::new(FakeSource {
@@ -891,6 +918,7 @@ impl Harness {
                 receipts: receipts.clone(),
                 list_changes: list_changes.clone(),
                 saved_changes: saved_changes.clone(),
+                detailed: detailed.clone(),
             }),
             0,
             TOKEN.to_owned(),
@@ -907,6 +935,7 @@ impl Harness {
             ui: std::sync::Mutex::new(receiver),
             saved_changes,
             list_changes,
+            detailed,
         }
     }
 
@@ -2426,6 +2455,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
             list_changes: ListChanges::default(),
             saved_changes: SavedChanges::default(),
+            detailed: Detailed::default(),
         }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
@@ -2769,6 +2799,24 @@ async fn get_transcript_reads_the_recording_of_one_occurrence() {
         assert!(is_error);
         assert!(text.contains("not a finished recording"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_page_of_meetings_asks_for_the_details_of_that_page() {
+    let harness = Harness::start_with_details(true, true, true, false).await;
+    let window = json!({"since": "2026-10-07T00:00:00Z", "until": "2026-10-20T00:00:00Z"});
+    for (limit, cursor, expected) in [(2, None, 0..2), (3, Some("2"), 2..5)] {
+        let mut asked = window.clone();
+        asked["limit"] = json!(limit);
+        asked["cursor"] = json!(cursor);
+        let (status, page) = command(&harness, "meeting/list", asked).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["items"].as_array().unwrap().len(), limit);
+        assert_eq!(*harness.detailed.lock().unwrap(), Some(expected));
+    }
+    let asked = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-20T00:00:00Z"});
+    call(&harness.client().await, "list_meetings", asked).await;
+    assert_eq!(*harness.detailed.lock().unwrap(), Some(0..usize::MAX));
 }
 
 #[tokio::test]
@@ -3543,6 +3591,12 @@ async fn other_calendars_need_the_calendar_and_must_be_known() {
         (true, "calendar/list", json!({}), 200),
         (true, "meeting/list", of("team"), 200),
         (true, "meeting/list", of("other"), 404),
+        (
+            true,
+            "calendar/set",
+            json!({"calendar": "team", "shown": false}),
+            403,
+        ),
     ] {
         harness.hub.set_policy(AgentPolicy {
             calendar,
@@ -3700,6 +3754,82 @@ async fn meeting_options_are_checked_and_wait_for_the_user() {
         ..policy
     });
     assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+}
+
+#[tokio::test]
+async fn a_message_can_be_important_and_urgent_only_in_a_chat() {
+    let harness = Harness::start(true).await;
+    let send = |importance: &str| json!({"conversation": ALLOWED_CHAT, "text": "hi", "importance": importance});
+    let (status, body) = command(&harness, "message/send", send("urgent")).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.importance, store::MessageImportance::Urgent);
+    let revision = (harness.hub)
+        .request_revision(&proposal.id, "shorter")
+        .unwrap();
+    assert_eq!(revision.importance.as_deref(), Some("urgent"));
+
+    let mut later = send("important");
+    later["at"] = json!(chrono::Utc::now() + chrono::Duration::hours(1));
+    for asked in [send("high"), later] {
+        let (status, body) = command(&harness, "message/send", asked).await;
+        assert_eq!(status, 400, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_can_carry_a_gif_that_was_searched_before() {
+    let harness = Harness::start(true).await;
+    let url = "https://media.giphy.com/party.gif";
+    let send = json!({"conversation": ALLOWED_CHAT, "gif": url});
+    let (status, body) = command(&harness, "message/send", send.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = command(&harness, "gif/search", json!({"query": "party"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["items"][0]["url"], url);
+    let (status, body) = command(&harness, "message/send", send).await;
+    assert_eq!(status, 200, "{body}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.gif.unwrap().title, "party");
+}
+
+#[tokio::test]
+async fn the_app_settings_need_their_own_right() {
+    let harness = Harness::start(true).await;
+    for path in [
+        "setting/list",
+        "setting/get",
+        "setting/set",
+        "app/quit",
+        "app/update",
+    ] {
+        let asked = json!({"key": "all_off", "value": "on"});
+        let (status, _) = command(&harness, path, asked).await;
+        assert_eq!(status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn agent_runs_need_their_own_right() {
+    let harness = Harness::start(true).await;
+    let paths = ["agent/list", "run/list", "run/get", "run/stop", "run/start"];
+    let start = |chat: &str| json!({"run": "7", "action": "answer", "conversation": chat, "message": "none"});
+    for path in paths {
+        let (status, _) = command(&harness, path, start(ALLOWED_CHAT)).await;
+        assert_eq!(status, 403, "{path}");
+    }
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        runs: true,
+        ..policy
+    });
+    for chat in [HIDDEN_CHAT, ALLOWED_CHAT] {
+        let (status, body) = command(&harness, "run/start", start(chat)).await;
+        assert_eq!(
+            status, 404,
+            "a hidden chat, then a message that is not there: {body}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -6442,4 +6572,77 @@ async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
     .await;
     assert!(error);
     assert!(text.contains("writing is turned off"), "{text}");
+}
+
+#[tokio::test]
+async fn the_proxy_host_reaches_mcp_only_and_nothing_like_it_does() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        allowed_host: Some("teams.example.com".to_owned()),
+        ..policy
+    });
+    let hub = harness.hub.clone();
+    let source = Arc::new(FakeSource {
+        store: harness.store.clone(),
+        older_pages: Default::default(),
+        calendar_limit: None,
+        files: tempfile::tempdir().unwrap(),
+        during_request: Default::default(),
+        receipts: Default::default(),
+        list_changes: Default::default(),
+        saved_changes: Default::default(),
+        detailed: Default::default(),
+    });
+    let server = mcp::start(hub, source, 0, "proxy-secret".to_owned())
+        .await
+        .expect("server");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request = |path: &str, host: &str, origin: Option<&str>, token: Option<&str>| {
+        let mut request = client
+            .post(format!("http://127.0.0.1:{}{path}", server.addr.port()))
+            .header("Host", host)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("Origin", origin);
+        }
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let body = if path == "/mcp" {
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            }})
+        } else {
+            json!({})
+        };
+        request.body(body.to_string()).send()
+    };
+    let command = format!("{}/app/status", mcp::COMMAND_ROUTE);
+    let local = format!("127.0.0.1:{}", server.addr.port());
+    let proxy = "teams.example.com";
+    let token = Some("proxy-secret");
+    for (path, host, origin, token, status) in [
+        ("/mcp", proxy, None, token, 200),
+        ("/mcp", proxy, Some("https://teams.example.com"), token, 200),
+        ("/mcp", &local, None, token, 200),
+        (&command, &local, None, token, 200),
+        // The command stays on this computer.
+        (&command, proxy, None, token, 403),
+        ("/mcp", proxy, None, None, 401),
+        ("/mcp", proxy, None, Some("wrong"), 401),
+        ("/mcp", "teams.example.com.evil.test", None, token, 403),
+        ("/mcp", "evil-teams.example.com", None, token, 403),
+        ("/mcp", "teams.example.com:8443", None, token, 403),
+        ("/mcp", proxy, Some("https://evil.example"), token, 403),
+        ("/mcp", proxy, Some("http://teams.example.com"), token, 403),
+    ] {
+        let answer = request(path, host, origin, token).await.unwrap();
+        assert_eq!(answer.status(), status, "{path} {host} {origin:?}");
+    }
+
+    server.shutdown().await;
 }

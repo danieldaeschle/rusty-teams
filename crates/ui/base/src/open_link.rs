@@ -80,6 +80,13 @@ fn encode_for_nsurl(url: &str) -> String {
 /// The raw text must already be the parsed form: Office gets the raw text, so a form the
 /// parser rewrites (`https:\\host\share`) would be checked as one thing and opened as another.
 fn web_document(document: &str) -> Option<Url> {
+    // Office may percent-decode before interpreting the document as a path. Reject the
+    // encoded form of the backslash already refused above, including either hex casing.
+    if document.as_bytes().windows(3).any(|window| {
+        window[0] == b'%' && window[1] == b'5' && window[2].eq_ignore_ascii_case(&b'c')
+    }) {
+        return None;
+    }
     let parsed = Url::parse(document).ok()?;
     // Case-insensitive: the parser lowercases the host, which changes nothing Office sees.
     (parsed.scheme() == "https"
@@ -481,6 +488,26 @@ mod tests {
         ] {
             assert!(!is_openable_url(url), "{url}");
         }
+    }
+
+    #[test]
+    fn encoded_backslashes_do_not_become_local_office_paths() {
+        for url in [
+            "ms-word:ofe|u|https://contoso.sharepoint.com/%5C%5C203.0.113.5%5Cs%5Ca.docx",
+            "ms-word:ofe%7Cu%7Chttps://contoso.sharepoint.com/a%5cb.docx",
+            "onenote:https://contoso.sharepoint.com/%5c%5c203.0.113.5%5cs%5cn.one",
+        ] {
+            assert!(!is_openable_url(url), "{url}");
+        }
+        for url in [
+            "https://contoso.sharepoint.com/a%5Cb.docx",
+            "https://contoso.sharepoint.com/a.docx?x=%5c%5c203.0.113.5%5cs%5ca.docx",
+        ] {
+            assert_eq!(office_app_url(url), None, "{url}");
+        }
+        // The same escaped character is harmless in an ordinary web URL; only the
+        // external Office/OneNote path interpretation is restricted here.
+        assert!(is_openable_url("https://contoso.sharepoint.com/a%5Cb.docx"));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use chrono::{DateTime, Local, NaiveTime, Utc};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::arguments::{Extents, Off, asked, list, word};
+use crate::arguments::{Extents, Off, Switch, asked, list, word};
 use crate::client::Client;
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
@@ -17,6 +17,13 @@ pub enum CalendarVerb {
     List {
         #[command(flatten)]
         extents: Extents,
+    },
+    /// Ticks a calendar in the app or unticks it. Only you see it.
+    Set {
+        /// Its `id` in `calendar list -o json`.
+        calendar: String,
+        #[arg(long, value_name = "on|off")]
+        shown: Switch,
     },
 }
 
@@ -347,9 +354,17 @@ fn option(text: &str) -> Result<(String, String), String> {
 }
 
 pub async fn calendar(verb: CalendarVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let CalendarVerb::List { extents } = verb;
+    let client = Client::new()?;
+    let extents = match verb {
+        CalendarVerb::List { extents } => extents,
+        CalendarVerb::Set { calendar, shown } => {
+            let asked = json!({"calendar": calendar, "shown": shown == Switch::On});
+            let done = client.ask("calendar", "set", &asked).await?;
+            return printer.single(&done, fields);
+        }
+    };
     list(
-        &Client::new()?,
+        &client,
         ["calendar", "list"],
         asked([]),
         &extents,
