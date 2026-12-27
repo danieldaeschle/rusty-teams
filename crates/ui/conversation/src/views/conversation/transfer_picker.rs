@@ -5,7 +5,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{DriveEntry, DriveFolder};
 
@@ -14,6 +15,7 @@ use crate::channel_files::{Crumb, LibraryPath};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme;
+use crate::views::widgets::symbol;
 
 use super::ConversationView;
 use super::shared::library_mutation_error;
@@ -278,17 +280,29 @@ impl Render for TransferPicker {
                 .children(self.folders.iter().enumerate().map(|(idx, entry)| {
                     let excluded = self.excluded_folder_ids.contains(&entry.id);
                     let entry = entry.clone();
-                    Button::new(("transfer-folder", idx))
-                        .ghost()
+                    let name = entry.name.clone();
+                    h_flex()
+                        .id(("transfer-folder", idx))
+                        .role(Role::Button)
+                        .aria_label(name.clone())
                         .w_full()
-                        .justify_start()
-                        .icon(Icon::new(IconName::Folder))
-                        .label(entry.name.clone())
-                        .disabled(excluded)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.path.enter(&entry);
-                            this.load_current(cx);
-                        }))
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .text_size(theme::text_label())
+                        .child(symbol("folder", 18., theme::text_muted()))
+                        .child(div().min_w_0().truncate().child(name))
+                        .when(excluded, |row| row.opacity(0.5))
+                        .when(!excluded, |row| {
+                            row.cursor_pointer()
+                                .tab_index(0)
+                                .hover(|row| row.bg(theme::popup_hover()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.path.enter(&entry);
+                                    this.load_current(cx);
+                                }))
+                        })
                 }))
                 .into_any_element()
         };
@@ -299,8 +313,6 @@ impl Render for TransferPicker {
                 .w_full()
                 .gap(px(4.))
                 .pt(px(6.))
-                .border_t_1()
-                .border_color(theme::border())
                 .child(
                     div()
                         .text_size(theme::text_small())
@@ -342,9 +354,8 @@ impl Render for TransferPicker {
                 div()
                     .w_full()
                     .h(px(LIST_HEIGHT))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme::border())
+                    .rounded(px(8.))
+                    .bg(theme::row_hover())
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
                     .p(px(4.))
