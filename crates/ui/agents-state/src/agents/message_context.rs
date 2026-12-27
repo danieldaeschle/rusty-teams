@@ -218,6 +218,7 @@ mod tests {
             unread: false,
             muted: false,
             members: Vec::new(),
+            bots: Vec::new(),
             last_message_preview: None,
             last_message_sender_id: None,
             last_message_sender_name: None,

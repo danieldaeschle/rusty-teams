@@ -2924,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "Adicionar pessoas"
   people_count: "Pessoas (%{count})"
+  participants: "Participantes"
+  participants_count: "Participantes (%{count})"
+  agents_count: "Agentes (%{count})"
+  agent: "Agente"
   remove_detail: "Essa pessoa ainda terá acesso ao histórico do chat."
   remove_from_chat: "Remover do chat"
   remove_title: "Remover %{name} da conversa?"

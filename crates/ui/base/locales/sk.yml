@@ -2924,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "Pridať ľudí"
   people_count: "Ľudia (%{count})"
+  participants: "Účastníci"
+  participants_count: "Účastníci (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agent"
   remove_detail: "Naďalej budú mať prístup k histórii chatu."
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"

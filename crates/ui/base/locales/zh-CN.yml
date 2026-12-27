@@ -2924,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "添加人员"
   people_count: "人员（%{count}）"
+  participants: "参与者"
+  participants_count: "参与者（%{count}）"
+  agents_count: "智能体（%{count}）"
+  agent: "智能体"
   remove_detail: "对方仍可查看聊天记录。"
   remove_from_chat: "从聊天中移除"
   remove_title: "要将 %{name} 从对话中移除吗？"

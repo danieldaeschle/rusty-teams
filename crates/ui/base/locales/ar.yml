@@ -2924,6 +2924,10 @@ meeting_proposal:
 members:
   add_people: "إضافة أشخاص"
   people_count: "أشخاص (%{count})"
+  participants: "المشاركون"
+  participants_count: "المشاركون (%{count})"
+  agents_count: "الوكلاء (%{count})"
+  agent: "وكيل"
   remove_detail: "سيظل لديهم وصول إلى سجل المحادثة."
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"

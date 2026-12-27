@@ -193,6 +193,31 @@ impl ConversationView {
         });
     }
 
+    /// Agent pictures in the participants popup come from the bot profile,
+    /// fetched like a 1:1 bot's icon.
+    fn request_bot_avatars(&self, current: &Current, cx: &mut Context<Self>) {
+        let Selection::Chat(chat_id) = &current.selection else {
+            return;
+        };
+        let app = self.app.read(cx);
+        let Some(chat) = app.sidebar.chats.iter().find(|chat| &chat.id == chat_id) else {
+            return;
+        };
+        let wanted: Vec<String> = chat
+            .bots
+            .iter()
+            .filter_map(|bot| bot.user_id.clone())
+            .filter(|key| app.directory.avatar(key).is_none())
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| state.request_avatars(wanted, cx));
+        });
+    }
+
     pub(super) fn render_header(
         &self,
         current: &Current,
@@ -201,6 +226,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.request_group_picture(current, cx);
+        self.request_bot_avatars(current, cx);
         let has_picture = self.header_has_picture(window, cx);
         let back = self
             .in_thread()
