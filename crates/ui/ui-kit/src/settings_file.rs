@@ -211,6 +211,14 @@ pub fn parse_toml(
     }
 
     if let Some(account_id) = account
+        && let Some(item) = doc.get("accounts")
+        && (item.as_table_like().and_then(|it| it.get(account_id)))
+            .map_or(!item.is_table_like(), |it| !it.is_table_like())
+    {
+        invalid_keys.push("accounts".to_owned());
+    }
+
+    if let Some(account_id) = account
         && let Some(accounts) = doc.get("accounts").and_then(Item::as_table_like)
         && let Some(acct_table) = accounts.get(account_id).and_then(Item::as_table_like)
     {
@@ -296,10 +304,14 @@ pub fn save_setting(
     settings: &AppearanceSettings,
     account: Option<&str>,
 ) -> Result<(), SaveError> {
+    let mut has_place = true;
     update_document(path, |doc| match key {
-        SettingKey::ColorScheme => set_color_scheme(doc, account, settings),
+        SettingKey::ColorScheme => has_place = set_color_scheme(doc, account, settings),
         _ => set_top_level_key(doc, key, settings),
-    })
+    })?;
+    has_place
+        .then_some(())
+        .ok_or_else(|| SaveError::InvalidToml("`accounts` is no table".to_owned()))
 }
 
 fn set_top_level_key(doc: &mut DocumentMut, key: SettingKey, settings: &AppearanceSettings) {
@@ -348,25 +360,48 @@ fn put(table: &mut dyn TableLike, key: &str, mut new: Value) {
 
 /// An account with a name keeps its colours in a table of its own, also the default ones: the
 /// values at the top belong to the account without a name.
-fn set_color_scheme(doc: &mut DocumentMut, account: Option<&str>, settings: &AppearanceSettings) {
+/// `false` when something else has the name of that table.
+fn set_color_scheme(
+    doc: &mut DocumentMut,
+    account: Option<&str>,
+    settings: &AppearanceSettings,
+) -> bool {
     let Some(account) = account else {
         set_top_level_key(doc, SettingKey::ColorScheme, settings);
-        return;
+        return true;
     };
     let mut accounts = Table::new();
     accounts.set_implicit(true);
     let accounts = doc.entry("accounts").or_insert(Item::Table(accounts));
     let Some(accounts) = accounts.as_table_like_mut() else {
-        return;
+        return false;
     };
     let table = accounts.entry(account).or_insert(Item::Table(Table::new()));
-    if let Some(table) = table.as_table_like_mut() {
-        put(
-            table,
-            SettingKey::ColorScheme.name(),
-            scheme_id(settings).into(),
-        );
-    }
+    let Some(table) = table.as_table_like_mut() else {
+        return false;
+    };
+    put(
+        table,
+        SettingKey::ColorScheme.name(),
+        scheme_id(settings).into(),
+    );
+    true
+}
+
+/// What tells one state of the file from another.
+#[derive(PartialEq, Eq)]
+pub struct Look {
+    /// `None` when it cannot be read.
+    pub text: Option<Vec<u8>>,
+    read_only: bool,
+}
+
+/// `None` while there is no file.
+pub fn look(path: &Path) -> Option<Look> {
+    path.exists().then(|| Look {
+        text: fs::read(path).ok(),
+        read_only: is_read_only(path),
+    })
 }
 
 fn is_read_only(path: &Path) -> bool {
@@ -648,6 +683,25 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), after);
             let (settings, _) = read_at(&path, Some("work"));
             assert_eq!(settings.color_scheme.id, "rusty-teams");
+        }
+    }
+
+    #[test]
+    fn a_wrong_accounts_entry_is_named_and_not_overwritten() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        for text in ["accounts = 1\n", "[accounts]\nwork = \"x\"\n"] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(read_at(&path, Some("work")).1.invalid_keys, ["accounts"]);
+            assert!(read_at(&path, None).1.invalid_keys.is_empty());
+            let saved = save_setting(
+                &path,
+                SettingKey::ColorScheme,
+                &colored("teams"),
+                Some("work"),
+            );
+            assert!(matches!(saved, Err(SaveError::InvalidToml(_))));
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
     }
 

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -46,9 +47,8 @@ pub fn install_with_options(
     theme::custom::apply_sources(theme::custom::read_sources());
     let (settings, file_state) = settings_file::load_or_migrate(store, account, use_settings_file);
     // The last settings that could be read, for a start with a broken file.
-    if file_state.parse_error.is_none() && appearance::saved(store).is_some_and(|it| it != settings)
-    {
-        appearance::save(store, &settings);
+    if use_settings_file && file_state.parse_error.is_none() {
+        remember(&settings, store);
     }
     let system = system_theme(cx.window_appearance());
     theme::activate_scheme(settings.color_scheme);
@@ -185,12 +185,18 @@ pub fn watch_theme_files(cx: &mut App) {
     .detach();
 }
 
+fn remember(settings: &AppearanceSettings, store: &Store) {
+    if appearance::load(store) != *settings {
+        appearance::save(store, settings);
+    }
+}
+
 /// Watches `settings.toml` for manual edits and applies them live while the app runs.
-pub fn watch_settings_file(cx: &mut App) {
+pub fn watch_settings_file(store: Arc<Store>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut watcher = theme::watch::ThemeWatcher::new();
-        let text = || settings_file::settings_path().and_then(|path| std::fs::read(path).ok());
-        let mut seen = text();
+        let look = || settings_file::settings_path().and_then(|path| settings_file::look(&path));
+        let mut seen = look();
         loop {
             watcher.retarget(settings_file::watch_targets());
             if !watcher.changed().await {
@@ -200,10 +206,12 @@ pub fn watch_settings_file(cx: &mut App) {
             watcher.settle();
             // Another file in the folder changed, or this one is gone: what somebody chose since,
             // and could not be saved, stays.
-            let now = text();
+            let now = look();
             if now.is_none() || now == seen {
                 continue;
             }
+            let edited =
+                now.as_ref().map(|file| &file.text) != seen.as_ref().map(|file| &file.text);
             seen = now;
             let account = cx.update(|cx| {
                 cx.try_global::<ActiveAppearance>()
@@ -216,7 +224,14 @@ pub fn watch_settings_file(cx: &mut App) {
                 })
                 .await;
             if let Some((settings, file_state)) = loaded {
-                cx.update(|cx| apply_watched_settings(settings, file_state, cx));
+                cx.update(|cx| {
+                    // Only its rights changed: the choices made in the app stay.
+                    let settings = if edited { settings } else { current(cx) };
+                    if edited && file_state.parse_error.is_none() {
+                        remember(&settings, &store);
+                    }
+                    apply_watched_settings(settings, file_state, cx);
+                });
             }
         }
     })

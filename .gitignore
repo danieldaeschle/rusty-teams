@@ -12,6 +12,7 @@ docs/design/islands/*
 !docs/agent-actions.md
 !docs/build-windows.md
 !docs/macos-smoke.md
+!docs/settings-file.md
 !docs/screenshots/
 docs/screenshots/*
 !docs/screenshots/*.png

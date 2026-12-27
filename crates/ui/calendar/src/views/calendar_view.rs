@@ -5,7 +5,9 @@ use std::time::Duration;
 use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, EventChange, ResponseType, ShowAs, join_info_text};
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Local, NaiveDate, NaiveTime, Offset as _, TimeZone, Timelike, Utc,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -189,7 +191,15 @@ fn resized_end<Zone: TimeZone>(
     end: DateTime<Utc>,
     minutes: i64,
 ) -> Option<DateTime<Utc>> {
-    let clock = end.with_timezone(zone).naive_local() + chrono::Duration::minutes(minutes);
+    let before = end.with_timezone(zone);
+    let clock = before.naive_local() + chrono::Duration::minutes(minutes);
+    // Of an hour that comes twice, the one the meeting ended in.
+    if let chrono::LocalResult::Ambiguous(first, second) = zone.from_local_datetime(&clock)
+        && second.offset().fix() == before.offset().fix()
+        && first.offset().fix() != second.offset().fix()
+    {
+        return Some(second.to_utc());
+    }
     utc_of(zone, clock.date(), clock.time())
 }
 
@@ -3192,6 +3202,16 @@ mod tests {
             resized(at(10, 31, 1, 30, 0), 120),
             Some(at(10, 31, 3, 30, 0))
         );
+        // 2:30 comes twice; longer and shorter stay in the same one.
+        for second in [chrono::Duration::zero(), chrono::Duration::hours(1)] {
+            let half_past = at(10, 31, 2, 30, 0) + second;
+            for minutes in [15, -15] {
+                assert_eq!(
+                    resized(half_past, minutes),
+                    Some(half_past + chrono::Duration::minutes(minutes))
+                );
+            }
+        }
     }
 
     #[gpui_kit::test]

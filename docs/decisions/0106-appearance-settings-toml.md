@@ -15,7 +15,7 @@ One file for all accounts: `rusty-teams/settings.toml` in the configuration fold
 
 | Key | Values | When it is missing |
 |---|---|---|
-| `theme` | `system`, `light`, `dark`, `contrast` | `system` |
+| `theme` | `system`, `light`, `dark`, `contrast` | `dark` |
 | `color_scheme` | the id of a built-in or own scheme | `rusty-teams` |
 | `zoom` | whole percent from 50 to 400, taken to the nearest step | 100 |
 | `font` | `system` or `teams` | `system` on Linux, `teams` elsewhere |

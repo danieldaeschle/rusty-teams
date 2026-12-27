@@ -562,7 +562,7 @@ fn main() {
             );
             active_appearance::watch_theme_files(cx);
             if use_settings_file {
-                active_appearance::watch_settings_file(cx);
+                active_appearance::watch_settings_file(store.clone(), cx);
             }
             #[cfg(target_os = "linux")]
             if !mode.demo && !arguments.no_window {
