@@ -1542,6 +1542,30 @@ fn counts_messages_after_a_time_from_others() {
 }
 
 #[test]
+fn messages_back_to_counts_the_page_that_reaches_a_message() {
+    let store = Store::open_in_memory().unwrap();
+    // Break timestamp ties by message ID.
+    let all: Vec<MessageRecord> = [("m1", 1), ("m2", 2), ("m4", 3), ("m3", 3), ("m5", 4)]
+        .map(|(id, minute)| message("chat-1", id, minute))
+        .to_vec();
+    store.upsert_messages(&all).unwrap();
+    store
+        .upsert_messages(&[message("chat-2", "other", 9)])
+        .unwrap();
+
+    for record in &all {
+        let count = store
+            .messages_back_to("chat-1", &record.message_id)
+            .unwrap();
+        let page = store.messages("chat-1", None, count).unwrap();
+        assert_eq!(page[0].message_id, record.message_id);
+    }
+    assert_eq!(store.messages_back_to("chat-1", "m1").unwrap(), 5);
+    assert_eq!(store.messages_back_to("chat-1", "other").unwrap(), 0);
+    assert_eq!(store.messages_back_to("chat-1", "missing").unwrap(), 0);
+}
+
+#[test]
 fn messages_between_is_inclusive_and_oldest_first() {
     let store = Store::open_in_memory().unwrap();
     store

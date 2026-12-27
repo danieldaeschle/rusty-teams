@@ -400,6 +400,22 @@ impl Store {
         Ok(messages)
     }
 
+    /// How many messages the newest page needs to reach back to `message_id`, itself included.
+    /// 0 when it is not stored.
+    pub fn messages_back_to(&self, conversation_id: &str, message_id: &str) -> Result<usize> {
+        let connection = self.read()?;
+        let count: i64 = connection
+            .prepare_cached(
+                "SELECT COUNT(*) FROM messages
+                 WHERE conversation_id = ?1 AND (created_at, message_id) >= (
+                     SELECT created_at, message_id FROM messages
+                     WHERE conversation_id = ?1 AND message_id = ?2
+                 )",
+            )?
+            .query_row(params![conversation_id, message_id], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
     pub fn messages_between(
         &self,
         conversation_id: &str,

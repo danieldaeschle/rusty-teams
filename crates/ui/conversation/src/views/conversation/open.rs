@@ -650,13 +650,9 @@ impl ConversationView {
             return;
         };
         let messages_from_target = store
-            .messages(conversation_id, None, JUMP_SCAN_LIMIT)
+            .messages_back_to(conversation_id, message_id)
             .ok()
-            .and_then(|all| {
-                all.iter()
-                    .position(|candidate| candidate.message_id == message_id)
-                    .map(|position| all.len() - position)
-            })
+            .filter(|count| *count <= JUMP_SCAN_LIMIT)
             .unwrap_or_default();
         let row_key = record
             .reply_to_id
