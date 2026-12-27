@@ -5254,7 +5254,13 @@ async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown
         .attachment_folders
         .insert(AgentPolicy::attachment_folder(root.path()).unwrap());
     hub.set_policy(policy);
-    let message = || json!({"conversation_id": ALLOWED_CHAT, "images": [{"path": chart}]});
+    let message = || {
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "Chart",
+            "images": [{"path": chart}]
+        })
+    };
     assert_eq!(attachment_state(&client, message()).await, "pending");
     let writer = hub.pending_proposal(ALLOWED_CHAT).unwrap().writer.unwrap();
     let grant = |minutes, holder| {
