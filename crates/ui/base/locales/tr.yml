@@ -2337,6 +2337,7 @@ composer:
     delete_column: Sütunu sil
     delete_table: Tabloyu sil
   code_plain_text: Düz metin
+  code_auto_detect_language: "Dili otomatik algıla"
 fun_picker:
   popular: Popüler
   recent: Son kullanılanlar

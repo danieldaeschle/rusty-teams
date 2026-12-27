@@ -2337,6 +2337,7 @@ composer:
     delete_column: "Odstrániť stĺpec"
     delete_table: "Odstrániť tabuľku"
   code_plain_text: "Obyčajný text"
+  code_auto_detect_language: "Automaticky zistiť jazyk"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité

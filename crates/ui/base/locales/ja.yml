@@ -2039,6 +2039,7 @@ composer:
     delete_column: "列を削除"
     delete_table: "表を削除"
   code_plain_text: "プレーン テキスト"
+  code_auto_detect_language: "言語を自動検出する"
 fun_picker:
   popular: 人気
   recent: 最近使用したもの

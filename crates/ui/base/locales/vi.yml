@@ -2337,6 +2337,7 @@ composer:
     delete_column: "Xóa cột"
     delete_table: "Xóa bảng"
   code_plain_text: "Văn bản thuần"
+  code_auto_detect_language: "Tự động phát hiện ngôn ngữ"
 fun_picker:
   popular: "Phổ biến"
   recent: "Dùng gần đây"

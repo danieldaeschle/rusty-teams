@@ -2337,6 +2337,7 @@ composer:
     delete_column: "刪除欄"
     delete_table: "刪除表格"
   code_plain_text: "純文字"
+  code_auto_detect_language: "自動偵測語言"
 fun_picker:
   popular: 熱門
   recent: 最近使用

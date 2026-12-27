@@ -2337,6 +2337,7 @@ composer:
     delete_column: "حذف عمود"
     delete_table: "حذف جدول"
   code_plain_text: "نص عادي"
+  code_auto_detect_language: "الكشف التلقائي عن اللغة"
 fun_picker:
   popular: شائع
   recent: مستخدم مؤخرًا

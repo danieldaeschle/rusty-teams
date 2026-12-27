@@ -2337,6 +2337,7 @@ composer:
     delete_column: Elimina colonna
     delete_table: Elimina tabella
   code_plain_text: Testo semplice
+  code_auto_detect_language: "Rileva automaticamente la lingua"
 fun_picker:
   popular: Popolari
   recent: Usati di recente
