@@ -431,10 +431,10 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
     (
         "powershell",
         &[
-            ("Write-Host", false, 5),
-            ("Write-Output", false, 5),
-            ("Get-ChildItem", false, 5),
-            ("Get-Content", false, 5),
+            ("write-host", false, 5),
+            ("write-output", false, 5),
+            ("get-childitem", false, 5),
+            ("get-content", false, 5),
             ("$PSVersionTable", true, 5),
             ("[Parameter(", true, 5),
             (" -eq ", false, 3),
@@ -513,7 +513,7 @@ const LANGUAGE_RULES: &[(&str, &[Rule])] = &[
         &[
             ("@echo off", false, 6),
             ("setlocal", false, 4),
-            ("%ERRORLEVEL%", false, 5),
+            ("%errorlevel%", false, 5),
         ],
     ),
 ];
@@ -597,6 +597,11 @@ mod tests {
         ] {
             assert_eq!(detected_id(prose), None, "{prose}");
         }
+        assert_eq!(
+            detected_id("Get-Content a.txt | Write-Host"),
+            Some("powershell")
+        );
+        assert_eq!(detected_id("if %ERRORLEVEL% == 0 exit"), Some("dos"));
         assert_eq!(detected_id("True or False"), None);
         assert_eq!(detected_id("你好世界"), None);
 
