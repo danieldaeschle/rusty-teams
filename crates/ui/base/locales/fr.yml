@@ -739,6 +739,7 @@ calls:
     delete_read_only: Les réunions ne peuvent pas être supprimées en mode lecture seule.
     no_meeting_chat: "La conversation de cette réunion n'est pas disponible"
     invite_failed: "Impossible d'ajouter cette personne"
+    merge_failed: "Impossible de fusionner les appels. Réessayez."
     no_peer: Cet appel ne peut pas être étendu
     missed: Appel manqué
     not_found: Impossible de trouver cette réunion
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Mettre en focus pour tous"
     stop_spotlight: "Arrêter le focus"
     transfer_menu: "Transférer..."
+    merge_calls: "Fusionner les appels"
+    merging_calls: "Fusion des appels..."
     turn_on_incoming_video: "Activer la vidéo entrante"
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"

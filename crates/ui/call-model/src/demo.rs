@@ -858,6 +858,11 @@ async fn speak_until_hangup(
                     }
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
+                Some(CallCommand::Merge { callee, .. }) => {
+                    roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, ..RosterEntry::default() });
+                    control.send(CallUpdate::Roster(roster.clone()));
+                    control.send(CallUpdate::MergeResult { succeeded: true });
+                }
                 Some(CallCommand::LoadMeetingOptions) => control.send(CallUpdate::MeetingOptions(Ok(demo_options()))),
                 Some(CallCommand::SaveMeetingOptions(_)) => control.send(CallUpdate::MeetingOptionsSaved(Ok(demo_options()))),
                 Some(CallCommand::Spotlight { mri }) => {

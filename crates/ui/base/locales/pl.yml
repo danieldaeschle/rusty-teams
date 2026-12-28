@@ -739,6 +739,7 @@ calls:
     delete_read_only: Spotkań nie można usuwać w trybie tylko do odczytu.
     no_meeting_chat: Ten czat spotkania nie jest dostępny
     invite_failed: Nie udało się dodać tej osoby
+    merge_failed: "Nie udało się połączyć rozmów. Spróbuj ponownie."
     no_peer: Tego połączenia nie można rozszerzyć
     missed: Nieodebrane połączenie
     not_found: Nie znaleziono tego spotkania
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Wyróżnij dla wszystkich"
     stop_spotlight: "Zakończ wyróżnianie"
     transfer_menu: "Przekaż..."
+    merge_calls: "Połącz rozmowy"
+    merging_calls: "Łączenie rozmów..."
     turn_on_incoming_video: "Włącz przychodzące wideo"
     unpin: "Odepnij"
     whiteboard: "Tablica"

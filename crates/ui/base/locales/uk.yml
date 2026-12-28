@@ -739,6 +739,7 @@ calls:
     delete_read_only: У режимі лише читання наради не можна видаляти.
     no_meeting_chat: Чат цієї наради недоступний
     invite_failed: Не вдалося додати цю людину
+    merge_failed: "Не вдалося об'єднати виклики. Спробуйте ще раз."
     no_peer: Цей виклик не можна розширити
     missed: Пропущений виклик
     not_found: Не вдалося знайти цю нараду
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Виділити для всіх"
     stop_spotlight: "Зняти виділення"
     transfer_menu: "Переадресувати..."
+    merge_calls: "Об'єднати виклики"
+    merging_calls: "Об'єднання викликів..."
     turn_on_incoming_video: "Увімкнути вхідне відео"
     unpin: "Відкріпити"
     whiteboard: "Дошка"

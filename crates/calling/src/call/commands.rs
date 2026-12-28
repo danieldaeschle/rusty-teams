@@ -1461,6 +1461,40 @@ pub(super) async fn on_command(
                 timeline,
             );
         }
+        Some(CallCommand::Merge {
+            callee,
+            replaces,
+            group_thread,
+        }) => {
+            let thread = group_thread.or_else(|| s.meeting_chat.clone());
+            let invitee = Invitee {
+                callee,
+                participant_id: uuid::Uuid::new_v4().to_string(),
+                replaces: Some(replaces),
+            };
+            let result = s
+                .remote
+                .signaling
+                .add_invitees(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &[invitee],
+                    thread.as_deref(),
+                    s.meeting_target.as_ref(),
+                    &s.links,
+                )
+                .await;
+            match result {
+                Ok(status) => {
+                    timeline.record("merge calls", format!("status {status}"));
+                    s.merge_pending = true;
+                }
+                Err(error) => {
+                    timeline.record("merge calls failed", error.to_string());
+                    control.send(CallUpdate::MergeResult { succeeded: false });
+                }
+            }
+        }
         Some(CallCommand::LoadMeetingOptions) => {
             let update = match &s.meeting_target {
                 Some(target) => meeting_options::fetch(&inner.session, target)

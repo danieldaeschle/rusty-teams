@@ -172,7 +172,10 @@ impl AppState {
 
     pub fn invite_call_person(&mut self, target: TransferCandidate, cx: &mut Context<Self>) {
         self.close_transfer_picker(cx);
-        let Some(call) = self.call.as_mut().filter(|call| call.model.can_invite()) else {
+        let free = |call: &&mut super::model::ActiveCall| {
+            call.model.can_invite() && call.merging.is_none()
+        };
+        let Some(call) = self.call.as_mut().filter(free) else {
             return;
         };
         let callee = Callee {

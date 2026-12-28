@@ -302,6 +302,44 @@
         "updateMeetingStatesStatus": "<string>",
         "operationId": "<string>"
       }
+    },
+    "merge two calls": {
+      "source": "calling-pluginless `mergeParticipants`, replacement type per participant",
+      "method": "POST",
+      "link": "addParticipantAndModality",
+      "body": {
+        "disableUnmute": false,
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": [
+            {
+              "id": "<string>",
+              "displayName": "<string>",
+              "participantId": "<string>",
+              "replacementDetails": {
+                "replaces": "<string>",
+                "replacementTargetParticipantId": "<string>"
+              }
+            }
+          ]
+        },
+        "participantInvitationData": {},
+        "groupContext": null,
+        "groupChat": {
+          "threadId": "<string>",
+          "messageId": null
+        },
+        "links": {
+          "addParticipantSuccess": "<string>",
+          "addParticipantFailure": "<string>"
+        }
+      }
     }
   }
 }
