@@ -149,6 +149,11 @@ pub enum AppEvent {
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
     StoredDrafts,
+    /// A failed notification reply was saved to a draft; an open composer with pending edits absorbs it.
+    UnsentReplySaved {
+        draft_key: String,
+        text: String,
+    },
     Outbox(String),
     Scheduled,
     Pins(String),

@@ -26,9 +26,14 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
     UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+    UNNotificationRequest, UNNotificationResponse, UNTextInputNotificationAction,
+    UNTextInputNotificationResponse, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
+
+/// Rusty Teams: an action with this id opens a text field in the notification. The response's
+/// action id is then this id, a colon and the text.
+const REPLY_ACTION: &str = "rusty-reply";
 
 type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
 
@@ -133,6 +138,9 @@ impl NotificationCenter {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let delegate = NotificationResponseDelegate::new(sender.clone());
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // Rusty Teams: alerts of an earlier start belong to nothing any more, a reply typed into
+        // one could not be sent.
+        center.removeAllDeliveredNotifications();
 
         Some(Self {
             center,
@@ -243,6 +251,18 @@ impl NotificationCenter {
         let platform_actions: Vec<Retained<UNNotificationAction>> = actions
             .iter()
             .map(|action| {
+                if &*action.id == REPLY_ACTION {
+                    let label = NSString::from_str(&action.label);
+                    return Retained::into_super(
+                        UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+                            &NSString::from_str(&action.id),
+                            &label,
+                            UNNotificationActionOptions::empty(),
+                            &label,
+                            &NSString::new(),
+                        ),
+                    );
+                }
                 UNNotificationAction::actionWithIdentifier_title_options(
                     &NSString::from_str(&action.id),
                     &NSString::from_str(&action.label),
@@ -318,6 +338,10 @@ define_class!(
             // which we never request.
             let action_id = if &*action == unsafe { UNNotificationDefaultActionIdentifier } {
                 None
+            } else if let Some(reply) =
+                response.downcast_ref::<UNTextInputNotificationResponse>()
+            {
+                Some(SharedString::from(format!("{action}:{}", reply.userText())))
             } else {
                 Some(SharedString::from(action.to_string()))
             };
