@@ -5120,15 +5120,20 @@ async fn attachment_state(
 }
 
 fn attachment_test_dir() -> tempfile::TempDir {
-    // A checkout may be under .worktrees, and Windows temp files may be under hidden AppData.
-    let mut parent = std::env::temp_dir();
-    if AgentPolicy::attachment_folder(&parent).is_none() {
-        parent = std::env::current_dir().unwrap();
-    }
-    tempfile::Builder::new()
-        .prefix("attachments")
-        .tempdir_in(parent)
-        .unwrap()
+    // AppData can hide the temp folder while .worktrees hides the checkout.
+    let parents = [
+        Some(std::env::temp_dir()),
+        std::env::current_dir().ok(),
+        std::env::home_dir(),
+    ];
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("attachments");
+    parents
+        .into_iter()
+        .flatten()
+        .filter_map(|path| AgentPolicy::attachment_folder(&path))
+        .find_map(|folder| builder.tempdir_in(folder).ok())
+        .expect("attachment tests need a visible, writable folder")
 }
 
 #[tokio::test]
