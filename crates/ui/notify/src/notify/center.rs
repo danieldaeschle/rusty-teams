@@ -1512,7 +1512,10 @@ impl NotificationCenter {
         let desktop = state.chat_desktop_notifications(&proposal.conversation_id);
         let conversation =
             agent_api::pending::conversation_label(&state.sidebar, &proposal.conversation_id);
-        let environment = self.environment(&proposal.conversation_id, cx);
+        let home = agent_api::owns_store(&state.store, cx);
+        let mut environment = self.environment(&proposal.conversation_id, cx);
+        // The notes of a guest org have the same id, but do not show the draft.
+        environment.chat_in_foreground &= home;
         let decision = decide_proposal(&self.settings, desktop, environment);
         if !decision.toast {
             return;
@@ -3324,8 +3327,19 @@ impl NotificationCenter {
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
+            if self.open_proposal_at_home(&conversation_id, cx) {
+                return;
+            }
         }
         self.open_conversation(&conversation_id, message_id, cx);
+    }
+
+    fn open_proposal_at_home(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
+        let opened = agent_api::open_in_home_org(&self.app, conversation_id, cx);
+        if opened {
+            self.raise_main_window(cx);
+        }
+        opened
     }
 
     fn open_conversation(
@@ -3367,6 +3381,9 @@ impl NotificationCenter {
     ) {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
+            if self.open_proposal_at_home(&target.conversation_id, cx) {
+                return;
+            }
         }
         let org = match &target.source {
             Some(source) if *source != self.app => {

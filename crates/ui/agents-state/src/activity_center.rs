@@ -175,7 +175,7 @@ impl ActivityCenter {
         let Some(conversation_id) = self.selected_conversation(cx) else {
             return;
         };
-        agent_api::mark_conversation_proposals_seen(&conversation_id, cx);
+        self.mark_proposals_seen(&conversation_id, cx);
         self.mark_read_where(|entry| entry.conversation_id == conversation_id, cx);
     }
 
@@ -183,9 +183,16 @@ impl ActivityCenter {
         if let Some(conversation_id) = self.selected_conversation(cx)
             && self.in_foreground(&conversation_id, cx)
         {
-            agent_api::mark_conversation_proposals_seen(&conversation_id, cx);
+            self.mark_proposals_seen(&conversation_id, cx);
         }
         cx.notify();
+    }
+
+    /// The notes have the same id in every org, but only the home org shows the drafts.
+    fn mark_proposals_seen(&self, conversation_id: &str, cx: &mut Context<Self>) {
+        if agent_api::owns_store(&self.app.read(cx).store, cx) {
+            agent_api::mark_conversation_proposals_seen(conversation_id, cx);
+        }
     }
 
     fn selected_conversation(&self, cx: &App) -> Option<String> {
@@ -239,7 +246,10 @@ mod tests {
     use store::Store;
     use teams_core::{ActivityItem, ActivitySnapshot};
 
+    use mcp::{AgentHub, NewProposal};
+
     use super::ActivityCenter;
+    use crate::agent_api;
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::ui_locale::{ActiveLocale, apply_locale, locale_test_lock};
 
@@ -253,6 +263,15 @@ mod tests {
             timestamp_ms: 1,
             version_ms: 1,
             ..Default::default()
+        }
+    }
+
+    fn org(id: &str, guest: bool) -> app_base::orgs::Org {
+        app_base::orgs::Org {
+            id: id.into(),
+            name: id.into(),
+            guest,
+            member: false,
         }
     }
 
@@ -311,6 +330,39 @@ mod tests {
         let (english_preview, english_title) = shown_in("en");
         assert_eq!(english_preview, "Sent a file");
         assert_ne!(german_title, english_title);
+    }
+
+    #[gpui_kit::test]
+    fn the_notes_of_a_guest_org_leave_the_drafts_of_the_home_org_unseen(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        let (center, cx) = center(cx);
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(home.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: NOTES.into(),
+                text: "The report".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        cx.executor().allow_parking();
+        cx.update(|_, cx| agent_api::init(home.clone(), true, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let app = center.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Chat(NOTES.into()));
+                state.orgs.list = vec![org("home", false), org("guest", true)];
+            });
+            center.update(cx, |center, cx| center.on_selection(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), 1);
+            assert!(agent_api::open_in_home_org(&app, NOTES, cx));
+
+            app.update(cx, |state, _| state.store = home);
+            assert!(!agent_api::open_in_home_org(&app, NOTES, cx));
+            center.update(cx, |center, cx| center.on_selection(cx));
+        });
+        assert_eq!(cx.update(|_, cx| agent_api::unseen_proposal_count(cx)), 0);
     }
 
     fn unread_after_a_message(

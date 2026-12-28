@@ -419,6 +419,9 @@ impl ActivityPanel {
 
     fn open_proposal(&mut self, pending: &PendingProposal, cx: &mut Context<Self>) {
         agent_api::mark_proposal_seen(&pending.id, cx);
+        if agent_api::open_in_home_org(&self.app, &pending.conversation_id, cx) {
+            return;
+        }
         cx.emit(ActivityPanelEvent::Open {
             conversation_id: pending.conversation_id.clone(),
             message_id: pending.jump_message_id().to_owned(),
