@@ -26,6 +26,7 @@ use crate::local_previews::{LocalPreview, load_local_previews};
 use crate::message_actions::{ForwardSource, SavedSet};
 use crate::notice::Notice;
 use crate::notify::LateArrivals;
+use crate::presence_link::LinkSignal;
 use crate::profile_state::{ProfileCache, ProfileRequest};
 use crate::translation::TranslationState;
 use crate::typing::TypingState;
@@ -280,6 +281,8 @@ pub struct AppState {
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
     pub(crate) personal_realtime_generation: u64,
+    personal_activity: Option<crate::backend::PersonalActivity>,
+    pub(crate) personal_presence: crate::own_status::PersonalPresence,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     work_read_marks: crate::read_receipt::WorkReadMarks,
@@ -828,6 +831,8 @@ impl AppState {
             personal_session: None,
             personal_realtime_started: false,
             personal_realtime_generation: 0,
+            personal_activity: None,
+            personal_presence: Default::default(),
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
             account_settings_failed: false,
@@ -2145,6 +2150,14 @@ impl AppState {
             return;
         }
         let received = updates.len();
+        let concerns_me = self
+            .directory
+            .me
+            .as_ref()
+            .is_some_and(|me| updates.iter().any(|update| update.user_id == me.user_id));
+        if concerns_me {
+            self.refresh_own_status(cx);
+        }
         let mut changed = Vec::new();
         for update in updates {
             let activity = update.activity.as_deref().and_then(Activity::from_service);
@@ -2296,7 +2309,12 @@ impl AppState {
             return;
         }
         let generation = self.personal_realtime_generation;
-        let somebody_there = !self.mode.no_window;
+        let activity = self.personal_activity.clone();
+        let link_session = session.clone();
+        let somebody_there = match &activity {
+            Some(activity) => *activity.activity.borrow(),
+            None => !self.mode.no_window,
+        };
         cx.spawn(async move |this, cx| {
             let retry = Arc::new(tokio::sync::Notify::new());
             let start_retry = retry.clone();
@@ -2346,16 +2364,46 @@ impl AppState {
             let mut wake_rx = crate::wake::subscribe();
             let bridge = app_base::runtime::spawn(async move {
                 let liveness = realtime.liveness();
+                let resend = Arc::new(tokio::sync::Notify::new());
+                let (mut activity, unregister) = match activity {
+                    Some(activity) => (activity.activity, activity.presence),
+                    None => (
+                        tokio::sync::watch::channel(somebody_there).1,
+                        Default::default(),
+                    ),
+                };
+                let link = crate::presence_link::start_personal(
+                    &link_session,
+                    activity.clone(),
+                    resend.clone(),
+                    &unregister,
+                );
                 let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
                 let mut wake_open = true;
                 loop {
                     tokio::select! {
                         event = realtime.recv() => {
                             let Some(event) = event else { break };
+                            let signal = match &event {
+                                RealtimeEvent::Endpoint(endpoint) => Some(
+                                    LinkSignal::Endpoint(endpoint.endpoint_id.clone()),
+                                ),
+                                RealtimeEvent::Status(status) => {
+                                    crate::backend::link_signal_for(status.kind)
+                                }
+                                _ => None,
+                            };
+                            if let Some(signal) = signal {
+                                let _ = link.send(signal);
+                            }
                             if forward_tx.send(PersonalLoopEvent::Realtime(event)).is_err() {
                                 break;
                             }
                         }
+                        Ok(()) = activity.changed() => {
+                            realtime.set_activity(*activity.borrow_and_update());
+                        }
+                        _ = resend.notified() => realtime.resend_activity(),
                         wake = crate::wake::next(&mut wake_rx), if wake_open => {
                             let Some(wake_event) = wake else {
                                 wake_open = false;
@@ -2404,6 +2452,12 @@ impl AppState {
                             state.apply_personal_presence(updates, generation, cx);
                         });
                     }
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Endpoint(endpoint)) => {
+                        let _ = this.update(cx, |state, cx| {
+                            state.personal_presence.endpoint = Some(endpoint);
+                            state.follow_personal_status(cx);
+                        });
+                    }
                     PersonalLoopEvent::Realtime(RealtimeEvent::Status(status))
                         if status.kind != StatusKind::Connected =>
                     {
@@ -2436,6 +2490,7 @@ impl AppState {
         // Force a fresh read: monotonic time may pause during sleep, making cached presence
         // timestamps look newer than they are.
         self.refresh_requested_presence_inner(true, cx);
+        self.refresh_own_status(cx);
     }
 
     fn finish_personal_realtime(&mut self, generation: u64) {
@@ -3316,6 +3371,7 @@ impl AppState {
                         }
                     }
                     self.personal_realtime_started = false;
+                    self.personal_presence = Default::default();
                     self.personal_realtime_generation =
                         self.personal_realtime_generation.wrapping_add(1);
                 }
@@ -3720,6 +3776,7 @@ impl AppState {
                 );
                 self.relaunch_once(cx, "os sso refused", true, false);
             }
+            BackendEvent::PersonalActivity(activity) => self.personal_activity = Some(activity),
             BackendEvent::PersonalSession(session) => {
                 let old_session_revoked = self
                     .personal_session
@@ -3741,6 +3798,8 @@ impl AppState {
                 }
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session.clone(), cx);
+                self.refresh_own_status(cx);
+                self.follow_personal_status(cx);
                 self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
@@ -5030,14 +5089,23 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_personal_account_is_told_that_its_status_cannot_change(cx: &mut TestAppContext) {
+    fn a_personal_account_is_told_that_its_status_message_cannot_change(cx: &mut TestAppContext) {
+        // The write itself runs on the network thread.
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let session = super::test_engine(store.clone()).remote().session().clone();
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         app.update(cx, |state, cx| {
             state.personal_session = Some(session);
-            state.set_own_availability(None, cx);
+            let busy = teams_core::ForcedAvailability {
+                kind: teams_core::ForcedKind::Busy,
+                expires_at: None,
+            };
+            state.set_own_availability(Some(busy), cx);
+            assert_eq!(state.own_status.forced, Some(busy));
+            assert!(state.notice.is_none(), "the status itself can be set");
+            state.set_own_status_note(None, cx);
             let notice = state.notice.as_ref().expect("a notice");
             assert!(notice.text.contains("Teams Free"), "{}", notice.text);
         });
