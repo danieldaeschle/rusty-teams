@@ -149,7 +149,10 @@ pub enum AppEvent {
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
     StoredDrafts,
-    Outbox(String),
+    Outbox {
+        conversation_id: String,
+        posted: Option<crate::outbox::ResentMessage>,
+    },
     Scheduled,
     Pins(String),
     Saved,

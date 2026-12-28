@@ -5300,6 +5300,7 @@ async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown
     assert!(hub.take_direct(&draft, store::OutboxTarget::Flat));
     assert!(hub.recent_attachment_sends().is_empty());
     hub.settle_delivery("out", Ok(None));
+    hub.settle_delivery("out", Err("late failure".into()));
     assert_eq!(
         hub.recent_attachment_sends(),
         vec![(writer, vec![shown(&chart)])]

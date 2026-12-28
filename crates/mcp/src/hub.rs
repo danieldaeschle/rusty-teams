@@ -1867,6 +1867,10 @@ impl AgentHub {
         else {
             return;
         };
+        // The original send and outbox recovery can finish in either order.
+        if result.is_err() && matches!(delivery.result, Some(Ok(_))) {
+            return;
+        }
         delivery.result = Some(result);
         drop(state);
         self.wake.notify_waiters();

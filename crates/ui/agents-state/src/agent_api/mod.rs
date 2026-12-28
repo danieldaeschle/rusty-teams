@@ -264,6 +264,11 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
         AppEvent::Call => expire_call_changes(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
+        AppEvent::Outbox {
+            posted: Some(sent), ..
+        } if owns_store(&app.read(cx).store, cx) => {
+            settle_delivery(&sent.outbox_id, Ok(sent.message_id.clone()), cx);
+        }
         AppEvent::Caption(line) => note_caption(line, cx),
         AppEvent::CaptionsEnded { thread, call_id } => clear_captions(thread, *call_id, cx),
         _ => {}
@@ -1415,6 +1420,34 @@ mod tests {
             assert!(!super::policy_save_failed(cx));
             assert!(mcp::load_policy(&store).attachment_folders.is_empty());
         });
+    }
+
+    #[gpui_kit::test]
+    async fn a_recovered_post_confirms_the_original_delivery(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (app, hub) = cx.update(|cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            init(store.clone(), false, cx);
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            watch(&app, cx);
+            (app, handle(cx).unwrap().read(cx).hub.clone())
+        });
+        hub.expect_delivery("proposal", "out");
+        hub.settle_delivery("out", Err("interrupted".into()));
+        app.update(cx, |_, cx| {
+            cx.emit(AppEvent::Outbox {
+                conversation_id: "rekeyed".into(),
+                posted: Some(state::outbox::ResentMessage {
+                    outbox_id: "out".into(),
+                    message_id: Some("message".into()),
+                }),
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            hub.delivery("proposal", Duration::ZERO).await,
+            Some(Ok(Some("message".into())))
+        );
     }
 
     fn propose_file(cx: &mut TestAppContext) -> Proposal {

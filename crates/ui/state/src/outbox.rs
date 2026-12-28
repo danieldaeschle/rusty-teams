@@ -65,6 +65,16 @@ pub enum Delivered {
     WithoutBanner,
 }
 
+/// A post confirmed by Teams during outbox recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResentMessage {
+    pub outbox_id: String,
+    pub message_id: Option<String>,
+}
+
+/// The conversation to refresh and, only if this pass posted, the delivery to confirm.
+type ResendUpdate = (String, Option<ResentMessage>);
+
 pub async fn deliver(
     engine: &Arc<Engine>,
     conversation_id: &str,
@@ -311,10 +321,11 @@ async fn attempt(
     engine: &Arc<Engine>,
     record: &mut OutboxRecord,
     outgoing: &Outgoing,
-) -> teams_core::Result<Delivered> {
+) -> teams_core::Result<Option<Delivered>> {
     // Graph has no idempotency key: a send cut off by the quit may have gone through.
+    // A likely duplicate stops the retry but does not confirm this particular send.
     if already_sent(engine, record, outgoing).await? {
-        return Ok(Delivered::Complete { message_id: None });
+        return Ok(None);
     }
     deliver(
         engine,
@@ -324,13 +335,14 @@ async fn attempt(
         outgoing,
     )
     .await
+    .map(Some)
 }
 
 async fn resend(
     engine: &Arc<Engine>,
     record: &mut OutboxRecord,
     outgoing: &Outgoing,
-) -> Result<(), String> {
+) -> Result<Option<Delivered>, String> {
     let mut failure = String::new();
     for attempt_number in 0..=RETRY_BACKOFF.len() {
         if let Some(delay) = attempt_number
@@ -347,10 +359,10 @@ async fn resend(
         {
             record.conversation_id = id;
         } else {
-            return Ok(());
+            return Ok(None);
         }
         match attempt(engine, record, outgoing).await {
-            Ok(_) => return Ok(()),
+            Ok(posted) => return Ok(posted),
             Err(error) if is_permanent(&error) => return Err(short_error(&error)),
             Err(error) => failure = short_error(&error),
         }
@@ -358,7 +370,7 @@ async fn resend(
     Err(failure)
 }
 
-async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> String {
+async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> ResendUpdate {
     let store = engine.store();
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => resend(engine, &mut record, &outgoing).await,
@@ -367,17 +379,33 @@ async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> String
     settle_resend(store, record, outcome)
 }
 
-fn settle_resend(store: &Store, record: OutboxRecord, outcome: Result<(), String>) -> String {
+fn settle_resend(
+    store: &Store,
+    record: OutboxRecord,
+    outcome: Result<Option<Delivered>, String>,
+) -> ResendUpdate {
     let conversation_id = store
         .outbox_conversation(&record.id)
         .ok()
         .flatten()
         .unwrap_or(record.conversation_id);
-    match outcome {
-        Ok(()) => store.delete_outbox(&record.id).ok(),
-        Err(error) => store.mark_outbox_failed(&record.id, &error).ok(),
+    let posted = match outcome {
+        Ok(delivery) => {
+            let _ = store.delete_outbox(&record.id);
+            delivery.map(|delivery| ResentMessage {
+                outbox_id: record.id,
+                message_id: match delivery {
+                    Delivered::Complete { message_id } => message_id,
+                    Delivered::WithoutBanner => None,
+                },
+            })
+        }
+        Err(error) => {
+            let _ = store.mark_outbox_failed(&record.id, &error);
+            None
+        }
     };
-    conversation_id
+    (conversation_id, posted)
 }
 
 /// Files have no personal upload yet, so they are refused instead of being left out silently.
@@ -770,7 +798,7 @@ impl AppState {
                         let settled = if replay_row(&store, &held, &record.id) {
                             resend_record(&engine, record).await
                         } else {
-                            conversation_id.clone()
+                            (conversation_id.clone(), None)
                         };
                         let _ = finished.send(settled);
                     }
@@ -828,7 +856,7 @@ impl AppState {
                             )
                             .await;
                         }
-                        let _ = finished.send(conversation_id.clone());
+                        let _ = finished.send((conversation_id.clone(), None));
                     }
                 });
             }
@@ -842,14 +870,16 @@ impl AppState {
     /// `outbox_resending`.
     fn watch_outbox_resend(
         &self,
-        mut finished_conversations: tokio::sync::mpsc::UnboundedReceiver<String>,
+        mut finished_conversations: tokio::sync::mpsc::UnboundedReceiver<ResendUpdate>,
         withdrawn: Option<session::Session>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
-            while let Some(conversation_id) = finished_conversations.recv().await {
-                this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
-                    .ok();
+            while let Some((conversation_id, posted)) = finished_conversations.recv().await {
+                this.update(cx, |state, cx| {
+                    state.outbox_update(conversation_id, posted, cx)
+                })
+                .ok();
             }
             this.update(cx, |state, cx| {
                 state.outbox_resending = false;
@@ -868,8 +898,20 @@ impl AppState {
     }
 
     pub fn outbox_changed(&mut self, conversation_id: String, cx: &mut Context<Self>) {
+        self.outbox_update(conversation_id, None, cx);
+    }
+
+    fn outbox_update(
+        &mut self,
+        conversation_id: String,
+        posted: Option<ResentMessage>,
+        cx: &mut Context<Self>,
+    ) {
         self.refresh_local_previews(cx);
-        cx.emit(AppEvent::Outbox(conversation_id));
+        cx.emit(AppEvent::Outbox {
+            conversation_id,
+            posted,
+        });
     }
 
     /// Marks a row as owned by the compose send that is about to post it.
@@ -1073,12 +1115,28 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let sent = sending("sent", "old", 1);
         let failed = sending("failed", "old", 2);
+        let skipped = sending("skipped", "old", 3);
         store.put_outbox(&sent).unwrap();
         store.put_outbox(&failed).unwrap();
+        store.put_outbox(&skipped).unwrap();
         store.rekey_chat("old", "new").unwrap();
 
-        assert_eq!(settle_resend(&store, sent, Ok(())), "new");
-        assert_eq!(settle_resend(&store, failed, Err("refused".into())), "new");
+        let posted = Delivered::Complete {
+            message_id: Some("confirmed".into()),
+        };
+        let (chat, delivery) = settle_resend(&store, sent, Ok(Some(posted)));
+        assert_eq!(chat, "new");
+        let delivery = delivery.unwrap();
+        assert_eq!(delivery.outbox_id, "sent");
+        assert_eq!(delivery.message_id.as_deref(), Some("confirmed"));
+        assert_eq!(
+            settle_resend(&store, failed, Err("refused".into())),
+            ("new".into(), None)
+        );
+        assert_eq!(
+            settle_resend(&store, skipped, Ok(None)),
+            ("new".into(), None)
+        );
         let rows = store.outbox_for_conversation("new").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "failed");
