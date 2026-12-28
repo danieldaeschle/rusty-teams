@@ -758,7 +758,8 @@ mod keys {
             let composer = typist.composer.clone();
             typist.act(|window, cx| {
                 composer.update(cx, |composer, cx| {
-                    composer.replace_with_answer(answer, window, cx)
+                    composer.ask_about_the_draft(cx);
+                    composer.answer_arrives(answer, window, cx)
                 })
             });
             let outgoing = typist.outgoing();
@@ -772,19 +773,90 @@ mod keys {
             assert_eq!(targets, expected, "{answer}");
         }
 
-        // Emptied while the answer was on its way.
+        // Changed while the answer was on its way: what was typed stays, as in Teams.
         load(&mut typist, &draft);
         let composer = typist.composer.clone();
+        typist
+            .act(|window, cx| composer.update(cx, |composer, cx| composer.ask_about_the_draft(cx)));
+        typist.type_text(" More");
+        let typed = typist.value();
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_answer("@Bo, please check.", cx);
-                composer
-                    .input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                composer.replace_with_rewrite(window, cx);
+                composer.answer_arrives("@Bo, please check.", window, cx)
             })
         });
-        assert_eq!(typist.outgoing().mentions.len(), 1);
+        assert_eq!(typist.value(), typed);
+    }
+
+    #[gpui_kit::test]
+    fn the_answer_takes_the_place_of_the_draft_and_can_be_undone(cx: &mut TestAppContext) {
+        use super::super::rewrite::{
+            REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG, REWRITE_REDO_TAG, REWRITE_UNDO_TAG,
+        };
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            let draft = teams_core::Draft::from_markdown("the first text");
+            composer.load_draft(draft, "the first text".into(), window, cx);
+            composer.open_rewrite(window, cx);
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        assert!(
+            visual.debug_bounds(REWRITE_BUTTON_TAG).is_none(),
+            "the row hides the other buttons"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.ask_about_the_draft(cx);
+            composer.answer_arrives("The better text.", window, cx);
+        });
+        visual.run_until_parked();
+        let text = |visual: &mut gpui_kit::VisualTestContext| {
+            composer.read_with(visual, |composer, cx| {
+                composer.input.read(cx).value().to_string()
+            })
+        };
+        assert_eq!(text(&mut visual), "The better text.");
+        for (tag, expected) in [
+            (REWRITE_UNDO_TAG, "the first text"),
+            (REWRITE_REDO_TAG, "The better text."),
+        ] {
+            let button = visual.debug_bounds(tag).expect(tag);
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+            assert_eq!(text(&mut visual), expected);
+        }
+        let subject = composer.update_in(&mut visual, |_, window, cx| {
+            cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx))
+        });
+        for post in [Some(subject), None] {
+            composer.update(&mut visual, |composer, cx| {
+                composer.set_post_layout(post, cx)
+            });
+            visual.run_until_parked();
+            assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        }
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.submit_current(window, cx)
+        });
+        visual.run_until_parked();
+        assert_eq!(text(&mut visual), "");
+        assert!(
+            visual.debug_bounds(REWRITE_PANEL_TAG).is_none(),
+            "a sent text does not come back with undo"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            use gpui_kit::Focusable as _;
+            assert!(composer.input.focus_handle(cx).is_focused(window));
+        });
     }
 
     #[gpui_kit::test]
@@ -6042,7 +6114,7 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
+    fn an_image_only_paste_into_a_scheduled_message_pastes_its_text(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 
         let mut typist = typist(cx);
@@ -6059,7 +6131,7 @@ two https://c.d"
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "keep this".into(),
-                        scheduled: None,
+                        scheduled: Some(chrono::Utc::now()),
                         post: false,
                     }),
                     images: Vec::new(),
@@ -6084,7 +6156,7 @@ two https://c.d"
         assert_eq!(
             typist.value(),
             "logo",
-            "pasting an image-only HTML snippet while editing (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
+            "pasting an image-only HTML snippet while editing a scheduled message (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
             typist.value()
         );
     }
@@ -6249,10 +6321,16 @@ two https://c.d"
                 }];
             });
             composer.set_format_bar(true, cx);
-            composer.rewrite.open = true;
         });
-        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG, ADJUST_CHIP_TAG];
-        for tag in other_menus.into_iter().chain(FORMAT_MENUS) {
+        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG];
+        // The Copilot row hides the other buttons, so its menu comes last.
+        let tags = other_menus.into_iter().chain(FORMAT_MENUS);
+        for tag in tags.chain([ADJUST_CHIP_TAG]) {
+            if tag == ADJUST_CHIP_TAG {
+                composer.update_in(&mut visual, |composer, window, cx| {
+                    composer.open_rewrite(window, cx)
+                });
+            }
             for _ in 0..2 {
                 let opened = click_menu_button(&composer, &mut visual, tag);
                 assert_ne!(opened, OpenMenus::default(), "{tag} opens");
