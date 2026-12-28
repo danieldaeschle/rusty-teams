@@ -465,7 +465,12 @@ impl Render for Composer {
             .gap(px(COMPOSER_BUTTON_INSET))
             .children(format_toggle)
             .children(table_remove)
-            .children(fun)
+            .children(fun.map(|fun| {
+                div()
+                    .flex_none()
+                    .debug_selector(|| "composer/fun".into())
+                    .child(fun)
+            }))
             .children(attach)
             .children(self.render_voice_button(cx))
             .children(self.render_rewrite_button(cx))
@@ -981,6 +986,14 @@ impl Render for Composer {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.fun_picker.read(cx).is_open(cx) {
+                    let picker = this.fun_picker.clone();
+                    if picker.update(cx, |picker, cx| picker.escape(window, cx)) {
+                        this.focus(window, cx);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
                     || this.close_format_menu(cx)
