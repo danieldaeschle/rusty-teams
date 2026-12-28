@@ -27,3 +27,4 @@ Teams creates a meeting from the calendar grid: select a time range by dragging 
 - The picking logic is plain functions in `app-call-model::slot_select`, unit tested apart from the view.
 - No multi-day blocks and no auto-scroll while dragging past the grid edge. Picking a slot needs a mouse; the New meeting button stays the keyboard path.
 - The grid itself still lays every shown day out with today's offset. Fixing that is a separate change, and `SlotSelection::form_times` must then take the same per-day origin as the grid. ADR 0060 made that change: each date has its own offset, the rows are the wall clock, and the form takes a block's wall-clock times.
+- The form has an end date of its own since #1516, for meetings over midnight and over several days. A block picked on the grid still stays in its day and ends at 23:59, and so does a block of one day in the Scheduler.

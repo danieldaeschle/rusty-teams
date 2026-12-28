@@ -9,13 +9,14 @@ use chatsvc::ical::TimeZoneChoice;
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Timelike as _, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
-use gpui_kit::component::time_field::{TimeField, TimeFieldState};
+use gpui_kit::component::calendar::Date;
+use gpui_kit::component::date_picker::DatePickerState;
+use gpui_kit::component::time_field::TimeFieldState;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH, labeled};
+use super::new_meeting_dialog::{date_and_time, labeled};
 use crate::app_state::AppState;
 use crate::call::scheduler::{Lane, LaneKind, LaneOwner, everybody, suggestions};
 use crate::call::week_grid::{wall_span, week_range};
@@ -33,6 +34,8 @@ const GRID_MAX_HEIGHT: f32 = 400.;
 const HANDLE: f32 = 6.;
 const DAY_MINUTES: i64 = 24 * 60;
 const SNAP_MINUTES: i64 = 15;
+/// Teams tells who is busy for less than 62 days at once.
+const MOST_DAYS: i64 = 60;
 /// Suggested times are within these hours.
 const WORK_HOURS: (i64, i64) = (8, 18);
 const FIRST_SHOWN_MINUTE: i64 = 7 * 60 + 30;
@@ -57,6 +60,8 @@ enum Drag {
     End,
 }
 
+/// The meeting on the timeline, in minutes of the day it starts on. One that runs over midnight
+/// ends after `DAY_MINUTES`, and only its first day is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Block {
     pub start: i64,
@@ -91,14 +96,19 @@ impl Block {
         match drag {
             Drag::Move(grab) => {
                 let length = self.length();
-                let start = snapped(minute - grab).clamp(0, DAY_MINUTES - length);
+                // A block of one day stays on it.
+                let latest = match self.end > DAY_MINUTES {
+                    true => DAY_MINUTES - SNAP_MINUTES,
+                    false => DAY_MINUTES - length,
+                };
+                let start = snapped(minute - grab).clamp(0, latest);
                 Block {
                     start,
                     end: start + length,
                 }
             }
             Drag::Start => Block {
-                start: snapped(minute).clamp(0, self.end - SNAP_MINUTES),
+                start: snapped(minute).clamp(0, self.end.min(DAY_MINUTES) - SNAP_MINUTES),
                 ..self
             },
             Drag::End => Block {
@@ -114,7 +124,7 @@ fn minute_of(time: NaiveTime) -> i64 {
     i64::from(time.num_seconds_from_midnight() / 60)
 }
 
-/// The form's times are on one day, and a day has no 24:00: that is 23:59 (ADR 0023).
+/// A day has no 24:00: that is 23:59, so that a block of one day stays on it (ADR 0023).
 fn time_at(minute: i64) -> NaiveTime {
     let minute = minute.clamp(0, DAY_MINUTES - 1);
     NaiveTime::from_num_seconds_from_midnight_opt(minute as u32 * 60, 0).unwrap_or_default()
@@ -134,11 +144,17 @@ type Moments = (DateTime<Utc>, DateTime<Utc>);
 /// The block moved: the rooms have to be asked for its new time.
 pub struct TimeChanged;
 
+/// The fields of the form that say when the meeting is.
+pub struct FormTimeFields {
+    pub date: Entity<DatePickerState>,
+    pub start: Entity<TimeFieldState>,
+    pub end_date: Entity<DatePickerState>,
+    pub end: Entity<TimeFieldState>,
+}
+
 pub struct Scheduler {
     state: Entity<AppState>,
-    date: Entity<DatePickerState>,
-    start: Entity<TimeFieldState>,
-    end: Entity<TimeFieldState>,
+    when: FormTimeFields,
     owners: Vec<LaneOwner>,
     /// The zone the times of the form are in, `None` for the one of the computer.
     zone: Option<TimeZoneChoice>,
@@ -160,28 +176,27 @@ impl EventEmitter<TimeChanged> for Scheduler {}
 impl Scheduler {
     pub fn new(
         state: Entity<AppState>,
-        date: Entity<DatePickerState>,
-        start: Entity<TimeFieldState>,
-        end: Entity<TimeFieldState>,
+        when: FormTimeFields,
         owners: Vec<LaneOwner>,
         zone: Option<TimeZoneChoice>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![
-            cx.observe(&date, |this: &mut Self, _, cx| {
-                this.load(cx);
-                cx.notify();
-            }),
-            cx.observe(&start, |_, _, cx| cx.notify()),
-            cx.observe(&end, |_, _, cx| cx.notify()),
-        ];
+        let mut subscriptions: Vec<Subscription> = [&when.date, &when.end_date]
+            .into_iter()
+            .map(|date| {
+                cx.observe(date, |this: &mut Self, _, cx| {
+                    this.load(cx);
+                    cx.notify();
+                })
+            })
+            .collect();
+        subscriptions
+            .extend([&when.start, &when.end].map(|time| cx.observe(time, |_, _, cx| cx.notify())));
         let scroll = ScrollHandle::new();
         scroll.set_offset(point(px(-x_of(FIRST_SHOWN_MINUTE)), px(0.)));
         let mut this = Scheduler {
             state,
-            date,
-            start,
-            end,
+            when,
             owners,
             zone,
             lanes: Vec::new(),
@@ -227,12 +242,21 @@ impl Scheduler {
     /// The date and when it starts and ends. It has 23 or 25 hours when a daylight saving switch
     /// falls on it, so a minute of the day is one of the wall clock, as in the calendar (ADR 0060).
     fn day(&self, cx: &App) -> Option<(NaiveDate, Moments)> {
-        let date = self.date.read(cx).date().start()?;
-        let day = match self.zone {
-            Some(picked) => week_range(date, 1, picked.zone),
-            None => week_range(date, 1, Local),
-        };
-        Some((date, day))
+        let date = self.when.date.read(cx).date().start()?;
+        Some((date, self.days(date, 1)))
+    }
+
+    fn days(&self, date: NaiveDate, count: i64) -> Moments {
+        match self.zone {
+            Some(picked) => week_range(date, count, picked.zone),
+            None => week_range(date, count, Local),
+        }
+    }
+
+    /// How many midnights the meeting runs over.
+    fn nights(&self, date: NaiveDate, cx: &App) -> i64 {
+        let end_date = self.when.end_date.read(cx).date().start();
+        end_date.map_or(0, |end_date| (end_date - date).num_days())
     }
 
     /// The moment the form saves for `minute`. `None` for one the clock skips.
@@ -254,33 +278,43 @@ impl Scheduler {
 
     /// When the meeting starts and ends, as the form saves it: the block can be drawn longer.
     fn meeting(&self, cx: &App) -> Option<Moments> {
-        let date = self.date.read(cx).date().start()?;
-        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
+        let date = self.when.date.read(cx).date().start()?;
+        let end_date = date.checked_add_signed(Duration::days(self.nights(date, cx)))?;
+        let start = date.and_time(self.when.start.read(cx).time());
+        let end = end_date.and_time(self.when.end.read(cx).time());
         match self.zone {
-            Some(picked) => form_window(date, start, end, &picked.zone),
-            None => form_window(date, start, end, &Local),
+            Some(picked) => form_window(start, end, &picked.zone),
+            None => form_window(start, end, &Local),
         }
     }
 
+    /// The meeting, when it is known who is busy until its end.
+    fn checked_meeting(&self, cx: &App) -> Option<Moments> {
+        let ((_, loaded_until), _) = self.loaded_for.as_ref()?;
+        self.meeting(cx).filter(|(_, end)| end <= loaded_until)
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
-        let Some((_, day)) = self.day(cx) else {
+        let Some(date) = self.when.date.read(cx).date().start() else {
             return;
         };
-        let wanted = (day, self.owners.clone());
+        let nights = self.nights(date, cx).clamp(0, MOST_DAYS - 1);
+        let days = self.days(date, nights + 1);
+        let wanted = (days, self.owners.clone());
         if self.loaded_for.as_ref() == Some(&wanted) {
             return;
         }
         self.lanes.retain(|lane| {
             self.loaded_for
                 .as_ref()
-                .is_some_and(|(loaded, _)| *loaded == day)
+                .is_some_and(|(loaded, _)| *loaded == days)
                 && self.owners.contains(&lane.owner)
         });
         self.loaded_for = Some(wanted.clone());
         let answer = self
             .state
             .read(cx)
-            .day_lanes(self.owners.clone(), day.0, day.1);
+            .day_lanes(self.owners.clone(), days.0, days.1);
         cx.spawn(async move |this, cx| {
             let Ok(mut lanes) = answer.await else {
                 return;
@@ -301,9 +335,18 @@ impl Scheduler {
         .detach();
     }
 
+    /// The times of the form, in minutes of the first day.
+    fn typed(&self, cx: &App) -> Block {
+        let date = self.when.date.read(cx).date().start();
+        let nights = date.map_or(0, |date| self.nights(date, cx));
+        Block {
+            start: minute_of(self.when.start.read(cx).time()),
+            end: nights * DAY_MINUTES + minute_of(self.when.end.read(cx).time()),
+        }
+    }
+
     fn block(&self, cx: &App) -> Block {
-        let start = minute_of(self.start.read(cx).time());
-        let mut end = minute_of(self.end.read(cx).time());
+        let Block { start, mut end } = self.typed(cx);
         // 23:59 in the form stands for 24:00, see `time_at`.
         if end == DAY_MINUTES - 1 {
             end = DAY_MINUTES;
@@ -316,25 +359,46 @@ impl Scheduler {
 
     /// How long the meeting is in the form: the block of a shorter one is drawn longer.
     fn length(&self, cx: &App) -> i64 {
-        let start = minute_of(self.start.read(cx).time());
-        let end = minute_of(self.end.read(cx).time());
+        let typed = self.typed(cx);
         let block = self.block(cx);
-        if start < end && block.end < DAY_MINUTES {
-            end - start
+        if typed.start < typed.end && block.end != DAY_MINUTES {
+            typed.end - typed.start
         } else {
             block.length()
         }
     }
 
+    /// Writes the edges of `block` that are not where the form has them already: a form can say
+    /// 24:00 as the midnight of the next day too.
     fn set_block(&mut self, block: Block, window: &mut Window, cx: &mut Context<Self>) {
-        self.start.update(cx, |field, cx| {
-            field.set_time(time_at(block.start), window, cx)
-        });
-        self.end.update(cx, |field, cx| {
-            field.set_time(time_at(block.end), window, cx)
-        });
+        let shown = self.block(cx);
+        if block.start != shown.start {
+            self.when.start.update(cx, |field, cx| {
+                field.set_time(time_at(block.start), window, cx)
+            });
+        }
+        if block.end != shown.end {
+            self.set_end(block.end, window, cx);
+        }
         cx.emit(TimeChanged);
         cx.notify();
+    }
+
+    fn set_end(&mut self, end: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let (nights, minute) = match end <= DAY_MINUTES {
+            true => (0, end),
+            false => (end.div_euclid(DAY_MINUTES), end.rem_euclid(DAY_MINUTES)),
+        };
+        let date = self.when.date.read(cx).date().start();
+        let end_date = date.and_then(|date| date.checked_add_signed(Duration::days(nights)));
+        if end_date != self.when.end_date.read(cx).date().start() {
+            self.when.end_date.update(cx, |field, cx| {
+                field.set_date(Date::Single(end_date), window, cx)
+            });
+        }
+        self.when
+            .end
+            .update(cx, |field, cx| field.set_time(time_at(minute), window, cx));
     }
 
     fn minute_at(&self, position: Point<Pixels>) -> Option<i64> {
@@ -423,19 +487,14 @@ impl Scheduler {
         h_flex()
             .gap(px(8.))
             .items_end()
-            .child(div().w(px(DATE_FIELD_WIDTH)).child(labeled(
-                &tr("calls.meeting.date"),
-                DatePicker::new(&self.date).cleanable(false),
-            )))
-            .child(div().w(px(TIME_FIELD_WIDTH)).child(labeled(
+            .child(labeled(
                 &tr("calls.meeting.start"),
-                TimeField::new(&self.start),
-            )))
-            .child(
-                div()
-                    .w(px(TIME_FIELD_WIDTH))
-                    .child(labeled(&tr("calls.meeting.end"), TimeField::new(&self.end))),
-            )
+                date_and_time(&self.when.date, Some(&self.when.start)),
+            ))
+            .child(labeled(
+                &tr("calls.meeting.end"),
+                date_and_time(&self.when.end_date, Some(&self.when.end)),
+            ))
             .child(div().flex_1())
             .child(arrow(
                 "scheduler-previous",
@@ -543,7 +602,7 @@ impl Scheduler {
             return div();
         };
         let block = self.block(cx);
-        let meeting = self.meeting(cx);
+        let meeting = self.checked_meeting(cx);
         let is_free = |lane: &Lane| meeting.and_then(|(start, end)| lane.is_free(start, end));
         // The user is the first owner.
         let own = self.owners.first();
@@ -566,6 +625,15 @@ impl Scheduler {
             })
             .collect();
         let label = |minute| crate::format::clock_label(&time_at(minute));
+        let end_label = match block.end > DAY_MINUTES {
+            true => {
+                let end_date = date + Duration::days(block.end.div_euclid(DAY_MINUTES));
+                let day = crate::format::weekday_date_year_label(end_date);
+                format!("{day} {}", label(block.end.rem_euclid(DAY_MINUTES)))
+            }
+            false => label(block.end),
+        };
+        let shown_end = block.end.min(DAY_MINUTES);
         let color = if taken {
             theme::red_soft()
         } else {
@@ -600,16 +668,16 @@ impl Scheduler {
             }))
             .children(entries)
             .child(
-                day_entry(block.start, block.end)
+                day_entry(block.start, shown_end)
                     .debug_selector(|| DAY_BLOCK_TAG.into())
                     .border_l_2()
                     .border_color(color)
                     .bg(color.opacity(0.3))
-                    .child(div().truncate().child(format!(
-                        "{} - {}",
-                        label(block.start),
-                        label(block.end)
-                    )))
+                    .child(
+                        div()
+                            .truncate()
+                            .child(format!("{} - {end_label}", label(block.start))),
+                    )
                     .when(taken, |shown| {
                         shown.child(div().truncate().child(tr("calls.meeting.you_unavailable")))
                     }),
@@ -715,7 +783,7 @@ impl Scheduler {
                     .debug_selector(|| SCHEDULER_BLOCK_TAG.into())
                     .absolute()
                     .left(px(x_of(block.start)))
-                    .w(px(x_of(block.end - block.start)))
+                    .w(px(x_of(block.end.min(DAY_MINUTES) - block.start)))
                     .top(px(HOURS_HEIGHT))
                     .bottom_0()
                     .rounded(px(6.))
@@ -844,7 +912,7 @@ impl Render for Scheduler {
         }
         let header = self.header(cx);
         let rows = self.rows();
-        let names = self.names(&rows, self.meeting(cx));
+        let names = self.names(&rows, self.checked_meeting(cx));
         let timeline = self.day(cx).map(|day| self.timeline(&rows, day, cx));
         v_flex()
             .gap(px(16.))
@@ -885,7 +953,10 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
     use store::Store;
 
-    use super::{Block, DAY_BLOCK_TAG, DAY_MINUTES, Drag, Lane, LaneKind, LaneOwner, Scheduler};
+    use super::{
+        Block, DAY_BLOCK_TAG, DAY_MINUTES, Drag, FormTimeFields, Lane, LaneKind, LaneOwner,
+        Scheduler,
+    };
     use crate::app_state::{AppState, Mode};
     use crate::call::schedule::Invitee;
     use crate::call::utc_of;
@@ -923,6 +994,19 @@ mod tests {
         assert_eq!(NOON.dragged(Drag::End, 100).end, 735);
     }
 
+    #[test]
+    fn a_block_over_midnight_starts_on_its_day() {
+        let night = Block {
+            start: 1320,
+            end: DAY_MINUTES + 120,
+        };
+        let late = night.dragged(Drag::Move(0), 5000);
+        assert_eq!((late.start, late.end), (1425, 1425 + 240));
+        let early = night.dragged(Drag::Move(0), 600);
+        assert_eq!((early.start, early.end), (600, 840));
+        assert_eq!(night.dragged(Drag::Start, 5000).start, 1425);
+    }
+
     fn zone(name: &str) -> TimeZoneChoice {
         time_zone_choices()
             .into_iter()
@@ -949,10 +1033,12 @@ mod tests {
         let (handle, scheduler) = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, mode));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let picker = cx.new(|cx| {
-                    let mut picker = DatePickerState::new(window, cx);
-                    picker.set_date(date, window, cx);
-                    picker
+                let [date, end_date] = [date; 2].map(|date| {
+                    cx.new(|cx| {
+                        let mut picker = DatePickerState::new(window, cx);
+                        picker.set_date(date, window, cx);
+                        picker
+                    })
                 });
                 let [start, end] = [10, 11].map(|hour| {
                     cx.new(|cx| {
@@ -961,7 +1047,13 @@ mod tests {
                         field
                     })
                 });
-                cx.new(|cx| Scheduler::new(app, picker, start, end, Vec::new(), Some(zone), cx))
+                let when = FormTimeFields {
+                    date,
+                    start,
+                    end_date,
+                    end,
+                };
+                cx.new(|cx| Scheduler::new(app, when, Vec::new(), Some(zone), cx))
             })
             .unwrap()
         });
@@ -1017,6 +1109,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn everybody_is_asked_for_until_the_last_day(cx: &mut TestAppContext) {
+        let date = NaiveDate::from_ymd_opt(2037, 3, 9).unwrap();
+        let (mut visual, scheduler) = open(zone("Europe/Berlin"), date, cx);
+        let loaded_days = |days: i64, visual: &mut VisualTestContext| {
+            let end_date = scheduler.read_with(visual, |this, _| this.when.end_date.clone());
+            visual.update(|window, cx| {
+                end_date.update(cx, |field, cx| {
+                    field.set_date(date + Duration::days(days), window, cx)
+                })
+            });
+            visual.run_until_parked();
+            scheduler.read_with(visual, |scheduler, cx| {
+                let ((start, end), _) = scheduler.loaded_for.clone().unwrap();
+                (
+                    (end - start).num_hours(),
+                    scheduler.checked_meeting(cx).is_some(),
+                )
+            })
+        };
+        assert_eq!(loaded_days(2, &mut visual), (3 * 24, true));
+        assert_eq!(loaded_days(0, &mut visual), (24, true));
+        assert_eq!(loaded_days(-1, &mut visual), (24, false));
+        // Too long to ask for, so nobody is shown as free.
+        assert!(!loaded_days(90, &mut visual).1);
+    }
+
+    #[gpui_kit::test]
     fn a_zone_whose_day_ends_later_is_loaded_again(cx: &mut TestAppContext) {
         // Both start this date at the same moment, but only Berlin loses an hour of it.
         let date = NaiveDate::from_ymd_opt(2037, 3, 29).unwrap();
@@ -1042,7 +1161,7 @@ mod tests {
         visual.update(|window, cx| {
             let (start, end) = {
                 let scheduler = scheduler.read(cx);
-                (scheduler.start.clone(), scheduler.end.clone())
+                (scheduler.when.start.clone(), scheduler.when.end.clone())
             };
             start.update(cx, |field, cx| field.set_time(times[0], window, cx));
             end.update(cx, |field, cx| field.set_time(times[1], window, cx));
@@ -1054,9 +1173,9 @@ mod tests {
         visual.update(|window, cx| {
             scheduler.update(cx, |scheduler, cx| {
                 scheduler.take_suggestion(600, window, cx);
-                assert_eq!(scheduler.start.read(cx).time(), time(10));
+                assert_eq!(scheduler.when.start.read(cx).time(), time(10));
                 assert_eq!(
-                    scheduler.end.read(cx).time(),
+                    scheduler.when.end.read(cx).time(),
                     NaiveTime::from_hms_opt(10, 5, 0).unwrap()
                 );
             })

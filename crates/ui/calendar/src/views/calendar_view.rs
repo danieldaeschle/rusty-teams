@@ -2152,7 +2152,7 @@ fn menu_sections(event: &CalendarEvent, read_only: bool, categories: bool) -> Ve
     let writable = !event.source.is_read_only();
     let own_copy = can_change_own_copy(event) && !read_only;
     let online = event.online && event.join_url.is_some();
-    let duplicate = writable && !read_only && duplicate_copy(event, None).is_some();
+    let duplicate = writable && !read_only;
     let answer =
         writable && event.response != ResponseType::Organizer && event.organizer_name.is_some();
     [
@@ -2285,9 +2285,8 @@ fn duplicate_item(
                         let event = known_details(&event, &state, &app, cx);
                         let me = app.read(cx).directory.me.as_ref();
                         let me = me.map(|me| me.display_name.as_str());
-                        if let Some(copy) = duplicate_copy(&event, me) {
-                            open_meeting_copy(app, copy, window, cx);
-                        }
+                        let copy = duplicate_copy(&event, me);
+                        open_meeting_copy(app, copy, window, cx);
                     })
                     .ok();
                 })

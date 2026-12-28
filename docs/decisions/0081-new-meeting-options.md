@@ -21,6 +21,6 @@ The event form of the Teams web client has a reminder menu with "15 minutes befo
 ## Consequences
 
 - A user with another default reminder in Outlook has to pick it in the form. A way to read that default replaces the fixed value.
-- An all-day event over several days needs an end date in the form, which does not exist yet.
+- An all-day event runs from the start date to the end date of the form, both included. Graph, Google and iCalendar get the midnight after the last day.
 - Without a Teams link, the copies in several calendars are matched by the UID that Outlook gives the event. Google keeps it in a private property of the organizer's copy, not as the event's UID, so guests do not get one UID from two organizers.
 - The app's own toast follows the reminders of a Google event, "Don't remind me" included. A CalDAV event without an alarm still gets the toast: "off" and "never set" look the same there.

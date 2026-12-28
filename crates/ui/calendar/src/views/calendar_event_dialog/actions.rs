@@ -128,7 +128,7 @@ fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
     rows
 }
 
-pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<MeetingCopy> {
+pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> MeetingCopy {
     let all_day = is_effective_all_day(event, Local);
     let (start, end) = if all_day {
         let (first, after_last) = all_day_dates(event, Local);
@@ -143,10 +143,7 @@ pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<
             event.end.with_timezone(&Local).naive_local(),
         )
     };
-    if start.date() != end.date() {
-        return None;
-    }
-    Some(MeetingCopy {
+    MeetingCopy {
         title: event.subject.clone(),
         people: copied_people(&event.attendees, true, me),
         optional_people: copied_people(&event.attendees, false, me),
@@ -159,7 +156,7 @@ pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<
             .as_deref()
             .map(chatsvc::reusable_event_text)
             .unwrap_or_default(),
-    })
+    }
 }
 
 pub(crate) fn category_choices(
@@ -275,13 +272,11 @@ impl EventPeek {
             .into_any_element()
     }
 
-    /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
         if self.state.read(cx).mode.read_only || event.source.is_read_only() {
             return None;
         }
-        duplicate_copy(event, None)?;
         Some(
             Button::new("calendar-peek-duplicate")
                 .ghost()
@@ -291,9 +286,7 @@ impl EventPeek {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
                     let me = me.map(|me| me.display_name.as_str());
-                    let Some(copy) = duplicate_copy(&this.event, me) else {
-                        return;
-                    };
+                    let copy = duplicate_copy(&this.event, me);
                     this.close(cx);
                     open_meeting_copy(state, copy, window, cx);
                 }))
