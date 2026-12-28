@@ -130,7 +130,9 @@ impl BulkRetry {
 fn same_library_identity(left: &DownloadSource, right: &DownloadSource) -> bool {
     match (left, right) {
         (DownloadSource::Library(left), DownloadSource::Library(right)) => {
-            left.drive_id == right.drive_id && left.item_id == right.item_id
+            left.drive_id == right.drive_id
+                && left.item_id == right.item_id
+                && left.version_id == right.version_id
         }
         _ => false,
     }
@@ -710,6 +712,7 @@ mod tests {
             name: "file".into(),
             size: 3,
             cached_url: None,
+            version_id: None,
         };
         let source = DownloadSource::Library(original.clone());
         let mut changed = original.clone();
@@ -719,6 +722,12 @@ mod tests {
             &DownloadSource::Library(changed.clone())
         ));
         changed.item_id = "other".into();
+        assert!(!same_library_identity(
+            &source,
+            &DownloadSource::Library(changed)
+        ));
+        let mut changed = original.clone();
+        changed.version_id = Some("1.0".into());
         assert!(!same_library_identity(
             &source,
             &DownloadSource::Library(changed)
@@ -795,6 +804,7 @@ mod tests {
             name: card.name.clone(),
             size: 3,
             cached_url: None,
+            version_id: None,
         });
         cx.update(|cx| {
             app.update(cx, |state, cx| {

@@ -6031,6 +6031,7 @@ mod tests {
             name: "library.pdf".into(),
             size: 12,
             cached_url: None,
+            version_id: None,
         };
         cx.update(|cx| {
             view.update(cx, |this, cx| {

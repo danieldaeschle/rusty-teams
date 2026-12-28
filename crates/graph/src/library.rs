@@ -526,6 +526,95 @@ impl Graph {
         entry.fill_missing_drive_id(&parent.drive_id);
         Ok(entry)
     }
+
+    /// <https://learn.microsoft.com/graph/api/driveitem-list-versions>, newest first.
+    pub async fn list_library_item_versions(
+        &self,
+        entry: &DriveEntry,
+    ) -> Result<Vec<DriveItemVersion>> {
+        if entry.is_folder() || entry.drive_id.is_empty() || entry.id.is_empty() {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_versions(&entry.drive_id, &entry.id);
+        let versions: Vec<RawDriveItemVersion> =
+            self.get_all(&url, Scope::graph(FILES_SCOPE)).await?;
+        Ok(versions.into_iter().map(DriveItemVersion::from).collect())
+    }
+
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-get>
+    pub async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        let url = urls::drive_item_version(drive_id, item_id, version_id);
+        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
+        Ok(serde_json::from_value::<RawDriveItemVersion>(raw)?.into())
+    }
+
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-restoreversion>: the old content
+    /// becomes a new version, and all others stay.
+    pub async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        if entry.is_folder() || !entry.can_modify_in(folder) || version_id.trim().is_empty() {
+            return Err(Error::LibraryItemChanged);
+        }
+        let scope = Scope::graph(FILES_SCOPE);
+        let item_url = urls::drive_item(&folder.drive_id, &entry.id);
+        let raw = self.get(&item_url, &scope).await?;
+        let current: DriveEntry = serde_json::from_value(raw)?;
+        if !same_library_version(folder, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_version_restore(&folder.drive_id, &entry.id, version_id);
+        self.session()
+            .send(Request::with_body(Method::Post, url, json!({})), &scope)
+            .await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveItemVersion {
+    pub id: String,
+    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_by: Option<String>,
+    pub size: Option<u64>,
+    pub download_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawDriveItemVersion {
+    id: String,
+    #[serde(default)]
+    last_modified_date_time: Option<DateTime<Utc>>,
+    #[serde(default)]
+    last_modified_by: Option<RawActor>,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default, rename = "@microsoft.graph.downloadUrl")]
+    download_url: Option<String>,
+}
+
+impl From<RawDriveItemVersion> for DriveItemVersion {
+    fn from(raw: RawDriveItemVersion) -> Self {
+        DriveItemVersion {
+            id: raw.id,
+            modified_at: raw.last_modified_date_time,
+            modified_by: raw
+                .last_modified_by
+                .and_then(|actor| actor.user.or(actor.application))
+                .and_then(|u| u.display_name),
+            size: raw.size,
+            download_url: raw.download_url,
+        }
+    }
 }
 
 /// <https://learn.microsoft.com/graph/api/driveitem-post-children>
@@ -1459,5 +1548,88 @@ mod tests {
         .await
         .expect("scripted copy did not finish");
         result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_and_restore_library_item_versions_check_etag() {
+        let (parent, entry) = listed_item();
+        let (graph, mut tab) = test_graph().await;
+        let serve = async {
+            for (url, id, author, next) in [
+                (
+                    urls::drive_item_versions("drive", "item"),
+                    "2.0",
+                    "Ada",
+                    Some("https://graph.microsoft.com/v1.0/older"),
+                ),
+                (
+                    "https://graph.microsoft.com/v1.0/older".into(),
+                    "1.0",
+                    "Bob",
+                    None,
+                ),
+            ] {
+                let mut listing = tab.commands.recv().await.expect("expected a versions GET");
+                let expression = listing.params["expression"].as_str().unwrap();
+                assert!(expression.contains(&url), "{url}");
+                assert!(listing.begin_dispatch());
+                let mut body = json!({"value": [{
+                    "id": id,
+                    "lastModifiedDateTime": "2026-12-28T10:00:00Z",
+                    "lastModifiedBy": {"user": {"displayName": author}},
+                    "size": 2048
+                }]});
+                if let Some(next) = next {
+                    body["@odata.nextLink"] = json!(next);
+                }
+                listing.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": 200, "body": body}]}}
+                })));
+            }
+
+            let mut cmd2 = tab.commands.recv().await.expect("expected preflight GET");
+            assert!(cmd2.begin_dispatch());
+            cmd2.respond(Ok(json!({
+                "result": {"value": {"results": [{
+                    "status": 200,
+                    "body": {
+                        "id": "item",
+                        "name": "Report.docx",
+                        "eTag": "\"version\"",
+                        "parentReference": { "driveId": "drive", "id": "parent" }
+                    }
+                }]}}
+            })));
+            let mut cmd3 = tab.commands.recv().await.expect("expected restore POST");
+            let expression = cmd3.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let req = &payload["requests"][0];
+            assert_eq!(req["method"], "POST");
+            assert_eq!(
+                req["url"],
+                urls::drive_item_version_restore("drive", "item", "1.0")
+            );
+            assert!(cmd3.begin_dispatch());
+            cmd3.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 204, "body": null}]}}
+            })));
+        };
+        let work = async {
+            let versions = graph.list_library_item_versions(&entry).await.unwrap();
+            assert_eq!(versions.len(), 2);
+            assert_eq!(versions[0].id, "2.0");
+            assert_eq!(versions[1].modified_by.as_deref(), Some("Bob"));
+            graph
+                .restore_library_item_version(&parent, &entry, "1.0")
+                .await
+                .unwrap();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(work, serve)
+        })
+        .await
+        .expect("scripted versions did not finish");
     }
 }
