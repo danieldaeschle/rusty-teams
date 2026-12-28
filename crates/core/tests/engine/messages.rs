@@ -2465,12 +2465,12 @@ async fn post_follow_writes_as_the_signed_in_user() {
     engine.set_post_followed(CHANNEL, "3", false).await.unwrap();
     let kept = stored("3").unwrap();
     assert_eq!((kept.follow, kept.seen_reply_id), (Some(3), Some(9)));
-    engine.set_post_followed(CHANNEL, "4", true).await.unwrap();
-    assert_eq!(stored("4"), None, "the feed never told of it");
     assert_eq!(
         fake.calls().last().unwrap(),
         &format!("follow {ME} {CHANNEL} 3 false")
     );
+    engine.set_post_followed(CHANNEL, "4", true).await.unwrap();
+    assert_eq!(stored("4"), None, "the feed never told of it");
 }
 #[tokio::test]
 async fn pinning_announces_in_chats() {
