@@ -8,7 +8,9 @@ use std::time::Duration;
 use app_base::orgs::Org;
 use app_ui_kit::render::hooks::open_link;
 use gpui_kit::base::Root;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions,
+};
 use store::Store;
 use store::account::Account;
 
@@ -724,6 +726,62 @@ fn a_chat_window_of_another_org_shows_its_org(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shown(&running, cx) == running.home);
     assert!(running.home.read_with(cx, |state, _| state.new_chat));
+}
+
+/// The text of a chat window is not lost with it, and not missing in the main window.
+#[gpui_kit::test]
+fn text_typed_in_a_chat_window_is_in_the_main_window_too(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    let typed = |text: &str, cx: &mut TestAppContext| {
+        popped
+            .update(cx, |_, window, cx| {
+                window.activate_window();
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        VisualTestContext::from_window(popped, cx).simulate_input(text);
+    };
+    let in_main = |cx: &mut TestAppContext| {
+        main.update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        with_main_root(cx, |root, cx| {
+            let conversation = root.shown.read(cx).conversation().clone();
+            let unsent = conversation.read(cx).composer().read(cx).unsent(cx);
+            unsent.map(|unsent| unsent.text().to_owned())
+        })
+    };
+
+    // The clock stands still, so the save that waits for a pause in the typing never runs.
+    typed("open", cx);
+    assert_eq!(in_main(cx).as_deref(), Some("open"));
+    typed(" closed", cx);
+    assert!(VisualTestContext::from_window(popped, cx).simulate_close());
+    popped
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    let draft = running
+        .home
+        .read_with(cx, |state, _| state.store.draft(OPEN_CHAT).unwrap());
+    assert_eq!(draft.unwrap().preview, "open closed");
+    assert_eq!(in_main(cx).as_deref(), Some("open closed"));
+
+    // A look at an unchanged draft in a window of its own leaves it as it is.
+    let saved_at = |cx: &mut TestAppContext| {
+        let home = &running.home;
+        home.read_with(cx, |state, _| {
+            state.store.draft_saved_at(OPEN_CHAT).unwrap()
+        })
+    };
+    let before = saved_at(cx);
+    let (popped, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(VisualTestContext::from_window(popped, cx).simulate_close());
+    assert_eq!(saved_at(cx), before);
 }
 
 /// Every org has a notes chat under the same id.

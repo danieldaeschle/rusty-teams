@@ -496,7 +496,7 @@ impl ConversationView {
             })
             .children(channel_more)
             .children(self.chat_more_button(overflow, cx))
-            .children(self.pop_in_button(current));
+            .children(self.pop_in_button(current, cx));
         header
             .relative()
             .gap(px(gap))
@@ -598,7 +598,11 @@ impl ConversationView {
                 }
             })
     }
-    pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
+    pub(super) fn pop_in_button(
+        &self,
+        current: &Current,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.popped_out {
             return None;
         }
@@ -611,10 +615,11 @@ impl ConversationView {
                 .size(px(POP_IN_BUTTON_SIZE))
                 .rounded(px(8.))
                 .tooltip(chat_pop_out::pop_in_tooltip())
-                .on_click(move |_, window, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.save_typed_drafts(cx);
                     let (selection, thread_root) = (selection.clone(), thread_root.clone());
                     chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx)
-                })
+                }))
                 .into_any_element(),
         )
     }
