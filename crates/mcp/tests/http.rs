@@ -4341,6 +4341,38 @@ async fn the_command_lists_saved_and_pinned_messages_of_allowed_conversations() 
 }
 
 #[tokio::test]
+async fn a_shared_channel_is_listed_for_each_of_its_teams() {
+    let harness = Harness::start(false).await;
+    harness
+        .store
+        .upsert_teams(&[TeamRecord {
+            id: "team-2".to_owned(),
+            name: "Operations".to_owned(),
+        }])
+        .unwrap();
+    harness
+        .store
+        .set_channel_shares("team-2", &[CHANNEL.to_owned()])
+        .unwrap();
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        channels: Access::All,
+        ..AgentPolicy::default()
+    });
+    for (asked, expected) in [
+        (json!({"team": "team-1"}), 1),
+        (json!({"team": "team-2"}), 1),
+        (json!({"team": "team-3"}), 0),
+        (json!({}), 1),
+    ] {
+        let (_, list) = command(&harness, "conversation/list", asked.clone()).await;
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), expected, "{asked}: {list}");
+        assert!(items.iter().all(|item| item["id"] == CHANNEL), "{list}");
+    }
+}
+
+#[tokio::test]
 async fn the_command_sees_only_allowed_conversations() {
     let harness = Harness::start(false).await;
     let (_, list) = command(&harness, "conversation/list", json!({})).await;
@@ -5085,7 +5117,7 @@ async fn the_draft_names_the_real_file_behind_a_path() {
 }
 
 #[tokio::test]
-async fn a_file_read_from_this_computer_always_waits_for_the_user() {
+async fn a_local_file_waits_for_review_by_default() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let mut policy = harness.hub.saved_policy();
@@ -5107,6 +5139,204 @@ async fn a_file_read_from_this_computer_always_waits_for_the_user() {
     let next = json!({"conversation_id": ALLOWED_CHAT, "text": "nothing is uploading"});
     let (error, body) = call(&client, "write_message", next).await;
     assert!(!error, "{body}");
+}
+
+async fn attachment_state(
+    client: &RunningService<rmcp::RoleClient, ClientConfig>,
+    args: Value,
+) -> String {
+    let (error, body) = call(client, "write_message", args).await;
+    assert!(!error, "{body}");
+    let result: Value = serde_json::from_str(&body).unwrap();
+    result["state"].as_str().unwrap().to_owned()
+}
+
+fn attachment_test_dir() -> tempfile::TempDir {
+    // AppData can hide the temp folder while .worktrees hides the checkout.
+    let parents = [
+        Some(std::env::temp_dir()),
+        std::env::current_dir().ok(),
+        std::env::home_dir(),
+    ];
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("attachments");
+    parents
+        .into_iter()
+        .flatten()
+        .filter_map(|path| AgentPolicy::attachment_folder(&path))
+        .find_map(|folder| builder.tempdir_in(folder).ok())
+        .expect("attachment tests need a visible, writable folder")
+}
+
+#[tokio::test]
+async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
+    let harness = Harness::start(true).await;
+    let hub = &harness.hub;
+    let client = harness.client().await;
+    let root = attachment_test_dir();
+    let folder = root.path().join("daily");
+    let sibling = root.path().join("daily-old");
+    std::fs::create_dir_all(folder.join("charts")).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    let chart = folder.join("charts/plot.png");
+    let report = folder.join("report.pdf");
+    let outside = sibling.join("private.pdf");
+    std::fs::write(&chart, PIXEL_PNG).unwrap();
+    std::fs::write(&report, "report").unwrap();
+    std::fs::write(&outside, "private").unwrap();
+    let message = |path: &std::path::Path| {
+        json!({
+            "conversation_id": ALLOWED_CHAT, "files": [{"path": path}], "images": [{"path": chart}]
+        })
+    };
+    let mut policy = hub.saved_policy();
+    policy.review = false;
+    policy.send_local_attachments = true;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy
+        .attachment_folders
+        .insert(AgentPolicy::attachment_folder(&folder).unwrap());
+    policy.send_local_attachments = false;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy.send_local_attachments = true;
+    hub.set_policy(policy.clone());
+    for file in [outside.clone(), folder.join("../daily-old/private.pdf")] {
+        assert_eq!(attachment_state(&client, message(&file)).await, "pending");
+    }
+    #[cfg(unix)]
+    {
+        let alias = folder.join("link.pdf");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        assert_eq!(attachment_state(&client, message(&alias)).await, "pending");
+    }
+    let alias = folder.join("copy.pdf");
+    std::fs::hard_link(&outside, &alias).unwrap();
+    assert_eq!(attachment_state(&client, message(&alias)).await, "pending");
+    for name in [
+        ".hidden",
+        ".ssh/id",
+        ".aws/config",
+        "Keychains/login.keychain-db",
+        ".env.local",
+        "signing.pem",
+        "id_ecdsa",
+        "id_dsa",
+        "private.PPK",
+    ] {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "private").unwrap();
+        assert_eq!(
+            attachment_state(&client, message(&file)).await,
+            "pending",
+            "{name}"
+        );
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let hidden = folder.join("hidden");
+        std::fs::create_dir(&hidden).unwrap();
+        let file = hidden.join("plain.txt");
+        std::fs::write(&file, "private").unwrap();
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("attrib");
+        #[cfg(windows)]
+        command.arg("+H");
+        #[cfg(target_os = "macos")]
+        let mut command = std::process::Command::new("chflags");
+        #[cfg(target_os = "macos")]
+        command.arg("hidden");
+        assert!(command.arg(&hidden).status().unwrap().success());
+        assert!(AgentPolicy::attachment_folder(&hidden).is_none());
+        assert_eq!(attachment_state(&client, message(&file)).await, "pending");
+    }
+    assert_eq!(attachment_state(&client, message(&report)).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    let target = store::OutboxTarget::Flat;
+    assert!(hub.may_upload(&draft, target));
+    hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(5),
+        None,
+        None,
+        true,
+    );
+    policy.enabled = false;
+    hub.set_policy(policy.clone());
+    assert!(
+        hub.policy()
+            .can_write(mcp::ConversationKind::Chat, ALLOWED_CHAT)
+    );
+    assert!(!hub.may_upload(&draft, target));
+    assert!(!hub.take_direct(&draft, target));
+    assert_eq!(attachment_state(&client, message(&report)).await, "pending");
+    policy.enabled = true;
+    hub.set_policy(policy.clone());
+    assert_eq!(attachment_state(&client, message(&report)).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    policy.attachment_folders.clear();
+    hub.set_policy(policy);
+    assert!(!hub.may_upload(&draft, target));
+    assert!(!hub.may_continue_direct(&draft, target));
+    assert!(!hub.take_direct(&draft, target));
+    assert!(!hub.pending_proposal(ALLOWED_CHAT).unwrap().direct);
+}
+
+#[tokio::test]
+async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown() {
+    let harness = Harness::start(true).await;
+    let hub = &harness.hub;
+    let client = harness.client().await;
+    let root = attachment_test_dir();
+    let chart = root.path().join("chart.png");
+    std::fs::write(&chart, PIXEL_PNG).unwrap();
+    let mut policy = hub.saved_policy();
+    policy.send_local_attachments = true;
+    policy
+        .attachment_folders
+        .insert(AgentPolicy::attachment_folder(root.path()).unwrap());
+    hub.set_policy(policy);
+    let message = || {
+        json!({
+            "conversation_id": ALLOWED_CHAT,
+            "text": "Chart",
+            "images": [{"path": chart}]
+        })
+    };
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    let writer = hub.pending_proposal(ALLOWED_CHAT).unwrap().writer.unwrap();
+    let grant = |minutes, holder| {
+        hub.grant_free_writing(
+            ALLOWED_CHAT,
+            Utc::now() + chrono::Duration::minutes(minutes),
+            Some(holder),
+            None,
+            false,
+        )
+    };
+    grant(5, "connection:elsewhere".to_owned());
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    grant(-1, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "pending");
+    grant(5, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    grant(-1, writer.clone());
+    assert!(!hub.take_direct(&draft, store::OutboxTarget::Flat));
+    grant(5, writer.clone());
+    assert_eq!(attachment_state(&client, message()).await, "sending");
+    let draft = hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    hub.expect_delivery(&draft.id, "out");
+    assert!(hub.take_direct(&draft, store::OutboxTarget::Flat));
+    assert!(hub.recent_attachment_sends().is_empty());
+    hub.settle_delivery("out", Ok(None));
+    hub.settle_delivery("out", Err("late failure".into()));
+    assert_eq!(
+        hub.recent_attachment_sends(),
+        vec![(writer, vec![shown(&chart)])]
+    );
 }
 
 #[tokio::test]
@@ -5168,6 +5398,9 @@ async fn a_path_that_is_not_a_plain_local_file_is_refused() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_network_or_device_path_is_refused_unopened() {
+    assert!(
+        AgentPolicy::attachment_folder(std::path::Path::new(r"\\server\share\reports")).is_none()
+    );
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     for path in [
@@ -5294,7 +5527,7 @@ async fn the_draft_names_the_real_image_behind_a_path() {
 }
 
 #[tokio::test]
-async fn an_image_read_from_this_computer_always_waits_for_the_user() {
+async fn a_local_image_waits_for_review_by_default() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let mut policy = harness.hub.saved_policy();
