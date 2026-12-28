@@ -91,6 +91,7 @@ mod probe {
                 parent: parent.0 as isize,
                 url: PAGE_URL.to_owned(),
                 background: 0x1f1f1f,
+                page_html: None,
             })
             .ok_or("open returned no embed")?;
         let mut probe = Probe {
