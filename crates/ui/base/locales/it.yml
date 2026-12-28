@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: I miei calendari
     outlook_groups: Gruppi
     people_calendars: "Calendari delle persone"
+    other_calendars: "Altri calendari"
     show_this_only: "Mostra solo questo"
     hide_calendar: "Nascondi questo calendario"
     people_not_saved: "La modifica non è stata salvata nel tuo account."

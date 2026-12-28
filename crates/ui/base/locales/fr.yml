@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: Mes calendriers
     outlook_groups: Groupes
     people_calendars: "Calendriers des personnes"
+    other_calendars: "Autres calendriers"
     show_this_only: "Afficher uniquement celui-ci"
     hide_calendar: "Masquer ce calendrier"
     people_not_saved: "La modification n'a pas été enregistrée dans votre compte."

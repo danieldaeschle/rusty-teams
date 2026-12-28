@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
     people_calendars: "Kişilerin takvimleri"
+    other_calendars: "Diğer takvimler"
     show_this_only: "Yalnızca bunu göster"
     hide_calendar: "Bu takvimi gizle"
     people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
