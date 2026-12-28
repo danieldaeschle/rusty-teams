@@ -1377,11 +1377,12 @@ impl AppShell {
         }
     }
 
-    /// The user opened another chat: coming back to this one later is no wish for the message.
+    /// The user opened another chat or New chat: coming back to this one later is no wish for the
+    /// message.
     fn drop_message_of_left_chat(&mut self, cx: &App) {
-        let selection = &self.state.read(cx).selection;
+        let state = self.state.read(cx);
         self.message_to_open
-            .take_if(|(waiting, _)| selection.as_ref() != Some(waiting));
+            .take_if(|(waiting, _)| state.new_chat || state.selection.as_ref() != Some(waiting));
     }
 
     /// The user left this org: opening the message now would bring its window back.
