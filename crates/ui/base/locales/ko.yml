@@ -100,7 +100,7 @@ settings:
     headset_buttons_detail: "USB 헤드셋의 음소거 단추로 통화를 음소거합니다. 통화와 헤드셋의 상태가 다르면 끄세요"
     noise_suppression: "소음 감소"
     noise_suppression_detail: "마이크에 들어오는 배경 소음을 제거합니다"
-    incoming_noise: "다른 사람의 소음 감소"
+    incoming_noise: "수신 음성의 소음 감소"
     incoming_noise_detail: "들리는 목소리에서 배경 소음을 제거합니다. 음악과 공유된 컴퓨터 소리는 품질이 떨어집니다"
     off_in_music_mode: "음악 모드가 켜져 있는 동안 꺼짐"
     auto_framing: "자동 프레이밍"

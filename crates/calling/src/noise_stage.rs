@@ -126,12 +126,9 @@ pub fn is_ready() -> bool {
         .is_some()
 }
 
+/// For the audio threads: `None` also while another one copies the model.
 fn ready_model() -> Option<DfTract> {
-    PROTOTYPE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .map(DfTract::fork)
+    PROTOTYPE.try_lock().ok()?.as_ref().map(DfTract::fork)
 }
 
 /// What the capture hook does to the platform device track. WebRTC's own gain control and noise
@@ -336,6 +333,7 @@ impl HookCall {
             if calls.calls.is_empty() {
                 // The software chain of the last call can have set this after that call left.
                 OVERLOADED.store(false, Ordering::Relaxed);
+                crate::incoming_noise::start_over();
             }
             calls.join(HookWork::wanted(settings))
         });
@@ -378,6 +376,7 @@ fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
         *HOOK_STAGE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = HookStage::new();
+        crate::incoming_noise::start_over();
     }
     changed
 }

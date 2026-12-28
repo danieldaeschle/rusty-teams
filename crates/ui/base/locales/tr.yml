@@ -100,7 +100,7 @@ settings:
     headset_buttons_detail: "USB kulaklığın sessiz düğmesi aramayı sessize alır. Arama ile kulaklık uyuşmuyorsa kapatın"
     noise_suppression: Gürültü engelleme
     noise_suppression_detail: Mikrofonunuzdaki arka plan gürültüsünü kaldırır
-    incoming_noise: "Diğer kişiler için gürültü engelleme"
+    incoming_noise: "Gelen seslerde gürültü engelleme"
     incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
