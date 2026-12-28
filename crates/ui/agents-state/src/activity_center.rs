@@ -349,20 +349,22 @@ mod tests {
         cx.update(|_, cx| agent_api::init(home.clone(), true, cx));
         cx.run_until_parked();
         cx.update(|_, cx| {
+            // The demo has unseen drafts in other chats too.
+            let unseen = agent_api::unseen_proposal_count(cx);
             let app = center.read(cx).app.clone();
             app.update(cx, |state, _| {
                 state.selection = Some(Selection::Chat(NOTES.into()));
                 state.orgs.list = vec![org("home", false), org("guest", true)];
             });
             center.update(cx, |center, cx| center.on_selection(cx));
-            assert_eq!(agent_api::unseen_proposal_count(cx), 1);
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
             assert!(agent_api::open_in_home_org(&app, NOTES, cx));
 
             app.update(cx, |state, _| state.store = home);
             assert!(!agent_api::open_in_home_org(&app, NOTES, cx));
             center.update(cx, |center, cx| center.on_selection(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen - 1);
         });
-        assert_eq!(cx.update(|_, cx| agent_api::unseen_proposal_count(cx)), 0);
     }
 
     fn unread_after_a_message(
