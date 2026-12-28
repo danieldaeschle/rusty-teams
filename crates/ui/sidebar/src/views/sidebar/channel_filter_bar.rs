@@ -90,15 +90,7 @@ impl SidebarView {
         let can_create_teams = app.can_create_teams();
         let team_id = match &app.selection {
             Some(Selection::Channel(channel_id)) => app
-                .sidebar
-                .teams
-                .iter()
-                .find(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .any(|channel| &channel.id == channel_id)
-                })
+                .channel_team(channel_id)
                 .filter(|entry| entry.rights.add_channel && !app.mode.read_only)
                 .map(|entry| entry.team.id.clone()),
             _ => None,
