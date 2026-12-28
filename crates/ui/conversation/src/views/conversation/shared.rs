@@ -3665,7 +3665,7 @@ impl ShareLinkDialog {
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
-                Ok(Ok(perm)) => Ok(perm),
+                Ok(Ok(permission)) => Ok(permission),
                 Ok(Err(error)) => Err(library_mutation_error(&error)),
                 Err(_) => Err(tr("shared_tab.change_unconfirmed")),
             };
@@ -3684,8 +3684,8 @@ impl ShareLinkDialog {
                     return;
                 }
                 match outcome {
-                    Ok(perm) => {
-                        if let Some(url) = perm.link_url {
+                    Ok(permission) => {
+                        if let Some(url) = permission.link_url {
                             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                             dialog.created_url = Some(url);
                             dialog.status = Some((false, tr("shared_tab.share_link_created")));
@@ -3720,16 +3720,16 @@ impl Render for ShareLinkDialog {
                 .into_any_element();
         }
 
-        let view_btn = {
-            let btn = Button::new("share-role-view")
+        let view_button = {
+            let button = Button::new("share-role-view")
                 .label(tr("shared_tab.share_role_view"))
                 .disabled(self.busy);
-            let btn = if self.link_type == ShareLinkType::View {
-                btn.primary()
+            let button = if self.link_type == ShareLinkType::View {
+                button.primary()
             } else {
-                btn.ghost()
+                button.ghost()
             };
-            btn.on_click(cx.listener(|dialog, _, _, cx| {
+            button.on_click(cx.listener(|dialog, _, _, cx| {
                 if dialog.busy {
                     return;
                 }
@@ -3739,16 +3739,16 @@ impl Render for ShareLinkDialog {
                 cx.notify();
             }))
         };
-        let edit_btn = {
-            let btn = Button::new("share-role-edit")
+        let edit_button = {
+            let button = Button::new("share-role-edit")
                 .label(tr("shared_tab.share_role_edit"))
                 .disabled(self.busy);
-            let btn = if self.link_type == ShareLinkType::Edit {
-                btn.primary()
+            let button = if self.link_type == ShareLinkType::Edit {
+                button.primary()
             } else {
-                btn.ghost()
+                button.ghost()
             };
-            btn.on_click(cx.listener(|dialog, _, _, cx| {
+            button.on_click(cx.listener(|dialog, _, _, cx| {
                 if dialog.busy {
                     return;
                 }
@@ -3758,16 +3758,16 @@ impl Render for ShareLinkDialog {
                 cx.notify();
             }))
         };
-        let org_btn = {
-            let btn = Button::new("share-scope-org")
+        let organization_button = {
+            let button = Button::new("share-scope-org")
                 .label(tr("shared_tab.share_scope_org"))
                 .disabled(self.busy);
-            let btn = if self.link_scope == ShareLinkScope::Organization {
-                btn.primary()
+            let button = if self.link_scope == ShareLinkScope::Organization {
+                button.primary()
             } else {
-                btn.ghost()
+                button.ghost()
             };
-            btn.on_click(cx.listener(|dialog, _, _, cx| {
+            button.on_click(cx.listener(|dialog, _, _, cx| {
                 if dialog.busy {
                     return;
                 }
@@ -3777,16 +3777,16 @@ impl Render for ShareLinkDialog {
                 cx.notify();
             }))
         };
-        let anyone_btn = {
-            let btn = Button::new("share-scope-anyone")
+        let anyone_button = {
+            let button = Button::new("share-scope-anyone")
                 .label(tr("shared_tab.share_scope_anyone"))
                 .disabled(self.busy);
-            let btn = if self.link_scope == ShareLinkScope::Anonymous {
-                btn.primary()
+            let button = if self.link_scope == ShareLinkScope::Anonymous {
+                button.primary()
             } else {
-                btn.ghost()
+                button.ghost()
             };
-            btn.on_click(cx.listener(|dialog, _, _, cx| {
+            button.on_click(cx.listener(|dialog, _, _, cx| {
                 if dialog.busy {
                     return;
                 }
@@ -3796,7 +3796,7 @@ impl Render for ShareLinkDialog {
                 cx.notify();
             }))
         };
-        let create_btn = Button::new("share-create-link")
+        let create_button = Button::new("share-create-link")
             .primary()
             .label(tr("shared_tab.share_create_link"))
             .disabled(self.busy)
@@ -3815,18 +3815,18 @@ impl Render for ShareLinkDialog {
                     .gap_1()
                     .items_center()
                     .flex_wrap()
-                    .child(org_btn)
-                    .child(anyone_btn),
+                    .child(organization_button)
+                    .child(anyone_button),
             )
             .child(
                 h_flex()
                     .gap_1()
                     .items_center()
                     .flex_wrap()
-                    .child(view_btn)
-                    .child(edit_btn),
+                    .child(view_button)
+                    .child(edit_button),
             )
-            .child(h_flex().justify_end().child(create_btn));
+            .child(h_flex().justify_end().child(create_button));
         root = root.child(builder);
 
         if let Some((is_error, message)) = &self.status {
