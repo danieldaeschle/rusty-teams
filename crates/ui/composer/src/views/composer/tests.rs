@@ -78,6 +78,25 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn a_full_width_at_sign_opens_a_mention_query() {
+    for (text, expected) in [
+        ("＠", Some((0, ""))),
+        ("＠田中", Some((0, "田中"))),
+        ("hi ＠Ma", Some((3, "Ma"))),
+        ("よろしく　＠田中", Some((15, "田中"))),
+        ("@Mara ＠田中", Some((6, "田中"))),
+        ("a＠b", None),
+        ("＠田中 ", None),
+    ] {
+        assert_eq!(
+            active_mention(text, text.len(), &[]),
+            expected.map(|(start, query)| (start..text.len(), query.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn at_sign_right_after_an_image_opens_a_mention_query() {
     let text = format!("{}@Ma", teams_core::OBJECT_MARK);
     let image = 0..teams_core::OBJECT_MARK.len_utf8();
@@ -151,6 +170,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             },
         }],
         importance: Default::default(),
+        share_in_main: false,
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -196,6 +216,7 @@ fn outgoing_with(
         images,
         files: Vec::new(),
         importance: Default::default(),
+        share_in_main: false,
     }
 }
 
@@ -397,6 +418,7 @@ mod keys {
                 for _ in 0..2 {
                     composer.set_conversation("a", window, cx);
                     assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    assert!(composer.has_voice_clip());
                     composer.set_conversation("b", window, cx);
                     assert!(composer.voice.is_none());
                 }
@@ -1914,6 +1936,73 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn only_an_unchanged_editor_takes_a_newer_draft(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("old plan", window, cx);
+                composer.save_draft_now(cx);
+            });
+        });
+        let mut other = typist.outgoing();
+        let mut stored_elsewhere = |text: &str| {
+            other.draft = teams_core::Draft::from_markdown(text);
+            let stored = crate::stored_outgoing::encode(&other).unwrap();
+            let mut record = store.draft("chat").unwrap().unwrap();
+            record.payload = stored.payload;
+            record.updated_at += chrono::Duration::seconds(1);
+            store.save_draft(&record).unwrap();
+        };
+        let focus = |typist: &mut Typist<'_>| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.take_newer_draft(window, cx));
+            });
+            typist.value()
+        };
+        stored_elsewhere("new plan");
+        assert_eq!(focus(&mut typist), "new plan");
+
+        // Text that came here without a save, as from a new chat, is not replaced.
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_text("mine", window, cx));
+        });
+        stored_elsewhere("newer plan");
+        assert_eq!(focus(&mut typist), "mine");
+    }
+
+    #[gpui_kit::test]
+    fn storing_all_text_leaves_an_unchanged_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut store_text = |text: Option<&str>| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    if let Some(text) = text {
+                        composer.set_text(text, window, cx);
+                    }
+                    assert!(composer.store_all_text(cx));
+                });
+            });
+            store.draft_saved_at("chat").unwrap()
+        };
+        assert_eq!(store_text(None), None);
+        let first = store_text(Some("plan"));
+        assert!(first.is_some());
+        assert_eq!(store_text(None), first);
+        assert_ne!(store_text(Some("other plan")), first);
+    }
+
+    #[gpui_kit::test]
     fn a_picture_removed_here_leaves_the_stored_draft(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -3302,6 +3391,31 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_first_word_of_an_ime_counts_before_it_is_committed(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let started = |typist: &Typist<'_>| {
+            let composer = composer.clone();
+            typist
+                .cx
+                .read(|cx| composer.read(cx).has_uncommitted_start(cx))
+        };
+        assert!(!started(&typist));
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+            });
+        });
+        assert!(started(&typist));
+        typist.press("backspace");
+        typist.press("backspace");
+        assert!(!started(&typist));
+    }
+
+    #[gpui_kit::test]
     fn ime_text_in_a_table_cell_counts_as_composing(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 
@@ -3381,6 +3495,13 @@ two https://c.d"
         assert_eq!(typist.value(), "@Mara Lindqvist ");
         assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
         assert_eq!(typist.outgoing().mentions.len(), 1);
+
+        mark(&mut typist, "＠ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist @Mara Lindqvist ");
     }
 
     #[gpui_kit::test]
@@ -3988,6 +4109,41 @@ two https://c.d"
     fn format_bar_open(typist: &mut Typist<'_>) -> bool {
         let composer = typist.composer.clone();
         typist.cx.update(|cx| composer.read(cx).format_bar_open())
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_subject_shows_with_the_format_bar_that_is_shown_not_one_that_is_only_set(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let app = typist.cx.update(|cx| composer.read(cx).app.clone());
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_chat_subject(Some(subject), cx);
+                composer.set_format_bar(false, cx);
+            });
+        });
+        let shown = |typist: &mut Typist<'_>| {
+            let composer = typist.composer.clone();
+            typist.cx.update(|cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.render_chat_subject(cx).is_some()
+                })
+            })
+        };
+        // The bar is closed: the empty line stays out of the way.
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| composer.update(cx, |composer, cx| composer.set_format_bar(true, cx)));
+        assert!(shown(&mut typist));
+        // Markdown mode hides the bar, so a bar that is only set must not reveal the line.
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = true));
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = false));
+        assert!(shown(&mut typist));
     }
 
     #[gpui_kit::test]
@@ -5155,6 +5311,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -5209,6 +5366,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -5260,6 +5418,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -5884,6 +6043,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -6550,6 +6710,7 @@ two https://c.d"
             images: Vec::new(),
             files: Vec::new(),
             importance: Default::default(),
+            share_in_main: false,
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {

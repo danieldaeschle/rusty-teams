@@ -610,6 +610,7 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
+    options_not_set: "Niet alle opties van de vergadering konden worden ingesteld. Open de vergadering om ze te controleren."
     err_repeat_until: "De reeks kan niet eindigen voor de eerste vergadering."
     recurring: "Terugkerend"
     repeat_every: "Interval"
@@ -883,6 +884,8 @@ sidebar:
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
   hidden_teams: Verborgen teams
+  shared_channel: "Gedeeld kanaal"
+  shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
   see_all_channels: Alle kanalen zien
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden
@@ -991,7 +994,13 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  access_overview: "Toegangsoverzicht (alleen-lezen)"
+  access_overview: "Toegang beheren"
+  access_people: "Personen"
+  access_groups: "Groepen"
+  access_links: "Koppelingen"
+  access_search: "Zoeken op weergavenaam"
+  access_open_sharepoint: "Openen in SharePoint"
+  access_no_match: "Geen overeenkomende resultaten"
   access_upload_blocked: "Sluit het toegangsoverzicht voordat je bestanden uploadt."
   access_disclaimer: "Toont de deelmachtigingen die voor uw account zijn geretourneerd. Resultaten kunnen onvolledig zijn, overgenomen machtigingen kunnen ontbreken en links verlopen zijn. Wijzigen is hier niet mogelijk."
   access_loading: "Toegangsinformatie laden…"
@@ -1012,6 +1021,28 @@ shared_tab:
   access_embed: "Insluiten"
   access_no_download: "Download geblokkeerd door deze link"
   access_inherited: "Overgenomen"
+  upload_folder: "Map"
+  folder_incomplete: "%{name} is niet volledig, ontbrekende items: %{count}"
+  folder_left_out: "Koppelingen, lege bestanden en bestanden boven 250 MB worden overgeslagen"
+  folder_too_many_files: "De map heeft meer dan %{count} bestanden"
+  same_for_all: "Hetzelfde doen voor alle andere bestanden"
+  folder_color: "Mapkleur"
+  color_yellow: "Geel"
+  color_red: "Rood"
+  color_orange: "Oranje"
+  color_green: "Groen"
+  color_teal: "Turquoise"
+  color_blue: "Blauw"
+  color_purple: "Paars"
+  color_pink: "Roze"
+  color_gray: "Grijs"
+  color_light_red: "Lichtrood"
+  color_light_orange: "Lichtoranje"
+  color_light_green: "Lichtgroen"
+  color_light_teal: "Lichtturquoise"
+  color_light_blue: "Lichtblauw"
+  color_light_purple: "Lichtpaars"
+  color_light_pink: "Lichtroze"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
   folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
@@ -1054,6 +1085,7 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+  not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
   participants: "Deelnemers"
   participants_count: "Deelnemers (%{count})"

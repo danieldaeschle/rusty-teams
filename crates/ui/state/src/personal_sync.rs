@@ -26,6 +26,7 @@ use teams_core::{CoreEvent, chat_record, message_record};
 use crate::account_context::{AccountContext, TeamsContext};
 use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
 
+const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
@@ -268,12 +269,17 @@ pub async fn supervise_personal(
         let connected_at = Instant::now();
         let mut first_pass = true;
         let mut logged_sync_unverified = false;
+        let mut cache_key_kept = false;
         loop {
             match sync_personal_check(
                 check_personal_session(&session, expected_personal_account.as_deref()).await,
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
+                    if !cache_key_kept {
+                        let kept = tokio::time::timeout(KEEP_KEY_LIMIT, session.persist_msal_key());
+                        cache_key_kept = matches!(kept.await, Ok(Ok(true)));
+                    }
                     if !live_user_notified {
                         if meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_none() {
                             remember_personal_cache_account(

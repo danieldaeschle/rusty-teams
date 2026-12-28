@@ -8,6 +8,7 @@ pub use folder_manifest::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::json;
 use session::{Method, Request, Scope};
@@ -246,6 +247,37 @@ fn same_library_version(parent: &DriveFolder, listed: &DriveEntry, current: &Dri
         && current.e_tag == listed.e_tag
 }
 
+/// SharePoint's own page sends this request; Graph has none. The body and headers are its older
+/// verbose JSON.
+fn folder_color_request(item: &serde_json::Value, color: u8) -> Option<(Request, Scope)> {
+    let site = item.pointer("/sharepointIds/siteUrl")?.as_str()?;
+    let site = url::Url::parse(site).ok()?;
+    let folder = url::Url::parse(item.get("webUrl")?.as_str()?).ok()?;
+    if site.scheme() != "https" || site.origin() != folder.origin() {
+        return None;
+    }
+    let path = percent_encoding::percent_decode_str(folder.path())
+        .decode_utf8()
+        .ok()?;
+    let origin = site.origin().ascii_serialization();
+    let mut request = Request::with_body(
+        Method::Post,
+        format!(
+            "{origin}{}/_api/foldercoloring/stampcolor(DecodedUrl=@a1)?@a1=%27{}%27",
+            site.path().trim_end_matches('/'),
+            utf8_percent_encode(&path.replace('\'', "''"), NON_ALPHANUMERIC)
+        ),
+        json!({"coloringInformation": {
+            "__metadata": {"type": "SP.FolderColoringInformation"},
+            "ColorHex": color.to_string(),
+        }}),
+    );
+    request.headers = ["Content-Type", "Accept"]
+        .map(|name| (name.to_owned(), "application/json;odata=verbose".to_owned()))
+        .into();
+    Some((request, Scope::new(origin, ".default")))
+}
+
 /// Seconds between the looks for a finished copy, two minutes in all.
 const COPY_CHECKS: [u64; 12] = [0, 1, 2, 3, 5, 8, 11, 15, 15, 20, 20, 20];
 
@@ -291,6 +323,28 @@ impl Graph {
         self.change_library_item_inner(parent, entry, name, None)
             .await
             .map(|_| ())
+    }
+
+    /// `color` is an index of SharePoint's palette, as in `DriveEntry::folder_color`.
+    pub async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        if !entry.is_folder() || !entry.can_modify_in(parent) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_for_color(&parent.drive_id, &entry.id);
+        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
+        let current: DriveEntry = serde_json::from_value(raw.clone())?;
+        if !same_library_version(parent, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let (request, scope) =
+            folder_color_request(&raw, color).ok_or(Error::LibraryItemChanged)?;
+        self.session().send(request, &scope).await?;
+        Ok(())
     }
 
     /// Move an item within the same drive to `destination`, verifying its version first.
@@ -483,7 +537,12 @@ impl Graph {
         Ok(entries)
     }
 
-    pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
+    pub async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         let answer = self
             .session()
             .request(
@@ -493,7 +552,8 @@ impl Graph {
                 Some(json!({
                     "name": name,
                     "folder": {},
-                    "@microsoft.graph.conflictBehavior": "rename",
+                    "@microsoft.graph.conflictBehavior":
+                        if rename_on_conflict { "rename" } else { "fail" },
                 })),
             )
             .await?;
@@ -1077,6 +1137,34 @@ mod tests {
                 matches!(result, Err(Error::Session(session::Error::Api { status: actual, .. })) if actual == status)
             );
         }
+    }
+
+    #[test]
+    fn a_folder_color_goes_to_the_site_that_holds_the_folder() {
+        let item = |web_url: &str| {
+            json!({
+                "webUrl": web_url,
+                "sharepointIds": {"siteUrl": "https://contoso.sharepoint.com/sites/Dev"},
+            })
+        };
+        let folder =
+            item("https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/General/Ada's%20%23");
+        let (request, scope) = folder_color_request(&folder, 10).unwrap();
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://contoso.sharepoint.com/sites/Dev/_api/foldercoloring/stampcolor(DecodedUrl=@a1)\
+             ?@a1=%27%2Fsites%2FDev%2FShared%20Documents%2FGeneral%2FAda%27%27s%20%23%27"
+        );
+        assert_eq!(
+            request.body.unwrap()["coloringInformation"]["ColorHex"],
+            "10"
+        );
+        assert_eq!(
+            scope,
+            Scope::new("https://contoso.sharepoint.com", ".default")
+        );
+        assert!(folder_color_request(&item("https://evil.example/sites/Dev/x"), 1).is_none());
     }
 
     #[test]

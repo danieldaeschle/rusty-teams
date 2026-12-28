@@ -1,4 +1,5 @@
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
@@ -9,6 +10,7 @@ use std::time::Instant;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
@@ -31,7 +33,9 @@ use crate::channel_files::{
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
     visible_library_indices,
 };
+use crate::documents::open_preferred_in_app;
 use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
+use crate::folder_upload::{FileSource, folder_tree};
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
@@ -42,8 +46,8 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    AccessOverviewView, LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand,
-    SharedRun, SharedScope, render_access_overview, render_library, render_messages,
+    AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction, MessagesView,
+    SharedCommand, SharedRun, SharedScope, render_access_overview, render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -71,6 +75,9 @@ struct AccessPanel {
     cancelled: Arc<AtomicBool>,
     session_guard: Option<teams_core::SessionEpochGuard>,
     state: AccessPanelState,
+    tab: AccessTab,
+    search: Entity<InputState>,
+    _search_subscription: Subscription,
 }
 impl Drop for AccessPanel {
     fn drop(&mut self) {
@@ -125,9 +132,48 @@ struct BulkDeletePlan {
 struct PendingUploadConflict {
     folder: DriveFolder,
     file_name: String,
-    /// Shared: the dialog keeps a copy for each button, and a file can have 250 MB.
-    bytes: Arc<Vec<u8>>,
+    source: UploadSource,
     existing: DriveEntry,
+    /// The files picked or dropped together: one answer can stand for all of them.
+    batch: Option<u64>,
+}
+
+#[derive(Clone)]
+enum UploadSource {
+    /// Shared: the dialog keeps a copy for each button, and a file can have 250 MB.
+    Loaded(Arc<Vec<u8>>),
+    InFolder(FileSource),
+}
+
+impl UploadSource {
+    fn size(&self) -> u64 {
+        match self {
+            Self::Loaded(bytes) => bytes.len() as u64,
+            Self::InFolder(file) => file.size,
+        }
+    }
+
+    async fn read(&self) -> Result<Arc<Vec<u8>>, String> {
+        match self.clone() {
+            Self::Loaded(bytes) => Ok(bytes),
+            Self::InFolder(file) => tokio::task::spawn_blocking(move || file.read())
+                .await
+                .map_err(|error| short_error(&error))?
+                .map(Arc::new),
+        }
+    }
+}
+
+enum UploadOutcome {
+    Done(Result<(), String>),
+    Conflict(PendingUploadConflict),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConflictAnswer {
+    Skip,
+    Copy,
+    Replace,
 }
 
 pub(super) struct SharedState {
@@ -151,6 +197,8 @@ pub(super) struct SharedState {
     creations_running: usize,
     upload_conflict_open: bool,
     pending_upload_conflicts: VecDeque<PendingUploadConflict>,
+    upload_batches: u64,
+    batch_answers: HashMap<u64, ConflictAnswer>,
     pub(super) items: Vec<SharedItem>,
     message_generation: u64,
     listed_at: Option<Instant>,
@@ -179,6 +227,8 @@ impl Default for SharedState {
             creations_running: 0,
             upload_conflict_open: false,
             pending_upload_conflicts: VecDeque::new(),
+            upload_batches: 0,
+            batch_answers: HashMap::new(),
             items: Vec::new(),
             message_generation: 0,
             listed_at: None,
@@ -814,11 +864,25 @@ impl ConversationView {
                 AccessPanelState::Ready(overview) => AccessOverviewView::Ready(overview),
                 AccessPanelState::Failed(message) => AccessOverviewView::Failed(message),
             };
+            let view_entity = cx.weak_entity();
+            let panel_flag = panel.cancelled.clone();
+            let panel_run: SharedRun = Rc::new(move |command, window, cx| {
+                view_entity
+                    .update(cx, |this, cx| {
+                        this.run_access_panel(&panel_flag, command, window, cx)
+                    })
+                    .ok();
+            });
             return render_access_overview(
-                &panel.context.entry.name,
+                &panel.context.entry,
                 panel.context.demo,
                 view,
-                &run,
+                panel.tab,
+                &panel.search,
+                panel.search.read(cx).value().as_ref(),
+                !panel.context.demo
+                    && access_sharepoint_url(&panel.context.entry.web_url).is_some(),
+                &panel_run,
             );
         }
         match self.shared.scope {
@@ -911,6 +975,25 @@ impl ConversationView {
         }
     }
 
+    fn run_access_panel(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        command: SharedCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            command,
+            SharedCommand::CloseAccessOverview
+                | SharedCommand::AccessTab(_)
+                | SharedCommand::OpenAccessInSharePoint
+        ) && self.shared.access_overview.as_ref().is_some_and(|panel| {
+            Arc::ptr_eq(flag, &panel.cancelled) && self.access_panel_current(panel, cx)
+        }) {
+            self.run_shared(command, window, cx);
+        }
+    }
+
     pub(super) fn run_shared(
         &mut self,
         command: SharedCommand,
@@ -921,7 +1004,12 @@ impl ConversationView {
             if self.access_panel_current(panel, cx) {
                 // The access panel replaces the visible library row actions.
                 // A late command from a hidden menu must not act on the row.
-                if command != SharedCommand::CloseAccessOverview {
+                if !matches!(
+                    command,
+                    SharedCommand::CloseAccessOverview
+                        | SharedCommand::AccessTab(_)
+                        | SharedCommand::OpenAccessInSharePoint
+                ) {
                     return;
                 }
             } else {
@@ -1047,7 +1135,9 @@ impl ConversationView {
                         self.shared.listed_at,
                         Instant::now(),
                     ));
-                    if !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx) {
+                    if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                        && !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx)
+                    {
                         self.activate_file(&conversation_id, LIBRARY_KEY, card, source, cx);
                     }
                 }
@@ -1067,12 +1157,35 @@ impl ConversationView {
             }
             SharedCommand::AccessOverview(index, generation) => {
                 if !window.has_active_dialog(cx) {
-                    self.open_access_overview(index, generation, cx);
+                    self.open_access_overview(index, generation, window, cx);
                 }
             }
             SharedCommand::CloseAccessOverview => {
                 self.shared.access_overview = None;
+                window.focus(&self.focus_handle, cx);
                 cx.notify();
+            }
+            SharedCommand::AccessTab(tab) => {
+                if self.access_overview_active(cx) {
+                    if let Some(panel) = self.shared.access_overview.as_mut() {
+                        panel.tab = tab;
+                    }
+                    cx.notify();
+                }
+            }
+            SharedCommand::OpenAccessInSharePoint => {
+                if self.access_overview_active(cx) {
+                    if let Some(panel) = self
+                        .shared
+                        .access_overview
+                        .as_ref()
+                        .filter(|panel| !panel.context.demo)
+                    {
+                        if let Some(url) = access_sharepoint_url(&panel.context.entry.web_url) {
+                            app_base::open_link::open_url(cx, &url);
+                        }
+                    }
+                }
             }
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
@@ -1109,6 +1222,14 @@ impl ConversationView {
                     self.open_transfer_dialog(TransferKind::Copy, vec![entry], window, cx);
                 }
             }
+            SharedCommand::FolderColor(index, generation, color) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                    && entry.folder_color != Some(color)
+                {
+                    self.change_library_item(entry, LibraryChange::Color(color), cx);
+                }
+            }
             SharedCommand::Delete(index, generation) => {
                 if self.library_mutation_allowed(cx)
                     && let Some(entry) = self.shared.mutable_entry(index, generation)
@@ -1119,7 +1240,8 @@ impl ConversationView {
             }
             SharedCommand::Retry => self.load_library(cx),
             SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
-            SharedCommand::Upload => self.pick_upload(window, cx),
+            SharedCommand::UploadFiles => self.pick_upload(false, window, cx),
+            SharedCommand::UploadFolder => self.pick_upload(true, window, cx),
             SharedCommand::OpenSharePoint => {
                 if let Some(path) = &self.shared.path {
                     app_base::open_link::open_url(cx, path.current_web_url());
@@ -1159,13 +1281,15 @@ impl ConversationView {
                 };
                 match item.content {
                     SharedContent::File(card) => {
-                        if !self.preview_file(
-                            card.clone(),
-                            DownloadSource::Share,
-                            &item.message_id,
-                            window,
-                            cx,
-                        ) {
+                        if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                            && !self.preview_file(
+                                card.clone(),
+                                DownloadSource::Share,
+                                &item.message_id,
+                                window,
+                                cx,
+                            )
+                        {
                             self.activate_file(
                                 &conversation_id,
                                 &item.message_id,
@@ -1211,7 +1335,13 @@ impl ConversationView {
             && self.folder_archive_context_matches(&panel.context, cx)
     }
 
-    fn open_access_overview(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
+    fn open_access_overview(
+        &mut self,
+        index: usize,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // An existing upload conflict needs its own explicit answer.
         if self.shared.upload_conflict_open {
             return;
@@ -1286,8 +1416,23 @@ impl ConversationView {
         // This replaces the visible library pane. Cancel only unconfirmed
         // ZIP preparation/picker, not the AppState-owned confirmed download.
         self.shared.pending_folder_archive = None;
+        let search = localized_input(|| tr("shared_tab.access_search"), window, cx);
+        let subscription = cx.subscribe_in(&search, window, |this, input, event, _, cx| {
+            if matches!(event, InputEvent::Change)
+                && this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|panel| panel.search.entity_id() == input.entity_id())
+            {
+                cx.notify();
+            }
+        });
         self.shared.access_overview = Some(AccessPanel {
             context,
+            tab: AccessTab::People,
+            search,
+            _search_subscription: subscription,
             cancelled: cancelled.clone(),
             session_guard: guard.clone(),
             state: if demo {
@@ -1764,6 +1909,14 @@ impl ConversationView {
     }
 
     pub(super) fn shared_search_has_focus(&self, window: &Window, cx: &App) -> bool {
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
+            return panel.search.read(cx).focus_handle(cx).is_focused(window);
+        }
         self.shared_active()
             && self
                 .shared
@@ -1777,6 +1930,27 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
+            let search = panel.search.clone();
+            if search.read(cx).focus_handle(cx).is_focused(window)
+                && search.update(cx, |input, cx| {
+                    input.marked_text_range(window, cx).is_some()
+                })
+            {
+                // The input should handle marked text first; the bubble guard
+                // prevents that Escape from cancelling a hidden library edit.
+                return false;
+            }
+            self.shared.access_overview = None;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+            return true;
+        }
         if !self.shared_active() {
             return false;
         }
@@ -2012,7 +2186,7 @@ impl ConversationView {
                 cx.notify();
             } else {
                 self.shared.clear_edit();
-                self.change_library_item(entry, Some(name), cx);
+                self.change_library_item(entry, LibraryChange::Rename(name), cx);
             }
             return;
         }
@@ -2031,7 +2205,7 @@ impl ConversationView {
         cx.notify();
         let target = parent.clone();
         let receiver =
-            runtime::spawn(async move { engine.create_library_folder(&target, &name).await });
+            runtime::spawn(async move { engine.create_library_folder(&target, &name, true).await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(_)) => Ok(()),
@@ -2458,7 +2632,7 @@ impl ConversationView {
     fn change_library_item(
         &mut self,
         entry: DriveEntry,
-        name: Option<String>,
+        change: LibraryChange,
         cx: &mut Context<Self>,
     ) {
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
@@ -2473,11 +2647,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            let succeeded = match name {
-                Some(name) => self
-                    .demo_library
-                    .rename_item(&folder.item_id, &entry.id, &name),
-                None => self.demo_library.delete_item(&folder.item_id, &entry.id),
+            let (library, parent) = (&mut self.demo_library, &folder.item_id);
+            let succeeded = match change {
+                LibraryChange::Rename(name) => library.rename_item(parent, &entry.id, &name),
+                LibraryChange::Delete => library.delete_item(parent, &entry.id),
+                LibraryChange::Color(color) => library.set_folder_color(parent, &entry.id, color),
             };
             if !succeeded {
                 self.notice = Some(tr("shared_tab.change_failed"));
@@ -2498,9 +2672,16 @@ impl ConversationView {
         let changed_folder = entry.is_folder().then(|| entry.folder());
         let target = folder.clone();
         let receiver = runtime::spawn(async move {
-            engine
-                .change_library_item(&target, &entry, name.as_deref())
-                .await
+            let name = match &change {
+                LibraryChange::Rename(name) => Some(name.as_str()),
+                LibraryChange::Delete => None,
+                LibraryChange::Color(color) => {
+                    return engine
+                        .set_library_folder_color(&target, &entry, *color)
+                        .await;
+                }
+            };
+            engine.change_library_item(&target, &entry, name).await
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -2547,13 +2728,16 @@ impl ConversationView {
             .as_ref()
             .is_some_and(|path| path.current() == folder);
         if still_open {
+            // The name the user is typing for another new folder stays.
+            let names_folder = self.shared.new_folder_open && self.shared.rename_entry.is_none();
             self.load_library(cx);
+            self.shared.new_folder_open = names_folder;
         } else {
             cx.notify();
         }
     }
 
-    fn pick_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_upload(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.shared.mutation_running.is_some() || self.app.read(cx).mode.read_only {
             return;
         }
@@ -2561,8 +2745,8 @@ impl ConversationView {
             return;
         };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !folders,
+            directories: folders,
             multiple: true,
             prompt: None,
         });
@@ -2624,102 +2808,35 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
+        let batch = (paths.len() > 1).then(|| self.next_upload_batch());
         for path in paths {
             self.shared.uploads_running += 1;
             let (folder, engine) = (folder.clone(), engine.clone());
             cx.spawn_in(window, async move |this, cx| {
+                let looked_up = path.clone();
+                let is_folder = cx
+                    .background_executor()
+                    .spawn(async move {
+                        std::fs::symlink_metadata(looked_up).is_ok_and(|found| found.is_dir())
+                    })
+                    .await;
+                if is_folder {
+                    Self::upload_folder(&this, engine, demo, folder, path, batch, cx).await;
+                    return;
+                }
                 let name = display_name(&path);
                 let loaded = cx
                     .background_executor()
                     .spawn(async move { read_attachment(&path) })
                     .await;
-                enum UploadOutcome {
-                    Done(Result<(), String>),
-                    Conflict(PendingUploadConflict),
-                }
                 let outcome = match loaded {
                     Err(reason) => UploadOutcome::Done(Err(reason)),
-                    Ok(file) if demo => {
-                        let size = file.bytes.len() as u64;
-                        let (folder_id, file_name) = (folder.item_id.clone(), name.clone());
-                        let existing = this
-                            .update(cx, |this, _| {
-                                this.demo_library.find_item(&folder_id, &file_name)
-                            })
-                            .ok()
-                            .flatten();
-                        if let Some(existing) = existing {
-                            UploadOutcome::Conflict(PendingUploadConflict {
-                                folder: folder.clone(),
-                                file_name,
-                                bytes: Arc::new(file.bytes),
-                                existing,
-                            })
-                        } else {
-                            this.update(cx, |this, _| {
-                                this.demo_library.add_file(&folder_id, &file_name, size);
-                            })
-                            .ok();
-                            UploadOutcome::Done(Ok(()))
-                        }
+                    Ok(file) => {
+                        let source = UploadSource::Loaded(Arc::new(file.bytes));
+                        let target = folder.clone();
+                        Self::upload_new(&this, engine, demo, target, &name, source, batch, cx)
+                            .await
                     }
-                    Ok(file) => match engine {
-                        None => UploadOutcome::Done(Err(crate::i18n::tr(
-                            "conversation.notice.not_connected",
-                        ))),
-                        Some(engine) => {
-                            let (target, file_name) = (folder.clone(), name.clone());
-                            let bytes = Arc::new(file.bytes);
-                            let receiver = runtime::spawn(async move {
-                                match engine.find_library_item(&target, &file_name).await {
-                                    Ok(Some(existing)) => Ok(Err((bytes, existing))),
-                                    Ok(None) => {
-                                        match engine
-                                            .upload_to_library(
-                                                &target,
-                                                &file_name,
-                                                &bytes,
-                                                false,
-                                                |_| {},
-                                            )
-                                            .await
-                                        {
-                                            Ok(_) => Ok(Ok(())),
-                                            Err(error) if is_name_conflict_error(&error) => {
-                                                match engine
-                                                    .find_library_item(&target, &file_name)
-                                                    .await
-                                                {
-                                                    Ok(Some(existing)) => {
-                                                        Ok(Err((bytes, existing)))
-                                                    }
-                                                    Ok(None) => Err(error),
-                                                    Err(lookup_err) => Err(lookup_err),
-                                                }
-                                            }
-                                            Err(error) => Err(error),
-                                        }
-                                    }
-                                    Err(error) => Err(error),
-                                }
-                            });
-                            match receiver.await {
-                                Ok(Ok(Ok(()))) => UploadOutcome::Done(Ok(())),
-                                Ok(Ok(Err((bytes, existing)))) => {
-                                    UploadOutcome::Conflict(PendingUploadConflict {
-                                        folder: folder.clone(),
-                                        file_name: name.clone(),
-                                        bytes,
-                                        existing,
-                                    })
-                                }
-                                Ok(Err(error)) => {
-                                    UploadOutcome::Done(Err(library_mutation_error(&error)))
-                                }
-                                Err(error) => UploadOutcome::Done(Err(short_error(&error))),
-                            }
-                        }
-                    },
                 };
                 this.update_in(cx, |this, window, cx| {
                     this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
@@ -2748,6 +2865,231 @@ impl ConversationView {
         cx.notify();
     }
 
+    fn next_upload_batch(&mut self) -> u64 {
+        self.shared.upload_batches += 1;
+        self.shared.upload_batches
+    }
+
+    /// Counts as one running upload when it starts, and as one more for each of its files.
+    async fn upload_folder(
+        this: &WeakEntity<Self>,
+        engine: Option<Arc<Engine>>,
+        demo: bool,
+        folder: DriveFolder,
+        path: PathBuf,
+        batch: Option<u64>,
+        cx: &mut AsyncWindowContext,
+    ) {
+        let name = display_name(&path);
+        let tree = cx
+            .background_executor()
+            .spawn(async move { folder_tree(&path) })
+            .await;
+        let started = match tree {
+            Ok(tree) => Self::folder_in(this, engine.clone(), demo, &folder, &tree.name, cx)
+                .await
+                .map(|root| (tree, root)),
+            Err(reason) => Err(reason),
+        };
+        let (tree, root) = match started {
+            Ok(started) => started,
+            Err(reason) => {
+                this.update(cx, |this, cx| {
+                    this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
+                    let failure = tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
+                    this.finish_change(&folder, Err(reason), &failure, cx);
+                })
+                .ok();
+                return;
+            }
+        };
+        let Ok(batch) = this.update(cx, |this, cx| {
+            this.shared.uploads_running += tree.files.len();
+            cx.notify();
+            batch.unwrap_or_else(|| this.next_upload_batch())
+        }) else {
+            return;
+        };
+        let batch = Some(batch);
+        let mut missing = tree.left_out;
+        let mut problem = None;
+        let mut targets = HashMap::from([(Vec::new(), root)]);
+        for below in tree.folders {
+            let Some((name, above)) = below.split_last() else {
+                continue;
+            };
+            let Some(parent) = targets.get(above).cloned() else {
+                continue;
+            };
+            match Self::folder_in(this, engine.clone(), demo, &parent, name, cx).await {
+                Ok(created) => {
+                    targets.insert(below, created);
+                }
+                Err(reason) => {
+                    problem.get_or_insert(reason);
+                }
+            }
+        }
+        for file in tree.files {
+            let outcome = match targets.get(&file.folders).cloned() {
+                Some(target) => {
+                    let source = UploadSource::InFolder(file.source);
+                    let engine = engine.clone();
+                    Self::upload_new(this, engine, demo, target, &file.name, source, batch, cx)
+                        .await
+                }
+                None => UploadOutcome::Done(Err(tr("shared_tab.change_failed"))),
+            };
+            let open = this.update_in(cx, |this, window, cx| {
+                this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
+                match outcome {
+                    UploadOutcome::Conflict(conflict) => {
+                        this.queue_upload_conflict(conflict, window, cx)
+                    }
+                    UploadOutcome::Done(Err(reason)) => {
+                        missing += 1;
+                        problem.get_or_insert(reason);
+                    }
+                    UploadOutcome::Done(Ok(())) => {}
+                }
+                cx.notify();
+            });
+            if open.is_err() {
+                return;
+            }
+        }
+        this.update(cx, |this, cx| {
+            this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
+            let outcome = if missing == 0 && problem.is_none() {
+                Ok(())
+            } else {
+                Err(problem.unwrap_or_else(|| tr("shared_tab.folder_left_out")))
+            };
+            let failure = tr_with(
+                "shared_tab.folder_incomplete",
+                &[("name", &name), ("count", &missing.to_string())],
+            );
+            this.finish_change(&folder, outcome, &failure, cx);
+        })
+        .ok();
+    }
+
+    /// The folder of this name, a new one when there is none.
+    async fn folder_in(
+        this: &WeakEntity<Self>,
+        engine: Option<Arc<Engine>>,
+        demo: bool,
+        parent: &DriveFolder,
+        name: &str,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<DriveFolder, String> {
+        let parent = parent.clone();
+        let name = name.to_owned();
+        if demo {
+            return this
+                .update(cx, |this, _| {
+                    let library = &mut this.demo_library;
+                    let entry = library
+                        .find_item(&parent.item_id, &name)
+                        .unwrap_or_else(|| library.create_folder(&parent.item_id, &name));
+                    existing_folder(entry)
+                })
+                .unwrap_or_else(|error| Err(short_error(&error)));
+        }
+        let Some(engine) = engine else {
+            return Err(tr("conversation.notice.not_connected"));
+        };
+        let receiver = runtime::spawn(async move {
+            let failed = |error| library_mutation_error(&error);
+            let find = || engine.find_library_item(&parent, &name);
+            if let Some(entry) = find().await.map_err(failed)? {
+                return existing_folder(entry);
+            }
+            match engine.create_library_folder(&parent, &name, false).await {
+                Ok(created) => Ok(created.folder()),
+                Err(error) if is_name_conflict_error(&error) => match find().await {
+                    Ok(Some(entry)) => existing_folder(entry),
+                    Ok(None) => Err(failed(error)),
+                    Err(error) => Err(failed(error)),
+                },
+                Err(error) => Err(failed(error)),
+            }
+        });
+        receiver
+            .await
+            .unwrap_or_else(|error| Err(short_error(&error)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn upload_new(
+        this: &WeakEntity<Self>,
+        engine: Option<Arc<Engine>>,
+        demo: bool,
+        folder: DriveFolder,
+        file_name: &str,
+        source: UploadSource,
+        batch: Option<u64>,
+        cx: &mut AsyncWindowContext,
+    ) -> UploadOutcome {
+        let file_name = file_name.to_owned();
+        if demo {
+            return this
+                .update(cx, |this, _| {
+                    let library = &mut this.demo_library;
+                    match library.find_item(&folder.item_id, &file_name) {
+                        Some(existing) => UploadOutcome::Conflict(PendingUploadConflict {
+                            folder,
+                            file_name,
+                            source,
+                            existing,
+                            batch,
+                        }),
+                        None => {
+                            library.add_file(&folder.item_id, &file_name, source.size());
+                            UploadOutcome::Done(Ok(()))
+                        }
+                    }
+                })
+                .unwrap_or_else(|error| UploadOutcome::Done(Err(short_error(&error))));
+        }
+        let Some(engine) = engine else {
+            return UploadOutcome::Done(Err(tr("conversation.notice.not_connected")));
+        };
+        let receiver = runtime::spawn(async move {
+            let failed = |error| library_mutation_error(&error);
+            let find = || engine.find_library_item(&folder, &file_name);
+            let mut existing = find().await.map_err(failed)?;
+            if existing.is_none() {
+                let bytes = source.read().await?;
+                match engine
+                    .upload_to_library(&folder, &file_name, &bytes, false, |_| {})
+                    .await
+                {
+                    Ok(_) => return Ok(None),
+                    Err(error) if is_name_conflict_error(&error) => {
+                        existing = find().await.map_err(failed)?;
+                        if existing.is_none() {
+                            return Err(failed(error));
+                        }
+                    }
+                    Err(error) => return Err(failed(error)),
+                }
+            }
+            Ok(existing.map(|existing| PendingUploadConflict {
+                folder,
+                file_name,
+                source,
+                existing,
+                batch,
+            }))
+        });
+        match receiver.await {
+            Ok(Ok(Some(conflict))) => UploadOutcome::Conflict(conflict),
+            Ok(result) => UploadOutcome::Done(result.map(|_| ())),
+            Err(error) => UploadOutcome::Done(Err(short_error(&error))),
+        }
+    }
+
     fn queue_upload_conflict(
         &mut self,
         conflict: PendingUploadConflict,
@@ -2756,6 +3098,38 @@ impl ConversationView {
     ) {
         self.shared.pending_upload_conflicts.push_back(conflict);
         self.open_next_upload_conflict(window, cx);
+    }
+
+    fn answer_upload_conflict(
+        &mut self,
+        conflict: PendingUploadConflict,
+        answer: ConflictAnswer,
+        for_all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.access_overview_active(cx) {
+            // Access cannot open with a visible upload conflict. Any retained
+            // answer is stale, including Skip and its batch-wide consent.
+            self.shared.upload_conflict_open = false;
+            if self.app.read(cx).mode.read_only {
+                self.open_next_upload_conflict(window, cx);
+                return;
+            }
+            self.shared.access_overview = None;
+            self.shared.upload_conflict_open = true;
+            confirm_upload_conflict(cx.entity(), conflict, window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(batch) = conflict.batch.filter(|_| for_all) {
+            self.shared.batch_answers.insert(batch, answer);
+        }
+        match answer {
+            ConflictAnswer::Skip => self.dismiss_upload_conflict(window, cx),
+            ConflictAnswer::Copy => self.resolve_upload_conflict(conflict, false, window, cx),
+            ConflictAnswer::Replace => self.resolve_upload_conflict(conflict, true, window, cx),
+        }
     }
 
     fn dismiss_upload_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2769,15 +3143,32 @@ impl ConversationView {
             return;
         }
         // Also after the user went to another folder: the file is not uploaded without an answer.
-        let Some(conflict) = self.shared.pending_upload_conflicts.pop_front() else {
-            return;
-        };
-        // An upload started before Access may now need explicit consent. Close
-        // the read-only overview before showing the upstream conflict dialog.
-        self.shared.access_overview = None;
-        self.shared.upload_conflict_open = true;
-        confirm_upload_conflict(cx.entity(), conflict, window, cx);
-        cx.notify();
+        while let Some(conflict) = self.shared.pending_upload_conflicts.pop_front() {
+            let answer = (conflict.batch)
+                .and_then(|batch| self.shared.batch_answers.get(&batch).copied())
+                .filter(|answer| {
+                    *answer != ConflictAnswer::Replace || !conflict.existing.is_folder()
+                });
+            match answer {
+                Some(ConflictAnswer::Skip) => {}
+                Some(answer) => {
+                    // The original upload already has explicit batch consent.
+                    self.shared.access_overview = None;
+                    cx.notify();
+                    let replace = answer == ConflictAnswer::Replace;
+                    self.resolve_upload_conflict(conflict, replace, window, cx);
+                    return;
+                }
+                None => {
+                    // An existing upload now needs visible consent, never behind Access.
+                    self.shared.access_overview = None;
+                    self.shared.upload_conflict_open = true;
+                    confirm_upload_conflict(cx.entity(), conflict, window, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
     }
 
     fn resolve_upload_conflict(
@@ -2795,14 +3186,16 @@ impl ConversationView {
         if self.access_overview_active(cx) {
             // A stale dialog command cannot start a write behind Access. Ask
             // again in the visible conflict dialog instead of replaying consent.
-            self.shared.pending_upload_conflicts.push_front(conflict);
-            self.open_next_upload_conflict(window, cx);
+            self.shared.access_overview = None;
+            self.shared.upload_conflict_open = true;
+            confirm_upload_conflict(cx.entity(), conflict, window, cx);
+            cx.notify();
             return;
         }
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            let size = conflict.bytes.len() as u64;
+            let size = conflict.source.size();
             let outcome = if replace {
                 if self.demo_library.replace_file(
                     &conflict.folder.item_id,
@@ -2821,6 +3214,7 @@ impl ConversationView {
                     self.queue_upload_conflict(
                         PendingUploadConflict {
                             existing: fresh,
+                            batch: None,
                             ..conflict
                         },
                         window,
@@ -2864,29 +3258,30 @@ impl ConversationView {
         cx.notify();
         let conflict_clone = conflict.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let target = conflict_clone.folder.clone();
-            let file_name = conflict_clone.file_name.clone();
-            let bytes = conflict_clone.bytes;
-            let existing = conflict_clone.existing;
             enum ResolveOutcome {
                 Done(Result<(), String>),
                 AskAgain(PendingUploadConflict),
             }
             let receiver = runtime::spawn(async move {
+                let conflict = conflict_clone;
+                let bytes = match conflict.source.read().await {
+                    Ok(bytes) => bytes,
+                    Err(reason) => return ResolveOutcome::Done(Err(reason)),
+                };
+                let (target, file_name) = (&conflict.folder, &conflict.file_name);
                 if replace {
                     match engine
-                        .replace_library_file(&target, &existing, &bytes, |_| {})
+                        .replace_library_file(target, &conflict.existing, &bytes, |_| {})
                         .await
                     {
                         Ok(_) => ResolveOutcome::Done(Ok(())),
                         Err(error) if is_item_changed_error(&error) => {
-                            match engine.find_library_item(&target, &file_name).await {
+                            match engine.find_library_item(target, file_name).await {
                                 Ok(Some(fresh)) => {
                                     ResolveOutcome::AskAgain(PendingUploadConflict {
-                                        folder: target,
-                                        file_name,
-                                        bytes,
                                         existing: fresh,
+                                        batch: None,
+                                        ..conflict
                                     })
                                 }
                                 Ok(None) => {
@@ -2901,7 +3296,7 @@ impl ConversationView {
                     }
                 } else {
                     match engine
-                        .upload_to_library(&target, &file_name, &bytes, true, |_| {})
+                        .upload_to_library(target, file_name, &bytes, true, |_| {})
                         .await
                     {
                         Ok(_) => ResolveOutcome::Done(Ok(())),
@@ -2965,7 +3360,7 @@ fn confirm_delete(
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
                 view.update(cx, |view, cx| {
-                    view.change_library_item(entry.clone(), None, cx)
+                    view.change_library_item(entry.clone(), LibraryChange::Delete, cx)
                 });
             });
         alert
@@ -3002,6 +3397,67 @@ fn confirm_bulk_delete(
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(|_, _, _| false)
     });
+}
+
+fn access_sharepoint_url(raw: &str) -> Option<String> {
+    use session::trusted_url::{HostRule, trusted_https_url};
+    if !raw.starts_with("https://")
+        || raw
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return None;
+    }
+    let url = trusted_https_url(
+        raw,
+        &[
+            HostRule::Domain("sharepoint.com"),
+            HostRule::Domain("sharepoint.us"),
+        ],
+    )?;
+    let host = url.host_str()?;
+    let tenant = host
+        .strip_suffix(".sharepoint.com")
+        .or_else(|| host.strip_suffix(".sharepoint.us"))?;
+    let authority = raw
+        .strip_prefix("https://")?
+        .split(['/', '?', '#'])
+        .next()?;
+    if tenant.is_empty()
+        || tenant.starts_with('-')
+        || tenant.ends_with('-')
+        || !tenant
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !authority.eq_ignore_ascii_case(host)
+        || url.path() == "/"
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
+#[cfg(test)]
+#[test]
+fn access_sharepoint_fallback_is_only_original_trusted_web_host() {
+    assert!(
+        access_sharepoint_url(
+            "https://tenant.sharepoint.com/sites/demo/Shared%20Documents/file.docx"
+        )
+        .is_some()
+    );
+    for bad in [
+        "http://tenant.sharepoint.com/x",
+        "https://tenant.sharepoint.com.evil.example/x",
+        "https://user@tenant.sharepoint.com/x",
+        "https://tenant.sharepoint.com:443/x",
+        "https://sharepoint.com/x",
+        "https://sub.tenant.sharepoint.com/x",
+        "https://tenant.sharepoint.com\\evil",
+    ] {
+        assert!(access_sharepoint_url(bad).is_none());
+    }
 }
 
 fn access_overview_error_key(error: AccessOverviewError) -> &'static str {
@@ -3075,54 +3531,76 @@ fn confirm_upload_conflict(
     } else {
         tr("shared_tab.upload_conflict_body")
     };
+    let for_all = Rc::new(Cell::new(false));
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let cancel_view = view.clone();
-        let copy_view = view.clone();
-        let replace_view = view.clone();
-        let close_view = view.clone();
-        let copy_conflict = conflict.clone();
-        let replace_conflict = conflict.clone();
-        let cancel = Button::new("library-upload-conflict-cancel")
-            .label(tr("common.cancel"))
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                cancel_view.update(cx, |view, cx| view.dismiss_upload_conflict(window, cx));
-            });
-        let upload_copy = Button::new("library-upload-conflict-copy")
-            .label(tr("shared_tab.upload_a_copy"))
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                copy_view.update(cx, |view, cx| {
-                    view.resolve_upload_conflict(copy_conflict.clone(), false, window, cx)
+        let answer = |answer: ConflictAnswer| {
+            let (view, conflict, for_all) = (view.clone(), conflict.clone(), for_all.clone());
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |view, cx| {
+                    view.answer_upload_conflict(conflict.clone(), answer, for_all.get(), window, cx)
                 });
-            });
-        let mut footer = DialogFooter::new().child(cancel).child(upload_copy);
+            }
+        };
+        let button = |id, label, choice| {
+            let answer = answer(choice);
+            Button::new(id).label(label).on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                answer(window, cx);
+            })
+        };
+        let mut footer = DialogFooter::new()
+            .child(button(
+                "library-upload-conflict-cancel",
+                tr("common.cancel"),
+                ConflictAnswer::Skip,
+            ))
+            .child(button(
+                "library-upload-conflict-copy",
+                tr("shared_tab.upload_a_copy"),
+                ConflictAnswer::Copy,
+            ));
         if !is_folder {
-            let replace = Button::new("library-upload-conflict-replace")
-                .label(tr("shared_tab.replace"))
-                .primary()
-                .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    replace_view.update(cx, |view, cx| {
-                        view.resolve_upload_conflict(replace_conflict.clone(), true, window, cx)
-                    });
-                });
-            footer = footer.child(replace);
+            footer = footer.child(
+                button(
+                    "library-upload-conflict-replace",
+                    tr("shared_tab.replace"),
+                    ConflictAnswer::Replace,
+                )
+                .primary(),
+            );
         }
+        let same_answer = conflict.batch.map(|_| {
+            let toggled = for_all.clone();
+            Checkbox::new("library-upload-conflict-for-all")
+                .label(tr("shared_tab.same_for_all"))
+                .checked(for_all.get())
+                .on_click(move |checked: &bool, window, _| {
+                    toggled.set(*checked);
+                    window.refresh();
+                })
+        });
+        let skip = answer(ConflictAnswer::Skip);
         alert
             .title(title.clone())
             .description(body.clone())
+            .children(same_answer)
             .footer(footer)
             .on_cancel(move |_, window, cx| {
                 // This dialog closes after the return, so the next one opens later.
-                let view = close_view.clone();
-                window.defer(cx, move |window, cx| {
-                    view.update(cx, |view, cx| view.dismiss_upload_conflict(window, cx));
-                });
+                let skip = skip.clone();
+                window.defer(cx, move |window, cx| skip(window, cx));
                 true
             })
             .on_ok(|_, _, _| false)
     });
+}
+
+fn existing_folder(entry: DriveEntry) -> Result<DriveFolder, String> {
+    if entry.is_folder() {
+        Ok(entry.folder())
+    } else {
+        Err(tr("shared_tab.name_conflict"))
+    }
 }
 
 fn is_name_conflict_error(error: &teams_core::Error) -> bool {
@@ -3148,6 +3626,12 @@ fn is_item_changed_error(error: &teams_core::Error) -> bool {
 
 pub(super) fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
+}
+
+enum LibraryChange {
+    Rename(String),
+    Delete,
+    Color(u8),
 }
 
 fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
@@ -3460,7 +3944,7 @@ mod tests {
                 };
                 let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
                 let generation = view.shared.generation;
-                view.open_access_overview(index, generation, cx);
+                view.open_access_overview(index, generation, window, cx);
                 assert!(view.access_overview_active(cx));
                 (root, folder, file)
             })
@@ -3490,7 +3974,7 @@ mod tests {
                 assert!(!view.access_overview_active(cx));
                 // Exercise the underlying mutation guard even if the command
                 // admission above is deliberately bypassed by a synthetic call.
-                view.open_access_overview(index, generation, cx);
+                view.open_access_overview(index, generation, window, cx);
                 assert!(view.access_overview_active(cx));
                 for kind in [TransferKind::Copy, TransferKind::Move] {
                     view.start_library_transfer(
@@ -3521,8 +4005,90 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_folder_goes_up_with_its_tree_and_one_answer_stands_for_all(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConflictAnswer, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let docs = directory.path().join("Docs");
+        std::fs::create_dir_all(docs.join("Sub")).unwrap();
+        for file in ["a.txt", "b.txt", "Sub/c.txt"] {
+            std::fs::write(docs.join(file), file).unwrap();
+        }
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let upload = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.upload_paths(vec![docs.clone()], window, cx)
+                })
+            });
+            visual.run_until_parked();
+        };
+        let root = visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                view.demo_library.root("demo-channel-1-1", "General").id
+            })
+        });
+        visual.run_until_parked();
+        upload(&mut visual);
+        let files = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let library = &view.read(cx).demo_library;
+                let docs = library.find_item(&root, "Docs").unwrap();
+                let sub = library.find_item(&docs.id, "Sub").unwrap();
+                (
+                    library.children(&docs.id).len(),
+                    library.children(&sub.id).len(),
+                )
+            })
+        };
+        assert_eq!(files(&mut visual), (3, 1));
+
+        upload(&mut visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.shared.uploads_running, 0);
+                assert!(view.shared.upload_conflict_open);
+                assert_eq!(view.shared.pending_upload_conflicts.len(), 2);
+                // The dialog holds the first conflict, two wait.
+                let conflict = view.shared.pending_upload_conflicts.pop_front().unwrap();
+                view.answer_upload_conflict(conflict, ConflictAnswer::Copy, true, window, cx);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert!(!view.shared.upload_conflict_open);
+            });
+        });
+        let (docs_files, sub_files) = files(&mut visual);
+        assert_eq!(docs_files + sub_files, 4 + 2, "both that waited are copied");
+    }
+
+    #[gpui_kit::test]
     fn escape_in_the_upload_dialog_asks_about_the_next_file(cx: &mut gpui_kit::TestAppContext) {
-        use super::{ChannelPane, ConversationView, PendingUploadConflict};
+        use super::{ChannelPane, ConversationView, PendingUploadConflict, UploadSource};
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::component::WindowExt as _;
         use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
@@ -3557,7 +4123,7 @@ mod tests {
                 };
                 let index = entries.iter().position(|entry| !entry.is_folder()).unwrap();
                 let generation = view.shared.generation;
-                view.open_access_overview(index, generation, cx);
+                view.open_access_overview(index, generation, window, cx);
                 assert!(view.access_overview_active(cx));
                 let root = view.demo_library.root("demo-channel-1-1", "General");
                 let folder = root.folder();
@@ -3566,14 +4132,15 @@ mod tests {
                     let conflict = PendingUploadConflict {
                         folder: folder.clone(),
                         file_name: name.to_owned(),
-                        bytes: Arc::new(vec![1]),
+                        source: UploadSource::Loaded(Arc::new(vec![1])),
                         existing,
+                        batch: None,
                     };
                     view.queue_upload_conflict(conflict, window, cx);
                 }
                 assert_eq!(view.shared.pending_upload_conflicts.len(), 1);
                 assert!(view.shared.access_overview.is_none());
-                view.open_access_overview(index, generation, cx);
+                view.open_access_overview(index, generation, window, cx);
                 assert!(!view.access_overview_active(cx));
             });
         });
@@ -3588,6 +4155,89 @@ mod tests {
                 assert_eq!(shared.pending_upload_conflicts.len(), waiting);
             });
         }
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                use super::ConflictAnswer;
+                let root = view.demo_library.root("demo-channel-1-1", "General");
+                let folder = root.folder();
+                let existing = view
+                    .demo_library
+                    .find_item(&folder.item_id, "a.docx")
+                    .unwrap();
+                let before = view.demo_library.children(&folder.item_id).len();
+                let conflict = PendingUploadConflict {
+                    folder: folder.clone(),
+                    file_name: "a.docx".into(),
+                    source: UploadSource::Loaded(Arc::new(vec![1])),
+                    existing,
+                    batch: Some(901),
+                };
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                view.shared.batch_answers.insert(901, ConflictAnswer::Copy);
+                view.queue_upload_conflict(conflict.clone(), window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(!view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+                // Simulate retained callback arriving while Access is visible:
+                // never record a *new* for-all consent or mutate behind Access.
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                let conflict = PendingUploadConflict {
+                    batch: Some(902),
+                    ..conflict
+                };
+                view.answer_upload_conflict(
+                    conflict.clone(),
+                    ConflictAnswer::Copy,
+                    true,
+                    window,
+                    cx,
+                );
+                assert!(!view.shared.batch_answers.contains_key(&902));
+                assert!(!view.access_overview_active(cx));
+                assert!(view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+                window.close_dialog(cx);
+                view.dismiss_upload_conflict(window, cx);
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                let conflict = PendingUploadConflict {
+                    batch: Some(903),
+                    ..conflict
+                };
+                view.answer_upload_conflict(conflict, ConflictAnswer::Skip, true, window, cx);
+                assert!(!view.shared.batch_answers.contains_key(&903));
+                assert!(!view.access_overview_active(cx));
+                assert!(view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.update(|window, cx| assert!(!window.has_active_dialog(cx)));
     }
 
     #[gpui_kit::test]
@@ -3733,7 +4383,7 @@ mod tests {
     fn access_overview_demo_read_only_closes_and_clears_on_org_switch(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use super::{AccessPanelState, ChannelPane, ConversationView};
+        use super::{AccessPanelState, AccessTab, ChannelPane, ConversationView};
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::{AppContext as _, WindowOptions};
         use std::sync::Arc;
@@ -3783,6 +4433,24 @@ mod tests {
                     Some("Alex Demo")
                 );
                 assert!(view.access_panel_current(panel, cx));
+                assert_eq!(panel.tab, AccessTab::People);
+                let search = panel.search.clone();
+                view.run_shared(SharedCommand::AccessTab(AccessTab::Groups), window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Groups
+                );
+                search.update(cx, |input, cx| input.set_value("Project", window, cx));
+                assert_eq!(search.read(cx).value().to_string(), "Project");
+                view.run_shared(SharedCommand::AccessTab(AccessTab::Links), window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Links
+                );
+                assert!(view.access_overview_active(cx));
+                // Demo cannot open the original browser route.
+                view.run_shared(SharedCommand::OpenAccessInSharePoint, window, cx);
+                assert!(view.access_overview_active(cx));
                 // In a writable view the read-only overview still blocks
                 // new drops, without cancelling existing upload work.
                 view.app.update(cx, |state, _| state.mode.read_only = false);
@@ -3830,7 +4498,37 @@ mod tests {
                 let current = view.shared.access_overview.as_ref().unwrap();
                 assert!(!Arc::ptr_eq(&previous, &current.cancelled));
                 assert!(view.access_panel_current(current, cx));
-                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                let current_flag = current.cancelled.clone();
+                // A retained callback from a closed panel cannot affect a new
+                // panel, even if it reopened on the same row and generation.
+                view.run_access_panel(
+                    &previous,
+                    SharedCommand::AccessTab(AccessTab::Links),
+                    window,
+                    cx,
+                );
+                view.run_access_panel(&previous, SharedCommand::OpenAccessInSharePoint, window, cx);
+                view.run_access_panel(&previous, SharedCommand::CloseAccessOverview, window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::People
+                );
+                view.run_access_panel(
+                    &current_flag,
+                    SharedCommand::AccessTab(AccessTab::Groups),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Groups
+                );
+                view.run_access_panel(
+                    &current_flag,
+                    SharedCommand::CloseAccessOverview,
+                    window,
+                    cx,
+                );
                 assert!(view.shared.access_overview.is_none());
                 view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
                 let flag = view
@@ -4009,10 +4707,46 @@ mod tests {
             window.render_frame(cx);
             assert!(view.read(cx).shared.new_folder_open);
             assert!(view.read(cx).shared.search.is_some());
+            view.update(cx, |view, cx| {
+                // An upload that ends meanwhile reads the folder again.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.finish_change(&folder, Ok(()), "", cx);
+                assert!(view.shared.new_folder_open);
+            });
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);
+            {
+                let read = view.read(cx);
+                assert!(read.shared.search.is_none());
+                assert!(read.shared.query.is_empty());
+                assert!(read.shared.new_folder_open);
+            }
+            // Manage access owns Escape while displayed, including marked
+            // input. The underlying unsubmitted New folder draft survives.
+            let access_search = view.update(cx, |view, cx| {
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                let input = view.shared.access_overview.as_ref().unwrap().search.clone();
+                input.update(cx, |input, cx| input.focus(window, cx));
+                input
+            });
+            window.render_frame(cx);
+            access_search.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "ka", None, window, cx);
+            });
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(view.read(cx).shared.access_overview.is_some());
+            assert!(view.read(cx).shared.new_folder_open);
+            access_search.update(cx, |input, cx| input.unmark_text(window, cx));
+            window.press("escape", cx);
+            window.render_frame(cx);
             let view = view.read(cx);
+            assert!(view.shared.access_overview.is_none());
             assert!(view.shared.search.is_none());
             assert!(view.shared.query.is_empty());
             assert!(view.shared.new_folder_open);

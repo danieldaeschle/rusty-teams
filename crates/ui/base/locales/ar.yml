@@ -35,6 +35,7 @@ common:
   copy_link: نسخ الرابط
   open_in: "فتح في"
   open_in_app: "فتح في تطبيق سطح المكتب"
+  open_in_this_app: "فتح في هذا التطبيق"
   open_in_browser: "فتح في المستعرض"
   preview: "معاينة"
   stop_preview: "إيقاف المعاينة"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "حدث خطأ ما: %{detail}"
   refused_org_no_sign_in: "يطلب %{name} تسجيل دخول لا يمكن لـ Rusty Teams عرضه هنا بعد، لذا تم فتح مؤسستك الرئيسية"
   refused_org: "لم يكتمل تسجيل الدخول إلى %{name}، لذا تم فتح مؤسستك الرئيسية. أعد التبديل إلى %{name} لإعادة المحاولة."
+  personal_status_unavailable: "غير متاح على Teams Free الشخصي بعد: لم تتغير حالتك"
   personal_reaction_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم إرسال التفاعل"
   personal_delete_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم حذف الرسالة"
   personal_reply_unavailable: "غير متاح على Teams Free الشخصي بعد: يمكن إرسال رسائل المحادثة العادية فقط"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "فتح ملفات Word وPowerPoint وExcel دائمًا في"
     office_detail: "ينطبق على هذا الجهاز. لا يزال من الممكن فتح الملف في مكان آخر من قائمته."
+    this_app: "هذا التطبيق"
     desktop_app: "تطبيق سطح المكتب"
     browser: "المتصفح"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "يكتم زر كتم الصوت في سماعة USB المكالمة. أوقف تشغيله إذا اختلفت حالة المكالمة عن السماعة"
     noise_suppression: "كبت الضوضاء"
     noise_suppression_detail: "يزيل الضوضاء الخلفية من الميكروفون"
+    incoming_noise: "كبت الضوضاء في الأصوات الواردة"
+    incoming_noise_detail: "يزيل الضوضاء الخلفية من الأصوات التي تسمعها. تتأثر جودة الموسيقى وصوت الحاسوب المشترك"
     off_in_music_mode: "معطّل أثناء تفعيل وضع الموسيقى"
     auto_framing: "إطار تلقائي"
     camera_in_use: "الكاميرا قيد الاستخدام في المكالمة"
@@ -549,6 +554,14 @@ settings:
     app_settings: "إعدادات التطبيق"
     app_settings_detail: "يمكن للأمر \"teams\" قراءة إعدادات هذا الجهاز وتغييرها، مثل الإشعارات والسمة واللغة والمنطقة والتدقيق الإملائي. ويمكنه أيضًا إنهاء التطبيق وتثبيت التحديثات. لا يمكنه تغيير ما هو مسموح به هنا"
     review: "مراجعة قبل الإرسال"
+    local_attachments: "إرسال الملفات والصور من المجلدات المسموح بها دون مراجعة"
+    local_warning: "قد يُخدع الوكيل فيرسل ملفات خاصة باسمك. استخدم مجلدًا مخصصًا. يمكن لأي شخص يملك صلاحية الكتابة فيه تغيير ما يتم إرساله."
+    allowed_folders: "المجلدات المسموح بها"
+    folder_rules: "تشمل المجلدات الفرعية. إذا كانت القائمة فارغة فالمراجعة إلزامية دائمًا. وإلا فيجب تعطيل المراجعة أو منح إذن كتابة مؤقت ساري المفعول."
+    add_folder: "إضافة مجلد"
+    invalid_folder: "اختر مجلدًا يمكن الوصول إليه. تُستثنى المجلدات المخفية ومواقع تخزين الأسرار وجذور محركات الأقراص."
+    policy_not_saved: "التغييرات سارية الآن، لكن تعذّر حفظها. قد تعود الأذونات السابقة بعد إعادة التشغيل."
+    recent_sends: "ما أُرسل مؤخرًا دون مراجعة على هذا الجهاز"
     review_off: "معطّل: يرسل الوكلاء ويتفاعلون فوراً باسمك"
     review_on: "بطاقة فوق المحرر، ملاحظة تحت رسالة. أنت تقرر"
     running: "يمكن للوكلاء والأمر \"teams\" على هذا الحاسوب الوصول إلى Rusty Teams"
@@ -736,6 +749,7 @@ calls:
     delete_read_only: لا يمكن حذف الاجتماعات في وضع القراءة فقط.
     no_meeting_chat: محادثة هذا الاجتماع غير متاحة
     invite_failed: "تعذّرت إضافة هذا الشخص"
+    merge_failed: "تعذّر دمج المكالمات. حاول مرة أخرى."
     no_peer: "لا يمكن توسيع هذه المكالمة"
     missed: مكالمة فائتة
     not_found: تعذّر العثور على ذلك الاجتماع
@@ -843,6 +857,46 @@ calls:
     list_view: "عرض القائمة"
     minimize_preview: "تصغير المعاينة"
     expand_preview: "توسيع المعاينة"
+  breakout:
+    action_failed: "تعذر تنفيذ ذلك."
+    add: "إضافة غرفة"
+    announce: "إصدار إعلان"
+    assign_few: "تعيين %{count} شخص تلقائيا لكل غرفة"
+    assign_manually: "تعيين الأشخاص يدويا إلى الغرف"
+    assign_many: "تعيين %{count} شخص تلقائيا لكل غرفة"
+    assign_one: "تعيين شخص %{count} لكل غرفة تلقائيا"
+    assign_range: "تعيين %{min}- %{max} من الأشخاص تلقائيا لكل غرفة"
+    choose_own: "السماح للأشخاص باختيار الغرف الخاصة بهم"
+    choose_room: "حدد غرفة"
+    close: "إغلاق"
+    close_all: "إغلاق الغرف"
+    create: "إنشاء غرف"
+    creating: "جارٍ إنشاء غرفك..."
+    default_name: "الغرفة %{number}"
+    delete: "حذف"
+    delete_question: "هل تريد حذف %{name}؟"
+    empty: "هذه الغرفة فارغة"
+    how_many: "كم عدد الغرف التي تحتاج إليها؟"
+    intro: "شاهد غرفك وقم بإعدادها بالطريقة التي تريدها، كل ذلك هنا."
+    is_closed: "مغلقة"
+    is_open: "مفتوحة"
+    let_return: "السماح للأشخاص بالرجوع إلى الاجتماع الرئيسي"
+    load_failed: "لا يمكننا تحميل معلومات الغرف الفرعية الآن"
+    loading: "يتم الآن تحميل معلومات الغرفة الفرعية"
+    move_people: "نقل الأشخاص تلقائياً إلى الغرف"
+    open: "فتح"
+    open_all: "فتح الغرف"
+    remove_all: "إزالة الغرف"
+    remove_detail: "سيؤدي ذلك إلى حذف كل الغرف الموجودة."
+    remove_question: "هل تريد إزالة الغرف؟"
+    rename: "إعادة تسمية"
+    settings: "إعدادات الغرف"
+    shuffle: "تشغيل عشوائي"
+    time_limit: "تعيين حد زمني"
+    time_limit_detail: "سنعيد الجميع إلى الاجتماع الرئيسي عند انتهاء صلاحية الوقت."
+    title: "الغرف الفرعية"
+    tool: "الغرف"
+    unassigned: "غير معين"
   chrome:
     video_call: مكالمة فيديو
     audio_call: مكالمة صوتية
@@ -959,6 +1013,7 @@ calls:
     you_unavailable: "أنت غير متاح"
     rooms_series_hint: "يُعرض التوفر للاجتماع الأول فقط. قد ترفض الغرفة سلسلة ليس لها تاريخ انتهاء."
     rooms_not_booked: "تم إنشاء الاجتماع، لكن لم يحفظه أي تقويم Outlook، لذا قد لا تكون الغرف محجوزة. %{url}"
+    options_not_set: "تعذر ضبط بعض خيارات الاجتماع. افتح الاجتماع للتحقق منها."
     optional_people: "الحضور الاختياريون"
     add_optional: "إضافة حاضر اختياري"
     reminder: "تذكير"
@@ -1203,6 +1258,7 @@ calls:
     bypass_lobby: "من يمكنه تجاوز ساحة الانتظار"
     chat: "محادثة الاجتماع"
     choice:
+      default: "افتراضي"
       everyone: "الجميع"
       in_meeting_only: "في الاجتماع فقط"
       off: "معطل"
@@ -1257,6 +1313,8 @@ calls:
     spotlight_all: "إبراز للجميع"
     stop_spotlight: "إيقاف الإبراز"
     transfer_menu: "تحويل..."
+    merge_calls: "دمج المكالمات"
+    merging_calls: "جارٍ دمج المكالمات..."
     turn_on_incoming_video: "تشغيل الفيديو الوارد"
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
@@ -1396,6 +1454,7 @@ calendar:
     my_calendars: تقاويمي
     outlook_groups: المجموعات
     people_calendars: "تقويمات الأشخاص"
+    other_calendars: "تقويمات أخرى"
     show_this_only: "إظهار هذا فقط"
     hide_calendar: "إخفاء هذا التقويم"
     people_not_saved: "لم يتم حفظ التغيير في حسابك."
@@ -1702,6 +1761,8 @@ sidebar:
   mark_all_read: تحديد الكل كمقروء
   collapse_all: طي جميع الأقسام
   hidden_teams: "الفرق المخفية"
+  shared_channel: "قناة مشتركة"
+  shared_with_other_orgs: "تتم مشاركة هذه القناة مع أعضاء في مؤسسات أخرى"
   see_all_channels: عرض جميع القنوات
   see_fewer_channels: عرض قنوات أقل
   loading_older: جارٍ تحميل المحادثات الأقدم
@@ -1728,6 +1789,7 @@ sidebar:
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
   new_channel: قناة جديدة
+  create_team: "إنشاء فريق"
   join_team: "الانضمام إلى فريق"
   new_message: رسالة جديدة
   new_items: عناصر جديدة
@@ -2010,6 +2072,7 @@ conversation:
     threads: "الخيوط"
     new: "خيط جديد"
     send_to: "إرسال إلى: الخيط فقط"
+    send_to_both: "إرسال إلى: الخيط والدردشة"
     close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة
@@ -2538,6 +2601,7 @@ state:
     count_one: "%{count} رد"
     count_other: "%{count} ردود"
     last_reply: "آخر رد %{time}"
+    replied_in_thread: "تم الرد في سلسلة المحادثة:"
     from_one: "%{count} رد من %{people}"
     from_other: "%{count} ردود من %{people}"
     two: "%{first} و%{second}"
@@ -2836,6 +2900,21 @@ card:
   more_actions: "إجراءات أخرى"
   not_supported: "غير مدعوم في هذا التطبيق"
   add_app_unavailable: "إضافة التطبيقات غير مدعومة"
+team_dialog:
+  creating: "جارٍ إنشاء الفريق..."
+  title: "إنشاء فريق"
+  name: "اسم الفريق"
+  name_placeholder: "امنح فريقك اسمًا"
+  kind: "ما نوع هذا الفريق؟"
+  private: "خاص: يحتاج الأشخاص إلى إذن للانضمام"
+  public: "عام: يمكن لأي شخص في مؤسستك الانضمام"
+  name_length: "يمكن أن يصل اسم الفريق إلى 256 حرفًا."
+  name_link: "الارتباطات غير مسموح بها في اسم الفريق"
+  failed: "حدثت مشكلة أثناء إنشاء فريقك. حاول مرة أخرى."
+  not_allowed: "ليس لديك إذن لإنشاء فريق"
+  name_refused: "تعذر إنشاء الفريق بالاسم الذي اخترته. حاول مرة أخرى باسم مختلف."
+  limit_reached: "لم يتم إنشاء الفريق لأنك وصلت بالفعل إلى الحد المسموح به من الفرق."
+  created_soon: "تم إنشاء فريق %{team}. سيظهر في القائمة قريبًا."
 channel_dialog:
   channel_name: "اسم القناة"
   choose_type: "اختر نوع القناة"
@@ -2883,6 +2962,7 @@ chat_menu:
 chat_pop_out:
   new_window: "فتح في نافذة جديدة"
   new_window_thread: "فتح المحادثة في نافذة جديدة"
+  not_sent: "أرسل الملف أو الرسالة الصوتية أو التعديل أو الرد الموجود في هذه النافذة، أو أزله أولاً."
   pop_in: "إرجاع إلى النافذة الرئيسية"
   pop_out: "فصل الدردشة"
 emoji_popup:
@@ -3057,7 +3137,13 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
-  access_overview: "نظرة عامة على الوصول (للقراءة فقط)"
+  access_overview: "إدارة الوصول"
+  access_people: "الأشخاص"
+  access_groups: "المجموعات"
+  access_links: "الروابط"
+  access_search: "البحث في الأسماء المعروضة"
+  access_open_sharepoint: "فتح في SharePoint"
+  access_no_match: "لا توجد نتائج مطابقة"
   access_upload_blocked: "أغلق نظرة عامة على الوصول قبل تحميل الملفات."
   access_disclaimer: "يعرض أذونات المشاركة المُعادة لحسابك. قد تكون النتائج غير مكتملة، وقد تغيب الأذونات الموروثة أو تنتهي صلاحية الروابط. لا يمكن إجراء تغييرات هنا."
   access_loading: "جارٍ تحميل معلومات الوصول…"
@@ -3078,6 +3164,28 @@ shared_tab:
   access_embed: "تضمين"
   access_no_download: "هذا الرابط يمنع التنزيل"
   access_inherited: "موروث"
+  upload_folder: "مجلد"
+  folder_incomplete: "المجلد %{name} غير مكتمل، العناصر الناقصة: %{count}"
+  folder_left_out: "يتم تخطي الارتباطات والملفات الفارغة والملفات التي تزيد عن 250 ميغابايت"
+  folder_too_many_files: "يحتوي المجلد على أكثر من %{count} ملف"
+  same_for_all: "تطبيق الأمر نفسه على كل الملفات الأخرى"
+  folder_color: "لون المجلد"
+  color_yellow: "أصفر"
+  color_red: "أحمر"
+  color_orange: "برتقالي"
+  color_green: "أخضر"
+  color_teal: "أزرق مخضر"
+  color_blue: "أزرق"
+  color_purple: "أرجواني"
+  color_pink: "وردي"
+  color_gray: "رمادي"
+  color_light_red: "أحمر فاتح"
+  color_light_orange: "برتقالي فاتح"
+  color_light_green: "أخضر فاتح"
+  color_light_teal: "أزرق مخضر فاتح"
+  color_light_blue: "أزرق فاتح"
+  color_light_purple: "أرجواني فاتح"
+  color_light_pink: "وردي فاتح"
   folder_archive_download: "تنزيل المجلد (ZIP)"
   folder_archive_destination: "اختر مجلدًا لملف ZIP (%{count} ملفات، %{size})"
   folder_archive_busy: "يتم بالفعل إعداد أرشيف مجلد أو تنزيله."
@@ -3342,6 +3450,7 @@ errors:
     image_files: "ذاكرة تخزين مؤقت لملفات الصور: %{error}"
     google_credentials: "لا يمكن الوصول إلى بيانات اعتماد تقويم Google في حلقة المفاتيح في النظام"
     poisoned: "قفل قاعدة البيانات تالف"
+    upload_lock: "تعذر قفل قائمة انتظار رفع الملفات"
   transcript:
     no_recording: "لا يوجد تسجيل مكتمل في محادثة هذا الاجتماع"
     no_transcript: "التسجيل لا يحتوي على نص"

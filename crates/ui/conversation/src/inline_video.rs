@@ -4,19 +4,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 use session::trusted_url::{HostRule, trusted_https_url};
 
-#[cfg(windows)]
-mod native_windows;
-#[cfg(windows)]
-use native_windows as native;
-#[cfg(not(windows))]
-mod native_stub;
-#[cfg(not(windows))]
-use native_stub as native;
-
-use native::Native;
-pub use native::available;
-#[cfg(windows)]
-pub use native::configure;
+use app_viewers::web_embed::{Native, available};
 
 const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
 const SHAREPOINT_HOSTS: [HostRule; 1] = [HostRule::Domain(SHAREPOINT_DOMAIN)];
@@ -83,6 +71,12 @@ pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut 
     });
     window.refresh();
     true
+}
+
+/// Whether a player is open, in any window.
+pub fn is_playing(cx: &App) -> bool {
+    cx.try_global::<InlineVideo>()
+        .is_some_and(|state| state.playing.is_some())
 }
 
 pub fn stop(cx: &mut App) {

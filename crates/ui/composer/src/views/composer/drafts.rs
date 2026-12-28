@@ -288,6 +288,22 @@ impl Composer {
         saved
     }
 
+    /// Saves what was typed since the last save. An unchanged draft keeps its time: a newer one
+    /// would look like a change to the other views of the chat and to the sync with Teams.
+    pub fn save_typed_draft(&mut self, cx: &mut Context<Self>) {
+        if self.has_unsaved_draft() || self.composed_text.is_some() {
+            self.save_draft_now(cx);
+        }
+    }
+
+    /// Whether the stored draft holds all of the text now. An unchanged one is not written again.
+    pub fn store_all_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let unchanged = !self.has_unsaved_draft()
+            && self.composed_text.is_none()
+            && self.synced_draft == Some(content_without_card(self.storable_draft(cx)));
+        unchanged || self.save_draft_now(cx)
+    }
+
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
@@ -352,10 +368,22 @@ impl Composer {
 
     /// Whether there is something that the stored draft leaves out, such as a file or an edit.
     pub fn has_unstored_content(&self, cx: &App) -> bool {
+        self.draft_key().is_some() && self.has_unsaved_draft() || self.has_content_without_draft(cx)
+    }
+
+    /// Whether there is something that no stored draft can hold, also after the next save.
+    pub fn has_content_without_draft(&self, cx: &App) -> bool {
         if self.draft_key().is_none() {
             return !self.is_empty(cx);
         }
-        self.has_unsaved_draft() || self.tray.has_chips()
+        self.tray.has_chips()
+    }
+
+    /// Shows the draft that another view stored, unless something was changed here since.
+    pub fn take_newer_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.holds_older_draft(cx) {
+            self.reload_stored_draft(window, cx);
+        }
     }
 
     /// Reloads the stored draft for the current conversation if an external writer changed it.
@@ -371,6 +399,34 @@ impl Composer {
         if stored != content_without_card(self.storable_draft(cx)) {
             self.load_stored_draft(window, cx);
         }
+    }
+
+    /// Incorporates a failed notification reply saved to `draft_key` so a pending composer save
+    /// cannot overwrite it.
+    pub fn absorb_unsent_reply(
+        &mut self,
+        draft_key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_key().as_deref() != Some(draft_key) {
+            return;
+        }
+        if self.draft_save.is_none() && self.composed_text.is_none() && !self.tray.has_chips() {
+            self.reload_stored_draft(window, cx);
+            return;
+        }
+        self.on_change(window, cx);
+        let end = self.draft.text().len();
+        let addition = if end == 0 {
+            text.to_owned()
+        } else {
+            format!("\n{text}")
+        };
+        self.replace_text(end..end, &addition, end, window, cx);
+        self.save_draft_now(cx);
+        cx.notify();
     }
 
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,7 +454,7 @@ impl Composer {
                 self.mention_inputs.clear();
                 self.link.reset();
                 self.replies.clear();
-                self.reset_importance();
+                self.reset_delivery();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);

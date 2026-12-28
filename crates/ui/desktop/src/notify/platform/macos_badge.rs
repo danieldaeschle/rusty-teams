@@ -8,35 +8,50 @@ use objc2_foundation::{NSBundle, NSData, NSString};
 const DOCK_ICON_PNG: &[u8] =
     include_bytes!("../../../../../app/assets/icon/teams-rust-macos-1024.png");
 
+/// macOS does not show the label of the Dock tile for the installed app, although it accepts it
+/// (#1207). There the count is drawn into the icon.
 pub struct LauncherBadge {
     tile: Retained<NSDockTile>,
     count: Cell<usize>,
+    drawn: bool,
 }
 
 impl LauncherBadge {
     pub fn start(initial: usize) -> Self {
         let mtm = MainThreadMarker::new().expect("the notification center runs on the main thread");
-        Self::new(NSApplication::sharedApplication(mtm).dockTile(), initial)
+        let tile = NSApplication::sharedApplication(mtm).dockTile();
+        Self::new(tile, initial, is_bundled())
     }
 
-    fn new(tile: Retained<NSDockTile>, initial: usize) -> Self {
-        tile.setBadgeLabel(label(initial).as_deref());
-        Self {
+    fn new(tile: Retained<NSDockTile>, initial: usize, drawn: bool) -> Self {
+        let badge = Self {
             tile,
             count: Cell::new(initial),
+            drawn,
+        };
+        badge.show(initial);
+        badge
+    }
+
+    fn show(&self, count: usize) {
+        if self.drawn {
+            draw_into_icon(count);
+        } else {
+            self.tile
+                .setBadgeLabel(text(count).map(|text| NSString::from_str(&text)).as_deref());
         }
     }
 
     pub fn set_count(&self, count: usize) {
         if self.count.replace(count) != count {
-            self.tile.setBadgeLabel(label(count).as_deref());
+            self.show(count);
         }
     }
 }
 
 impl Drop for LauncherBadge {
     fn drop(&mut self) {
-        self.tile.setBadgeLabel(None);
+        self.show(0);
     }
 }
 
@@ -60,11 +75,22 @@ pub fn set_unbundled_dock_icon() {
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
-fn label(count: usize) -> Option<Retained<NSString>> {
+/// Without a count the app gets the icon of its bundle back.
+fn draw_into_icon(count: usize) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let image = text(count)
+        .and_then(|text| crate::notify::badge::icon_with_count(DOCK_ICON_PNG, &text))
+        .and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)));
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
+}
+
+fn text(count: usize) -> Option<String> {
     match count {
         0 => None,
-        1..=99 => Some(NSString::from_str(&count.to_string())),
-        _ => Some(NSString::from_str("99+")),
+        1..=99 => Some(count.to_string()),
+        _ => Some("99+".to_owned()),
     }
 }
 
@@ -76,7 +102,7 @@ mod tests {
     fn dock_badge_tracks_the_full_count_and_clears_when_detached() {
         let tile = NSDockTile::new();
         let text = || tile.badgeLabel().map(|s| s.to_string()).unwrap_or_default();
-        let badge = LauncherBadge::new(tile.clone(), 7);
+        let badge = LauncherBadge::new(tile.clone(), 7, false);
         assert_eq!(text(), "7");
         for (count, expected) in [
             (0, ""),

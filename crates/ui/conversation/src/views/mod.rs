@@ -1,4 +1,6 @@
 pub mod attachments;
+#[cfg(test)]
+mod bottom_scroller_tests;
 pub mod call_card;
 pub mod call_controls;
 pub mod call_notice;
@@ -11,7 +13,7 @@ pub mod forward_dialog;
 pub mod group_name;
 pub mod group_picture;
 pub mod jumbo_emoji;
-mod jump_highlight;
+pub mod jump_highlight;
 pub mod message_actions;
 pub mod message_appear;
 pub mod message_context_menu;

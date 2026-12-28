@@ -704,10 +704,12 @@ async fn releases(
     Ok(releases)
 }
 
+/// The links name the repository's current owner, also when the feed was asked for under an old one.
 fn releases_in_feed(feed: &str) -> Vec<Release> {
-    feed.split(&format!("href=\"{RELEASE_PAGE}"))
+    feed.split("href=\"https://github.com/")
         .skip(1)
-        .filter_map(|rest| rest.split('"').next())
+        .filter_map(|rest| rest.split('"').next()?.split_once("/releases/tag/"))
+        .map(|(_, tag)| tag)
         .filter(|tag| parse_version(tag).is_some())
         .map(|tag| Release {
             tag_name: tag.to_owned(),
@@ -943,6 +945,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(fs::read(path).unwrap(), b"uvwxyz");
+    }
+
+    #[test]
+    fn the_feed_is_read_after_the_repository_moved() {
+        let feed = r#"<link rel="self" href="https://github.com/new-owner/app/releases.atom"/>
+            <link rel="alternate" href="https://github.com/new-owner/app/releases/tag/v9.1.0"/>
+            <content>&lt;a href=&quot;https://github.com/new-owner/app/releases/tag/v9.9.9&quot;</content>"#;
+        let tags: Vec<_> = releases_in_feed(feed)
+            .into_iter()
+            .map(|r| r.tag_name)
+            .collect();
+        assert_eq!(tags, ["v9.1.0"]);
     }
 
     #[tokio::test]

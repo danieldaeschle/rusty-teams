@@ -39,10 +39,11 @@ use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
-    LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
+    LineLayout, MAX_ANIMATION_BYTES, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
     RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
+    YuvImage,
     ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
-    hash, point, px, size,
+    fits_animation, hash, point, px, size,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -1712,6 +1713,12 @@ pub trait PlatformAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
+    /// Upload and convert a raw 4:2:0 YUV frame directly on the GPU into an atlas tile.
+    /// Returns `Ok(None)` when the backend does not support GPU YUV conversion, in which case
+    /// callers fall back to `get_or_insert_with` with CPU-converted BGRA bytes.
+    fn get_or_insert_yuv(&self, _key: AtlasKey, _yuv: &YuvImage) -> Result<Option<AtlasTile>> {
+        Ok(None)
+    }
     fn remove(&self, key: &AtlasKey);
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -1728,6 +1735,14 @@ pub trait AtlasBackend {
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> Result<AtlasTile>;
+
+    fn insert_yuv(
+        &mut self,
+        _kind: AtlasTextureKind,
+        _yuv: &YuvImage,
+    ) -> Result<Option<AtlasTile>> {
+        Ok(None)
+    }
 
     fn remove(&mut self, tile: AtlasTile);
 }
@@ -1778,6 +1793,24 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
                 let tile = self
                     .backend
                     .insert(entry.key().texture_kind(), size, &bytes)?;
+                entry.insert(tile);
+                Ok(Some(tile))
+            }
+        }
+    }
+
+    pub fn get_or_insert_yuv(
+        &mut self,
+        key: AtlasKey,
+        yuv: &YuvImage,
+    ) -> Result<Option<AtlasTile>> {
+        match self.tiles_by_key.entry(key) {
+            Entry::Occupied(entry) => Ok(Some(*entry.get())),
+            Entry::Vacant(entry) => {
+                profiling::scope!("new yuv tile");
+                let Some(tile) = self.backend.insert_yuv(entry.key().texture_kind(), yuv)? else {
+                    return Ok(None);
+                };
                 entry.insert(tile);
                 Ok(Some(tile))
             }
@@ -3218,6 +3251,10 @@ pub(crate) fn decode_static_image(
 pub(crate) fn decode_static_image_from_decoder(
     mut decoder: impl image::ImageDecoder,
 ) -> Result<SmallVec<[Frame; 1]>> {
+    // `ImageReader::decode` checks this, a decoder taken out of the reader does not.
+    image::Limits::default()
+        .reserve(decoder.total_bytes())
+        .context("picture too large")?;
     let orientation = decoder
         .orientation()
         .context("reading decoder's orientation")?;
@@ -3297,11 +3334,20 @@ impl Image {
         let frames = match self.format {
             ImageFormat::Gif => {
                 let decoder = GifDecoder::new(Cursor::new(&self.bytes))?;
+                let (width, height) = image::ImageDecoder::dimensions(&decoder);
+                anyhow::ensure!(
+                    u64::from(width) * u64::from(height) * 4 <= MAX_ANIMATION_BYTES as u64,
+                    "GIF canvas {width}x{height} too large"
+                );
                 let mut frames = SmallVec::new();
+                let mut decoded_bytes = 0;
 
                 for frame in decoder.into_frames() {
                     match frame {
                         Ok(mut frame) => {
+                            if !fits_animation(&mut decoded_bytes, &frame) {
+                                break;
+                            }
                             // Convert from RGBA to BGRA.
                             for pixel in frame.buffer_mut().chunks_exact_mut(4) {
                                 pixel.swap(0, 2);

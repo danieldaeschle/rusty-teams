@@ -35,6 +35,15 @@ use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 use crate::views::voice_note::voice_note_card;
 
+/// The thread a post of a Threads feed opens: its own, and for a reply that is also a post of the
+/// channel the one of its root.
+pub(super) fn thread_key(message: &MessageRow) -> String {
+    message
+        .reply_root
+        .clone()
+        .unwrap_or_else(|| message.key.clone())
+}
+
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
     pub app: Entity<AppState>,
@@ -348,7 +357,7 @@ impl RenderEnv {
                 if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
                     // The same as the toolbar: Teams has only Reply in thread on these posts.
                     menu.reply = None;
-                    let (view, key) = (view.clone(), message.key.clone());
+                    let (view, key) = (view.clone(), thread_key(message));
                     menu.open_thread = Some(Rc::new(move |window, cx| {
                         view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
                             .ok();
@@ -465,6 +474,7 @@ impl RenderEnv {
             })
             .collect();
         RowActions {
+            under_author: None,
             select,
             bot,
             delivery,
@@ -633,6 +643,17 @@ impl RenderEnv {
         Some(TranslationActions { translate, never })
     }
 
+    /// Opens the thread on one of its replies.
+    pub fn open_thread_at(&self, root_key: String, reply_key: String) -> PostAction {
+        let view = self.view.clone();
+        Box::new(move |_, cx| {
+            view.update(cx, |this, cx| {
+                this.jump_into_pane(root_key.clone(), reply_key.clone(), false, cx)
+            })
+            .ok();
+        })
+    }
+
     pub fn open_thread_of(&self, message: &MessageRow) -> PostAction {
         self.open_by_root(message.key.clone(), |this, root_key, window, cx| {
             this.open_thread(root_key, window, cx)
@@ -672,14 +693,20 @@ impl RenderEnv {
 
     pub fn post_actions(&self, post: &PostRow, window: &mut Window, cx: &mut App) -> PostActions {
         self.request_author_presence(&post.root, cx);
-        let root_key = post.root.key.clone();
-        let is_local =
-            root_key.starts_with(PENDING_KEY_PREFIX) || root_key.starts_with(SCHEDULED_KEY_PREFIX);
-        let open_thread = Some(
-            self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
-                this.open_thread(root_key, window, cx)
-            }),
-        );
+        let message_key = post.root.key.clone();
+        let is_local = message_key.starts_with(PENDING_KEY_PREFIX)
+            || message_key.starts_with(SCHEDULED_KEY_PREFIX);
+        // A reply that was also sent to the channel is a post here, and its thread is its root's.
+        let root_key = thread_key(&post.root);
+        let open_thread = match post.root.reply_root {
+            // The line of a reply that is also a post of the channel: the thread opens on that reply.
+            Some(_) => Some(self.open_thread_at(root_key.clone(), message_key.clone())),
+            None => Some(
+                self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                }),
+            ),
+        };
         let open_reply = (!is_local).then(|| {
             self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                 this.open_reply_editor(root_key, None, window, cx)

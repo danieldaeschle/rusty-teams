@@ -23,6 +23,19 @@ impl<R: Remote> SyncEngine<R> {
         channel_id: &str,
         first_page: usize,
     ) -> Result<Delta> {
+        let delta = self
+            .fetch_newer_channel_graph(team_id, channel_id, first_page)
+            .await?;
+        self.read_channel_feed(team_id, channel_id, &delta).await;
+        Ok(delta)
+    }
+
+    async fn fetch_newer_channel_graph(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        first_page: usize,
+    ) -> Result<Delta> {
         let previous = self.store.sync_state(channel_id)?.unwrap_or_default();
         if let Some(link) = previous.delta_link.clone() {
             let start = DeltaStart::Link(link);

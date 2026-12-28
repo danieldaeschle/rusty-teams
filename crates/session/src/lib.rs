@@ -45,7 +45,7 @@ pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{
     ASKS_FOR_SIGN_IN_SCRIPT, DEFAULT_ENDPOINT, PERSONAL_SESSION_WITHDRAWN, Session, SessionConfig,
-    SessionEpochGuard, SessionLifetime, TabHold, UNSEAL_SCRIPT,
+    SessionEpochGuard, SessionLifetime, TOKEN_CACHE_SCRIPT, TabHold, UNSEAL_SCRIPT,
 };
 pub use strict_content::{GraphContentError, GraphContentRead, VerifiedLibraryFile};
 pub use strict_permissions::{

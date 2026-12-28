@@ -28,6 +28,7 @@ use super::platform::{
 use super::platform::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
 };
+use super::redraw::{Redraw, Shown, ShownToast};
 use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
@@ -59,6 +60,8 @@ use crate::call::second_ringer::load_second_ringer;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
+use crate::outbox::deliver_personal;
+use crate::outgoing::Outgoing;
 use crate::own_status;
 use crate::runtime;
 use crate::settings_section::SettingsSection;
@@ -245,6 +248,7 @@ pub struct NotificationCenter {
     known_proposals: HashSet<String>,
     _proposal_observation: Option<Subscription>,
     tick_report: TickReport,
+    redraw: Redraw,
     /// Wakes this center's tick loop and no other: every app has its own.
     waker: Arc<Waker>,
 }
@@ -316,6 +320,11 @@ impl NotificationCenter {
                 .strip_prefix(native_prefix())
                 .and_then(|s| s.parse::<u64>().ok())
             else {
+                // The alert of an earlier start: nothing tells which chat it was for.
+                #[cfg(target_os = "macos")]
+                if let Some(text) = typed_reply(response.action_id.as_deref()) {
+                    let _ = this.update(cx, |center, cx| center.show_unsent_text(&text, cx));
+                }
                 return;
             };
             let _ = this.update(cx, |center, cx| {
@@ -355,6 +364,13 @@ impl NotificationCenter {
                 if let Some(target) = center.desktop_targets.get(id).cloned()
                     && target.conversation_id != "test-notification"
                 {
+                    #[cfg(target_os = "macos")]
+                    if let Some(text) = typed_reply(response.action_id.as_deref()) {
+                        let source = center.target_state(&target);
+                        center.reply_to_target(id, text, cx);
+                        center.withdraw_native(Some((&target.conversation_id, &source)), cx);
+                        return;
+                    }
                     if response.action_id.as_deref() == Some("mark-read") {
                         let source = target.source.as_ref().unwrap_or(&center.app).clone();
                         if target.is_channel {
@@ -369,6 +385,11 @@ impl NotificationCenter {
                         center.open_target(target, cx);
                     }
                 } else {
+                    #[cfg(target_os = "macos")]
+                    if let Some(text) = typed_reply(response.action_id.as_deref()) {
+                        center.show_unsent_text(&text, cx);
+                        return;
+                    }
                     center.raise_main_window(cx);
                 }
             });
@@ -376,6 +397,7 @@ impl NotificationCenter {
         let mut center = NotificationCenter {
             started_at: Utc::now(),
             tick_report: TickReport::new(Instant::now()),
+            redraw: Redraw::default(),
             known_proposals: HashSet::new(),
             _proposal_observation: proposal_observation,
             main_window: window.window_handle(),
@@ -552,7 +574,7 @@ impl NotificationCenter {
     }
 
     /// The preview with the org emoji pictures of the toast's own org. Only a decoded picture
-    /// replaces its name; while a toast is up each tick draws it again, so it appears once ready.
+    /// replaces its name; while a toast is up it is drawn again twice a second, so it appears once ready.
     pub fn drawn_preview(
         &self,
         toast: &ToastModel,
@@ -929,7 +951,7 @@ impl NotificationCenter {
                 self.update_settings(cx, |current| *current = settings);
             }
             // Also from a chat window of another org, which the main window then shows.
-            AppEvent::ShowConversation if !self.main_window_active(cx) => {
+            AppEvent::ShowConversation | AppEvent::Document if !self.main_window_active(cx) => {
                 self.raise_main_window(cx)
             }
             _ if *source != self.app => {}
@@ -1207,7 +1229,7 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         if !decision.toast {
-            self.stack.note_newer_post(&incoming.conversation_id);
+            self.stack.note_newer_post(incoming);
             return;
         }
         let now = Instant::now();
@@ -1251,11 +1273,23 @@ impl NotificationCenter {
             self.withdraw_native(Some((&model.conversation_id, &source)), cx);
             let text = describe(&model, shows_preview(&self.settings));
             let model_kind = model.kind.clone();
+            // The message the alert shows and answers, which a late older one does not replace.
+            let shown = cfg!(target_os = "macos").then(|| {
+                Box::new(Incoming {
+                    message_id: model.message_id.clone(),
+                    sender_id: model.sender_id.clone(),
+                    sender_name: model.sender_name.clone(),
+                    preview: model.preview.clone(),
+                    created_at: model.message_at.unwrap_or(incoming.created_at),
+                    ..incoming.clone()
+                })
+            });
             if let Some(evicted) = self.desktop_targets.remember(
                 model.id,
                 super::desktop_targets::DesktopTarget {
                     pending: cfg!(any(target_os = "macos", windows))
                         .then(|| Box::new(incoming.clone())),
+                    message: shown,
                     mention: model.mentions_me,
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),
@@ -1265,6 +1299,7 @@ impl NotificationCenter {
                     source: model.source,
                     is_channel: matches!(model.kind, ChatKind::Channel { .. }),
                     proposal_id: None,
+                    from_agent: false,
                 },
             ) {
                 cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
@@ -1280,10 +1315,16 @@ impl NotificationCenter {
                 actions: if test {
                     Vec::new()
                 } else {
-                    vec![SystemNotificationAction {
-                        id: "mark-read".into(),
-                        label: tr("notify.mark_read").into(),
-                    }]
+                    let action = |id: &'static str, key| SystemNotificationAction {
+                        id: id.into(),
+                        label: tr(key).into(),
+                    };
+                    let reply =
+                        cfg!(target_os = "macos").then(|| action(REPLY_ACTION, "notify.reply"));
+                    reply
+                        .into_iter()
+                        .chain([action("mark-read", "notify.mark_read")])
+                        .collect()
                 },
             });
             return;
@@ -1505,11 +1546,15 @@ impl NotificationCenter {
     }
 
     fn present_proposal(&mut self, proposal: &PendingProposal, cx: &mut Context<Self>) {
-        let state = self.app.read(cx);
+        // The home org's own settings for the chat, also while a guest org is shown.
+        let state = self.home.read(cx);
         let desktop = state.chat_desktop_notifications(&proposal.conversation_id);
         let conversation =
             agent_api::pending::conversation_label(&state.sidebar, &proposal.conversation_id);
-        let environment = self.environment(&proposal.conversation_id, cx);
+        let home = self.app == self.home;
+        let mut environment = self.environment(&proposal.conversation_id, cx);
+        // The notes of a guest org have the same id, but do not show the draft.
+        environment.chat_in_foreground &= home;
         let decision = decide_proposal(&self.settings, desktop, environment);
         if !decision.toast {
             return;
@@ -1567,9 +1612,13 @@ impl NotificationCenter {
             .collect()
     }
 
+    pub(super) fn draws_in_app(&self) -> bool {
+        self.settings.in_app_only && !self.settings.all_off
+    }
+
     /// What the main window draws when notifications stay inside the app.
     pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
-        if !self.settings.in_app_only || self.settings.all_off {
+        if !self.draws_in_app() {
             return None;
         }
         Some(InAppCards {
@@ -2254,7 +2303,10 @@ impl NotificationCenter {
         }
         if needs_sync {
             self.sync_windows(cx);
-            cx.notify();
+            let shown = self.shown(cx);
+            if self.redraw.due(shown, now) {
+                cx.notify();
+            }
         }
         self.poll_tray(cx);
         // Before the activation, so a command never runs without the window it came with.
@@ -2299,6 +2351,24 @@ impl NotificationCenter {
             || !self.call_opening.is_empty()
             || !self.urgent_repeats.is_empty()
             || !state.rings.is_empty()
+    }
+
+    fn shown(&self, cx: &App) -> Shown {
+        let now = Instant::now();
+        Shown {
+            toasts: self
+                .stack
+                .visible()
+                .iter()
+                .map(|toast| ShownToast {
+                    id: toast.id,
+                    count: toast.count,
+                    opacity: toast.opacity(now),
+                })
+                .collect(),
+            queued: self.stack.queued_count(),
+            calls: self.call_cards(cx),
+        }
     }
 
     /// Windows, sounds or desktop notifications to place or update this tick.
@@ -2585,6 +2655,7 @@ impl NotificationCenter {
                     toast.id,
                     super::desktop_targets::DesktopTarget {
                         pending: None,
+                        message: None,
                         mention: false,
                         seen_unread: false,
                         conversation_id: toast.conversation_id.clone(),
@@ -2596,6 +2667,7 @@ impl NotificationCenter {
                             .agent
                             .as_ref()
                             .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                        from_agent: toast.agent.is_some(),
                     },
                 );
             }
@@ -3145,73 +3217,208 @@ impl NotificationCenter {
         let Some(toast) = self.stack.get_mut(id) else {
             return;
         };
+        toast.reply_attempt += 1;
         toast.reply_text = text.clone();
+        let attempt = toast.reply_attempt;
+        let origin_id = toast.reply_origin.unwrap_or(toast.id);
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
+        let answered_message_id = message_id.clone();
+        let sent_text = text.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        let submitted = toast.clone();
         let source = self.toast_state(id);
+        let draft_source = source.clone();
+        self.send_reply(
+            &source,
+            (conversation_id, message_id, is_channel),
+            text,
+            move |center, sent, cx| {
+                if sent {
+                    center.finish_reply_for(
+                        id,
+                        origin_id,
+                        attempt,
+                        answered_message_id,
+                        is_channel,
+                        sent_text,
+                        cx,
+                    );
+                } else if center.draws_own_cards() {
+                    center.stack.keep_unsent_reply(submitted, Instant::now());
+                    center.sync_windows(cx);
+                    cx.notify();
+                } else {
+                    center.save_unsent_reply_as_draft(
+                        &draft_source,
+                        &submitted.conversation_id,
+                        is_channel.then_some(submitted.message_id.as_str()),
+                        &submitted.reply_text,
+                        cx,
+                    );
+                    let target = super::desktop_targets::DesktopTarget {
+                        pending: None,
+                        message: None,
+                        conversation_id: submitted.conversation_id,
+                        message_id: submitted.message_id,
+                        org: submitted.org,
+                        source: Some(draft_source),
+                        is_channel,
+                        mention: submitted.mentions_me,
+                        seen_unread: false,
+                        proposal_id: None,
+                        from_agent: false,
+                    };
+                    center.open_target(target, cx);
+                    center.show_unsent_text(&submitted.reply_text, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Sends `text` to the conversation, for a channel as a reply to the message, and tells
+    /// `done` whether it went out.
+    fn send_reply(
+        &mut self,
+        source: &Entity<AppState>,
+        (conversation_id, message_id, is_channel): (String, String, bool),
+        text: String,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let state = source.read(cx);
-        let (mode, engine) = (state.mode, state.engine.clone());
-        let outcome: Result<(), ()> = if mode.demo {
-            Ok(())
-        } else if mode.read_only {
-            Err(())
-        } else if let Some(engine) = engine {
-            let receiver = runtime::spawn(async move {
+        if state.mode.demo || state.mode.read_only {
+            let sent = state.mode.demo;
+            done(self, sent, cx);
+            return;
+        }
+        let receiver = if let Some(engine) = state.engine.clone() {
+            runtime::spawn(async move {
                 if is_channel {
                     engine.reply_to(&conversation_id, &message_id, &text).await
                 } else {
                     engine.send_message(&conversation_id, &text, None).await
                 }
-                .map(|_| ())
+                .is_ok()
+            })
+        } else if let Some(session) = state.personal_session.clone().filter(|_| !is_channel) {
+            // A personal account has no engine.
+            let store = state.store.clone();
+            let source = source.downgrade();
+            let sent_to = conversation_id.clone();
+            let receiver = runtime::spawn(async move {
+                let outgoing = Outgoing::from_markdown(&text);
+                let target = store::OutboxTarget::Flat;
+                deliver_personal(&session, &store, &conversation_id, target, &outgoing)
+                    .await
+                    .is_ok()
             });
             cx.spawn(async move |this, cx| {
-                let sent = matches!(receiver.await, Ok(Ok(())));
-                this.update(cx, |center, cx| center.finish_reply(id, sent, cx))
-                    .ok();
+                let sent = matches!(receiver.await, Ok(true));
+                if sent {
+                    // The page only stored the message: an open chat shows it now.
+                    source
+                        .update(cx, |_, cx| cx.emit(AppEvent::Messages(sent_to)))
+                        .ok();
+                }
+                this.update(cx, |center, cx| done(center, sent, cx)).ok();
             })
             .detach();
             return;
         } else {
-            Err(())
+            done(self, false, cx);
+            return;
         };
-        self.finish_reply(id, outcome.is_ok(), cx);
+        cx.spawn(async move |this, cx| {
+            let sent = matches!(receiver.await, Ok(true));
+            this.update(cx, |center, cx| done(center, sent, cx)).ok();
+        })
+        .detach();
     }
 
-    fn finish_reply(&mut self, id: u64, sent: bool, cx: &mut Context<Self>) {
-        let Some(toast) = self.stack.get_mut(id) else {
+    #[cfg(test)]
+    fn finish_reply(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(toast) = self.stack.get(id) else {
             return;
         };
-        toast.reply = if sent {
-            ReplyState::Sent
-        } else {
-            ReplyState::Failed
-        };
-        let conversation_id = toast.conversation_id.clone();
-        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
-        cx.notify();
-        if sent {
-            let source = self.toast_state(id);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SENT_DURATION).await;
-                this.update(cx, |center, cx| {
-                    // Without its card nothing tells whether newer posts came to the channel.
-                    let newer_posts = center.newer_posts_came(id).unwrap_or(is_channel);
-                    if !newer_posts {
-                        center.mark_conversation_read(&conversation_id, &source, cx);
-                    }
-                    center.drop_toast(id, cx);
-                })
-                .ok();
-            })
-            .detach();
+        let (origin_id, attempt, message_id, is_channel, text) = (
+            toast.reply_origin.unwrap_or(toast.id),
+            toast.reply_attempt,
+            toast.message_id.clone(),
+            matches!(toast.kind, ChatKind::Channel { .. }),
+            toast.reply_text.clone(),
+        );
+        self.finish_reply_for(id, origin_id, attempt, message_id, is_channel, text, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_reply_for(
+        &mut self,
+        id: u64,
+        origin_id: u64,
+        attempt: u64,
+        answered_message_id: String,
+        is_channel: bool,
+        sent_text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cleared = self.stack.clear_failed_replies_matching(
+            id,
+            origin_id,
+            is_channel.then_some(answered_message_id.as_str()),
+            &sent_text,
+        );
+        for cleared_id in &cleared {
+            self.close_window(*cleared_id, cx);
         }
+        if !cleared.is_empty() {
+            self.sync_windows(cx);
+        }
+        let Some(toast) = self.stack.get_mut(id) else {
+            if !cleared.is_empty() {
+                cx.notify();
+            }
+            return;
+        };
+        if toast.reply_attempt != attempt || (is_channel && toast.message_id != answered_message_id)
+        {
+            if !cleared.is_empty() {
+                cx.notify();
+            }
+            return;
+        }
+        toast.reply = ReplyState::Sent;
+        let conversation_id = toast.conversation_id.clone();
+        cx.notify();
+        let source = self.toast_state(id);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT_DURATION).await;
+            this.update(cx, |center, cx| {
+                if let Some(card) = center.stack.get(id)
+                    && (card.reply_attempt != attempt
+                        || (is_channel && card.message_id != answered_message_id))
+                {
+                    return;
+                }
+                // Without its card or answering state, nothing tells whether newer posts came to the channel.
+                let newer_posts = center
+                    .newer_posts_came(id, is_channel)
+                    .unwrap_or(is_channel);
+                if !newer_posts {
+                    center.mark_conversation_read(&conversation_id, &source, cx);
+                }
+                center.drop_toast(id, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Newer posts than the answered one came: the channel stays unread. `None` when the card is gone.
-    fn newer_posts_came(&self, id: u64) -> Option<bool> {
+    fn newer_posts_came(&self, id: u64, is_channel: bool) -> Option<bool> {
         let answering = self.stack.get(id)?.answering.as_ref();
-        Some(answering.is_some_and(|answering| answering.newer_posts))
+        Some(answering.map_or(is_channel, |answering| answering.newer_posts))
     }
 
     /// The loaded org whose chat list holds `conversation_id`, else the shown org.
@@ -3233,10 +3440,13 @@ impl NotificationCenter {
     }
 
     fn toast_state(&self, id: u64) -> Entity<AppState> {
-        self.stack
-            .get(id)
-            .and_then(|toast| toast.source.clone())
-            .unwrap_or_else(|| self.app.clone())
+        match self.stack.get(id) {
+            // Agents work with the home org only.
+            Some(toast) if toast.agent.is_some() => self.home.clone(),
+            toast => toast
+                .and_then(|toast| toast.source.clone())
+                .unwrap_or_else(|| self.app.clone()),
+        }
     }
 
     fn mark_conversation_read(
@@ -3270,34 +3480,61 @@ impl NotificationCenter {
         if self.is_dismissed(id) {
             return;
         }
-        if let Some((org, conversation_id)) = self
-            .stack
-            .get(id)
-            .and_then(|toast| Some((toast.org.clone()?, toast.conversation_id.clone())))
-        {
+        if let Some((org, conversation_id, message_id)) = self.stack.get(id).and_then(|toast| {
+            // The window may show another org by now than when the toast came up.
+            let org = match &toast.source {
+                Some(source) if *source != self.app => source.read(cx).orgs.current().cloned(),
+                _ => toast.org.clone(),
+            };
+            Some((
+                org?,
+                toast.conversation_id.clone(),
+                toast.message_id.clone(),
+            ))
+        }) {
             self.drop_toast(id, cx);
+            self.raise_main_window(cx);
             self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&conversation_id), cx)
+                state.switch_org_to_message(&org, conversation_id, message_id, cx)
             });
             return;
         }
-        let Some((conversation_id, message_id, proposal_id)) = self.stack.get(id).map(|toast| {
-            (
-                toast.conversation_id.clone(),
-                toast.message_id.clone(),
-                toast
-                    .agent
-                    .as_ref()
-                    .and_then(|agent| agent.proposal_id().map(str::to_owned)),
-            )
-        }) else {
+        let Some((conversation_id, message_id, from_agent, proposal_id)) =
+            self.stack.get(id).map(|toast| {
+                (
+                    toast.conversation_id.clone(),
+                    toast.message_id.clone(),
+                    toast.agent.is_some(),
+                    toast
+                        .agent
+                        .as_ref()
+                        .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                )
+            })
+        else {
             return;
         };
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
         }
+        if from_agent && self.open_at_home(&conversation_id, &message_id, cx) {
+            return;
+        }
         self.open_conversation(&conversation_id, message_id, cx);
+    }
+
+    fn open_at_home(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let opened = agent_api::open_in_home_org(&self.app, conversation_id, message_id, cx);
+        if opened {
+            self.raise_main_window(cx);
+        }
+        opened
     }
 
     fn open_conversation(
@@ -3340,6 +3577,9 @@ impl NotificationCenter {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
         }
+        if target.from_agent && self.open_at_home(&target.conversation_id, &target.message_id, cx) {
+            return;
+        }
         let org = match &target.source {
             Some(source) if *source != self.app => {
                 let Some(org) = source.read(cx).orgs.current().cloned() else {
@@ -3353,58 +3593,179 @@ impl NotificationCenter {
         if let Some(org) = org {
             self.raise_main_window(cx);
             self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&target.conversation_id), cx)
+                state.switch_org_to_message(&org, target.conversation_id, target.message_id, cx)
             });
             return;
         }
         self.open_conversation(&target.conversation_id, target.message_id, cx);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn target_state(&self, target: &super::desktop_targets::DesktopTarget) -> Entity<AppState> {
+        if target.from_agent {
+            return self.home.clone();
+        }
         target.source.clone().unwrap_or_else(|| self.app.clone())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn reply_to_target(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
         let Some(target) = self.desktop_targets.get(id).cloned() else {
             return;
         };
         let source = self.target_state(&target);
-        let state = source.read(cx);
-        let (mode, engine) = (state.mode, state.engine.clone());
-        if mode.demo {
-            self.mark_conversation_read(&target.conversation_id, &source, cx);
+        if target.org.is_some() && target.source.is_none() {
+            self.keep_unsent_reply(target, text, cx);
             return;
         }
-        let watched = target.org.is_some() && target.source.is_none();
-        let Some(engine) = engine.filter(|_| !mode.read_only && !watched) else {
+        let is_channel = target.is_channel;
+        let message = (
+            target.conversation_id.clone(),
+            target.message_id.clone(),
+            is_channel,
+        );
+        let (typed, answered) = (text.clone(), source.clone());
+        self.send_reply(
+            &source,
+            message,
+            text,
+            move |center, sent, cx| {
+                if !sent {
+                    center.keep_unsent_reply(target, typed, cx);
+                } else if !is_channel {
+                    // Without a card nothing tells whether newer posts came to a channel.
+                    center.mark_conversation_read(&target.conversation_id, &answered, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Shows the message as the app's own card, with the text ready to send again. Without the
+    /// message the text is saved as a draft, the chat opens, and a notice is shown.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn keep_unsent_reply(
+        &mut self,
+        target: super::desktop_targets::DesktopTarget,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(message) = &target.message else {
+            if !(target.org.is_some() && target.source.is_none()) {
+                let source = self.target_state(&target);
+                self.save_unsent_reply_as_draft(
+                    &source,
+                    &target.conversation_id,
+                    target.is_channel.then_some(target.message_id.as_str()),
+                    &text,
+                    cx,
+                );
+            }
             self.open_target(target, cx);
+            self.show_unsent_text(&text, cx);
             return;
         };
-        let (conversation_id, message_id) =
-            (target.conversation_id.clone(), target.message_id.clone());
-        let is_channel = target.is_channel;
-        let receiver = runtime::spawn(async move {
-            if is_channel {
-                engine.reply_to(&conversation_id, &message_id, &text).await
-            } else {
-                engine.send_message(&conversation_id, &text, None).await
+        let id = self.stack.push_unsent_reply(message, text, Instant::now());
+        if let Some(card) = self.stack.get_mut(id) {
+            card.time = crate::format::clock_label(&chrono::Local::now());
+            card.org = target.org;
+            card.source = target.source;
+        }
+        self.sync_windows(cx);
+    }
+
+    /// Saves an unsent reply as a conversation or thread draft so it survives after the notice fades.
+    fn save_unsent_reply_as_draft(
+        &self,
+        source: &Entity<AppState>,
+        conversation_id: &str,
+        channel_message_id: Option<&str>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if conversation_id.is_empty() || text.trim().is_empty() {
+            return;
+        }
+        let key = match channel_message_id.filter(|id| !id.is_empty()) {
+            Some(message_id) => {
+                let root_id = source
+                    .read(cx)
+                    .store
+                    .messages_by_id(conversation_id, &[message_id.to_owned()])
+                    .ok()
+                    .and_then(|found| {
+                        found
+                            .get(message_id)
+                            .and_then(|msg| msg.reply_to_id.clone())
+                    })
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| message_id.to_owned());
+                format!("{conversation_id};messageid={root_id}")
             }
-            .map(|_| ())
-        });
-        cx.spawn(async move |this, cx| {
-            let sent = matches!(receiver.await, Ok(Ok(())));
-            this.update(cx, |center, cx| {
-                if sent {
-                    center.mark_conversation_read(&target.conversation_id, &source, cx);
-                } else {
-                    center.open_target(target, cx);
+            None => conversation_id.to_owned(),
+        };
+        source.update(cx, |state, cx| {
+            let existing = state
+                .store
+                .draft(&key)
+                .ok()
+                .flatten()
+                .and_then(|record| crate::stored_outgoing::decode(&record.payload, &record.images))
+                .filter(|existing| {
+                    !existing.draft.is_blank()
+                        || !existing.images.is_empty()
+                        || !existing.files.is_empty()
+                        || !existing.replies.is_empty()
+                        || existing.subject.is_some()
+                        || existing.banner.is_some()
+                        || existing.link_preview.is_some()
+                });
+            let outgoing = match existing {
+                Some(mut existing) => {
+                    let appended = Outgoing::from_markdown(text);
+                    if existing.draft.text().is_empty() {
+                        existing
+                            .draft
+                            .insert_lines(0..0, &appended.draft.to_lines());
+                    } else {
+                        let end = existing.draft.text().len();
+                        existing.draft.replace(end..end, "\n");
+                        let end = existing.draft.text().len();
+                        existing
+                            .draft
+                            .insert_lines(end..end, &appended.draft.to_lines());
+                    }
+                    existing
                 }
-            })
-            .ok();
-        })
-        .detach();
+                None => Outgoing::from_markdown(text),
+            };
+            let Some(stored) = crate::stored_outgoing::encode(&outgoing) else {
+                return;
+            };
+            let record = store::DraftRecord {
+                conversation_id: key.clone(),
+                payload: stored.payload,
+                preview: crate::local_previews::draft_preview(&outgoing),
+                images: stored.images,
+                updated_at: Utc::now(),
+            };
+            if state.store.save_draft(&record).is_ok() {
+                state.refresh_local_previews(cx);
+                cx.emit(AppEvent::StoredDrafts);
+                cx.emit(AppEvent::UnsentReplySaved {
+                    draft_key: key,
+                    text: text.to_owned(),
+                });
+            }
+        });
+    }
+
+    /// The alert's message is gone, so the text can only be shown.
+    fn show_unsent_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        let notice = format!("{} {text}", tr("conversation.notice.send_failed"));
+        self.app
+            .update(cx, |state, cx| state.raise_notice(notice, None, cx));
     }
 
     pub fn send_test_notification(&mut self, cx: &mut Context<Self>) {
@@ -3612,6 +3973,16 @@ fn wrapped_lines(text: &str, width: f32, cx: &App) -> usize {
                 + 1
         })
         .sum()
+}
+
+/// The action with a text field, see `vendor/gpui-pre-macos/src/system_notifications.rs`.
+const REPLY_ACTION: &str = "rusty-reply";
+
+/// What the user typed into the alert. An empty reply opens the chat like a click.
+#[cfg(any(target_os = "macos", test))]
+fn typed_reply(action_id: Option<&str>) -> Option<String> {
+    let text = action_id?.strip_prefix(REPLY_ACTION)?.strip_prefix(':')?;
+    (!text.trim().is_empty()).then(|| text.to_owned())
 }
 
 #[cfg(target_os = "linux")]
@@ -3843,10 +4214,12 @@ fn reminder_incoming(reminder: &store::ReminderRecord) -> Incoming {
 mod tests {
     use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord};
 
+    use std::cell::RefCell;
     use std::collections::HashSet;
-
+    use std::rc::Rc;
     use std::sync::Arc;
 
+    use app_base::orgs::Org;
     use gpui_kit::{
         App, AppContext as _, Entity, TestAppContext, Window, WindowBackgroundAppearance,
         WindowKind,
@@ -3857,8 +4230,23 @@ mod tests {
         ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
         unread_conversation_ids,
     };
-    use crate::app_state::{Mode, Selection};
+    use crate::app_state::{AppEvent, Mode, Selection};
+    use crate::notify::desktop_targets::DesktopTarget;
+    use state::org_actions::{OpenTarget, OrgRequest};
     use store::{Sidebar, Store};
+
+    #[test]
+    fn a_reply_typed_into_the_alert_keeps_its_text() {
+        let typed = |action| super::typed_reply(Some(action));
+        assert_eq!(
+            typed("rusty-reply:On my way: 5 min").as_deref(),
+            Some("On my way: 5 min")
+        );
+        assert_eq!(typed("rusty-reply:  "), None);
+        assert_eq!(typed("rusty-reply"), None);
+        assert_eq!(typed("mark-read"), None);
+        assert_eq!(super::typed_reply(None), None);
+    }
 
     #[test]
     fn toast_windows_ask_for_a_transparent_background() {
@@ -4140,6 +4528,47 @@ mod tests {
         (app, center)
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn a_reply_from_an_alert_that_cannot_be_sent_stays_on_a_card(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (app, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                let id = push_post(center, "m1");
+                let card = center.stack.remove(id).unwrap();
+                let message = Incoming {
+                    conversation_id: card.conversation_id.clone(),
+                    message_id: card.message_id.clone(),
+                    kind: card.kind.clone(),
+                    ..demo_incoming().remove(0)
+                };
+                center.desktop_targets.remember(
+                    id,
+                    crate::notify::desktop_targets::DesktopTarget {
+                        pending: None,
+                        message: Some(Box::new(message)),
+                        conversation_id: card.conversation_id,
+                        message_id: card.message_id,
+                        org: None,
+                        source: Some(app),
+                        is_channel: true,
+                        mention: false,
+                        seen_unread: false,
+                        proposal_id: None,
+                        from_agent: false,
+                    },
+                );
+                center.reply_to_target(id, "On my way".into(), cx);
+                let kept = center.stack.visible();
+                let kept = kept.first().expect("a card with the reply");
+                assert_eq!(kept.reply, ReplyState::Failed);
+                assert_eq!(kept.reply_text, "On my way");
+            });
+        });
+    }
+
     fn push_post(center: &mut NotificationCenter, message_id: &str) -> u64 {
         push_post_in(center, "ch", message_id)
     }
@@ -4159,6 +4588,47 @@ mod tests {
             ..demo_incoming().remove(0)
         };
         center.stack.push(&post, Instant::now()).id
+    }
+
+    /// The test page answers nothing, so the send itself fails.
+    #[gpui_kit::test]
+    fn a_reply_of_a_personal_account_goes_to_its_page_and_keeps_its_text(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let id = center.update(window, |center, cx| {
+            app.update(cx, |state, _| {
+                state.mode.read_only = false;
+                let engine = crate::app_state::test_engine(state.store.clone());
+                state.personal_session = Some(engine.remote().session().clone());
+            });
+            let post = push_post(center, "m1");
+            center.submit_reply(post, "Yes".into(), cx);
+            assert_eq!(center.stack.get(post).unwrap().reply, ReplyState::Failed);
+
+            let chat = &demo_incoming()[0];
+            let id = center.stack.push(chat, Instant::now()).id;
+            center.open_reply(id, cx);
+            center.submit_reply(id, "Yes".into(), cx);
+            assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Open);
+            center.close_reply(id, cx);
+            id
+        });
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            window.run_until_parked();
+            let card = center.read_with(window, |center, _| {
+                let card = center.stack.get(id).unwrap();
+                (card.reply.clone(), card.reply_text.clone())
+            });
+            if card.0 == ReplyState::Failed {
+                assert_eq!(card.1, "Yes", "ready for a retry");
+                break;
+            }
+            assert!(Instant::now() < deadline, "the send never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[gpui_kit::test]
@@ -4251,7 +4721,7 @@ mod tests {
                         center.dismiss(newer, cx);
                     }
                 }
-                center.finish_reply(id, true, cx);
+                center.finish_reply(id, cx);
                 if newer_post == "cards hidden" {
                     center.drop_toast(id, cx);
                 }
@@ -4263,6 +4733,322 @@ mod tests {
                 assert_eq!(unread, stays_unread, "{newer_post}");
             });
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[gpui_kit::test]
+    fn a_failed_alert_reply_without_a_stored_message_shows_its_text_in_a_notice(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (app, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                let id = 42;
+                center.desktop_targets.remember(
+                    id,
+                    crate::notify::desktop_targets::DesktopTarget {
+                        pending: None,
+                        message: None,
+                        conversation_id: "chat-1".into(),
+                        message_id: "m1".into(),
+                        org: None,
+                        source: Some(app.clone()),
+                        is_channel: false,
+                        mention: false,
+                        seen_unread: false,
+                        proposal_id: None,
+                        from_agent: false,
+                    },
+                );
+                center.reply_to_target(id, "Keep this reply".into(), cx);
+            });
+            let notice = app
+                .read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.as_str());
+            assert!(
+                notice.is_some_and(|text| text.contains("Keep this reply")),
+                "notice should preserve unsent reply text, got {notice:?}"
+            );
+            // Even after the notice expires or is cleared, the draft keeps the reply text.
+            app.update(cx, |state, _| state.notice = None);
+            let saved = app
+                .read(cx)
+                .store
+                .draft("chat-1")
+                .unwrap()
+                .expect("unsent reply should be saved as a draft");
+            let decoded = crate::stored_outgoing::decode(&saved.payload, &saved.images)
+                .expect("saved draft should decode");
+            assert_eq!(decoded.draft.text(), "Keep this reply");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn saving_an_unsent_reply_preserves_existing_draft_formatting_and_quotes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (app, center) = read_only_center(window, cx);
+            let mut existing = crate::outgoing::Outgoing::from_markdown("**Important**");
+            existing.replies.push(crate::outgoing::ReplyPreview {
+                message_id: "q1".into(),
+                author: "Mara".into(),
+                excerpt: "Original".into(),
+            });
+            let stored = crate::stored_outgoing::encode(&existing).unwrap();
+            app.read(cx)
+                .store
+                .save_draft(&store::DraftRecord {
+                    conversation_id: "chat-1".into(),
+                    payload: stored.payload,
+                    preview: crate::local_previews::draft_preview(&existing),
+                    images: stored.images,
+                    updated_at: chrono::Utc::now(),
+                })
+                .unwrap();
+
+            center.update(cx, |center, cx| {
+                center.save_unsent_reply_as_draft(&app, "chat-1", None, "Follow-up", cx);
+            });
+
+            let saved = app.read(cx).store.draft("chat-1").unwrap().unwrap();
+            let decoded = crate::stored_outgoing::decode(&saved.payload, &saved.images).unwrap();
+            assert_eq!(decoded.draft.text(), "Important\nFollow-up");
+            assert!(
+                !decoded.draft.marks().is_empty(),
+                "existing formatting kept"
+            );
+            assert_eq!(decoded.replies.len(), 1, "existing quoted reply kept");
+            assert_eq!(decoded.replies[0].message_id, "q1");
+
+            // A channel thread reply is keyed by its thread root ID (`reply_to_id`), not its own ID.
+            let reply_msg = store::MessageRecord {
+                conversation_id: "ch-1".into(),
+                message_id: "reply-2".into(),
+                reply_to_id: Some("root-1".into()),
+                sender_id: Some("u1".into()),
+                sender_name: Some("Mara".into()),
+                sender_application_id: None,
+                body_html: "hi".into(),
+                created_at: chrono::Utc::now(),
+                edited_at: None,
+                deleted: false,
+                reactions_json: "[]".into(),
+                attachments_json: "[]".into(),
+                mentions_json: "[]".into(),
+                subject: None,
+                importance: store::MessageImportance::Normal,
+                links_json: "[]".into(),
+                call_event_json: None,
+                shared_in_main: false,
+            };
+            app.read(cx).store.upsert_messages(&[reply_msg]).unwrap();
+            center.update(cx, |center, cx| {
+                center.save_unsent_reply_as_draft(&app, "ch-1", Some("reply-2"), "Thread note", cx);
+            });
+            assert!(
+                app.read(cx)
+                    .store
+                    .draft("ch-1;messageid=reply-2")
+                    .unwrap()
+                    .is_none(),
+                "must not orphan draft under the reply's own ID"
+            );
+            let thread_saved = app
+                .read(cx)
+                .store
+                .draft("ch-1;messageid=root-1")
+                .unwrap()
+                .expect("thread draft must be keyed by the thread root ID");
+            let thread_decoded =
+                crate::stored_outgoing::decode(&thread_saved.payload, &thread_saved.images)
+                    .unwrap();
+            assert_eq!(thread_decoded.draft.text(), "Thread note");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_later_retry_success_clears_matching_failed_recovery_card_but_keeps_other_text(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                let now = Instant::now();
+                let id = push_post_in(center, "ch", "m1");
+                let card = center.stack.get_mut(id).unwrap();
+                card.open_reply(now);
+                card.reply_attempt = 1;
+                card.reply_text = "Same".into();
+                let attempt_one = card.clone();
+
+                card.reply_attempt = 2;
+                card.reply_text = "Other".into();
+                let other_attempt = card.clone();
+
+                card.reply_attempt = 3;
+                card.reply_text = "Same".into();
+
+                // Both earlier attempts fail while attempt 3 is still pending.
+                center.stack.keep_unsent_reply(attempt_one, now);
+                center.stack.keep_unsent_reply(other_attempt, now);
+                assert_eq!(center.stack.visible().len(), 3);
+
+                // Attempt 3 succeeds: clears the matching "Same" recovery card, keeps "Other".
+                center.finish_reply_for(id, id, 3, "m1".into(), true, "Same".into(), cx);
+                assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Sent);
+                let failed: Vec<_> = center
+                    .stack
+                    .visible()
+                    .iter()
+                    .filter(|card| card.reply == ReplyState::Failed)
+                    .map(|card| card.reply_text.as_str())
+                    .collect();
+                assert_eq!(failed, ["Other"]);
+
+                // A failed channel reply to post "m1" with the same origin and text is NOT cleared
+                // when "Same" succeeds for a different post "m2" on the reused card.
+                let mut same_origin = center.stack.get(id).unwrap().clone();
+                same_origin.reply_attempt = 4;
+                same_origin.reply_text = "Same".into();
+                center.stack.remove(id);
+                center.stack.keep_unsent_reply(same_origin, now);
+                center.finish_reply_for(id, id, 4, "m2".into(), true, "Same".into(), cx);
+                assert!(
+                    center
+                        .stack
+                        .visible()
+                        .iter()
+                        .any(|card| card.reply == ReplyState::Failed
+                            && card.message_id == "m1"
+                            && card.reply_text == "Same"),
+                    "failed reply to post m1 must not be cleared by success on post m2"
+                );
+
+                // An independent recovery card with the same text (different origin) is preserved,
+                // while the matching m1 recovery card from the same origin IS cleared even after
+                // the original card was removed.
+                let mut other_alert = demo_incoming().remove(0);
+                other_alert.conversation_id = "ch".into();
+                let independent = center
+                    .stack
+                    .push_unsent_reply(&other_alert, "Same".into(), now);
+                center.finish_reply_for(id, id, 4, "m1".into(), true, "Same".into(), cx);
+                let remaining: Vec<_> = center
+                    .stack
+                    .visible()
+                    .iter()
+                    .filter(|card| card.reply == ReplyState::Failed)
+                    .map(|card| card.id)
+                    .collect();
+                assert!(
+                    remaining.contains(&independent),
+                    "independent recovery card must not be cleared"
+                );
+                assert_eq!(
+                    remaining.len(),
+                    2,
+                    "only the original 'Other' and the independent 'Same' recovery cards remain"
+                );
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_channel_reply_field_before_a_newer_post_keeps_unread_and_card(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let id = center.update(window, |center, cx| {
+            app.update(cx, |state, _| {
+                state.mode.demo = true;
+                state.sidebar = sidebar();
+            });
+            let id = push_post_in(center, "a", "first");
+            center.open_reply(id, cx);
+            let card = center.stack.get_mut(id).unwrap();
+            card.reply_attempt += 1;
+            let attempt = card.reply_attempt;
+            center.close_reply(id, cx);
+            assert_eq!(push_post_in(center, "a", "second"), id);
+            center.finish_reply_for(id, id, attempt, "first".into(), true, "Yes".into(), cx);
+            id
+        });
+        window.executor().advance_clock(super::SENT_DURATION);
+        window.run_until_parked();
+        center.read_with(window, |center, _| {
+            let card = center
+                .stack
+                .get(id)
+                .expect("newer post card must stay on screen");
+            assert_eq!(card.message_id, "second");
+            assert_eq!(card.reply, ReplyState::Closed);
+        });
+        app.read_with(window, |state, _| {
+            assert!(
+                unread_conversation_ids(&state.sidebar).contains("a"),
+                "channel must stay unread when a newer post bundled into the card"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_old_notification_of_a_finished_run_opens_the_home_org(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let org = |id: &str, guest| Org {
+            id: id.into(),
+            name: id.into(),
+            guest,
+            member: false,
+        };
+        app.update(window, |state, _| {
+            state.orgs.list = vec![org("home", false), org("guest", true)];
+        });
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = window.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&app, move |_, event, _| {
+                if let AppEvent::Org(OrgRequest::Show { org, open }) = event {
+                    asked.borrow_mut().push((org.id.clone(), open.clone()));
+                }
+            })
+        });
+        for from_agent in [false, true] {
+            center.update(window, |center, cx| {
+                let target = DesktopTarget {
+                    pending: None,
+                    message: None,
+                    conversation_id: "48:notes".into(),
+                    message_id: "asked".into(),
+                    org: None,
+                    source: None,
+                    is_channel: false,
+                    mention: false,
+                    seen_unread: false,
+                    proposal_id: None,
+                    from_agent,
+                };
+                center.open_target(target, cx);
+            });
+        }
+        window.run_until_parked();
+        let message = OpenTarget::Message {
+            conversation_id: "48:notes".into(),
+            message_id: "asked".into(),
+        };
+        assert_eq!(*asked.borrow(), [("home".to_owned(), Some(message))]);
     }
 
     #[gpui_kit::test]

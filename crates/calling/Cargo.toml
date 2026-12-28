@@ -51,7 +51,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-# relax-void-encoding: the Vision mask is a CVPixelBufferRef, an opaque CF pointer.
+# relax-void-encoding: the frame for Vision and its mask are CVPixelBufferRef, an opaque CF pointer.
 objc2 = { version = "0.6", features = ["relax-void-encoding"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSProcessInfo", "NSString", "NSUUID", "NSValue"] }
 objc2-core-audio = "0.3"
@@ -64,6 +64,9 @@ ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "
 
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31", "directml"] }
+# GPU compositing of camera backgrounds (gpu_effects). Direct3D 12 alone: every Windows has it.
+pollster = "0.2"
+wgpu = { version = "29.0.4", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",

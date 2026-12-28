@@ -8,7 +8,7 @@ use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
 use calling::camera::{CameraBinding, CameraSelection};
 use calling::running_camera::RunningCamera;
-use calling::video_frame::picture_from_i420;
+use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{BackgroundChoice, CallUpdate, CameraEffects, VideoHub, VideoKey};
 use gpui_kit::*;
@@ -154,11 +154,9 @@ impl CameraPreview {
             quality,
             self.blur.clone(),
             move |buffer| {
-                if let Some(mut picture) = picture_from_i420(buffer, PREVIEW_MAX_WIDTH) {
-                    if mirror.effects().mirror {
-                        picture.flip_horizontally();
-                    }
-                    hub.publish_if(VideoKey::LocalCamera, picture, || {
+                let flipped = mirror.effects().mirror;
+                if let Some(surface) = surface_from_i420(buffer, PREVIEW_MAX_WIDTH, flipped) {
+                    hub.publish_surface_if(VideoKey::LocalCamera, surface, || {
                         let Some(current) = frames.upgrade() else {
                             return false;
                         };
@@ -183,10 +181,12 @@ impl CameraPreview {
     }
 
     pub fn publish_demo_frame(&self, tick: u32) {
-        if let Some(picture) =
-            picture_from_i420(pattern_frame(PatternKind::Camera, tick), PREVIEW_MAX_WIDTH)
-        {
-            self.hub.publish(VideoKey::LocalCamera, picture);
+        if let Some(surface) = surface_from_i420(
+            pattern_frame(PatternKind::Camera, tick),
+            PREVIEW_MAX_WIDTH,
+            false,
+        ) {
+            self.hub.publish_surface(VideoKey::LocalCamera, surface);
         }
     }
 

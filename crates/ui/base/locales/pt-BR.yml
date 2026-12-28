@@ -33,6 +33,7 @@ common:
   copied: Copiado
   open_in: "Abrir em"
   open_in_app: "Abrir no aplicativo da área de trabalho"
+  open_in_this_app: "Abrir neste aplicativo"
   open_in_browser: "Abrir no navegador"
   open_link: "Abrir link"
   copy_link: "Copiar link"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Algo deu errado: %{detail}"
   refused_org_no_sign_in: "%{name} solicita um login que o Rusty Teams ainda não consegue exibir aqui, então sua organização inicial está aberta"
   refused_org: "O login em %{name} não foi concluído, então sua organização inicial está aberta. Mude para %{name} novamente para tentar de novo."
+  personal_status_unavailable: "Ainda não disponível no Teams Free pessoal: status não alterado"
   personal_reaction_unavailable: "Ainda não disponível no Teams Free pessoal: reação não enviada"
   personal_delete_unavailable: "Ainda não disponível no Teams Free pessoal: mensagem não excluída"
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Sempre abrir arquivos do Word, PowerPoint e Excel em"
     office_detail: "Vale para este dispositivo. Pelo menu do arquivo ainda é possível abri-lo em outro lugar."
+    this_app: "Este aplicativo"
     desktop_app: "Aplicativo da área de trabalho"
     browser: "Navegador"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "O botão de mudo de um headset USB silencia a chamada. Desative se a chamada e o headset não coincidirem"
     noise_suppression: "Supressão de ruído"
     noise_suppression_detail: "Remove ruídos de fundo do seu microfone"
+    incoming_noise: "Supressão de ruído nas vozes recebidas"
+    incoming_noise_detail: "Remove ruídos de fundo das vozes que você ouve. Música e som do computador compartilhado ficam piores"
     off_in_music_mode: "Desativado enquanto o modo música estiver ligado"
     auto_framing: "Enquadramento automático"
     camera_in_use: "A câmera está em uso pela chamada"
@@ -549,6 +554,14 @@ settings:
     app_settings: "Configurações do aplicativo"
     app_settings_detail: "O comando \"teams\" pode ler e alterar as configurações deste dispositivo, como notificações, tema, idioma, região e verificação ortográfica. Ele também pode encerrar o aplicativo e instalar atualizações. Ele não pode alterar o que é permitido aqui"
     review: "Revisar antes de enviar"
+    local_attachments: "Enviar arquivos e imagens das pastas permitidas sem revisão"
+    local_warning: "Um agente enganado pode enviar arquivos privados em seu nome. Use uma pasta exclusiva. Quem pode gravar nela pode alterar o que é enviado."
+    allowed_folders: "Pastas permitidas"
+    folder_rules: "Inclui subpastas. Uma lista vazia sempre exige revisão. Caso contrário, a revisão deve estar desativada ou deve haver uma autorização temporária ativa."
+    add_folder: "Adicionar pasta"
+    invalid_folder: "Escolha uma pasta acessível. Pastas ocultas, locais confidenciais e raízes de unidades ficam de fora."
+    policy_not_saved: "As alterações estão ativas, mas não foi possível salvá-las. As permissões anteriores podem voltar após a reinicialização."
+    recent_sends: "Envios recentes sem revisão neste dispositivo"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"
     running: "Os agentes e o comando \"teams\" neste computador podem acessar o Rusty Teams"
@@ -736,6 +749,7 @@ calls:
     delete_read_only: Reuniões não podem ser excluídas no modo somente leitura.
     no_meeting_chat: O chat desta reunião não está disponível
     invite_failed: Não foi possível adicionar essa pessoa
+    merge_failed: "Não foi possível mesclar as chamadas. Tente novamente."
     no_peer: Esta chamada não pode ser estendida
     missed: Chamada perdida
     not_found: Não foi possível encontrar essa reunião
@@ -843,6 +857,46 @@ calls:
     list_view: "Exibição em lista"
     minimize_preview: "Minimizar visualização"
     expand_preview: "Expandir visualização"
+  breakout:
+    action_failed: "Não foi possível concluir."
+    add: "Adicionar sala"
+    announce: "Fazer um comunicado"
+    assign_few: "Atribuir %{count} pessoas automaticamente a cada sala"
+    assign_manually: "Atribuir pessoas a salas manualmente"
+    assign_many: "Atribuir %{count} pessoas automaticamente a cada sala"
+    assign_one: "Atribuir %{count} pessoa automaticamente a cada sala"
+    assign_range: "Atribuir automaticamente %{min} a %{max} pessoas a cada sala"
+    choose_own: "Permitir que as pessoas escolham suas próprias salas"
+    choose_room: "Selecionar uma sala"
+    close: "Fechar"
+    close_all: "Fechar Salas"
+    create: "Criar salas"
+    creating: "Estamos criando suas salas..."
+    default_name: "Sala %{number}"
+    delete: "Excluir"
+    delete_question: "Excluir \"%{name}\""
+    empty: "Esta sala está vazia"
+    how_many: "Quantas salas você precisa?"
+    intro: "Veja suas salas e configure-as da maneira desejada, tudo aqui."
+    is_closed: "Fechada"
+    is_open: "Aberta"
+    let_return: "Permitir que as pessoas voltem para a reunião principal"
+    load_failed: "Não podemos carregar informações sobre salas para sessão de grupo neste momento"
+    loading: "Informações da sala para sessão de grupo sendo carregadas"
+    move_people: "Mover automaticamente as pessoas para salas abertas"
+    open: "Abrir"
+    open_all: "Abrir Salas"
+    remove_all: "Remover salas"
+    remove_detail: "Isso excluirá todas as salas existentes."
+    remove_question: "Remover salas?"
+    rename: "Renomear"
+    settings: "Configurações das salas"
+    shuffle: "Ordem aleatória"
+    time_limit: "Definir um limite de tempo"
+    time_limit_detail: "Moveremos todos de volta para a reunião principal quando o tempo expirar."
+    title: "Salas para sessão de grupo"
+    tool: "Salas"
+    unassigned: "Não atribuído"
   chrome:
     video_call: Chamada de vídeo
     audio_call: Chamada de áudio
@@ -959,6 +1013,7 @@ calls:
     you_unavailable: "Você não está disponível"
     rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
     rooms_not_booked: "Reunião criada, mas nenhum calendário do Outlook a salvou, então as salas podem não estar reservadas. %{url}"
+    options_not_set: "Não foi possível definir todas as opções da reunião. Abra a reunião para verificá-las."
     optional_people: "Participantes opcionais"
     add_optional: "Adicionar participante opcional"
     reminder: "Lembrete"
@@ -1203,6 +1258,7 @@ calls:
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat da reunião"
     choice:
+      default: "Padrão"
       everyone: "Todos"
       in_meeting_only: "Somente durante a reunião"
       off: "Desativado"
@@ -1257,6 +1313,8 @@ calls:
     spotlight_all: "Destacar para todos"
     stop_spotlight: "Parar destaque"
     transfer_menu: "Transferir..."
+    merge_calls: "Mesclar chamadas"
+    merging_calls: "Mesclando chamadas..."
     turn_on_incoming_video: "Ativar vídeo de entrada"
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
@@ -1396,6 +1454,7 @@ calendar:
     my_calendars: Meus calendários
     outlook_groups: Grupos
     people_calendars: "Calendários das pessoas"
+    other_calendars: "Outros calendários"
     show_this_only: "Mostrar somente este"
     hide_calendar: "Ocultar este calendário"
     people_not_saved: "A alteração não foi salva na sua conta."
@@ -1702,6 +1761,8 @@ sidebar:
   mark_all_read: Marcar tudo como lido
   collapse_all: Recolher todas as seções
   hidden_teams: Equipes ocultas
+  shared_channel: "Canal compartilhado"
+  shared_with_other_orgs: "Este canal é compartilhado com membros de outras organizações"
   see_all_channels: Ver todos os canais
   see_fewer_channels: Ver menos canais
   loading_older: Carregando conversas mais antigas
@@ -1728,6 +1789,7 @@ sidebar:
   delete_section_title: "Excluir seção \"%{name}\"?"
   delete_section_detail: Os chats nela voltarão para Chats.
   new_channel: Novo canal
+  create_team: "Criar equipe"
   join_team: "Ingressar em uma equipe"
   new_message: Nova mensagem
   new_items: Novos itens
@@ -2010,6 +2072,7 @@ conversation:
     threads: "Threads"
     new: "Novo thread"
     send_to: "Enviar para: somente o thread"
+    send_to_both: "Enviar para: thread e chat"
     close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"
@@ -2538,6 +2601,7 @@ state:
     count_one: "%{count} resposta"
     count_other: "%{count} respostas"
     last_reply: "Última resposta %{time}"
+    replied_in_thread: "Resposta no thread:"
     from_one: "%{count} resposta de %{people}"
     from_other: "%{count} respostas de %{people}"
     two: "%{first} e %{second}"
@@ -2836,6 +2900,21 @@ card:
   more_actions: "Mais ações"
   not_supported: "Sem suporte neste aplicativo"
   add_app_unavailable: "Não há suporte para adicionar aplicativos"
+team_dialog:
+  creating: "Criando a equipe..."
+  title: "Criar uma equipe"
+  name: "Nome da equipe"
+  name_placeholder: "Dê um nome à sua equipe"
+  kind: "Que tipo de equipe será esta?"
+  private: "Privada: as pessoas precisam de permissão para entrar"
+  public: "Pública: qualquer pessoa da organização pode entrar"
+  name_length: "O nome da equipe pode ter até 256 caracteres."
+  name_link: "Links não são permitidos no nome da equipe"
+  failed: "Ocorreu um problema ao criar sua equipe. Tente novamente."
+  not_allowed: "Você não tem permissão para criar uma equipe"
+  name_refused: "Não foi possível criar a equipe com o nome escolhido. Tente novamente com outro nome."
+  limit_reached: "A equipe não foi criada porque você já atingiu o limite de equipes permitidas."
+  created_soon: "A equipe %{team} foi criada. Ela aparecerá na lista em breve."
 channel_dialog:
   channel_name: "Nome do canal"
   choose_type: "Escolher um tipo de canal"
@@ -2883,6 +2962,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Abrir em nova janela"
   new_window_thread: "Abrir conversa em nova janela"
+  not_sent: "Primeiro envie ou remova o arquivo, a mensagem de voz, a edição ou a resposta nesta janela."
   pop_in: "Voltar para a janela principal"
   pop_out: "Abrir chat em nova janela"
 emoji_popup:
@@ -3057,7 +3137,13 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
-  access_overview: "Visão geral do acesso (somente leitura)"
+  access_overview: "Gerenciar acesso"
+  access_people: "Pessoas"
+  access_groups: "Grupos"
+  access_links: "Links"
+  access_search: "Pesquisar nomes de exibição"
+  access_open_sharepoint: "Abrir no SharePoint"
+  access_no_match: "Nenhum resultado correspondente"
   access_upload_blocked: "Feche a visão geral de acesso antes de carregar arquivos."
   access_disclaimer: "Mostra as permissões de compartilhamento retornadas para sua conta. Os resultados podem estar incompletos, permissões herdadas podem faltar e links podem ter expirado. Nenhuma alteração é possível aqui."
   access_loading: "Carregando informações de acesso…"
@@ -3078,6 +3164,28 @@ shared_tab:
   access_embed: "Inserir"
   access_no_download: "Download bloqueado por este link"
   access_inherited: "Herdado"
+  upload_folder: "Pasta"
+  folder_incomplete: "%{name} não está completa, itens ausentes: %{count}"
+  folder_left_out: "Links, arquivos vazios e arquivos acima de 250 MB são ignorados"
+  folder_too_many_files: "A pasta tem mais de %{count} arquivos"
+  same_for_all: "Fazer o mesmo com todos os outros arquivos"
+  folder_color: "Cor da pasta"
+  color_yellow: "Amarelo"
+  color_red: "Vermelho"
+  color_orange: "Laranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Roxo"
+  color_pink: "Rosa"
+  color_gray: "Cinza"
+  color_light_red: "Vermelho-claro"
+  color_light_orange: "Laranja-claro"
+  color_light_green: "Verde-claro"
+  color_light_teal: "Turquesa-claro"
+  color_light_blue: "Azul-claro"
+  color_light_purple: "Roxo-claro"
+  color_light_pink: "Rosa-claro"
   folder_archive_download: "Baixar pasta (ZIP)"
   folder_archive_destination: "Escolha uma pasta para o ZIP (%{count} arquivos, %{size})"
   folder_archive_busy: "Um arquivo de pasta já está sendo preparado ou baixado."
@@ -3342,6 +3450,7 @@ errors:
     image_files: "cache de arquivos de imagem: %{error}"
     google_credentials: "não foi possível acessar as credenciais do Google Calendar no chaveiro do sistema operacional"
     poisoned: "bloqueio interno do banco de dados corrompido"
+    upload_lock: "não foi possível bloquear a fila de envio de arquivos"
   transcript:
     no_recording: "nenhuma gravação concluída no chat desta reunião"
     no_transcript: "a gravação não tem transcrição"

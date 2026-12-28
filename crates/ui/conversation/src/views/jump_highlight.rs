@@ -50,9 +50,16 @@ impl JumpHighlight {
 
 const JUMP_HIGHLIGHT_FPS: f32 = 30.;
 
+/// Marks the tint of a jump, for the layout checks.
+pub const JUMP_TINT_TAG: &str = "jump-highlight/tint";
+
 /// `shape` is the empty box to tint. With reduced motion the tint is just there.
 pub fn jump_tint(shape: Div, highlight: JumpHighlight, cx: &App) -> AnyElement {
-    let tint = shape.absolute().inset_0().bg(theme::accent().opacity(TINT));
+    let tint = shape
+        .debug_selector(|| JUMP_TINT_TAG.into())
+        .absolute()
+        .inset_0()
+        .bg(theme::accent().opacity(TINT));
     if cx.reduce_motion() {
         return tint.into_any_element();
     }

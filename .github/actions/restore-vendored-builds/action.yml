@@ -1,0 +1,53 @@
+name: Restore the vendored builds
+description: >-
+  Restores the built crates of vendor/ and the crates that use them. rust-cache leaves out every
+  crate of this repository, and webrtc-sys and gpui take minutes to build. Runs after rust-cache.
+  The job saves them on main.
+inputs:
+  paths:
+    description: >-
+      The build folders to keep, for this action and the save step. A vendored crate, or a crate
+      that uses one, that is not listed is built again in every run.
+    default: |
+      target/debug/build/deep_filter
+      target/debug/build/gpui-base
+      target/debug/build/gpui-component
+      target/debug/build/gpui-kit*
+      target/debug/build/gpui-pre
+      target/debug/build/gpui-pre-linux
+      target/debug/build/gpui-pre-platform
+      target/debug/build/gpui-pre-wgpu
+      target/debug/build/libwebrtc
+      target/debug/build/nokhwa*
+      target/debug/build/webrtc-sys*
+      target/debug/build/xim-ctext
+      target/debug/build/zed-xim
+outputs:
+  restored:
+    description: The key of the restored builds, empty when there were none.
+    value: ${{ steps.cache.outputs.cache-matched-key }}
+  key:
+    description: The key to save this run's builds under.
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+  paths:
+    description: The folders to save.
+    value: ${{ inputs.paths }}
+runs:
+  using: composite
+  steps:
+    # The newest builds of these vendored sources, workflow and actions. Cargo itself builds a
+    # crate again when its features or the crates it uses changed.
+    - name: Restore the builds
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.paths }}
+        key: vendored-${{ runner.os }}-${{ hashFiles('vendor/**', '.cargo/config.toml', '.github/workflows/test.yml', '.github/actions/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: vendored-${{ runner.os }}-${{ hashFiles('vendor/**', '.cargo/config.toml', '.github/workflows/test.yml', '.github/actions/**') }}-
+
+    # Cargo builds a crate again when its sources are newer than the build, and a checkout makes
+    # every file new.
+    - name: Date the sources before the builds
+      if: steps.cache.outputs.cache-matched-key != ''
+      shell: bash
+      run: find vendor -exec touch -d 2020-01-01 {} +

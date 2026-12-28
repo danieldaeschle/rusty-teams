@@ -622,6 +622,7 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    options_not_set: "No se pudieron establecer todas las opciones de la reunión. Abre la reunión para comprobarlas."
     err_repeat_until: "La serie no puede terminar antes de su primera reunión."
     recurring: "Periódica"
     repeat_every: "Repetir cada"
@@ -894,6 +895,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -1002,7 +1005,13 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
-  access_overview: "Resumen de acceso (solo lectura)"
+  access_overview: "Administrar acceso"
+  access_people: "Personas"
+  access_groups: "Grupos"
+  access_links: "Vínculos"
+  access_search: "Buscar nombres mostrados"
+  access_open_sharepoint: "Abrir en SharePoint"
+  access_no_match: "No hay resultados coincidentes"
   access_upload_blocked: "Cierra la vista general de acceso antes de cargar archivos."
   access_disclaimer: "Muestra los permisos de uso compartido devueltos a su cuenta. Los resultados pueden ser incompletos, faltar permisos heredados y haber vínculos caducados. Aquí no se pueden hacer cambios."
   access_loading: "Cargando información de acceso…"
@@ -1023,6 +1032,28 @@ shared_tab:
   access_embed: "Insertar"
   access_no_download: "Descarga bloqueada por este vínculo"
   access_inherited: "Heredado"
+  upload_folder: "Carpeta"
+  folder_incomplete: "%{name} no está completa, faltan elementos: %{count}"
+  folder_left_out: "Se omiten los vínculos, los archivos vacíos y los de más de 250 MB"
+  folder_too_many_files: "La carpeta tiene más de %{count} archivos"
+  same_for_all: "Hacer lo mismo con todos los demás archivos"
+  folder_color: "Color de carpeta"
+  color_yellow: "Amarillo"
+  color_red: "Rojo"
+  color_orange: "Naranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Morado"
+  color_pink: "Rosa"
+  color_gray: "Gris"
+  color_light_red: "Rojo claro"
+  color_light_orange: "Naranja claro"
+  color_light_green: "Verde claro"
+  color_light_teal: "Turquesa claro"
+  color_light_blue: "Azul claro"
+  color_light_purple: "Morado claro"
+  color_light_pink: "Rosa claro"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
@@ -1069,6 +1100,7 @@ proposal:
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+  not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
 members:
   participants: "Participantes"
   participants_count: "Participantes (%{count})"

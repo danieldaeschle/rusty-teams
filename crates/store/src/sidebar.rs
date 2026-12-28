@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 
 use crate::error::Result;
@@ -22,6 +23,7 @@ struct TeamRow {
     rights: TeamRights,
 }
 
+#[derive(Clone)]
 struct ChannelRow {
     channel: ChannelRecord,
     general: bool,
@@ -92,6 +94,17 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let shares: Vec<(String, String)> = connection
+            .prepare_cached("SELECT channel_id, team_id FROM channel_shares")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (channel_id, team_id) in shares {
+            let found = channel_rows.iter().find(|row| row.channel.id == channel_id);
+            if let Some(mut row) = found.filter(|row| row.channel.team_id != team_id).cloned() {
+                row.channel.team_id = team_id;
+                channel_rows.push(row);
+            }
+        }
         channel_rows.sort_by_cached_key(|row| {
             (
                 !row.general,
@@ -99,7 +112,7 @@ impl Store {
                 row.channel.id.clone(),
             )
         });
-        let mut mentions: HashMap<String, ChannelMentions> = connection
+        let mentions: HashMap<String, ChannelMentions> = connection
             .prepare_cached("SELECT channel_id, personal, channel, team FROM channel_mentions")?
             .query_map([], |row| {
                 Ok((
@@ -143,7 +156,7 @@ impl Store {
                     team.notifications
                         .insert(row.channel.id.clone(), row.notifications);
                 }
-                if let Some(found) = mentions.remove(&row.channel.id) {
+                if let Some(found) = mentions.get(&row.channel.id).cloned() {
                     team.mentions.insert(row.channel.id.clone(), found);
                 }
                 team.channels.push(row.channel);
@@ -175,8 +188,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -205,7 +218,8 @@ impl Store {
                         channel.notifications.level.key(),
                         channel.notifications.include_replies,
                         channel.substrate_group_id,
-                        channel.threaded
+                        channel.threaded,
+                        channel.external_members
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -253,6 +267,18 @@ impl Store {
         Ok(())
     }
 
+    pub fn channel_has_external_members(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        let found: Option<bool> = connection
+            .query_row(
+                "SELECT external_members FROM channel_layout WHERE channel_id = ?1",
+                [channel_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.unwrap_or(false))
+    }
+
     pub fn channel_substrate_group_id(&self, channel_id: &str) -> Result<Option<String>> {
         let connection = self.read()?;
         Ok(connection
@@ -288,6 +314,17 @@ impl Store {
         self.lock()?
             .execute("DELETE FROM teams WHERE id = ?1", [team_id])?;
         Ok(())
+    }
+
+    /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
+    pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached("SELECT threaded FROM channel_layout WHERE channel_id = ?1")?
+            .query_map(params![channel_id], |row| row.get::<_, bool>(0))?
+            .next()
+            .transpose()?
+            .unwrap_or(false))
     }
 
     /// The team's own thread id, which Teams' CSA routes take: the id of its General channel.
@@ -506,7 +543,39 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
 #[cfg(test)]
 mod tests {
     use super::{compare_names, folded_name, name_sort_key};
+    use crate::store::Store;
     use std::cmp::Ordering;
+
+    #[test]
+    fn a_channel_is_threaded_only_when_its_layout_says_so() {
+        use crate::models::{ChannelLayoutRecord, TeamLayoutRecord, TeamRights};
+        let store = Store::open_in_memory().unwrap();
+        let channel = |channel_id: &str, threaded| ChannelLayoutRecord {
+            channel_id: channel_id.into(),
+            general: false,
+            hidden: false,
+            tabs: Vec::new(),
+            notifications: Default::default(),
+            substrate_group_id: None,
+            threaded,
+            external_members: false,
+        };
+        assert!(
+            !store.channel_threaded("19:a").unwrap(),
+            "unknown: not threaded"
+        );
+        store
+            .replace_team_layout(&[TeamLayoutRecord {
+                team_id: "t".into(),
+                copy_blocked: false,
+                hidden: false,
+                rights: TeamRights::default(),
+                channels: vec![channel("19:a", true), channel("19:b", false)],
+            }])
+            .unwrap();
+        assert!(store.channel_threaded("19:a").unwrap());
+        assert!(!store.channel_threaded("19:b").unwrap());
+    }
 
     #[test]
     fn names_compare_like_a_person_reads_them() {

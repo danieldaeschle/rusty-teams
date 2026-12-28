@@ -183,6 +183,13 @@ static void on_registry_global(
     const char *friendly = node_desc ? node_desc : (node_nick ? node_nick : (node_name ? node_name : ""));
     const char *device_api = spa_dict_lookup(props, PW_KEY_DEVICE_API);
     const char *v4l2_path = spa_dict_lookup(props, "api.v4l2.path");
+    const char *object_path = spa_dict_lookup(props, "object.path");
+    if ((!v4l2_path || !v4l2_path[0]) && object_path && strncmp(object_path, "v4l2:", 5) == 0 && object_path[5] != '\0') {
+        v4l2_path = object_path + 5;
+        if (!device_api || !device_api[0]) {
+            device_api = "v4l2";
+        }
+    }
 
     state->cb(
         id,
@@ -472,11 +479,72 @@ static void on_stream_process(void *userdata) {
     h->api->pw_stream_queue_buffer(h->stream, latest);
 }
 
+static const struct spa_pod *raw_format(
+    struct spa_pod_builder *b,
+    struct spa_rectangle min_size,
+    struct spa_rectangle max_size,
+    uint32_t slowest_fps,
+    uint32_t fps,
+    uint32_t fastest_fps) {
+    struct spa_fraction def_fps = SPA_FRACTION(fps, 1);
+    struct spa_fraction min_fps = SPA_FRACTION(slowest_fps, 1);
+    struct spa_fraction max_fps = SPA_FRACTION(fastest_fps, 1);
+    return (const struct spa_pod *)spa_pod_builder_add_object(
+        b,
+        SPA_TYPE_OBJECT_Format,
+        SPA_PARAM_EnumFormat,
+        SPA_FORMAT_mediaType,
+        SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype,
+        SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format,
+        SPA_POD_CHOICE_ENUM_Id(
+            8,
+            SPA_VIDEO_FORMAT_NV12,
+            SPA_VIDEO_FORMAT_NV12,
+            SPA_VIDEO_FORMAT_I420,
+            SPA_VIDEO_FORMAT_YUY2,
+            SPA_VIDEO_FORMAT_BGRx,
+            SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_RGBx,
+            SPA_VIDEO_FORMAT_RGBA),
+        SPA_FORMAT_VIDEO_size,
+        SPA_POD_CHOICE_RANGE_Rectangle(&max_size, &min_size, &max_size),
+        SPA_FORMAT_VIDEO_framerate,
+        SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps));
+}
+
+static const struct spa_pod *mjpeg_format(
+    struct spa_pod_builder *b,
+    struct spa_rectangle min_size,
+    struct spa_rectangle max_size,
+    uint32_t slowest_fps,
+    uint32_t fps,
+    uint32_t fastest_fps) {
+    struct spa_fraction def_fps = SPA_FRACTION(fps, 1);
+    struct spa_fraction min_fps = SPA_FRACTION(slowest_fps, 1);
+    struct spa_fraction max_fps = SPA_FRACTION(fastest_fps, 1);
+    return (const struct spa_pod *)spa_pod_builder_add_object(
+        b,
+        SPA_TYPE_OBJECT_Format,
+        SPA_PARAM_EnumFormat,
+        SPA_FORMAT_mediaType,
+        SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype,
+        SPA_POD_Id(SPA_MEDIA_SUBTYPE_mjpg),
+        SPA_FORMAT_VIDEO_size,
+        SPA_POD_CHOICE_RANGE_Rectangle(&max_size, &min_size, &max_size),
+        SPA_FORMAT_VIDEO_framerate,
+        SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps));
+}
+
 struct rt_pw_stream_handle *rt_pw_stream_start(
     int pw_fd,
     const char *target_object,
     uint32_t max_width,
     uint32_t max_height,
+    uint32_t sensor_width,
+    uint32_t sensor_height,
     uint32_t fps,
     rt_pw_frame_cb frame_cb,
     rt_pw_error_cb error_cb,
@@ -547,52 +615,32 @@ struct rt_pw_stream_handle *rt_pw_stream_start(
     };
     api->pw_stream_add_listener(h->stream, &h->stream_listener, &stream_events, h);
 
-    uint8_t pod_buf[2048];
+    uint8_t pod_buf[4096];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
-    const struct spa_pod *params[2];
-    struct spa_rectangle def_size = SPA_RECTANGLE(max_width, max_height);
-    struct spa_rectangle min_size = SPA_RECTANGLE(320, 180);
-    struct spa_rectangle max_size = SPA_RECTANGLE(max_width, max_height);
-    struct spa_fraction def_fps = SPA_FRACTION(fps, 1);
-    struct spa_fraction min_fps = SPA_FRACTION(1, 1);
-    struct spa_fraction max_fps = SPA_FRACTION(fps > 60 ? fps : 60, 1);
-
-    params[0] = (const struct spa_pod *)spa_pod_builder_add_object(
-        &b,
-        SPA_TYPE_OBJECT_Format,
-        SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType,
-        SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype,
-        SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format,
-        SPA_POD_CHOICE_ENUM_Id(
-            8,
-            SPA_VIDEO_FORMAT_NV12,
-            SPA_VIDEO_FORMAT_NV12,
-            SPA_VIDEO_FORMAT_I420,
-            SPA_VIDEO_FORMAT_YUY2,
-            SPA_VIDEO_FORMAT_BGRx,
-            SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_RGBx,
-            SPA_VIDEO_FORMAT_RGBA),
-        SPA_FORMAT_VIDEO_size,
-        SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size),
-        SPA_FORMAT_VIDEO_framerate,
-        SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps));
-
-    params[1] = (const struct spa_pod *)spa_pod_builder_add_object(
-        &b,
-        SPA_TYPE_OBJECT_Format,
-        SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType,
-        SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype,
-        SPA_POD_Id(SPA_MEDIA_SUBTYPE_mjpg),
-        SPA_FORMAT_VIDEO_size,
-        SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size),
-        SPA_FORMAT_VIDEO_framerate,
-        SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps));
+    // The session manager takes the first one the camera has. Many USB cameras have HD only as MJPEG
+    // and raw pictures only small, in 4:3 or slow, so those come later. A faster rate than asked for
+    // comes after the asked one: each MJPEG picture is decoded. A camera that only has larger
+    // pictures than asked for comes last, and they are scaled down.
+    struct spa_rectangle smallest = SPA_RECTANGLE(320, 180);
+    struct spa_rectangle wanted = SPA_RECTANGLE(max_width, max_height);
+    struct spa_rectangle hd = SPA_RECTANGLE(SPA_MIN(max_width, 1280u), SPA_MIN(max_height, 720u));
+    struct spa_rectangle largest = SPA_RECTANGLE(sensor_width, sensor_height);
+    uint32_t smooth = SPA_MIN(fps, 24u);
+    uint32_t fastest = SPA_MAX(fps, 60u);
+    const struct spa_pod *params[] = {
+        raw_format(&b, wanted, wanted, smooth, fps, fps),
+        mjpeg_format(&b, wanted, wanted, smooth, fps, fps),
+        raw_format(&b, wanted, wanted, smooth, fps, fastest),
+        mjpeg_format(&b, wanted, wanted, smooth, fps, fastest),
+        raw_format(&b, hd, wanted, smooth, fps, fps),
+        mjpeg_format(&b, hd, wanted, smooth, fps, fps),
+        raw_format(&b, hd, wanted, smooth, fps, fastest),
+        mjpeg_format(&b, hd, wanted, smooth, fps, fastest),
+        raw_format(&b, smallest, wanted, 1, fps, fastest),
+        mjpeg_format(&b, smallest, wanted, 1, fps, fastest),
+        raw_format(&b, smallest, largest, 1, fps, fastest),
+        mjpeg_format(&b, smallest, largest, 1, fps, fastest),
+    };
 
     if (api->pw_stream_connect(
             h->stream,
@@ -600,7 +648,7 @@ struct rt_pw_stream_handle *rt_pw_stream_start(
             PW_ID_ANY,
             (enum pw_stream_flags)(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS),
             params,
-            2) < 0) {
+            SPA_N_ELEMENTS(params)) < 0) {
         spa_hook_remove(&h->stream_listener);
         api->pw_stream_destroy(h->stream);
         api->pw_core_disconnect(h->core);

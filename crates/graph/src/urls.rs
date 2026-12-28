@@ -230,6 +230,13 @@ pub fn drive_item(drive_id: &str, item_id: &str) -> String {
     )
 }
 
+pub fn drive_item_for_color(drive_id: &str, item_id: &str) -> String {
+    format!(
+        "{}?$select=id,name,eTag,folder,webUrl,parentReference,sharepointIds",
+        drive_item(drive_id, item_id)
+    )
+}
+
 pub fn drive_item_copy(drive_id: &str, item_id: &str) -> String {
     format!("{}/copy", drive_item(drive_id, item_id))
 }
@@ -296,6 +303,15 @@ pub fn channels(team_id: &str) -> String {
         "{GRAPH}/v1.0/teams/{}/channels?$select=id,displayName,membershipType",
         segment(team_id)
     )
+}
+
+/// The teams the user is in, and those that only host a shared channel the user is in.
+pub fn associated_teams() -> String {
+    format!("{GRAPH}/v1.0/me/teamwork/associatedTeams")
+}
+
+pub fn incoming_channels(team_id: &str) -> String {
+    format!("{GRAPH}/v1.0/teams/{}/incomingChannels", segment(team_id))
 }
 
 pub fn channel_description(team_id: &str, channel_id: &str) -> String {

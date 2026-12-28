@@ -8,9 +8,12 @@ pub mod downloads;
 pub mod format;
 pub mod frame_log;
 pub mod fuzzy;
+pub mod graphics_wake;
 pub mod image_clipboard;
 pub mod image_view_math;
 pub mod inline_image;
+#[cfg(windows)]
+pub mod installed_app;
 pub mod link_handler;
 #[cfg(target_os = "linux")]
 pub mod linux_desktop;
@@ -32,6 +35,8 @@ pub mod os_version;
 mod peer_user;
 pub mod print_page;
 pub mod regional;
+#[cfg(windows)]
+mod registry;
 pub mod release_feed;
 pub mod release_signature;
 pub mod runtime;

@@ -144,6 +144,18 @@ async fn the_camera_shows_whichever_announced_stream_id_teams_sends() {
                 counters.clone(),
             );
         }
+        // On a busy machine the first connection alone can take longer than the ten looks below.
+        for _ in 0..150 {
+            if collect_stats(&receiver, &[])
+                .await
+                .inbound_video
+                .iter()
+                .any(|stream| stream.last_packet_ms > 0.)
+            {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
         for _ in 0..10 {
             sleep(Duration::from_millis(200)).await;
             let inbound = collect_stats(&receiver, &[]).await.inbound_video;

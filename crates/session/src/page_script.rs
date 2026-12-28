@@ -27,7 +27,7 @@ impl Session {
     /// Reads the Teams Free page's ready token and account name. Bearers stay in the page.
     pub async fn personal_sign_in(&self) -> Result<PersonalSignIn> {
         self.ensure_live()?;
-        let body = format!("return await {PERSONAL_SIGN_IN_EXPRESSION};");
+        let body = format!("return await {};", *PERSONAL_SIGN_IN_EXPRESSION);
         let value = self
             .run_page_script(App::Personal, &body, &json!({}), false)
             .await?;

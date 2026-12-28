@@ -613,6 +613,14 @@ impl Browser {
         self.ensure_tabs_locked().await
     }
 
+    /// The PID and the `.app` of our browser while it runs without a window, on macOS.
+    pub fn windowless_app(&self) -> Option<(u32, std::path::PathBuf)> {
+        if self.mode() != Mode::Headless {
+            return None;
+        }
+        self.inner.launcher.app_bundle()
+    }
+
     pub fn is_visible_managed(&self) -> bool {
         self.inner.config.mode_file.exists() && self.mode() == Mode::Visible
     }
@@ -830,7 +838,7 @@ impl Browser {
     /// token in page storage (used by consumer authz inside the page). Bearers never leave the
     /// page (ADR 0031).
     pub async fn personal_sign_in(&self, tab: &Tab) -> PersonalSignIn {
-        let expression = PERSONAL_SIGN_IN_EXPRESSION;
+        let expression = PERSONAL_SIGN_IN_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
                 self.inner.timeouts.probe,

@@ -29,9 +29,9 @@ pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_controls, call_notice, find_panel, group_name, group_picture, message_actions,
-    message_context_menu, message_row, pin_banner, post_card, proposal_card, recap_tab,
-    thread_post,
+    call_controls, call_notice, find_panel, group_name, group_picture, jump_highlight,
+    message_actions, message_context_menu, message_row, pin_banner, post_card, proposal_card,
+    recap_tab, thread_post,
 };
 pub(crate) use app_conversation::views::{
     chat_pop_out, conversation, forward_dialog, quick_view_pane,
@@ -46,7 +46,7 @@ pub(crate) use app_sidebar::views::{
 pub(crate) use app_ui_kit::widgets;
 #[cfg(test)]
 pub(crate) use app_ui_kit::{reaction_proposal_pill, settings_rows};
-pub(crate) use app_viewers::views::{image_viewer, lightbox, text_viewer};
+pub(crate) use app_viewers::views::{document_page, image_viewer, lightbox, text_viewer};
 pub(crate) use app_widgets::views::{
     actions, app_hooks, avatar, custom_keys, shortcuts, title_bar,
 };

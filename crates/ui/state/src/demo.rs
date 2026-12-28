@@ -162,6 +162,8 @@ const DEMO_TEAMS: [(&str, &str, [&str; 3]); 4] = [
 ];
 const DEMO_TEAM_ORDER: [&str; 4] = ["demo-team-2", "demo-team-1", "demo-team-3", "demo-team-4"];
 const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
+/// A channel of Product that is shared with Platform.
+const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
 const DEMO_HIDDEN_CHANNEL: &str = "demo-channel-3-3";
 const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     ("demo-channel-1-2", mentions(2, 0, 0)),
@@ -623,7 +625,7 @@ pub fn mention_candidates(
             app_id: app.app_id,
             name: app.name,
             description: app.short_description,
-            icon_url: app.small_image_url,
+            icon_url: app.icon_url,
         })
         .filter(|candidate| matches(candidate.display_name()));
     bot.into_iter()
@@ -879,6 +881,10 @@ pub fn translations(message_ids: &[String]) -> Vec<Translation> {
 
 pub fn channel_read_until(channel_id: &str) -> Option<DateTime<Utc>> {
     (channel_id == PINNED_CHANNEL).then(|| at(0, 11, 0))
+}
+
+pub fn chat_read_until(chat_id: &str) -> Option<DateTime<Utc>> {
+    (chat_id == UNREAD_CHAT).then(|| at(0, 8, 0))
 }
 
 pub fn first_unread(conversation_id: &str) -> Option<String> {
@@ -1299,6 +1305,14 @@ pub fn seed(store: &Store) {
             });
         }
     }
+    channels.push(ChannelRecord {
+        id: DEMO_SHARED_CHANNEL.to_owned(),
+        team_id: "demo-team-2".to_owned(),
+        name: "Partner projects".to_owned(),
+        membership_type: Some("shared".to_owned()),
+        last_message_at: Some(at(0, 11, 20)),
+        unread: false,
+    });
     for channel in channels.iter_mut().filter(|channel| {
         DEMO_CHANNEL_MENTIONS
             .iter()
@@ -1307,6 +1321,7 @@ pub fn seed(store: &Store) {
         channel.unread = true;
     }
     let _ = store.upsert_channels(&channels);
+    let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
@@ -1321,7 +1336,11 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
+    let _ = store.upsert_messages(&partner_channel_messages());
     let _ = store.upsert_messages(&threads_channel_messages());
+    // Jonas sent this reply to the channel as well, so it is a post of the channel too.
+    let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
+    let _ = store.mark_shared_replies(UNREAD_CHAT, &["u2-r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.upsert_messages(&meeting_link_messages());
@@ -1750,6 +1769,7 @@ fn message(
         subject: None,
         call_event_json: None,
         importance: Default::default(),
+        shared_in_main: false,
     }
 }
 
@@ -2167,7 +2187,7 @@ fn bot_app() -> ChatApp {
         name: BOT_APP_NAME.to_owned(),
         short_description: Some("Finds and updates wiki pages from the chat.".to_owned()),
         bot_ids: vec![BOT_ID.to_owned()],
-        small_image_url: None,
+        icon_url: None,
         accent_color: None,
         web_application_resource: None,
         valid_domains: Vec::new(),
@@ -2806,6 +2826,12 @@ fn unread_messages() -> Vec<MessageRecord> {
             at(1, 17, 26),
             "<p>I sent the list this morning.</p>",
         ),
+        (
+            "u2-r3",
+            mara,
+            at(0, 12, 20),
+            "<p>IT has the list. They start with the first ten today.</p>",
+        ),
     ]
     .map(|(id, sender, time, html)| {
         message(UNREAD_CHAT, id, Some("u2"), sender, time, html, "[]", false)
@@ -2902,6 +2928,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
                     threaded: channel.id == DEMO_THREADS_CHANNEL,
+                    external_members: channel.id == DEMO_SHARED_CHANNEL,
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()
@@ -2931,6 +2958,36 @@ const ROLLOUT_REPLIES: [(&str, &str); 12] = [
     (PRIYA_ID, "Rollback steps are in the runbook."),
     (LEA_ID, "All green from QA. Go for Friday."),
 ];
+
+fn partner_channel_messages() -> Vec<MessageRecord> {
+    let post = |id: &str, sender, minute, html: &str| {
+        let time = at(0, 11, minute);
+        message(
+            DEMO_SHARED_CHANNEL,
+            id,
+            None,
+            sender,
+            time,
+            html,
+            "[]",
+            false,
+        )
+    };
+    vec![
+        post(
+            "p1",
+            (MARA_ID, "Mara Lindqvist"),
+            5,
+            "<p>The shared plan for the pilot is in the Files tab.</p>",
+        ),
+        post(
+            "p2",
+            (TOBIAS_ID, "Tobias Klein"),
+            20,
+            "<p>Thanks, we will add our dates this week.</p>",
+        ),
+    ]
+}
 
 fn channel_messages() -> Vec<MessageRecord> {
     let channel = "demo-channel-1-1";
@@ -3596,6 +3653,25 @@ pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) 
             event.organizer_address = event.organizer_name.as_deref().and_then(address_for_name);
         }
     }
+}
+
+/// Adds the team a user of the demo creates and returns its General channel.
+pub fn create_team(store: &Store, name: &str) -> String {
+    let team_id = format!("demo-created-team-{}", Utc::now().timestamp_micros());
+    let channel_id = format!("{team_id}-general");
+    let _ = store.upsert_teams(&[TeamRecord {
+        id: team_id.clone(),
+        name: name.to_owned(),
+    }]);
+    let _ = store.upsert_channels(&[ChannelRecord {
+        id: channel_id.clone(),
+        team_id,
+        name: "General".to_owned(),
+        membership_type: None,
+        last_message_at: None,
+        unread: false,
+    }]);
+    channel_id
 }
 
 pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {

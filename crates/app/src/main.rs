@@ -22,6 +22,8 @@ mod linux_browser;
 mod linux_park;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
+mod mac_open_browser;
+#[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod quit;
 mod sign_out;
@@ -438,6 +440,7 @@ fn main() {
     #[cfg(windows)]
     if !arguments.demo {
         console_starter::keep_beside_app();
+        app_base::installed_app::keep_version();
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if arguments.no_window {

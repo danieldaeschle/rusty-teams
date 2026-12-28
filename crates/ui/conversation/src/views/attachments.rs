@@ -12,8 +12,8 @@ use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
 use super::widgets::{icon, menu_icon, symbol};
-use crate::app_state::open_file;
 use crate::data::Directory;
+use crate::documents::open_file;
 use crate::downloads::{self, DownloadState};
 use crate::format;
 use crate::inline_video;
@@ -170,7 +170,11 @@ fn image_view(
                 div()
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
-                    .child(tr("attachments.loading_image")),
+                    .child(tr(if directory.image_failed(&image.url) {
+                        "image_viewer.unavailable"
+                    } else {
+                        "attachments.loading_image"
+                    })),
             )
             .into_any_element();
     };
@@ -362,6 +366,7 @@ fn file_view(
 ) -> AnyElement {
     let badge = file_badge(card.kind, FILE_BADGE_SIZE);
     let url = card.open_url.clone();
+    let name = card.name.clone();
     let preview_file = actions.map(|actions| actions.preview.clone());
     let state = actions
         .and_then(|actions| actions.states.get(index))
@@ -449,7 +454,7 @@ fn file_view(
                 .as_ref()
                 .is_some_and(|preview| preview(index, window, cx))
             {
-                open_file(&url, cx)
+                open_file(&url, &name, cx)
             }
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

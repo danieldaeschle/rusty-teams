@@ -79,6 +79,7 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
         files,
         link_preview: None,
         importance: Default::default(),
+        share_in_main: false,
     }
 }
 

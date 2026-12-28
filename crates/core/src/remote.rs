@@ -26,8 +26,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -76,8 +77,23 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -290,6 +306,15 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
+    }
+
     async fn move_library_item(
         &self,
         _parent: &DriveFolder,
@@ -354,7 +379,12 @@ pub trait Remote {
         Err(FolderDownloadApiError::Unsupported)
     }
 
-    async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
+    async fn create_folder(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+        _rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
     }
 
@@ -692,6 +722,17 @@ pub trait Remote {
         Err(Error::Unsupported("chat service reactions"))
     }
 
+    /// The feed of a Threads channel as the Teams web client reads it: the ids of the replies that
+    /// were also sent to the channel (Graph does not tell) and the follow and read state of each
+    /// thread on the page.
+    async fn channel_feed(
+        &self,
+        _team_thread_id: &str,
+        _channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Err(Error::Unsupported("the channel feed"))
+    }
+
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
         Err(Error::Unsupported("link previews"))
     }
@@ -935,6 +976,10 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session())
             .channel_members(channel_id)
@@ -947,6 +992,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))
@@ -1453,6 +1513,15 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
+    }
+
     async fn move_library_item(
         &self,
         parent: &DriveFolder,
@@ -1523,8 +1592,13 @@ impl Remote for Graph {
             .map_err(FolderDownloadApiError::Operation)
     }
 
-    async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
-        Ok(Graph::create_folder(self, parent, name).await?)
+    async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
+        Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
     }
 
     async fn find_folder_item(
@@ -1964,6 +2038,16 @@ impl Remote for Graph {
                 newest_message_id,
                 page_size,
             )
+            .await?)
+    }
+
+    async fn channel_feed(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Ok(Pins::new(self.session())
+            .channel_feed(team_thread_id, channel_id)
             .await?)
     }
 

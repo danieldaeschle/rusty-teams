@@ -224,6 +224,15 @@ pub struct CardText {
     pub monospace: bool,
 }
 
+impl CardText {
+    /// Code keeps its lines: `wrap` and `maxLines` only cut running text.
+    pub fn has_code(&self) -> bool {
+        self.spans
+            .iter()
+            .any(|span| matches!(span, Span::CodeBlock { .. }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardImage {
     pub url: String,
@@ -1383,8 +1392,8 @@ fn is_bold_weight(weight: &str) -> bool {
     weight.eq_ignore_ascii_case("bolder") || weight.eq_ignore_ascii_case("bold")
 }
 
-/// Card images load without a click, so they may not reach plain http, this machine or the local network.
-pub(crate) fn is_remote_image_url(url: &str) -> bool {
+/// Pictures of cards and invites load without a click, so they may not reach plain http, this machine or the local network.
+pub fn is_remote_image_url(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
