@@ -192,10 +192,11 @@ impl Composer {
         }
     }
 
-    fn is_known(&self, place: &str, cx: &App) -> bool {
+    pub(super) fn is_known(&self, place: &str, cx: &App) -> bool {
         let id = place.split(THREAD_MARK).next().unwrap_or(place);
         let state = self.app.read(cx);
-        selection_for_or_store(&state.sidebar, &state.store, id).is_some()
+        id == teams_core::NOTES_CHAT_ID
+            || selection_for_or_store(&state.sidebar, &state.store, id).is_some()
     }
 
     /// Whether files wait in a chat that is not open here, or behind an edit.
@@ -389,7 +390,11 @@ impl Composer {
         let has_storable_draft = self.storable_draft(cx).is_some();
         self.write_draft_now(DraftWrite::Delete(old_id.to_owned()), cx);
         if kept_target_draft {
-            if has_storable_draft || self.has_attachments(cx) || self.editing.is_some() {
+            if has_storable_draft
+                || self.has_attachments(cx)
+                || self.keeps_voice()
+                || self.editing.is_some()
+            {
                 self.conversation_id = Some(new_id.to_owned());
                 self.preserve_stored_draft = Some(new_id.to_owned());
             }

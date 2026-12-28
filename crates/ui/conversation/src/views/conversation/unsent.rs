@@ -37,7 +37,7 @@ impl ConversationView {
         unsent
             || composer.has_uncommitted_start(cx)
             || composer.has_files_elsewhere(cx)
-            || composer.has_voice_clip()
+            || composer.has_voice_clip(cx)
             || self.has_unsent_reply(cx)
             || self.send_in_flight()
             || self.has_draft_pending()
@@ -64,7 +64,7 @@ impl ConversationView {
             || !self.saving_edits.is_empty()
             || !self.scheduled_in_flight.is_empty()
             || self.has_unsent_reply(cx)
-            || composer.has_voice_clip()
+            || composer.has_voice_clip(cx)
             || composer.has_content_without_draft(cx)
             || composer.has_uncommitted_start(cx)
             || composer.has_files_elsewhere(cx)

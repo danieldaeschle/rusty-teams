@@ -28,8 +28,8 @@ pub(super) enum Voice {
 
 impl Composer {
     /// A clip is recorded, being sent, or was not sent. No draft holds it.
-    pub fn has_voice_clip(&self) -> bool {
-        self.voice.is_some() || !self.unsent_voice.is_empty()
+    pub fn has_voice_clip(&self, cx: &App) -> bool {
+        self.voice.is_some() || self.unsent_voice.keys().any(|id| self.is_known(id, cx))
     }
 
     /// Chats only, as in Teams, and not while something else is written or edited.

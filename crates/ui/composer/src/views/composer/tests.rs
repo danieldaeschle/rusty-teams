@@ -421,6 +421,9 @@ mod keys {
                 composer.rekey_conversation("new", "a", false, cx);
                 composer.set_conversation("a", window, cx);
                 assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                composer.rekey_conversation("a", "new", true, cx);
+                assert_eq!(composer.conversation_id.as_deref(), Some("new"));
+                composer.rekey_conversation("new", "a", true, cx);
                 composer.voice = Some(Voice::Sending);
                 let turn = composer.voice_turn;
                 composer.set_conversation("b", window, cx);
@@ -430,10 +433,17 @@ mod keys {
                 for _ in 0..2 {
                     composer.set_conversation("a", window, cx);
                     assert!(matches!(composer.voice, Some(Voice::Kept(_))));
-                    assert!(composer.has_voice_clip());
                     composer.set_conversation("b", window, cx);
                     assert!(composer.voice.is_none());
                 }
+                assert!(!composer.has_voice_clip(cx), "its chat is gone");
+                composer.app.update(cx, |state, _| {
+                    state.sidebar.chats = vec![store::ChatRecord {
+                        id: "a".into(),
+                        ..Default::default()
+                    }]
+                });
+                assert!(composer.has_voice_clip(cx));
             });
         });
     }
