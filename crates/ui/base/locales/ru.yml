@@ -44,6 +44,7 @@ notice:
   generic_detail: "Что-то пошло не так: %{detail}"
   refused_org_no_sign_in: "%{name} запрашивает вход, который Rusty Teams пока не может здесь отобразить, поэтому открыта ваша домашняя организация"
   refused_org: "Вход в %{name} не завершился, поэтому открыта ваша домашняя организация. Переключитесь на %{name} еще раз, чтобы повторить попытку."
+  personal_status_unavailable: "Пока недоступно в личной версии Teams Free: статус не изменён"
   personal_reaction_unavailable: "Пока недоступно в личной версии Teams Free: реакция не отправлена"
   personal_delete_unavailable: "Пока недоступно в личной версии Teams Free: сообщение не удалено"
   personal_reply_unavailable: "Пока недоступно в личной версии Teams Free: можно отправлять только обычные сообщения чата"
@@ -1398,6 +1399,7 @@ calendar:
     my_calendars: Мои календари
     outlook_groups: Группы
     people_calendars: "Календари людей"
+    other_calendars: "Другие календари"
     show_this_only: "Только этот календарь"
     hide_calendar: "Скрыть этот календарь"
     people_not_saved: "Изменение не сохранено в вашей учетной записи."
@@ -2013,6 +2015,7 @@ conversation:
     threads: "Цепочки"
     new: "Новая цепочка"
     send_to: "Отправить в: только цепочка"
+    send_to_both: "Отправить в: цепочка и чат"
     close: "Закрыть цепочку"
   header:
     back_to_channel: Назад к каналу

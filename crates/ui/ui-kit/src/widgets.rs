@@ -283,7 +283,8 @@ pub fn page_header_with_note(title: &str, note: Option<AnyElement>) -> Div {
                 .child(
                     div()
                         .min_w_0()
-                        .when(note.is_some(), |title| title.flex_none())
+                        .when(note.is_some(), |title| title.flex_none().max_w_full())
+                        .debug_selector(|| "page-header-title".to_owned())
                         .truncate()
                         .child(title.to_owned()),
                 )
@@ -315,11 +316,11 @@ mod tests {
     use gpui_kit::component::time_field::{TimeField, TimeFieldState};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext,
-        VisualTestContext, Window, WindowOptions, div,
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, TestAppContext, VisualTestContext, Window, WindowOptions, div, px,
     };
 
-    use super::{date_field, format, time_field};
+    use super::{date_field, format, page_header_with_note, time_field};
 
     struct Fields(Entity<DatePickerState>, Entity<TimeFieldState>);
 
@@ -329,6 +330,33 @@ mod tests {
                 .child(DatePicker::new(&self.0))
                 .child(TimeField::new(&self.1))
         }
+    }
+
+    struct NarrowHeader;
+
+    impl Render for NarrowHeader {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let note = div().min_w_0().truncate().child("42 of 120");
+            let buttons = div()
+                .debug_selector(|| "buttons".into())
+                .flex_none()
+                .size(px(96.));
+            let title = "Conversation ".repeat(6);
+            div()
+                .w(px(220.))
+                .child(page_header_with_note(&title, Some(note.into_any_element())).child(buttons))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_long_title_beside_a_note_stays_clear_of_the_buttons(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| NarrowHeader);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let title = cx.debug_bounds("page-header-title").unwrap();
+        let buttons = cx.debug_bounds("buttons").unwrap();
+        assert!(title.right() <= buttons.left(), "{title:?} {buttons:?}");
+        assert!(buttons.right() <= px(220.), "{buttons:?}");
     }
 
     #[gpui_kit::test]

@@ -539,6 +539,7 @@ fn text_view(text: &CardText, id: &str, cx: &App) -> AnyElement {
             None => element,
         })
         .map(|element| match (text.wrap, text.max_lines) {
+            _ if text.has_code() => element,
             (false, _) => element
                 .whitespace_nowrap()
                 .overflow_hidden()

@@ -332,6 +332,8 @@ mod ffi {
             target_object: *const c_char,
             max_width: u32,
             max_height: u32,
+            sensor_width: u32,
+            sensor_height: u32,
             fps: u32,
             frame_cb: RtPwFrameCb,
             error_cb: RtPwErrorCb,
@@ -512,6 +514,7 @@ impl PipeWireCamera {
         let target_cstr =
             CString::new(target_str).map_err(|_| "invalid PipeWire node name".to_owned())?;
         let (max_width, max_height) = (quality.capture_width(), quality.capture_height());
+        let sensor_height = quality.largest_sensor_height();
         let state = Arc::new(SharedStreamState {
             latest: Mutex::new((None, None)),
             notify: Condvar::new(),
@@ -524,6 +527,8 @@ impl PipeWireCamera {
                 target_cstr.as_ptr(),
                 max_width,
                 max_height,
+                sensor_height * 16 / 9,
+                sensor_height,
                 CAPTURE_FPS,
                 on_stream_frame,
                 on_stream_error,

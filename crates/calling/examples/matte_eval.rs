@@ -1,5 +1,6 @@
 //! Scores the person matte against a portrait matting set with true alphas (PPM-100 layout: `<dir>/fg/*.jpg`, `<dir>/alpha/*.png`).
-//! Usage: matte_eval <out_dir> <set_dir>... [--model mediapipe-256x144|pp-portrait-320x192] [--gpu] [--shots N] [--limit N] [--motion]
+//! Usage: matte_eval <out_dir> <set_dir>... [--model mediapipe-256x144|pp-portrait-320x192|vision-balanced|vision-fast] [--gpu] [--shots N] [--limit N] [--motion]
+//! The two Vision models run on macOS only and ignore `--gpu`.
 //! `--motion` moves the person over a room backdrop and scores a mask that arrives K frames late, stale and propagated.
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -12,8 +13,10 @@ use calling::mask::Mask;
 use calling::matte::{Matte, Planes, RefineSettings, refine_with, tighten_edges};
 use calling::motion::{LumaGrid, propagate};
 use calling::segmentation::FixedSegmenter;
-use calling::segmentation::model::{MEDIAPIPE, ModelSpec, PP_HUMANSEG};
+use calling::segmentation::model::{MEDIAPIPE, PP_HUMANSEG};
 use calling::segmentation::runtime::Device;
+#[cfg(target_os = "macos")]
+use calling::segmentation::vision::{FixedVision, Quality};
 use image::imageops::FilterType;
 use libwebrtc::native::yuv_helper::i420_to_abgr;
 use libwebrtc::video_frame::I420Buffer;
@@ -172,7 +175,7 @@ fn settings() -> RefineSettings {
     }
 }
 
-fn matte_of(segmenter: &mut FixedSegmenter, rgba: &[u8]) -> (Matte, f64, f64) {
+fn matte_of(segmenter: &mut dyn MaskInference, rgba: &[u8]) -> (Matte, f64, f64) {
     let camera = i420_from_rgba(rgba, WIDTH, HEIGHT);
     let started = Instant::now();
     let mut mask = segmenter
@@ -186,7 +189,7 @@ fn matte_of(segmenter: &mut FixedSegmenter, rgba: &[u8]) -> (Matte, f64, f64) {
     (matte, infer_ms, started.elapsed().as_secs_f64() * 1000.)
 }
 
-fn score(segmenter: &mut FixedSegmenter, sample: &Sample) -> (Score, Matte) {
+fn score(segmenter: &mut dyn MaskInference, sample: &Sample) -> (Score, Matte) {
     let (matte, infer_ms, refine_ms) = matte_of(segmenter, &sample.rgba);
     let band = edge_band(&sample.truth);
     let (mut squared, mut edge_squared, mut edge_count, mut absolute) = (0f64, 0f64, 0usize, 0f64);
@@ -381,7 +384,7 @@ fn guided(mask: &Mask) -> Mask {
     }
 }
 
-fn motion_eval(segmenter: &mut FixedSegmenter, spec: ModelSpec, all: &[Sample]) {
+fn motion_eval(segmenter: &mut dyn MaskInference, model: &str, all: &[Sample]) {
     let rows = SPEEDS.len() * DELAYS.len();
     let mut errors = vec![[0f64; METHODS.len()]; rows];
     let mut propagate_ms = 0f64;
@@ -428,7 +431,7 @@ fn motion_eval(segmenter: &mut FixedSegmenter, spec: ModelSpec, all: &[Sample]) 
     let count = all.len().max(1) as f64;
     println!(
         "{} {} images, motion edge_mse x1000 (band = old and new edge), propagate {:.2} ms",
-        spec.name,
+        model,
         all.len(),
         propagate_ms / propagations.max(1) as f64
     );
@@ -447,6 +450,26 @@ fn motion_eval(segmenter: &mut FixedSegmenter, spec: ModelSpec, all: &[Sample]) 
     }
 }
 
+fn segmenter(model: &str, gpu: bool) -> Box<dyn MaskInference> {
+    #[cfg(target_os = "macos")]
+    if let Some(quality) = [Quality::Balanced, Quality::Fast]
+        .into_iter()
+        .find(|quality| quality.name() == model)
+    {
+        return Box::new(FixedVision(quality));
+    }
+    let spec = [MEDIAPIPE, PP_HUMANSEG]
+        .into_iter()
+        .find(|spec| spec.name == model)
+        .unwrap_or_else(|| panic!("unknown --model {model}"));
+    let device = if gpu {
+        Device::Gpu
+    } else {
+        Device::Cpu { threads: 4 }
+    };
+    Box::new(FixedSegmenter::new(spec, device).expect("model"))
+}
+
 fn main() {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     let flag = |arguments: &mut Vec<String>, name: &str| -> Option<usize> {
@@ -463,10 +486,7 @@ fn main() {
             arguments.remove(position);
             name
         });
-    let spec: ModelSpec = [MEDIAPIPE, PP_HUMANSEG]
-        .into_iter()
-        .find(|spec| Some(spec.name) == model.as_deref())
-        .unwrap_or(MEDIAPIPE);
+    let model = model.unwrap_or_else(|| MEDIAPIPE.name.to_owned());
     let gpu = arguments
         .iter()
         .position(|argument| argument == "--gpu")
@@ -482,25 +502,21 @@ fn main() {
     let out = PathBuf::from(arguments.first().expect("out dir"));
     let sets: Vec<PathBuf> = arguments[1..].iter().map(PathBuf::from).collect();
     std::fs::create_dir_all(&out).expect("out dir");
-    let mut segmenter = FixedSegmenter::new(
-        spec,
-        if gpu {
-            Device::Gpu
-        } else {
-            Device::Cpu { threads: 4 }
-        },
-    )
-    .expect("model");
+    let mut segmenter = segmenter(&model, gpu);
     let all = samples(&sets);
+    // Vision loads its model in the first request, which is not the time of a mask.
+    if let Some(sample) = all.first() {
+        matte_of(&mut *segmenter, &sample.rgba);
+    }
     if motion {
-        motion_eval(&mut segmenter, spec, &all[..all.len().min(limit)]);
+        motion_eval(&mut *segmenter, &model, &all[..all.len().min(limit)]);
         return;
     }
     let mut total = Score::default();
     let mut lines = vec!["name,mse,edge_mse,sad,flicker,infer_ms,refine_ms".to_owned()];
     let count = all.len().min(limit);
     for (index, sample) in all.iter().take(limit).enumerate() {
-        let (result, matte) = score(&mut segmenter, sample);
+        let (result, matte) = score(&mut *segmenter, sample);
         lines.push(format!(
             "{},{:.3},{:.3},{:.2},{:.3},{:.2},{:.2}",
             sample.name,
@@ -525,7 +541,7 @@ fn main() {
     let mean = |value: f64| value / count.max(1) as f64;
     println!(
         "{} {count} images: mse {:.2} edge_mse {:.2} sad {:.1} flicker {:.2} infer {:.1} ms refine {:.1} ms",
-        spec.name,
+        model,
         mean(total.mse),
         mean(total.edge_mse),
         mean(total.sad),

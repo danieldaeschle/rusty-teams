@@ -117,6 +117,30 @@ async fn a_reply_in_a_chat_thread_goes_to_the_thread() {
 }
 
 #[tokio::test]
+async fn a_reply_to_thread_and_chat_is_flagged_and_marked() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let extras = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    let mut sent = Vec::new();
+    for root in [Some("1700"), None] {
+        let message = engine
+            .send_message_with_extras(CHAT, "<p>yes</p>", root, &[], &extras)
+            .await
+            .unwrap();
+        sent.push(message.message_id);
+    }
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts[0].0, format!("{CHAT};messageid=1700"));
+    assert_eq!(posts[0].3["isSharedInMain"], true);
+    assert!(posts[1].3.get("isSharedInMain").is_none(), "not a reply");
+    let shared = engine.store().shared_reply_ids(CHAT).unwrap();
+    assert_eq!(shared.into_iter().collect::<Vec<_>>(), sent[..1]);
+}
+
+#[tokio::test]
 async fn a_first_voice_message_makes_the_chat_before_the_upload() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, small_pages());
@@ -414,6 +438,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         files: Vec::new(),
         importance: None,
         links_json: None,
+        share_in_main: false,
     };
 
     let sent = engine

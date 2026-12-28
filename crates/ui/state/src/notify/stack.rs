@@ -301,16 +301,22 @@ impl ToastStack {
         }
     }
 
-    pub fn note_newer_post(&mut self, conversation_id: &str) {
+    pub fn note_newer_post(&mut self, incoming: &Incoming) {
         self.toasts
             .iter_mut()
-            .filter(|toast| toast.conversation_id == conversation_id)
+            .filter(|toast| toast.conversation_id == incoming.conversation_id)
+            // A tag mention is told late: it can be older than the post that is answered.
+            .filter(|toast| {
+                toast
+                    .message_at
+                    .is_none_or(|answered| answered <= incoming.created_at)
+            })
             .filter_map(|toast| toast.answering.as_mut())
             .for_each(|answering| answering.newer_posts = true);
     }
 
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
-        self.note_newer_post(&incoming.conversation_id);
+        self.note_newer_post(incoming);
         // The newest card: an older one of the same channel may have been kept for a reply.
         if let Some(existing) = self.toasts.iter_mut().rfind(|toast| {
             toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
@@ -693,6 +699,24 @@ mod tests {
         assert!(stack.push(&older, now).bundled);
         let toast = stack.get_mut(id).unwrap();
         assert_eq!((toast.message_id.as_str(), toast.count), ("newer", 2));
+    }
+
+    #[test]
+    fn an_older_post_that_comes_late_is_not_newer_than_the_answered_one() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let answered = incoming("channel", true);
+        let id = stack.push(&answered, now).id;
+        stack.get_mut(id).unwrap().answering = Some(Answering::default());
+        let newer_posts = |stack: &mut ToastStack, seconds: i64| {
+            let mut post = incoming("channel", false);
+            post.created_at = answered.created_at + chrono::TimeDelta::seconds(seconds);
+            stack.note_newer_post(&post);
+            let toast = stack.get_mut(id).unwrap();
+            toast.answering.as_ref().unwrap().newer_posts
+        };
+        assert!(!newer_posts(&mut stack, -2));
+        assert!(newer_posts(&mut stack, 2));
     }
 
     #[test]

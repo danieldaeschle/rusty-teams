@@ -265,14 +265,28 @@ impl ConversationView {
             return;
         }
         self.recap.expiry_days = expiry_days(&cached_expiry(app, &conversation_id), Utc::now());
-        let recordings = app.store.saved_recordings(&conversation_id, None);
-        let occurrences: Vec<Occurrence> = recordings
-            .unwrap_or_default()
-            .into_iter()
-            .take(EXPIRY_OCCURRENCES)
-            .map(occurrence_of_call)
-            .collect();
-        self.load_expiry(&occurrences, cx);
+        let store = app.store.clone();
+        let generation = self.recap.generation;
+        cx.spawn(async move |this, cx| {
+            let occurrences: Vec<Occurrence> = cx
+                .background_spawn(async move {
+                    store
+                        .saved_recordings(&conversation_id, None)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .take(EXPIRY_OCCURRENCES)
+                        .map(occurrence_of_call)
+                        .collect()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if generation == this.recap.generation {
+                    this.load_expiry(&occurrences, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The chat's recording lines and recap cards say when a recording expires; the value comes

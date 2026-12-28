@@ -44,6 +44,7 @@ notice:
   generic_detail: "Algo deu errado: %{detail}"
   refused_org_no_sign_in: "%{name} solicita um login que o Rusty Teams ainda não consegue exibir aqui, então sua organização inicial está aberta"
   refused_org: "O login em %{name} não foi concluído, então sua organização inicial está aberta. Mude para %{name} novamente para tentar de novo."
+  personal_status_unavailable: "Ainda não disponível no Teams Free pessoal: status não alterado"
   personal_reaction_unavailable: "Ainda não disponível no Teams Free pessoal: reação não enviada"
   personal_delete_unavailable: "Ainda não disponível no Teams Free pessoal: mensagem não excluída"
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
@@ -1398,6 +1399,7 @@ calendar:
     my_calendars: Meus calendários
     outlook_groups: Grupos
     people_calendars: "Calendários das pessoas"
+    other_calendars: "Outros calendários"
     show_this_only: "Mostrar somente este"
     hide_calendar: "Ocultar este calendário"
     people_not_saved: "A alteração não foi salva na sua conta."
@@ -2013,6 +2015,7 @@ conversation:
     threads: "Threads"
     new: "Novo thread"
     send_to: "Enviar para: somente o thread"
+    send_to_both: "Enviar para: thread e chat"
     close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"

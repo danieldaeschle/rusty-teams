@@ -21,7 +21,7 @@ use super::LadderSegmenter;
 #[cfg(target_os = "macos")]
 use crate::blur::MaskInference;
 #[cfg(target_os = "macos")]
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// A mask may take this long and still leave a frame at 30 fps.
 const BUDGET: Duration = Duration::from_millis(15);
@@ -34,7 +34,7 @@ const JPEG_QUALITY: u8 = 85;
 /// The Vision quality levels we use, best mask first. `accurate` is left out:
 /// it is meant for photos, not for a live frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Quality {
+pub enum Quality {
     Balanced,
     Fast,
 }
@@ -47,7 +47,7 @@ impl Quality {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Quality::Balanced => "vision-balanced",
             Quality::Fast => "vision-fast",
@@ -137,7 +137,7 @@ impl Policy {
 
 /// Whether the mask covers anyone. An empty mask is not a person, and the
 /// model gets to answer for it: the room must never show through.
-fn has_person(mask: &Mask) -> bool {
+pub fn has_person(mask: &Mask) -> bool {
     mask.values.iter().any(|&value| value >= 0.5)
 }
 
@@ -280,6 +280,19 @@ impl MaskInference for VisionSegmenter {
             Some(quality) => quality.name(),
             None => self.fallback.model(),
         }
+    }
+}
+
+/// One Vision quality alone, without the step-down and without the model behind it, so a
+/// measurement shows what Vision does. A mask that holds nobody is returned as it is.
+#[cfg(target_os = "macos")]
+pub struct FixedVision(pub Quality);
+
+#[cfg(target_os = "macos")]
+impl MaskInference for FixedVision {
+    fn infer(&mut self, frame: I420Buffer) -> Result<Mask> {
+        apple::mask(&frame, self.0)
+            .map_err(|error| Error::Webrtc(format!("segmentation: apple vision: {error}")))
     }
 }
 

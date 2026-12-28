@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::{MessageScope, SearchHit, Store};
+use store::{ChatRecord, MessageScope, SearchHit, Store};
 use teams_core::needs_email_lookup;
 use teams_core::substrate_search::{
     QueryRequest, QueryResults, QueryScope, SearchPerson, SearchSession, Suggestions,
@@ -16,8 +16,8 @@ use teams_core::substrate_search::{
 use super::search_page_filters::{Filters, Kind, Place};
 use super::search_page_images::{CARD_GAP, FoundPicture, found_pictures, picture_card};
 use super::switcher::{
-    Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, message_results,
-    stored_candidate,
+    Candidate, MessageResult, SwitcherEvent, candidate_avatar, candidates_from, chat_candidate,
+    message_results, stored_candidate,
 };
 use super::switcher_meetings::{found_meetings, in_order, known_meetings, meeting_row};
 use super::switcher_parts::{
@@ -68,6 +68,9 @@ pub struct SearchPageView {
     filters: Filters,
     candidates: Vec<(String, Candidate)>,
     conversations: HashMap<String, (String, Selection)>,
+    /// Hidden chats of the results, which only Teams knows.
+    fetched_chats: HashMap<String, ChatRecord>,
+    asked_chats: HashSet<String>,
     people_index: PeopleIndex,
     local: Vec<Candidate>,
     local_messages: Vec<MessageResult>,
@@ -124,6 +127,8 @@ impl SearchPageView {
             filters: Filters::default(),
             candidates: Vec::new(),
             conversations: HashMap::new(),
+            fetched_chats: HashMap::new(),
+            asked_chats: HashSet::new(),
             people_index,
             local: Vec::new(),
             local_messages: Vec::new(),
@@ -215,6 +220,7 @@ impl SearchPageView {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.asked_chats.clear();
         self.server = Suggestions::default();
         self.local.clear();
         self.local_messages.clear();
@@ -455,6 +461,7 @@ impl SearchPageView {
         self.server.files.extend(answer.files.items);
         self.server.events.extend(answer.events.items);
         self.add_stored_conversations(cx);
+        self.load_hidden_chats(cx);
         self.load_photos(cx);
         self.load_pictures(cx);
     }
@@ -471,12 +478,52 @@ impl SearchPageView {
             if self.conversations.contains_key(id) {
                 continue;
             }
-            if let Some((title, candidate)) = stored_candidate(state, id) {
+            let fetched = || {
+                let chat = self.fetched_chats.get(id)?;
+                Some(chat_candidate(chat, state.directory.me.as_ref()))
+            };
+            if let Some((title, candidate)) = stored_candidate(state, id).or_else(fetched) {
                 let place = (title.clone(), candidate.selection.clone());
                 self.conversations.insert(id.clone(), place);
                 self.candidates.push((title, candidate));
             }
         }
+    }
+
+    /// The results name a chat by its id alone. Without its title they cannot be shown.
+    fn load_hidden_chats(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.app.read(cx).engine.clone() else {
+            return;
+        };
+        let messages = self.server.messages.iter();
+        let ids = messages
+            .map(|message| &message.conversation_id)
+            .chain(self.server.chats.iter().map(|chat| &chat.thread_id));
+        let mut unknown = Vec::new();
+        for id in ids {
+            if !self.conversations.contains_key(id) && self.asked_chats.insert(id.clone()) {
+                unknown.push(id.clone());
+            }
+        }
+        if unknown.is_empty() {
+            return;
+        }
+        let receiver = runtime::spawn(async move { engine.chats_outside_the_list(unknown).await });
+        cx.spawn(async move |this, cx| {
+            let chats = receiver.await.unwrap_or_default();
+            this.update(cx, |view, cx| view.add_hidden_chats(chats, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn add_hidden_chats(&mut self, chats: Vec<ChatRecord>, cx: &mut Context<Self>) {
+        let chats = chats.into_iter().map(|chat| (chat.id.clone(), chat));
+        self.fetched_chats.extend(chats);
+        self.add_stored_conversations(cx);
+        self.load_photos(cx);
+        self.load_pictures(cx);
+        cx.notify();
     }
 
     fn load_photos(&self, cx: &mut Context<Self>) {
@@ -1259,10 +1306,19 @@ mod tests {
         assert_eq!(shown(cx, SearchTab::People), ["Cleo Budget"]);
 
         view.update(cx, |view, cx| {
+            let found = chat("unknown", "group", "Left behind", &["Dan"]);
+            view.add_hidden_chats(vec![found], cx);
+            let messages = view.messages();
+            let message = messages.iter().find(|message| message.key().1 == "x");
+            assert_eq!(message.unwrap().conversation, "Left behind");
+        });
+        assert_eq!(shown(cx, SearchTab::Messages), ["1", "2", "old", "x"]);
+
+        view.update(cx, |view, cx| {
             view.apply_teams(None, cx);
             assert_eq!(view.status, Status::Failed);
         });
-        assert_eq!(shown(cx, SearchTab::Messages).len(), 3, "nothing is lost");
+        assert_eq!(shown(cx, SearchTab::Messages).len(), 4, "nothing is lost");
     }
 
     #[gpui_kit::test]

@@ -148,6 +148,15 @@ pub async fn presences(
     transport: &PersonalCookieTransport,
     user_ids: &[String],
 ) -> ChatResult<Vec<UserPresence>> {
+    let entries = accounts_of(transport, user_ids).await?;
+    Ok(parse_presences(&Value::Array(entries)))
+}
+
+/// The service's entry of every person, with their right mri.
+pub(super) async fn accounts_of(
+    transport: &PersonalCookieTransport,
+    user_ids: &[String],
+) -> ChatResult<Vec<Value>> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::Presence)?;
     let mris: Vec<String> = user_ids.iter().flat_map(|id| possible_mris(id)).collect();
     let mut entries = Vec::new();
@@ -158,7 +167,7 @@ pub async fn presences(
     }
     let entries = existing_accounts(&mris, entries);
     remember_found(&entries);
-    Ok(parse_presences(&Value::Array(entries)))
+    Ok(entries)
 }
 
 /// Asks the host that answered last, then the others while the page gets no answer (status 0): a
