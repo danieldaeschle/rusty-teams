@@ -1303,7 +1303,11 @@ impl ConversationView {
                 }
             }
             SharedCommand::Retry => self.load_library(cx),
-            SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
+            SharedCommand::ToggleNewFolder => {
+                if !window.has_active_dialog(cx) {
+                    self.toggle_new_folder(window, cx);
+                }
+            }
             SharedCommand::NewDocument(kind) => {
                 if !window.has_active_dialog(cx) {
                     self.create_library_document(kind, window, cx);
@@ -3985,6 +3989,7 @@ fn open_new_link_dialog(
         let on_click = submit.clone();
         let on_enter = submit;
         let cancel_view = view.clone();
+        let escape_view = view.clone();
         let cancel = Button::new("library-new-link-cancel")
             .label(tr("common.cancel"))
             .on_click(move |_, window, cx| {
@@ -4015,6 +4020,7 @@ fn open_new_link_dialog(
             )
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(move |_, window, cx| on_enter(window, cx))
+            .on_cancel(move |_, _, cx| !escape_view.read(cx).access_overview_active(cx))
     });
     first_input.update(cx, |input, cx| input.focus(window, cx));
 }
@@ -5111,6 +5117,19 @@ mod tests {
                     panic!("listing")
                 };
                 let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                // A normal New Link dialog remains available, and a retained
+                // Access command cannot replace it before it is dismissed.
+                view.run_shared(SharedCommand::NewLink, window, cx);
+                assert!(window.has_active_dialog(cx));
+                view.run_shared(
+                    SharedCommand::AccessOverview(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(!view.access_overview_active(cx));
+                view.run_shared(SharedCommand::ToggleNewFolder, window, cx);
+                assert!(!view.shared.new_folder_open);
+                window.close_dialog(cx);
                 view.open_name_input(None, window, cx);
                 let input = view.new_folder_input.clone().unwrap();
                 input.update(cx, |input, cx| {
