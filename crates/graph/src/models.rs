@@ -332,7 +332,20 @@ pub struct Tag {
 pub struct Channel {
     pub id: String,
     pub display_name: String,
+    #[serde(default, deserialize_with = "membership_type")]
     pub membership_type: Option<String>,
+}
+
+/// Graph names a shared channel `unknownFutureValue` unless a request asks for later enum values:
+/// `shared` is the only one behind that sentinel.
+fn membership_type<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let kind = Option::<String>::deserialize(deserializer)?;
+    Ok(kind.map(|kind| match kind.as_str() {
+        "unknownFutureValue" => "shared".to_owned(),
+        _ => kind,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

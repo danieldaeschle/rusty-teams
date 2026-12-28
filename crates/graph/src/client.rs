@@ -72,6 +72,14 @@ impl Graph {
             .await
     }
 
+    pub async fn associated_teams(&self) -> Result<Vec<Team>> {
+        self.get_all(
+            &urls::associated_teams(),
+            Scope::graph("Team.ReadBasic.All"),
+        )
+        .await
+    }
+
     pub async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         self.get_all(&urls::team_tags(team_id), Scope::graph("TeamworkTag.Read"))
             .await

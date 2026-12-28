@@ -930,31 +930,36 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// Teams the user is not in, but has shared channels of. When they cannot be read, the ones
-    /// known from before stay as they are.
+    /// Teams the user is not in, but has shared channels of, from Teams' own list and from Graph:
+    /// each may know a team the other does not. When one of them cannot be read, the teams known
+    /// from before stay as they are.
     async fn channel_only_teams(&self, joined: &[String]) -> ChannelOnlyTeams {
-        let stored = || {
-            let ids = self.store.meta(META_CHANNEL_ONLY_TEAMS).ok().flatten();
-            ids.and_then(|ids| serde_json::from_str(&ids).ok())
-                .unwrap_or_default()
-        };
-        let Some(source) = &self.folder_source else {
-            return ChannelOnlyTeams::default();
-        };
-        let mut listed = match source.team_listing().await {
-            Ok(listed) => listed,
-            Err(error) => {
-                self.report(format!("cannot list teams with shared channels: {error}"));
-                return ChannelOnlyTeams {
-                    ids: stored(),
-                    listed: Vec::new(),
-                };
+        let mut listed = Vec::new();
+        let mut failed = false;
+        if let Some(source) = &self.folder_source {
+            match source.team_listing().await {
+                Ok(teams) => listed = teams,
+                Err(error) => {
+                    failed = true;
+                    self.report(format!("cannot list teams with shared channels: {error}"));
+                }
             }
-        };
+        }
         listed.retain(|team| {
             team.channel_only && !team.channels.is_empty() && !joined.contains(&team.id)
         });
-        let ids: Vec<String> = listed.iter().map(|team| team.id.clone()).collect();
+        failed |= !self.add_associated_teams(joined, &mut listed).await;
+        let mut ids: Vec<String> = listed.iter().map(|team| team.id.clone()).collect();
+        if failed {
+            let stored: Vec<String> = (self.store.meta(META_CHANNEL_ONLY_TEAMS).ok().flatten())
+                .and_then(|ids| serde_json::from_str(&ids).ok())
+                .unwrap_or_default();
+            for id in stored {
+                if !ids.contains(&id) && !joined.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
         let json = serde_json::to_string(&ids).unwrap_or_default();
         if let Err(error) = self.store.set_meta(META_CHANNEL_ONLY_TEAMS, &json) {
             self.report(format!(
@@ -962,6 +967,71 @@ impl<R: Remote> SyncEngine<R> {
             ));
         }
         ChannelOnlyTeams { ids, listed }
+    }
+
+    /// Adds the teams Graph associates with the user that are not in `listed` yet, with their
+    /// shared channels. `false` when not all of them could be read.
+    async fn add_associated_teams(
+        &self,
+        joined: &[String],
+        listed: &mut Vec<chatsvc::ListedTeam>,
+    ) -> bool {
+        let report = |error: Error| {
+            self.report(format!("cannot list teams with shared channels: {error}"));
+        };
+        let mut teams = match self.remote.associated_teams().await {
+            Ok(teams) => teams,
+            Err(error) => {
+                report(error);
+                return false;
+            }
+        };
+        let left = self.left_team_ids();
+        teams.retain(|team| {
+            !joined.contains(&team.id)
+                && !left.contains_key(&team.id)
+                && !listed.iter().any(|known| known.id == team.id)
+        });
+        if teams.is_empty() {
+            return true;
+        }
+        let ids: Vec<String> = teams.iter().map(|team| team.id.clone()).collect();
+        let listings = match self.remote.channels_for_teams(&ids).await {
+            Ok(listings) => listings,
+            Err(error) => {
+                report(error);
+                return false;
+            }
+        };
+        let mut complete = true;
+        for (team, listing) in teams.into_iter().zip(listings) {
+            let channels = match listing {
+                Ok(channels) => channels,
+                Err(error) => {
+                    complete = false;
+                    report(error);
+                    continue;
+                }
+            };
+            // The user is in the team only through shared channels: nothing else can be opened.
+            let channels: Vec<_> = (channels.into_iter())
+                .filter(|channel| channel.membership_type.as_deref() == Some("shared"))
+                .map(|channel| chatsvc::ListedChannel {
+                    id: channel.id,
+                    name: channel.display_name,
+                    membership_type: "shared".to_owned(),
+                })
+                .collect();
+            if !channels.is_empty() {
+                listed.push(chatsvc::ListedTeam {
+                    id: team.id,
+                    name: team.display_name,
+                    channel_only: true,
+                    channels,
+                });
+            }
+        }
+        complete
     }
 
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {

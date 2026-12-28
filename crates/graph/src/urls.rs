@@ -298,6 +298,11 @@ pub fn channels(team_id: &str) -> String {
     )
 }
 
+/// The teams the user is in, and those that only host a shared channel the user is in.
+pub fn associated_teams() -> String {
+    format!("{GRAPH}/v1.0/me/teamwork/associatedTeams")
+}
+
 pub fn channel_description(team_id: &str, channel_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/teams/{}/channels/{}?$select=description",

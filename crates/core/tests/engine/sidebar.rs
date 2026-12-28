@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration};
-use graph::{Chat, Message};
+use graph::{Chat, Message, Team};
 use serde_json::json;
 use store::{ChannelLayoutRecord, ChannelRecord, Store, TeamLayoutRecord, TeamRecord};
 use teams_core::{CoreEvent, RemotePage, SyncConfig, SyncEngine};
@@ -1384,6 +1384,26 @@ async fn shared_channels_of_a_team_the_user_is_not_in_are_listed() {
         1,
         "a joined team comes from Graph, before {before:?}"
     );
+}
+
+#[tokio::test]
+async fn a_host_team_only_graph_knows_is_listed_with_its_shared_channel() {
+    let fake = Arc::new(Fake::default());
+    fake.associated.lock().unwrap().push(Team {
+        id: "group-host".to_owned(),
+        display_name: "Partner team".to_owned(),
+    });
+    let engine = engine_with(&fake, SyncConfig::default());
+
+    engine.refresh_sidebar_full().await.unwrap();
+    let sidebar = engine.sidebar().unwrap();
+    let team = (sidebar.teams.iter())
+        .find(|team| team.team.name == "Partner team")
+        .expect("the host team is listed");
+    let channels: Vec<&str> = (team.channels.iter())
+        .map(|channel| channel.name.as_str())
+        .collect();
+    assert_eq!(channels, ["Hosted"]);
 }
 
 #[tokio::test]
