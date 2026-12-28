@@ -240,6 +240,9 @@ pub(super) async fn on_stats(
         let quality = s
             .quality_tracker
             .observe(std::time::Instant::now(), &sample);
+        s.voice_bitrate
+            .observe(std::time::Instant::now(), &snapshot.health);
+        s.voice_bitrate.apply(&s.current.peer, timeline);
         if !s.local_video.camera_on() {
             s.bitrate_governor.reset();
             s.last_bitrate_cap_error = None;

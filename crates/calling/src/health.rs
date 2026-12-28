@@ -197,6 +197,17 @@ pub struct HealthCounters {
     pub round_trip_ms: f64,
     pub outbound_loss_percent: f64,
     pub limitation: Limitation,
+    /// `limitation` names the processor when both are short.
+    pub video_lacks_bandwidth: bool,
+    /// What the other side says about our sound; none before its first report.
+    pub voice_report: Option<VoiceReport>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VoiceReport {
+    pub loss_percent: f64,
+    /// How many reports there were. It stands still when no new one comes.
+    pub reports: u64,
 }
 
 #[derive(Default)]
@@ -274,9 +285,16 @@ pub fn health_from_stats(stats: &[RtcStats]) -> (HealthCounters, TransportDetail
                         counters.video_height.max(outbound.outbound.frame_height);
                     let limitation = limitation_of(outbound.outbound.quality_limitation_reason);
                     counters.limitation = counters.limitation.max_with(limitation);
+                    counters.video_lacks_bandwidth |= limitation == Limitation::Bandwidth;
                 }
             }
             RtcStats::RemoteInboundRtp(remote) => {
+                if remote.stream.kind == "audio" {
+                    counters.voice_report = Some(VoiceReport {
+                        loss_percent: remote.remote_inbound.fraction_lost * 100.,
+                        reports: remote.remote_inbound.round_trip_time_measurements,
+                    });
+                }
                 counters.outbound_loss_percent = counters
                     .outbound_loss_percent
                     .max(remote.remote_inbound.fraction_lost * 100.);

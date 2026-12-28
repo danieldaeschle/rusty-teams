@@ -159,6 +159,7 @@ use crate::video_receive::{
     ReceiveChange, SourceRequester, VideoCounters, VideoReceive, spawn_video_pump,
 };
 use crate::video_send::{LocalVideo, SendSource, VideoMode, line_sends};
+use crate::voice_bitrate::VoiceBitrate;
 use crate::whiteboard;
 
 const END_CALLBACK_WAIT: Duration = Duration::from_secs(4);
