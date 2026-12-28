@@ -44,7 +44,7 @@ pub use calendar_accounts::{
     save_calendar_accounts, set_outlook_calendar_access, update_calendar_accounts,
 };
 pub use calendar_cache::CachedCalendarEvent;
-pub use discarded_uploads::DiscardedUpload;
+pub use discarded_uploads::{DiscardedUpload, StagedUpload};
 pub use draft_sync::DraftSync;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
