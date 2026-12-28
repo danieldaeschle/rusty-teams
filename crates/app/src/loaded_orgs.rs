@@ -777,7 +777,7 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
             assert!(home.read(cx).org_needs_sign_in(&guest));
-            home.update(cx, |state, cx| state.switch_org(&guest, None, cx));
+            home.update(cx, |state, cx| state.switch_org(&guest, cx));
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -1049,7 +1049,7 @@ mod tests {
             assert!(notice.text.contains("Fabrikam"), "{}", notice.text);
             home.update(cx, |state, cx| {
                 state.dismiss_notice(cx);
-                state.switch_org(&guest, None, cx);
+                state.switch_org(&guest, cx);
             });
         });
         cx.run_until_parked();

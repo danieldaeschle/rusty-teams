@@ -113,7 +113,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
 }
 
 fn switch_to(from: &Entity<AppState>, org: &Org, cx: &mut TestAppContext) {
-    from.update(cx, |state, cx| state.switch_org(org, None, cx));
+    from.update(cx, |state, cx| state.switch_org(org, cx));
     cx.run_until_parked();
 }
 

@@ -119,23 +119,19 @@ impl AppState {
             .any(|org| self.org_needs_sign_in(org))
     }
 
-    /// Switches the window to `org` in place. `open_conversation` opens that chat once the org has loaded.
-    pub fn switch_org(
-        &mut self,
-        org: &Org,
-        open_conversation: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.orgs.is_active(org) && open_conversation.is_none() {
+    /// Switches the window to `org` in place.
+    pub fn switch_org(&mut self, org: &Org, cx: &mut Context<Self>) {
+        if self.orgs.is_active(org) {
             return;
         }
         cx.emit(AppEvent::Org(OrgRequest::Show {
             org: org.clone(),
-            open: open_conversation.map(|id| OpenTarget::Conversation(id.to_owned())),
+            open: None,
         }));
     }
 
-    /// Switches the window to `org` and opens the message a notification stands for.
+    /// Switches the window to `org` and opens the message a notification stands for once the org
+    /// knows its chat.
     pub fn switch_org_to_message(
         &mut self,
         org: &Org,
@@ -158,7 +154,7 @@ impl AppState {
             return;
         }
         if let Some(home) = self.orgs.list.iter().find(|org| !org.guest).cloned() {
-            self.switch_org(&home, None, cx);
+            self.switch_org(&home, cx);
         }
     }
 

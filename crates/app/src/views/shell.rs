@@ -555,7 +555,12 @@ impl AppShell {
                         conversation_id,
                         message_id,
                     } = event;
-                    if !crate::agent_api::open_in_home_org(&this.state, conversation_id, cx) {
+                    if !crate::agent_api::open_in_home_org(
+                        &this.state,
+                        conversation_id,
+                        message_id,
+                        cx,
+                    ) {
                         this.open_message(conversation_id, message_id, cx);
                     }
                 },
