@@ -890,6 +890,70 @@ fn a_chat_window_with_a_file_outlives_its_org(cx: &mut TestAppContext) {
     assert!(cx.windows().contains(&guest), "no draft holds the file");
 }
 
+/// The button in the header of a chat window.
+#[gpui_kit::test]
+fn a_chat_goes_back_to_the_main_window_without_losing_a_file(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    for with_file in [true, false] {
+        select(&running.home, NOTES, cx);
+        let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        popped
+            .update(cx, |_, window, cx| {
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| {
+                    composer.focus(window, cx);
+                    if with_file {
+                        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                        composer.add_paths(vec![file], window, cx);
+                    }
+                });
+            })
+            .unwrap();
+        VisualTestContext::from_window(popped, cx).simulate_input("plan");
+        popped
+            .update(cx, |_, window, cx| {
+                conversation.update(cx, |conversation, cx| {
+                    conversation.return_to_main_window(window, cx)
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let shown = if with_file { NOTES } else { OPEN_CHAT };
+        assert_eq!(cx.windows().contains(&popped), with_file);
+        assert_eq!(shown_conversation(&running, cx).as_deref(), Some(shown));
+        let in_front = main.update(cx, |_, window, _| window.is_window_active());
+        assert_eq!(in_front.unwrap(), !with_file);
+        let store = running.home.read_with(cx, |state, _| state.store.clone());
+        assert_eq!(store.draft(OPEN_CHAT).unwrap().unwrap().preview, "plan");
+        if with_file {
+            let file_stays = conversation.read_with(cx, |conversation, cx| {
+                conversation.composer().read(cx).has_unstored_content(cx)
+            });
+            assert!(file_stays);
+            assert!(conversation.read_with(cx, |conversation, _| conversation.says_not_sent()));
+            popped
+                .update(cx, |_, window, cx| {
+                    let composer = conversation.read(cx).composer().clone();
+                    composer.update(cx, |composer, cx| {
+                        let mut without_file = composer.unsent(cx).unwrap();
+                        without_file.files.clear();
+                        composer.restore(&without_file, window, cx)
+                    });
+                })
+                .unwrap();
+            cx.run_until_parked();
+            let said = conversation.read_with(cx, |conversation, _| conversation.says_not_sent());
+            assert!(!said, "nothing keeps the window any more");
+            store.delete_draft(OPEN_CHAT).unwrap();
+            popped
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_link_clicked_in_a_chat_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
     let running = running_app(cx);

@@ -2950,6 +2950,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Abrir em nova janela"
   new_window_thread: "Abrir conversa em nova janela"
+  not_sent: "Primeiro envie ou remova o arquivo, a mensagem de voz, a edição ou a resposta nesta janela."
   pop_in: "Voltar para a janela principal"
   pop_out: "Abrir chat em nova janela"
 emoji_popup:

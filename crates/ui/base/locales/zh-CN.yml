@@ -2950,6 +2950,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
+  not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:

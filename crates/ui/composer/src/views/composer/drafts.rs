@@ -296,6 +296,14 @@ impl Composer {
         }
     }
 
+    /// Whether the stored draft holds all of the text now. An unchanged one is not written again.
+    pub fn store_all_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let unchanged = !self.has_unsaved_draft()
+            && self.composed_text.is_none()
+            && self.synced_draft == Some(content_without_card(self.storable_draft(cx)));
+        unchanged || self.save_draft_now(cx)
+    }
+
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
@@ -360,10 +368,15 @@ impl Composer {
 
     /// Whether there is something that the stored draft leaves out, such as a file or an edit.
     pub fn has_unstored_content(&self, cx: &App) -> bool {
+        self.draft_key().is_some() && self.has_unsaved_draft() || self.has_content_without_draft(cx)
+    }
+
+    /// Whether there is something that no stored draft can hold, also after the next save.
+    pub fn has_content_without_draft(&self, cx: &App) -> bool {
         if self.draft_key().is_none() {
             return !self.is_empty(cx);
         }
-        self.has_unsaved_draft() || self.tray.has_chips()
+        self.tray.has_chips()
     }
 
     /// Shows the draft that another view stored, unless something was changed here since.

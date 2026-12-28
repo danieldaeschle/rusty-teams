@@ -2950,6 +2950,7 @@ chat_menu:
 chat_pop_out:
   new_window: "새 창에서 열기"
   new_window_thread: "새 창에서 대화 열기"
+  not_sent: "먼저 이 창의 파일, 음성 메시지, 편집 또는 회신을 보내거나 제거하세요."
   pop_in: "주 창으로 다시 팝업"
   pop_out: "채팅 팝아웃"
 emoji_popup:
