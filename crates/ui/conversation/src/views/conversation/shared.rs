@@ -4640,18 +4640,13 @@ mod tests {
                 };
                 let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
                 let generation = view.shared.generation;
+                // Opening a picker immediately owns the dialog. A retained
+                // Access command must not replace it even before the next frame.
+                assert!(window.has_active_dialog(cx));
                 view.open_access_overview(index, generation, window, cx);
-                assert!(view.access_overview_active(cx));
+                assert!(!view.access_overview_active(cx));
                 (root, folder, file)
             })
-        });
-        visual.run_until_parked();
-        visual.update(|window, cx| {
-            assert!(!window.has_active_dialog(cx));
-            view.update(cx, |view, cx| {
-                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
-                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
-            });
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
@@ -4668,10 +4663,17 @@ mod tests {
                 // A retained row action must not cover an already open picker.
                 view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
                 assert!(!view.access_overview_active(cx));
-                // Exercise the underlying mutation guard even if the command
-                // admission above is deliberately bypassed by a synthetic call.
+                // The lower-level admission likewise refuses while the
+                // picker owns the dialog. Dismiss it before opening Access.
+                view.open_access_overview(index, generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(window.has_active_dialog(cx));
+                window.close_dialog(cx);
+                assert!(!window.has_active_dialog(cx));
                 view.open_access_overview(index, generation, window, cx);
                 assert!(view.access_overview_active(cx));
+                // Retained picker callbacks are now refused by the
+                // independent mutation admission even without a dialog.
                 for kind in [TransferKind::Copy, TransferKind::Move] {
                     view.start_library_transfer(
                         kind,
