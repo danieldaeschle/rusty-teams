@@ -5622,6 +5622,59 @@ pub(crate) mod frames {
         assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
     }
 
+    #[gpui_kit::test]
+    fn the_teams_section_of_the_combined_view_closes_like_the_chat_sections(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::shortcuts::{CollapseAllSections, FilterUnreadChats, NextConversation};
+        use crate::views::sidebar::{CHANNEL_ROW_TAG, TEAM_ROW_TAG, TEAMS_SECTION_ID};
+
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(2400.)));
+        let header: &'static str =
+            Box::leak(section_header_selector(TEAMS_SECTION_ID).into_boxed_str());
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, true, cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        let channel = visual.debug_bounds(CHANNEL_ROW_TAG).expect("team channel");
+        visual.simulate_click(channel.center(), Default::default());
+        let selected = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(matches!(selected, Some(Selection::Channel(_))));
+        let click = |visual: &mut VisualTestContext| {
+            let bounds = visual.debug_bounds(header).expect("section header");
+            visual.simulate_click(bounds.center(), Default::default());
+            collect(visual, Some(header));
+        };
+        click(&mut visual);
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none(), "closed");
+        visual.update(|window, cx| window.dispatch_action(Box::new(NextConversation), cx));
+        let next = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(
+            matches!(next, Some(Selection::Chat(_))),
+            "steps over the channels"
+        );
+
+        // The filter looks into the closed section.
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(TEAM_ROW_TAG));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_some());
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(header));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none());
+
+        click(&mut visual);
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_some(), "open again");
+        visual.update(|window, cx| window.dispatch_action(Box::new(CollapseAllSections), cx));
+        collect(&mut visual, Some(header));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none(), "collapse all");
+        let closed = visual.update(|_, cx| app.read(cx).collapsed.contains(TEAMS_SECTION_ID));
+        assert!(closed);
+    }
+
     /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
     /// row's slot, with message previews and without, and never runs into the row below it.
     #[gpui_kit::test]

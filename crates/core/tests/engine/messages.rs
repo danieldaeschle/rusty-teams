@@ -2449,11 +2449,28 @@ async fn save_uses_the_message_id_as_root_in_chats() {
 async fn post_follow_writes_as_the_signed_in_user() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    let stored = |root_id: &str| engine.store().thread_state(CHANNEL, root_id).unwrap();
+    engine
+        .store()
+        .upsert_thread_states(
+            CHANNEL,
+            &[store::ThreadStateRecord {
+                root_id: "3".into(),
+                follow: Some(2),
+                seen_reply_id: Some(9),
+                unread_after: None,
+            }],
+        )
+        .unwrap();
     engine.set_post_followed(CHANNEL, "3", false).await.unwrap();
+    let kept = stored("3").unwrap();
+    assert_eq!((kept.follow, kept.seen_reply_id), (Some(3), Some(9)));
     assert_eq!(
         fake.calls().last().unwrap(),
         &format!("follow {ME} {CHANNEL} 3 false")
     );
+    engine.set_post_followed(CHANNEL, "4", true).await.unwrap();
+    assert_eq!(stored("4"), None, "the feed never told of it");
 }
 #[tokio::test]
 async fn pinning_announces_in_chats() {
