@@ -786,6 +786,8 @@ impl ConversationView {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
@@ -956,5 +958,39 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_open_chat_is_drawn_again_when_an_agent_proposes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (_window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Chat("19:open@thread.v2".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let drawn = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let drawn = drawn.clone();
+            cx.observe(&view, move |_, _| drawn.set(true)).detach();
+            agent_api::handle(cx)
+                .unwrap()
+                .update(cx, |_, cx| cx.notify());
+        });
+        assert!(drawn.get());
     }
 }
