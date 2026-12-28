@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use store::MessageRecord;
 use teams_core::{
-    DriveEntry, DriveFolder, FileCard, LibraryFile, files, preview_text, public_links,
+    DriveEntry, DriveFolder, DriveItemVersion, FileCard, LibraryFile, files, preview_text,
+    public_links,
 };
 
 use app_base::format;
@@ -28,7 +29,32 @@ pub fn library_file(entry: &DriveEntry, listed_at: Option<Instant>, now: Instant
         name: entry.name.clone(),
         size: entry.size,
         cached_url: entry.download_url.clone().filter(|_| fresh),
+        version_id: None,
     }
+}
+
+/// An earlier version under a name of its own: "Report.docx" of version 1.0 is
+/// "Report (1.0).docx". Its address is asked for with the download, the listed one expires.
+pub fn library_version(entry: &DriveEntry, version: &DriveItemVersion) -> (FileCard, LibraryFile) {
+    let (stem, extension) = match entry.name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (entry.name.as_str(), String::new()),
+    };
+    let name = format!("{stem} ({}){extension}", version.id);
+    let size = version.size.unwrap_or(entry.size);
+    let card = FileCard {
+        name: name.clone(),
+        size: Some(size),
+        ..file_card(entry)
+    };
+    let file = LibraryFile {
+        name,
+        size,
+        cached_url: None,
+        version_id: Some(version.id.clone()),
+        ..library_file(entry, None, Instant::now())
+    };
+    (card, file)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,6 +474,24 @@ mod tests {
             e_tag: None,
             folder_color: None,
         }
+    }
+
+    #[test]
+    fn an_earlier_version_is_saved_under_its_own_name() {
+        let version = DriveItemVersion {
+            id: "1.0".into(),
+            modified_at: None,
+            modified_by: None,
+            size: Some(3),
+            download_url: Some("https://x/expires".into()),
+        };
+        let (card, file) = library_version(&entry("Report.docx", None, 9), &version);
+        assert_eq!(card.name, "Report (1.0).docx");
+        assert_eq!((file.name.as_str(), file.size), (card.name.as_str(), 3));
+        assert_eq!(file.version_id.as_deref(), Some("1.0"));
+        assert_eq!(file.cached_url, None);
+        let (card, _) = library_version(&entry("README", None, 9), &version);
+        assert_eq!(card.name, "README (1.0)");
     }
 
     fn record(id: &str, reply_to: Option<&str>, days_ago: i64, html: &str) -> MessageRecord {

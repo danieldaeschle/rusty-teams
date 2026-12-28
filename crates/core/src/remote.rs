@@ -25,8 +25,8 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
+    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
     OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
     UploadDestination, UploadedFile, User,
 };
@@ -369,6 +369,28 @@ pub trait Remote {
         _rename_on_conflict: bool,
     ) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
+    }
+
+    async fn library_item_versions(&self, _entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Err(Error::Unsupported("listing item versions"))
+    }
+
+    async fn library_item_version(
+        &self,
+        _drive_id: &str,
+        _item_id: &str,
+        _version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Err(Error::Unsupported("reading an item version"))
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _version_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("restoring an item version"))
     }
 
     async fn find_folder_item(
@@ -1569,6 +1591,28 @@ impl Remote for Graph {
         rename_on_conflict: bool,
     ) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
+    }
+
+    async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Ok(Graph::list_library_item_versions(self, entry).await?)
+    }
+
+    async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Ok(Graph::library_item_version(self, drive_id, item_id, version_id).await?)
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
     }
 
     async fn find_folder_item(

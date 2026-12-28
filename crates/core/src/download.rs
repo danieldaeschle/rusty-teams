@@ -11,6 +11,8 @@ pub struct LibraryFile {
     pub name: String,
     pub size: u64,
     pub cached_url: Option<String>,
+    /// An earlier version of the file. Without one, the file as it is now.
+    pub version_id: Option<String>,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -51,13 +53,25 @@ impl<R: Remote> SyncEngine<R> {
         mut write: impl FnMut(&[u8]) -> std::io::Result<()> + Send,
         progress: impl Fn(u8) + Send + Sync,
     ) -> Result<SharedFile> {
-        let shared = match &file.cached_url {
-            Some(download_url) => SharedFile {
+        let shared = match (&file.cached_url, &file.version_id) {
+            (Some(download_url), _) => SharedFile {
                 name: file.name.clone(),
                 size: file.size,
                 download_url: download_url.clone(),
             },
-            None => {
+            (None, Some(version_id)) => {
+                let version = self
+                    .remote
+                    .library_item_version(&file.drive_id, &file.item_id, version_id)
+                    .await?;
+                let missing = || GraphError::Download("the version has no download address".into());
+                SharedFile {
+                    name: file.name.clone(),
+                    size: version.size.unwrap_or(file.size),
+                    download_url: version.download_url.ok_or_else(missing)?,
+                }
+            }
+            (None, None) => {
                 self.remote
                     .resolve_drive_item(&file.drive_id, &file.item_id)
                     .await?

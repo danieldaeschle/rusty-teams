@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 
 use graph::{
-    DriveEntry, DriveFolder, FolderDownloadError, FolderDownloadOperation, LibraryFolderManifest,
-    LibraryManifestError, UploadedFile,
+    DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    LibraryFolderManifest, LibraryManifestError, UploadedFile,
 };
 
 use crate::engine::{Conversation, SyncEngine};
@@ -193,6 +193,21 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<DriveEntry> {
         self.remote
             .create_folder(parent, name, rename_on_conflict)
+            .await
+    }
+
+    pub async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        self.remote.library_item_versions(entry).await
+    }
+
+    pub async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        self.remote
+            .restore_library_item_version(folder, entry, version_id)
             .await
     }
 

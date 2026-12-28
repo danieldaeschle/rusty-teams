@@ -1074,6 +1074,17 @@ shared_tab:
   permission_denied: "No tienes permiso para modificar este elemento."
   name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
+  version_history: "Historial de versiones"
+  version_history_title: "Historial de versiones: %{name}"
+  version_history_loading: "Cargando versiones..."
+  version_history_empty: "No se encontraron versiones anteriores."
+  version_label: "Versión %{id}"
+  version_current: "Actual"
+  version_download: "Descargar"
+  version_restore: "Restaurar"
+  version_restore_title: "¿Restaurar la versión %{id} de \"%{name}\"?"
+  version_restore_body: "Esto crea una nueva versión actual con el contenido de la versión seleccionada."
+  version_restored: "Versión %{id} restaurada."
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
 proposal:

@@ -314,6 +314,7 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         name: "big.bin".into(),
         size: 2 * graph::DOWNLOAD_CHUNK_BYTES + 3,
         cached_url: cached_url.map(str::to_owned),
+        version_id: None,
     };
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -342,6 +343,21 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         calls
             .iter()
             .any(|call| call.starts_with("range https://dl.example/fresh "))
+    );
+    let earlier = teams_core::LibraryFile {
+        version_id: Some("1.0".into()),
+        ..library_file(None)
+    };
+    engine
+        .download_library_file(&earlier, |_| Ok(()), |_| {})
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    assert!(calls.contains(&"resolve version drive/item 1.0".to_owned()));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("range https://dl.example/version "))
     );
 }
 #[tokio::test]

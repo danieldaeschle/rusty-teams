@@ -1063,6 +1063,17 @@ shared_tab:
   permission_denied: "Je hebt geen machtiging om dit item te wijzigen."
   name_conflict: "De naam is al in gebruik of de wijziging conflicteert met een andere bewerking."
   copy_links: "Koppelingen kopiëren (%{count})"
+  version_history: "Versiegeschiedenis"
+  version_history_title: "Versiegeschiedenis: %{name}"
+  version_history_loading: "Versies laden..."
+  version_history_empty: "Geen eerdere versies gevonden."
+  version_label: "Versie %{id}"
+  version_current: "Huidig"
+  version_download: "Downloaden"
+  version_restore: "Herstellen"
+  version_restore_title: "Versie %{id} van \"%{name}\" herstellen?"
+  version_restore_body: "Hiermee wordt een nieuwe huidige versie gemaakt met de inhoud van de geselecteerde versie."
+  version_restored: "Versie %{id} hersteld."
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 chat_pop_out:
