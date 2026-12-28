@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use calling::OptionPicks;
 use chatsvc::{Attendee, CalendarEvent, EventOptions, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{
     DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone, Timelike, Utc,
@@ -45,6 +46,8 @@ pub struct MeetingDraft {
     /// Typed place that is not a room of the organization.
     pub location: Option<String>,
     pub options: EventOptions,
+    /// Teams options to set once the meeting exists.
+    pub meeting_options: OptionPicks,
 }
 
 /// The next half hour, for the default length. The form has one date, so a window that runs to
@@ -276,6 +279,7 @@ pub(super) fn draft_with_times(
             .map(|place| place.trim().to_owned())
             .filter(|place| !place.is_empty()),
         options: values.options,
+        meeting_options: OptionPicks::default(),
     })
 }
 
