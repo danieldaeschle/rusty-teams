@@ -3399,6 +3399,7 @@ errors:
     image_files: "bộ đệm tệp hình ảnh: %{error}"
     google_credentials: "không truy nhập được thông tin xác thực Google Calendar trong kho khóa của hệ điều hành"
     poisoned: "khóa cơ sở dữ liệu bị hỏng"
+    upload_lock: "không thể khóa hàng đợi tải tệp lên"
   transcript:
     no_recording: "không có bản ghi hoàn chỉnh nào trong trò chuyện cuộc họp này"
     no_transcript: "bản ghi không có bản chép lời"

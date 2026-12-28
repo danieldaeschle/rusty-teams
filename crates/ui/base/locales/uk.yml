@@ -3399,6 +3399,7 @@ errors:
     image_files: "кеш файлів зображень: %{error}"
     google_credentials: "немає доступу до облікових даних Google Calendar у сховищі ключів ОС"
     poisoned: "блокування бази даних пошкоджено"
+    upload_lock: "не вдалося заблокувати чергу вивантаження файлів"
   transcript:
     no_recording: "у чаті цієї наради немає завершеного запису"
     no_transcript: "запис не має стенограми"

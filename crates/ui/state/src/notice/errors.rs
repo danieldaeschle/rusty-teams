@@ -146,6 +146,7 @@ pub fn describe_store(error: &store::Error) -> String {
         Error::ImageFiles(error) => with_error("errors.store.image_files", error),
         Error::GoogleCredentials => tr("errors.store.google_credentials"),
         Error::Poisoned => tr("errors.store.poisoned"),
+        Error::UploadLock => tr("errors.store.upload_lock"),
     }
 }
 

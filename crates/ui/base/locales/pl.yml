@@ -3399,6 +3399,7 @@ errors:
     image_files: "pamięć podręczna plików obrazów: %{error}"
     google_credentials: "brak dostępu do danych logowania Kalendarza Google w pęku kluczy systemu"
     poisoned: "blokada bazy danych jest uszkodzona"
+    upload_lock: "nie można zablokować kolejki przesyłania plików"
   transcript:
     no_recording: "brak zakończonego nagrania w czacie tego spotkania"
     no_transcript: "nagranie nie ma transkrypcji"

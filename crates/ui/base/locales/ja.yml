@@ -2963,6 +2963,7 @@ errors:
     image_files: "画像ファイルのキャッシュ: %{error}"
     google_credentials: "OS のキーリングにある Google カレンダーの資格情報にアクセスできません"
     poisoned: "データベースのロックが壊れています"
+    upload_lock: "ファイルのアップロード待ちをロックできません"
   transcript:
     no_recording: "この会議チャットに完了したレコーディングはありません"
     no_transcript: "レコーディングにトランスクリプトがありません"

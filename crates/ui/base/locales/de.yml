@@ -3399,6 +3399,7 @@ errors:
     image_files: "Bilddateicache: %{error}"
     google_credentials: "Auf die Google-Kalender-Zugangsdaten im Schlüsselbund des Systems kann nicht zugegriffen werden"
     poisoned: "Datenbanksperre beschädigt"
+    upload_lock: "Die Warteschlange für Datei-Uploads lässt sich nicht sperren"
   transcript:
     no_recording: "keine fertige Aufzeichnung in diesem Besprechungschat"
     no_transcript: "die Aufzeichnung hat kein Transkript"

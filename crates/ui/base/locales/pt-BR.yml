@@ -3399,6 +3399,7 @@ errors:
     image_files: "cache de arquivos de imagem: %{error}"
     google_credentials: "não foi possível acessar as credenciais do Google Calendar no chaveiro do sistema operacional"
     poisoned: "bloqueio interno do banco de dados corrompido"
+    upload_lock: "não foi possível bloquear a fila de envio de arquivos"
   transcript:
     no_recording: "nenhuma gravação concluída no chat desta reunião"
     no_transcript: "a gravação não tem transcrição"

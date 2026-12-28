@@ -3399,6 +3399,7 @@ errors:
     image_files: "resim dosyası önbelleği: %{error}"
     google_credentials: işletim sistemi anahtar zincirindeki Google Takvim kimlik bilgilerine erişilemiyor
     poisoned: veritabanı kilidi bozuldu
+    upload_lock: "dosya yükleme kuyruğu kilitlenemiyor"
   transcript:
     no_recording: bu toplantı sohbetinde tamamlanmış kayıt yok
     no_transcript: kaydın dökümü yok

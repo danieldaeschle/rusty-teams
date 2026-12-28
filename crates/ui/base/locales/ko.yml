@@ -3399,6 +3399,7 @@ errors:
     image_files: "이미지 파일 캐시: %{error}"
     google_credentials: "OS 키링에서 Google 캘린더 자격 증명에 액세스할 수 없습니다"
     poisoned: "데이터베이스 잠금이 손상되었습니다"
+    upload_lock: "파일 업로드 대기열을 잠글 수 없습니다"
   transcript:
     no_recording: "이 모임 채팅에 완료된 녹음/녹화가 없습니다"
     no_transcript: "녹음/녹화에 대화 기록이 없습니다"

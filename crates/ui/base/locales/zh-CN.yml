@@ -3399,6 +3399,7 @@ errors:
     image_files: "图片文件缓存：%{error}"
     google_credentials: "无法访问操作系统密钥环中的 Google 日历凭据"
     poisoned: "数据库锁因异常而失效"
+    upload_lock: "无法锁定文件上传队列"
   transcript:
     no_recording: "此会议聊天中没有已完成的录制"
     no_transcript: "此录制内容没有文字记录"

@@ -3399,6 +3399,7 @@ errors:
     image_files: "圖片檔案快取：%{error}"
     google_credentials: "無法從作業系統鑰匙圈存取 Google 日曆憑證"
     poisoned: "資料庫鎖定已損毀"
+    upload_lock: "無法鎖定檔案上傳佇列"
   transcript:
     no_recording: "此會議聊天中沒有已完成的錄製內容"
     no_transcript: "此錄製內容沒有逐字稿"

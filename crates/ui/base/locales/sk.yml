@@ -3399,6 +3399,7 @@ errors:
     image_files: "vyrovnávacia pamäť obrázkov: %{error}"
     google_credentials: "nemožno získať prístup k prihlasovacím údajom Kalendára Google v systémovej kľúčenke"
     poisoned: "zámok databázy je v chybnom stave"
+    upload_lock: "rad na nahrávanie súborov sa nedá uzamknúť"
   transcript:
     no_recording: "v tomto chate schôdze nie je dokončená nahrávka"
     no_transcript: "nahrávka nemá prepis"

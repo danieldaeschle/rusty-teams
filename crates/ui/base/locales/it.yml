@@ -3399,6 +3399,7 @@ errors:
     image_files: "cache dei file immagine: %{error}"
     google_credentials: impossibile accedere alle credenziali di Google Calendar nel portachiavi di sistema
     poisoned: blocco del database danneggiato
+    upload_lock: "impossibile bloccare la coda di caricamento dei file"
   transcript:
     no_recording: nessuna registrazione completata in questa chat della riunione
     no_transcript: la registrazione non ha una trascrizione

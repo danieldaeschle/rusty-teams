@@ -3399,6 +3399,7 @@ errors:
     image_files: "cache des fichiers image : %{error}"
     google_credentials: "impossible d'accéder aux identifiants Google Agenda dans le trousseau du système"
     poisoned: "verrou de la base de données corrompu"
+    upload_lock: "impossible de verrouiller la file d'attente des fichiers à charger"
   transcript:
     no_recording: "aucun enregistrement terminé dans cette conversation de réunion"
     no_transcript: "l'enregistrement n'a pas de transcription"

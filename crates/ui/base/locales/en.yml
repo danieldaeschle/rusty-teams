@@ -3399,6 +3399,7 @@ errors:
     image_files: "image file cache: %{error}"
     google_credentials: "cannot access Google Calendar credentials in the OS keyring"
     poisoned: "database lock poisoned"
+    upload_lock: "cannot lock the file upload queue"
   transcript:
     no_recording: "no finished recording in this meeting chat"
     no_transcript: "the recording has no transcript"
