@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Uygun değilsiniz"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
+    options_not_set: "Toplantı seçeneklerinin tümü ayarlanamadı. Kontrol etmek için toplantıyı açın."
     optional_people: "İsteğe bağlı katılımcılar"
     add_optional: "İsteğe bağlı katılımcı ekle"
     reminder: "Anımsatıcı"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     choice:
+      default: "Varsayılan"
       everyone: Herkes
       in_meeting_only: Yalnızca toplantı sırasında
       off: Kapalı
@@ -1396,6 +1398,7 @@ calendar:
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
     people_calendars: "Kişilerin takvimleri"
+    other_calendars: "Diğer takvimler"
     show_this_only: "Yalnızca bunu göster"
     hide_calendar: "Bu takvimi gizle"
     people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
@@ -1728,6 +1731,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  create_team: "Ekip oluştur"
   join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
@@ -2837,6 +2841,21 @@ card:
   more_actions: Diğer eylemler
   not_supported: Bu uygulamada desteklenmiyor
   add_app_unavailable: Uygulama ekleme desteklenmiyor
+team_dialog:
+  creating: "Ekip oluşturuluyor..."
+  title: "Ekip oluştur"
+  name: "Ekip adı"
+  name_placeholder: "Ekibinize bir ad verin"
+  kind: "Bu nasıl bir ekip olacak?"
+  private: "Özel: Katılmak için izin gerekir"
+  public: "Genel: Kuruluşunuzdaki herkes katılabilir"
+  name_length: "Ekip adları en fazla 256 karakter olabilir."
+  name_link: "Ekip adında bağlantılara izin verilmez"
+  failed: "Ekibiniz oluşturulurken bir sorun oluştu. Yeniden deneyin."
+  not_allowed: "Ekip oluşturma izniniz yok"
+  name_refused: "Ekip seçtiğiniz adla oluşturulamadı. Farklı bir adla yeniden deneyin."
+  limit_reached: "İzin verilen ekip sayısına zaten ulaştığınız için ekip oluşturulmadı."
+  created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
   channel_name: Kanal adı
   choose_type: Bir kanal türü seçin

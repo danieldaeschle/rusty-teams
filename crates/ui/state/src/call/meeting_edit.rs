@@ -47,6 +47,7 @@ impl MeetingEdit {
             rooms: Vec::new(),
             location: values.location.clone(),
             options: values.options.clone(),
+            meeting_options: Default::default(),
         }
     }
 

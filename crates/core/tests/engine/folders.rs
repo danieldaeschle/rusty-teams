@@ -376,6 +376,22 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn create_team<'a>(
+        &'a self,
+        team: chatsvc::NewTeam<'a>,
+    ) -> BoxFuture<'a, Result<chatsvc::CreateTeamOutcome>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "create team {} '{}' {:?} {}",
+                team.name, team.description, team.privacy, team.check_name
+            ));
+            Ok(chatsvc::CreateTeamOutcome::Created {
+                team_thread_id: "19:new@thread.tacv2".into(),
+                group_id: Some("alpha".into()),
+            })
+        })
+    }
+
     fn update_channel<'a>(
         &'a self,
         channel: chatsvc::ExistingChannel<'a>,
