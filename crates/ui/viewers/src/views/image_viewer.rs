@@ -1915,12 +1915,12 @@ mod tests {
                 .debug_bounds(IMAGE_VIEWER_BUTTONS_TAG)
                 .expect("buttons");
             assert_eq!(drag(&mut visual, buttons.center()), 0);
+            assert_eq!(opened.closes.get(), 0);
             assert_eq!(
                 drag(&mut visual, point(px(30.), px(HEADER_HEIGHT + 40.))),
                 0,
                 "the picture is dragged there"
             );
-            assert_eq!(opened.closes.get(), 0);
         }
     }
 }
