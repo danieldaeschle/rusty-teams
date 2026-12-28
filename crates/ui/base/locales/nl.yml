@@ -610,6 +610,7 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
+    options_not_set: "Niet alle opties van de vergadering konden worden ingesteld. Open de vergadering om ze te controleren."
     err_repeat_until: "De reeks kan niet eindigen voor de eerste vergadering."
     recurring: "Terugkerend"
     repeat_every: "Interval"
@@ -883,6 +884,8 @@ sidebar:
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
   hidden_teams: Verborgen teams
+  shared_channel: "Gedeeld kanaal"
+  shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
   see_all_channels: Alle kanalen zien
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden
@@ -1033,6 +1036,7 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+  not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
   participants: "Deelnemers"
   participants_count: "Deelnemers (%{count})"

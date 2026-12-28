@@ -210,7 +210,7 @@ pub(crate) mod frames {
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
         FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, THREAD_PANE_HANDLE_TAG,
-        THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
+        THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
     };
     use crate::views::downloads_dialog::{
         DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
@@ -262,7 +262,7 @@ pub(crate) mod frames {
         TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
         open_with_text_for_test,
     };
-    use crate::views::thread_post::{THREAD_FOOTER_TAG, THREAD_REPLIED_IN_TAG};
+    use crate::views::thread_post::{THREAD_FOOTER_TAG, THREAD_NEW_TAG, THREAD_REPLIED_IN_TAG};
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -305,7 +305,8 @@ pub(crate) mod frames {
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
-        CALENDAR_PANE_TAG, MINI_MONTH_TAG, PEOPLE_FAILED_TAG, PERSON_LOADING_TAG,
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, ORG_TEAM_GROUP_TAG, OTHER_PEOPLE_GROUP_TAG,
+        PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -1903,6 +1904,16 @@ pub(crate) mod frames {
                 NARROW,
             );
             ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            show(
+                &mut visual,
+                Selection::Chat("demo-chat-atlas".to_owned()),
+                NARROW,
+            );
+            // The chat opens at its first unread message, below the message with the thread.
+            visual.simulate_resize(size(px(NARROW), px(1600.)));
+            let new = ends_inside(&mut visual, THREAD_NEW_TAG, locale);
+            let footer = ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            assert!(new.right() <= footer.right(), "{locale}: cut off");
             show(&mut visual, chat.clone(), NARROW);
             for tag in [DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG] {
                 ends_inside(&mut visual, tag, locale);
@@ -2014,6 +2025,8 @@ pub(crate) mod frames {
             ("demo-channel-1-1", "General", Some(("t1", "t1r1"))),
             ("demo-channel-1-2", "Incidents", None),
             ("demo-channel-1-2", "Incidents", Some(("i1", "i1r1"))),
+            // Shared with another organization, so it carries both marks.
+            ("demo-channel-shared", "Partner projects", None),
         ];
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;
@@ -4450,7 +4463,8 @@ pub(crate) mod frames {
                 origin: point(px(0.), px(0.)),
                 size: size(px(width), px(height)),
             };
-            let inset = metrics(width, height).inset;
+            let metrics = metrics(width, height);
+            let (inset, side) = (metrics.inset, (width - metrics.width) / 2.);
             let label_sizes = NAV_LABEL_SIZES.contains(&(width, height));
             for &section in sections {
                 visual
@@ -4485,8 +4499,11 @@ pub(crate) mod frames {
                     height - f32::from(dialog.bottom()),
                 ];
                 assert!(
-                    edges.iter().all(|edge| (edge - inset).abs() <= TOLERANCE),
-                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {inset}"
+                    edges
+                        .iter()
+                        .zip([side, inset, side, inset])
+                        .all(|(edge, expected)| (edge - expected).abs() <= TOLERANCE),
+                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {side} and {inset}"
                 );
             }
         }
@@ -5621,6 +5638,59 @@ pub(crate) mod frames {
         assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
     }
 
+    #[gpui_kit::test]
+    fn the_teams_section_of_the_combined_view_closes_like_the_chat_sections(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::shortcuts::{CollapseAllSections, FilterUnreadChats, NextConversation};
+        use crate::views::sidebar::{CHANNEL_ROW_TAG, TEAM_ROW_TAG, TEAMS_SECTION_ID};
+
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(2400.)));
+        let header: &'static str =
+            Box::leak(section_header_selector(TEAMS_SECTION_ID).into_boxed_str());
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, true, cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        let channel = visual.debug_bounds(CHANNEL_ROW_TAG).expect("team channel");
+        visual.simulate_click(channel.center(), Default::default());
+        let selected = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(matches!(selected, Some(Selection::Channel(_))));
+        let click = |visual: &mut VisualTestContext| {
+            let bounds = visual.debug_bounds(header).expect("section header");
+            visual.simulate_click(bounds.center(), Default::default());
+            collect(visual, Some(header));
+        };
+        click(&mut visual);
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none(), "closed");
+        visual.update(|window, cx| window.dispatch_action(Box::new(NextConversation), cx));
+        let next = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(
+            matches!(next, Some(Selection::Chat(_))),
+            "steps over the channels"
+        );
+
+        // The filter looks into the closed section.
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(TEAM_ROW_TAG));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_some());
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(header));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none());
+
+        click(&mut visual);
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_some(), "open again");
+        visual.update(|window, cx| window.dispatch_action(Box::new(CollapseAllSections), cx));
+        collect(&mut visual, Some(header));
+        assert!(visual.debug_bounds(TEAM_ROW_TAG).is_none(), "collapse all");
+        let closed = visual.update(|_, cx| app.read(cx).collapsed.contains(TEAMS_SECTION_ID));
+        assert!(closed);
+    }
+
     /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
     /// row's slot, with message previews and without, and never runs into the row below it.
     #[gpui_kit::test]
@@ -6046,6 +6116,35 @@ pub(crate) mod frames {
         collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
         assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
         assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// Somebody Outlook lists under "Other calendars" has that heading, which goes with the last one.
+    #[gpui_kit::test]
+    fn people_in_other_calendars_have_their_own_heading(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(1000.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, Some(OTHER_PEOPLE_GROUP_TAG));
+        let pane = visual.debug_bounds(CALENDAR_PANE_TAG).expect("pane");
+        let people = visual.debug_bounds(PEOPLE_GROUP_TAG).expect("people");
+        let other = visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).expect("other");
+        assert!(people.bottom() <= other.top(), "{people:?} over {other:?}");
+        assert!(other.left() >= pane.left() && other.right() <= pane.right());
+        let team = visual.debug_bounds(ORG_TEAM_GROUP_TAG).expect("team");
+        assert!(other.bottom() <= team.top(), "{other:?} over {team:?}");
+        assert!(team.left() >= pane.left() && team.right() <= pane.right());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.remove_person_calendar("demo-sofia", cx)
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, Some(PEOPLE_GROUP_TAG));
+        assert!(visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).is_none());
     }
 
     /// A colleague whose entries are still on their way is marked in every layout: an empty
@@ -6761,6 +6860,42 @@ pub(crate) mod frames {
             tint.left() >= pane.left(),
             "the highlight {tint:?} is in the pane {pane:?}, not on the post in the channel"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_shared_to_a_chat_opens_its_thread_with_the_send_to_choice(cx: &mut TestAppContext) {
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(900.), px(1400.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-atlas".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_REPLIED_IN_TAG));
+        let line = visual
+            .debug_bounds(THREAD_REPLIED_IN_TAG)
+            .expect("the line of the shared reply");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            line.left() >= timeline.left() && line.right() <= timeline.right(),
+            "the line {line:?} must stay inside the timeline {timeline:?}"
+        );
+        visual.simulate_click(line.center(), Default::default());
+        for language in ["en", "fr", "vi"] {
+            app_base::ui_locale::apply_locale(language);
+            collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+            let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+            let choice = visual
+                .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+                .expect("choice");
+            assert!(
+                choice.left() >= pane.left() && choice.right() <= pane.right(),
+                "{language}: the choice {choice:?} must stay inside the pane {pane:?}"
+            );
+        }
     }
 
     #[gpui_kit::test]

@@ -237,6 +237,26 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0057_shared_replies.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0058_thread_state.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0059_incoming_channels.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0060_channel_shares.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0061_channel_external_members.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0062_team_thread_id.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -33,6 +33,8 @@ pub struct ChannelLayout {
     pub substrate_group_id: Option<String>,
     /// From Teams' `modality`, not Graph's `layoutType`, which comes back empty.
     pub threaded: bool,
+    /// People of another organization are members, as `membershipSummary` counts them.
+    pub external_members: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,6 +54,8 @@ pub struct ListedTeam {
     /// The group id, as Graph names the team.
     pub id: String,
     pub name: String,
+    /// The id of the General channel, by which the Teams service names the team.
+    pub thread_id: Option<String>,
     /// The user is not in the team, only in shared channels of it. Graph does not list it then.
     pub channel_only: bool,
     pub channels: Vec<ListedChannel>,
@@ -137,6 +141,7 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     Some(ListedTeam {
         id,
         name: text(team, "displayName")?,
+        thread_id: general_id,
         channel_only,
         channels,
     })
@@ -269,6 +274,11 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                             .get("substrateGroupId")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
+                        external_members: channel
+                            .get("membershipSummary")
+                            .and_then(|summary| summary.get("externalMemberCount"))
+                            .and_then(Value::as_i64)
+                            .is_some_and(|count| count > 0),
                         threaded: channel.get("modality").and_then(Value::as_str)
                             == Some(THREADS_MODALITY),
                     })
@@ -324,6 +334,7 @@ mod tests {
             [ListedTeam {
                 id: "group-a".into(),
                 name: "Design".into(),
+                thread_id: Some("19:a@thread.tacv2".into()),
                 channel_only: false,
                 channels: vec![
                     ListedChannel {
@@ -360,6 +371,20 @@ mod tests {
             .map(|channel| channel.name.as_str())
             .collect();
         assert_eq!(names, ["Partners"]);
+    }
+
+    #[test]
+    fn a_channel_with_members_of_another_org_is_marked() {
+        let body = json!({"teams": [{"id": "19:a@thread.tacv2", "channels": [
+            {"id": "19:b@thread.tacv2", "membershipSummary": {"externalMemberCount": 1}},
+            {"id": "19:c@thread.tacv2", "membershipSummary": {"externalMemberCount": 0}},
+            {"id": "19:d@thread.tacv2"}
+        ]}]});
+        let layout = parse_team_layout(&body).unwrap();
+        let marked: Vec<bool> = (layout[0].channels.iter())
+            .map(|channel| channel.external_members)
+            .collect();
+        assert_eq!(marked, [true, false, false]);
     }
 
     #[test]
@@ -458,6 +483,7 @@ mod tests {
                     followed: false,
                     substrate_group_id: None,
                     threaded: false,
+                    external_members: false,
                 },
                 ChannelLayout {
                     channel_id: "19:b@thread.tacv2".into(),
@@ -468,6 +494,7 @@ mod tests {
                     followed: false,
                     substrate_group_id: None,
                     threaded: false,
+                    external_members: false,
                 },
             ]
         );

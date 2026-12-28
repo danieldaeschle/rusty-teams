@@ -148,7 +148,7 @@ async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String
         "headers": {},
     });
     let answer = session
-        .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+        .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
         .await?;
     let answer = skype_fetch_answer(answer);
     if matches!(answer.status, 400 | 404) {
@@ -180,7 +180,7 @@ async fn download_avatar_mri(
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
             .await?;
         Ok(skype_fetch_answer(answer))
     })
@@ -204,7 +204,7 @@ pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
     });
     fetch_image_view(&target, || async {
         let answer = session
-            .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args, false)
+            .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
             .await?;
         Ok(skype_fetch_answer(answer))
     })
@@ -233,7 +233,7 @@ pub async fn download_file(session: &Session, url: &str) -> Result<Vec<u8>> {
         .with_independent_page_queue()
         .run_page_script_allowing(
             App::Personal,
-            PERSONAL_COOKIE_FETCH,
+            &PERSONAL_COOKIE_FETCH,
             &args,
             FILE_DOWNLOAD_ALLOWANCE,
             false,
@@ -298,7 +298,7 @@ async fn upload(
         .with_independent_page_queue()
         .run_page_script_allowing(
             App::Personal,
-            PERSONAL_COOKIE_FETCH,
+            &PERSONAL_COOKIE_FETCH,
             &args,
             upload_allowance(bytes),
             true,

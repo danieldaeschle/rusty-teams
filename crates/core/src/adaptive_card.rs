@@ -224,6 +224,15 @@ pub struct CardText {
     pub monospace: bool,
 }
 
+impl CardText {
+    /// Code keeps its lines: `wrap` and `maxLines` only cut running text.
+    pub fn has_code(&self) -> bool {
+        self.spans
+            .iter()
+            .any(|span| matches!(span, Span::CodeBlock { .. }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardImage {
     pub url: String,

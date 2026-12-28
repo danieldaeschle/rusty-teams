@@ -200,7 +200,8 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
-    /// Set from opening the reply field of a channel post until it is closed.
+    /// Set from opening the reply field of a channel post until it is closed. Stays when newer
+    /// posts came meanwhile: the card still shows the old one, and its reply can be opened again.
     pub answering: Option<Answering>,
     pub hovered: bool,
     pub time: String,
@@ -241,7 +242,7 @@ impl ToastModel {
     pub fn close_reply(&mut self) {
         self.reply = ReplyState::Closed;
         self.reply_text.clear();
-        self.answering = None;
+        self.answering.take_if(|answering| !answering.newer_posts);
         self.hovered = false;
     }
 
@@ -301,16 +302,22 @@ impl ToastStack {
         }
     }
 
-    pub fn note_newer_post(&mut self, conversation_id: &str) {
+    pub fn note_newer_post(&mut self, incoming: &Incoming) {
         self.toasts
             .iter_mut()
-            .filter(|toast| toast.conversation_id == conversation_id)
+            .filter(|toast| toast.conversation_id == incoming.conversation_id)
+            // A tag mention is told late: it can be older than the post that is answered.
+            .filter(|toast| {
+                toast
+                    .message_at
+                    .is_none_or(|answered| answered <= incoming.created_at)
+            })
             .filter_map(|toast| toast.answering.as_mut())
             .for_each(|answering| answering.newer_posts = true);
     }
 
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
-        self.note_newer_post(&incoming.conversation_id);
+        self.note_newer_post(incoming);
         // The newest card: an older one of the same channel may have been kept for a reply.
         if let Some(existing) = self.toasts.iter_mut().rfind(|toast| {
             toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
@@ -696,6 +703,24 @@ mod tests {
     }
 
     #[test]
+    fn an_older_post_that_comes_late_is_not_newer_than_the_answered_one() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let answered = incoming("channel", true);
+        let id = stack.push(&answered, now).id;
+        stack.get_mut(id).unwrap().answering = Some(Answering::default());
+        let newer_posts = |stack: &mut ToastStack, seconds: i64| {
+            let mut post = incoming("channel", false);
+            post.created_at = answered.created_at + chrono::TimeDelta::seconds(seconds);
+            stack.note_newer_post(&post);
+            let toast = stack.get_mut(id).unwrap();
+            toast.answering.as_ref().unwrap().newer_posts
+        };
+        assert!(!newer_posts(&mut stack, -2));
+        assert!(newer_posts(&mut stack, 2));
+    }
+
+    #[test]
     fn only_a_message_of_a_watched_org_is_watched() {
         let mut stack = ToastStack::default();
         let now = Instant::now();
@@ -937,6 +962,24 @@ mod tests {
         stack.get_mut(answered).unwrap().close_reply();
         assert_eq!(stack.push(&channel_post("fourth"), now).id, newer.id);
         assert_eq!(stack.get(newer.id).unwrap().message_id, "fourth");
+
+        let toast = stack.get_mut(answered).unwrap();
+        toast.open_reply(now);
+        assert!(toast.answering.as_ref().unwrap().newer_posts);
+    }
+
+    #[test]
+    fn a_closed_reply_without_newer_posts_lets_the_card_take_the_next_one() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let id = stack.push(&channel_post("first"), now).id;
+        let toast = stack.get_mut(id).unwrap();
+        toast.open_reply(now);
+        toast.close_reply();
+        assert!(stack.push(&channel_post("second"), now).bundled);
+        let toast = stack.get_mut(id).unwrap();
+        toast.open_reply(now);
+        assert!(!toast.answering.as_ref().unwrap().newer_posts);
     }
 
     #[test]

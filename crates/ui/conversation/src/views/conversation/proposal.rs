@@ -38,7 +38,7 @@ impl ConversationView {
         if self.draft_active {
             return None;
         }
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         if agent_api::proposal(&conversation_id, cx).is_some() {
             return None;
         }
@@ -54,7 +54,7 @@ impl ConversationView {
         if self.draft_active {
             return None;
         }
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         let Some(entry) = agent_api::proposal(&conversation_id, cx) else {
             let bars: Vec<AnyElement> = [
                 self.render_revision_bar(&conversation_id, cx),
@@ -67,10 +67,6 @@ impl ConversationView {
             .collect();
             return (!bars.is_empty()).then(|| div().flex_none().children(bars).into_any_element());
         };
-        if !entry.proposal.files.is_empty() && !agent_api::owns_store(&self.app.read(cx).store, cx)
-        {
-            return None;
-        }
         let quote = entry
             .proposal
             .reply_to_message_id
@@ -175,7 +171,7 @@ impl ConversationView {
     }
 
     fn write_revision_myself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let Some(revision) = agent_api::revision(&conversation_id, cx) else {
@@ -253,7 +249,7 @@ impl ConversationView {
 
     fn submit_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(conversation_id), Some(feedback)) =
-            (self.conversation_id(), self.feedback.as_ref())
+            (self.agents_conversation(cx), self.feedback.as_ref())
         else {
             return;
         };
@@ -293,7 +289,8 @@ impl ConversationView {
     }
 
     pub(super) fn report_composer_activity(&self, event: &ComposerEvent, cx: &App) {
-        let Some(conversation_id) = self.conversation_id().filter(|_| !self.draft_active) else {
+        let Some(conversation_id) = self.agents_conversation(cx).filter(|_| !self.draft_active)
+        else {
             return;
         };
         match event {
@@ -303,8 +300,14 @@ impl ConversationView {
         }
     }
 
+    /// Agents work with the home org only, and the notes chat of every org has the same id.
+    fn agents_conversation(&self, cx: &App) -> Option<String> {
+        self.conversation_id()
+            .filter(|_| agent_api::owns_store(&self.app.read(cx).store, cx))
+    }
+
     fn pending_proposal(&self, cx: &App) -> Option<(String, ProposalEntry)> {
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         let entry = agent_api::proposal(&conversation_id, cx)?;
         Some((conversation_id, entry))
     }
@@ -600,7 +603,7 @@ impl ConversationView {
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_proposal(&conversation_id, Outcome::Discarded, cx);
         }
     }
@@ -612,7 +615,7 @@ impl ConversationView {
         emoji: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let in_flight = self
@@ -658,7 +661,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let Some(proposal) = agent_api::reaction_proposals(&conversation_id, cx)
@@ -713,7 +716,7 @@ impl ConversationView {
         outcome: ReactionOutcome,
         cx: &mut Context<Self>,
     ) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_reaction_proposal(
                 &conversation_id,
                 message_id,
@@ -742,7 +745,7 @@ impl ConversationView {
         proposal_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_reaction_proposal(
                 &conversation_id,
                 message_id,
@@ -754,7 +757,7 @@ impl ConversationView {
     }
 
     pub(super) fn refresh_reaction_pills(&mut self, cx: &App) -> HashSet<String> {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return HashSet::new();
         };
         let latest = agent_api::reaction_proposals(&conversation_id, cx);
@@ -786,6 +789,8 @@ impl ConversationView {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
@@ -873,6 +878,7 @@ mod tests {
                         title: title.into(),
                         background: BannerBackground::Color(String::new()),
                     }),
+                    share_in_main: false,
                 };
                 let composer = view.composer.clone();
                 composer.update(cx, |composer, cx| {
@@ -955,5 +961,89 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_open_chat_is_drawn_again_when_an_agent_proposes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (_window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Chat("19:open@thread.v2".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let drawn = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let drawn = drawn.clone();
+            cx.observe(&view, move |_, _| drawn.set(true)).detach();
+            agent_api::handle(cx)
+                .unwrap()
+                .update(cx, |_, cx| cx.notify());
+        });
+        assert!(drawn.get());
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_for_the_notes_shows_only_in_the_org_of_the_agent(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        cx.update(gpui_kit::init);
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(home.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: NOTES.into(),
+                text: "The report".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(home.clone(), true, cx));
+        cx.run_until_parked();
+        let guest = Arc::new(Store::open_in_memory().unwrap());
+        for (store, shown) in [(home, true), (guest, false)] {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Chat(NOTES.into()));
+                state
+            });
+            let (window, view) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap()
+            });
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.pending_proposal(cx).is_some(), shown);
+                    let card = view.render_proposal_card(false, window, cx);
+                    assert_eq!(card.is_some(), shown);
+                    if !shown {
+                        view.discard_proposal(window, cx);
+                        assert!(agent_api::proposal(NOTES, cx).is_some(), "it stays at home");
+                    }
+                });
+            })
+            .unwrap();
+        }
     }
 }

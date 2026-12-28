@@ -26,8 +26,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -78,6 +79,17 @@ pub trait Remote {
     }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -675,14 +687,15 @@ pub trait Remote {
         Err(Error::Unsupported("chat service reactions"))
     }
 
-    /// Ids of the replies of a Threads channel that were also sent to the channel: Graph does not
-    /// tell, the feed of the Teams web client does.
-    async fn shared_reply_ids(
+    /// The feed of a Threads channel as the Teams web client reads it: the ids of the replies that
+    /// were also sent to the channel (Graph does not tell) and the follow and read state of each
+    /// thread on the page.
+    async fn channel_feed(
         &self,
         _team_thread_id: &str,
         _channel_id: &str,
-    ) -> Result<Vec<String>> {
-        Err(Error::Unsupported("replies shared to a channel"))
+    ) -> Result<chatsvc::ChannelFeed> {
+        Err(Error::Unsupported("the channel feed"))
     }
 
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
@@ -940,6 +953,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))
@@ -1939,13 +1967,13 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn shared_reply_ids(
+    async fn channel_feed(
         &self,
         team_thread_id: &str,
         channel_id: &str,
-    ) -> Result<Vec<String>> {
+    ) -> Result<chatsvc::ChannelFeed> {
         Ok(Pins::new(self.session())
-            .shared_reply_ids(team_thread_id, channel_id)
+            .channel_feed(team_thread_id, channel_id)
             .await?)
     }
 

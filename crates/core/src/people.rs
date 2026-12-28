@@ -484,11 +484,11 @@ impl<R: Remote> SyncEngine<R> {
     /// Warm the same in-flight lookups used by the picker without ranking
     /// suggestions or scanning messages until the user actually types @.
     pub async fn prefetch_channel_mentions(&self, channel: &str) {
-        if let Ok(Some(record)) = self.store.channel(channel) {
+        if let Ok(Conversation::Channel { team_id }) = self.resolve_stored(channel) {
             let _ = tokio::join!(
-                self.team_tags(&record.team_id),
-                self.cached_channel_roster(&record.team_id, channel),
-                self.team_bots(&record.team_id)
+                self.team_tags(&team_id),
+                self.cached_channel_roster(&team_id, channel),
+                self.team_bots(&team_id)
             );
         }
     }
@@ -856,19 +856,22 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
     ) -> Result<Vec<MentionInput>> {
         let mut mentions = mentions.to_vec();
-        let Some(channel) = self.store.channel(conversation_id)? else {
+        if self.store.channel(conversation_id)?.is_none() {
+            return Ok(mentions);
+        }
+        let Conversation::Channel { team_id: owner } = self.resolve_stored(conversation_id)? else {
             return Ok(mentions);
         };
         for mention in &mut mentions {
             match &mut mention.target {
                 MentionTarget::Team { team_id } if team_id.starts_with("19:") => {
-                    *team_id = channel.team_id.clone();
+                    *team_id = owner.clone();
                 }
                 MentionTarget::Tag { tag_id }
                     if crate::teams_quote::chatsvc_tag_id(tag_id).is_none() =>
                 {
                     let tenant = self.my_tenant_id().await?;
-                    *tag_id = graph_tag_id(&tenant, &channel.team_id, tag_id);
+                    *tag_id = graph_tag_id(&tenant, &owner, tag_id);
                 }
                 _ => {}
             }
@@ -1036,7 +1039,7 @@ fn bot_candidate(app: &ChatApp) -> Option<MentionCandidate> {
         app_id: app.app_id.clone(),
         name: app.name.clone(),
         description: app.short_description.clone(),
-        icon_url: app.small_image_url.clone(),
+        icon_url: app.icon_url.clone(),
     })
 }
 

@@ -160,6 +160,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
     pub(crate) presence_subscribing: tokio::sync::Mutex<()>,
     pub(crate) avatars_in_flight: Mutex<HashSet<String>>,
+    /// Threads channels whose feed was read since the app started: the first sync of the others
+    /// reads it even when no reply came, and so does the one after a read that failed.
+    pub(crate) feed_read: Mutex<HashSet<String>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -241,6 +244,7 @@ impl<R: Remote> SyncEngine<R> {
             presence_endpoint: Mutex::new(None),
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
+            feed_read: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),
@@ -680,8 +684,9 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(Conversation::Chat);
         }
         if let Some(channel) = self.store.channel(conversation_id)? {
+            let host = self.store.channel_host(conversation_id)?;
             return Ok(Conversation::Channel {
-                team_id: channel.team_id,
+                team_id: host.unwrap_or(channel.team_id),
             });
         }
         if self.store.chat(conversation_id)?.is_some() {

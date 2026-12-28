@@ -21,7 +21,62 @@ const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+const NEW_MEETING_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const NEW_MEETING_LIMIT: Duration = Duration::from_secs(20);
 const START_RETRY_STEADY: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq)]
+enum NewMeetingLink {
+    Named(MeetingTarget),
+    /// A short link (`/meet/<code>?p=<passcode>`): Teams has to say which meeting it is.
+    Code(serde_json::Value),
+}
+
+fn new_meeting_link(join_url: &str) -> Result<NewMeetingLink, &'static str> {
+    if let Some(target) = calling::breakout::target_from_join_url(join_url) {
+        return Ok(NewMeetingLink::Named(target));
+    }
+    match teams_core::parse_meeting_link(join_url) {
+        Some(teams_core::MeetingLink::Code(code)) => Ok(NewMeetingLink::Code(code.meeting_data())),
+        _ => Err("the join link does not name the meeting"),
+    }
+}
+
+async fn new_meeting_options(
+    engine: &CallEngine,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+) -> Result<(calling::MeetingTarget, calling::MeetingOptions), String> {
+    let session = &engine.session();
+    let join_url = match (join_url, event_id) {
+        (Some(join_url), _) => join_url.to_owned(),
+        (None, Some(event_id)) => {
+            let event = chatsvc::Calendar::new(session)
+                .event_details(event_id, None)
+                .await
+                .map_err(|error| error.to_string())?;
+            let join_url = event["onlineMeeting"]["joinUrl"].as_str();
+            join_url.ok_or("no join link yet")?.to_owned()
+        }
+        (None, None) => return Err("no join link".to_owned()),
+    };
+    let target = match new_meeting_link(&join_url)? {
+        NewMeetingLink::Named(target) => target,
+        NewMeetingLink::Code(meeting_data) => engine
+            .resolve_meeting(&meeting_data)
+            .await
+            .map_err(|error| error.to_string())?,
+    };
+    let current = calling::meeting_options::fetch(session, &target)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((target, current))
+}
+
 pub(super) fn not_ready() -> String {
     app_base::ui_locale::tr("calls.notice.service_unreachable")
 }
@@ -676,6 +731,36 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Sets the picked options of a meeting that was just created. Teams may not know a new
+    /// meeting for a moment, and Outlook may add its link later, so reading is tried again.
+    pub async fn set_new_meeting_options(
+        &self,
+        event_id: Option<&str>,
+        join_url: Option<&str>,
+        picks: &calling::OptionPicks,
+    ) -> Result<(), String> {
+        let work = async {
+            let engine = self.ready_engine().await?;
+            let mut waits = NEW_MEETING_WAITS.into_iter();
+            let (target, current) = loop {
+                match new_meeting_options(&engine, event_id, join_url).await {
+                    Ok(found) => break found,
+                    Err(error) => match waits.next() {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => return Err(error),
+                    },
+                }
+            };
+            calling::meeting_options::save_picks(&engine.session(), &target, &current, picks)
+                .await
+                .map_err(|error| error.to_string())
+        };
+        // The form waits for this, and the meeting exists already.
+        tokio::time::timeout(NEW_MEETING_LIMIT, work)
+            .await
+            .unwrap_or_else(|_| Err("setting the options took too long".to_owned()))
+    }
+
     pub async fn change_calendar_event(
         &self,
         event_id: &str,
@@ -1141,6 +1226,22 @@ mod tests {
     use calling::CallCommand;
 
     use super::*;
+
+    #[test]
+    fn a_new_meeting_is_found_by_its_long_and_its_short_link() {
+        let long = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let NewMeetingLink::Named(target) = new_meeting_link(long).unwrap() else {
+            panic!("the long link names the meeting");
+        };
+        assert_eq!(target.thread_id, "19:meeting_x@thread.v2");
+        let short = "https://teams.microsoft.com/meet/234567890123?p=pw";
+        let NewMeetingLink::Code(data) = new_meeting_link(short).unwrap() else {
+            panic!("the short link has only a code");
+        };
+        assert_eq!(data["meetingCode"], "234567890123");
+        assert_eq!(data["passcode"], "pw");
+        assert!(new_meeting_link("https://example.com/call").is_err());
+    }
 
     #[test]
     fn engine_start_survives_errors_and_panics() {

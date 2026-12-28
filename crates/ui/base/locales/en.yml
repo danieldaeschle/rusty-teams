@@ -35,6 +35,7 @@ common:
   copy_link: Copy link
   open_in: "Open in"
   open_in_app: "Open in Desktop App"
+  open_in_this_app: "Open in This App"
   open_in_browser: "Open in Browser"
   preview: "Preview"
   stop_preview: "Stop preview"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Something went wrong: %{detail}"
   refused_org_no_sign_in: "%{name} asks for a sign-in that Rusty Teams cannot show here yet, so your home organization is open"
   refused_org: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
+  personal_status_unavailable: "Not available on personal Teams Free yet: status not changed"
   personal_reaction_unavailable: "Not available on personal Teams Free yet: reaction not sent"
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Always open Word, PowerPoint, and Excel files in"
     office_detail: "Counts for this device. A file can still be opened elsewhere from its menu."
+    this_app: "This app"
     desktop_app: "Desktop app"
     browser: "Browser"
   search:
@@ -743,6 +746,7 @@ calls:
     delete_read_only: Meetings cannot be deleted in read-only mode.
     no_meeting_chat: This meeting chat is not available
     invite_failed: Could not add that person
+    merge_failed: "Couldn't merge calls. Try again."
     no_peer: This call cannot be extended
     missed: Call missed
     not_found: Could not find that meeting
@@ -850,6 +854,46 @@ calls:
     list_view: "List view"
     minimize_preview: "Minimize preview"
     expand_preview: "Expand preview"
+  breakout:
+    action_failed: "That did not work."
+    add: "Add room"
+    announce: "Make an announcement"
+    assign_few: "Automatically assign %{count} people to each room"
+    assign_manually: "Manually assign people to rooms"
+    assign_many: "Automatically assign %{count} people to each room"
+    assign_one: "Automatically assign %{count} person to each room"
+    assign_range: "Automatically assign %{min} - %{max} people to each room"
+    choose_own: "Let people choose their own rooms"
+    choose_room: "Select a room"
+    close: "Close"
+    close_all: "Close Rooms"
+    create: "Create rooms"
+    creating: "We are creating your rooms..."
+    default_name: "Room %{number}"
+    delete: "Delete"
+    delete_question: "Delete %{name}?"
+    empty: "This room is empty"
+    how_many: "How many rooms do you need?"
+    intro: "See your rooms and set them up the way you want, all right here."
+    is_closed: "Closed"
+    is_open: "Open"
+    let_return: "Let people return to the main meeting"
+    load_failed: "We can't load breakout rooms info right now"
+    loading: "Breakout room information being loaded"
+    move_people: "Automatically move people to rooms"
+    open: "Open"
+    open_all: "Open Rooms"
+    remove_all: "Remove rooms"
+    remove_detail: "This will delete all existing rooms."
+    remove_question: "Remove rooms?"
+    rename: "Rename"
+    settings: "Rooms settings"
+    shuffle: "Shuffle"
+    time_limit: "Set a time limit"
+    time_limit_detail: "We'll move everyone back to the main meeting when the time expires."
+    title: "Breakout rooms"
+    tool: "Rooms"
+    unassigned: "Unassigned"
   chrome:
     video_call: Video call
     audio_call: Audio call
@@ -966,6 +1010,7 @@ calls:
     you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
+    options_not_set: "Not all options of the meeting could be set. Open the meeting to check them."
     optional_people: "Optional attendees"
     add_optional: "Add optional attendee"
     reminder: "Reminder"
@@ -1210,6 +1255,7 @@ calls:
     bypass_lobby: "Who can bypass the lobby"
     chat: "Meeting chat"
     choice:
+      default: "Default"
       everyone: "Everyone"
       in_meeting_only: "In-meeting only"
       off: "Off"
@@ -1264,6 +1310,8 @@ calls:
     spotlight_all: "Spotlight for everyone"
     stop_spotlight: "Stop spotlight"
     transfer_menu: "Transfer..."
+    merge_calls: "Merge calls"
+    merging_calls: "Merging calls..."
     turn_on_incoming_video: "Turn on incoming video"
     unpin: "Unpin"
     whiteboard: "Whiteboard"
@@ -1403,6 +1451,7 @@ calendar:
     my_calendars: My calendars
     outlook_groups: Groups
     people_calendars: "People's calendars"
+    other_calendars: "Other calendars"
     show_this_only: "Show this only"
     hide_calendar: "Hide this calendar"
     people_not_saved: "The change was not saved to your account."
@@ -1709,6 +1758,8 @@ sidebar:
   mark_all_read: Mark all as read
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
+  shared_channel: "Shared channel"
+  shared_with_other_orgs: "This channel is shared with members in other orgs"
   see_all_channels: See all channels
   see_fewer_channels: See fewer channels
   loading_older: Loading older chats
@@ -1735,6 +1786,7 @@ sidebar:
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
   new_channel: New channel
+  create_team: "Create team"
   join_team: "Join team"
   new_message: New message
   new_items: New items
@@ -2017,6 +2069,7 @@ conversation:
     threads: "Threads"
     new: "New Thread"
     send_to: "Send to: thread only"
+    send_to_both: "Send to: thread and chat"
     close: "Close thread"
   header:
     back_to_channel: Back to channel
@@ -2844,6 +2897,21 @@ card:
   more_actions: "More actions"
   not_supported: "Not supported in this app"
   add_app_unavailable: "Adding apps is not supported"
+team_dialog:
+  creating: "Creating the team..."
+  title: "Create a team"
+  name: "Team name"
+  name_placeholder: "Give your team a name"
+  kind: "What kind of team will this be?"
+  private: "Private: People need permission to join"
+  public: "Public: Anyone in your org can join"
+  name_length: "Team names can have up to 256 characters."
+  name_link: "Links are not allowed in the team name"
+  failed: "We ran into a problem creating your team. Try again."
+  not_allowed: "You don't have permissions to create a team"
+  name_refused: "Team couldn't be created with the name you chose. Try again with a different team name."
+  limit_reached: "The team wasn't created because you've already reached your limit on teams allowed."
+  created_soon: "The %{team} team has been created. It shows up in the list soon."
 channel_dialog:
   channel_name: "Channel name"
   choose_type: "Choose a channel type"
@@ -2891,6 +2959,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Open in new window"
   new_window_thread: "Open conversation in new window"
+  not_sent: "First send or remove the file, voice message, edit or reply in this window."
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"
 emoji_popup:

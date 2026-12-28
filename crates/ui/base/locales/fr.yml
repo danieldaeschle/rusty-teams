@@ -35,6 +35,7 @@ common:
   copy_link: Copier le lien
   open_in: "Ouvrir dans"
   open_in_app: "Ouvrir dans l'application de bureau"
+  open_in_this_app: "Ouvrir dans cette application"
   open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
   stop_preview: "Arrêter l'aperçu"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Un problème est survenu : %{detail}"
   refused_org_no_sign_in: "%{name} demande une connexion que Rusty Teams ne peut pas encore afficher ici, votre organisation d'accueil est donc ouverte"
   refused_org: "La connexion à %{name} ne s'est pas terminée, votre organisation d'accueil est donc ouverte. Repassez sur %{name} pour réessayer."
+  personal_status_unavailable: "Pas encore disponible sur Teams Free personnel : statut non modifié"
   personal_reaction_unavailable: "Pas encore disponible sur Teams Free personnel : réaction non envoyée"
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Toujours ouvrir les fichiers Word, PowerPoint et Excel dans"
     office_detail: "Valable sur cet appareil. Le menu d'un fichier permet toujours de l'ouvrir ailleurs."
+    this_app: "Cette application"
     desktop_app: "Application de bureau"
     browser: "Navigateur"
   search:
@@ -743,6 +746,7 @@ calls:
     delete_read_only: Les réunions ne peuvent pas être supprimées en mode lecture seule.
     no_meeting_chat: "La conversation de cette réunion n'est pas disponible"
     invite_failed: "Impossible d'ajouter cette personne"
+    merge_failed: "Impossible de fusionner les appels. Réessayez."
     no_peer: Cet appel ne peut pas être étendu
     missed: Appel manqué
     not_found: Impossible de trouver cette réunion
@@ -850,6 +854,46 @@ calls:
     list_view: "Affichage en liste"
     minimize_preview: "Réduire l'aperçu"
     expand_preview: "Agrandir l'aperçu"
+  breakout:
+    action_failed: "Cela n'a pas fonctionné."
+    add: "Ajouter une salle"
+    announce: "Publier une annonce"
+    assign_few: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_manually: "Affecter manuellement des personnes aux salles"
+    assign_many: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_one: "Affecter automatiquement %{count} personne à chaque salle"
+    assign_range: "Attribuer automatiquement %{min} - %{max} des personnes dans chaque pièce"
+    choose_own: "Autoriser les utilisateurs à choisir leurs propres salles"
+    choose_room: "Sélectionner une salle"
+    close: "Fermer"
+    close_all: "Fermer les salles"
+    create: "Créer des salles"
+    creating: "Nous créons vos salles..."
+    default_name: "Salle %{number}"
+    delete: "Supprimer"
+    delete_question: "Supprimer %{name} ?"
+    empty: "Cette salle est vide"
+    how_many: "De combien de salles avez-vous besoin ?"
+    intro: "Affichez vos salles et configurez-les comme vous le souhaitez, tout est là."
+    is_closed: "Fermée"
+    is_open: "Ouverte"
+    let_return: "Permettre aux utilisateurs de revenir à la réunion principale"
+    load_failed: "Nous ne pouvons pas charger les informations sur les salles pour petit groupe pour le moment"
+    loading: "Informations sur la salle de réunion en cours de chargement"
+    move_people: "Déplacer automatiquement les personnes vers les séances ouvertes"
+    open: "Ouvrir"
+    open_all: "Ouvrir les salles"
+    remove_all: "Supprimer les salles"
+    remove_detail: "Cette opération supprimera toutes les salles existantes."
+    remove_question: "Supprimer les salles ?"
+    rename: "Renommer"
+    settings: "Paramètres des salles"
+    shuffle: "Aléatoire"
+    time_limit: "Définir une limite de temps"
+    time_limit_detail: "Nous replacerons tout le monde à la réunion principale lorsque le temps sera écoulé."
+    title: "Salles pour petit groupe"
+    tool: "Salles"
+    unassigned: "Non affecté(e)"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -966,6 +1010,7 @@ calls:
     you_unavailable: "Vous n'êtes pas disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
+    options_not_set: "Certaines options de la réunion n'ont pas pu être définies. Ouvrez la réunion pour les vérifier."
     optional_people: "Participants facultatifs"
     add_optional: "Ajouter un participant facultatif"
     reminder: "Rappel"
@@ -1210,6 +1255,7 @@ calls:
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
     choice:
+      default: "Par défaut"
       everyone: "Tout le monde"
       in_meeting_only: "Pendant la réunion uniquement"
       off: "Désactivée"
@@ -1264,6 +1310,8 @@ calls:
     spotlight_all: "Mettre en focus pour tous"
     stop_spotlight: "Arrêter le focus"
     transfer_menu: "Transférer..."
+    merge_calls: "Fusionner les appels"
+    merging_calls: "Fusion des appels..."
     turn_on_incoming_video: "Activer la vidéo entrante"
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
@@ -1403,6 +1451,7 @@ calendar:
     my_calendars: Mes calendriers
     outlook_groups: Groupes
     people_calendars: "Calendriers des personnes"
+    other_calendars: "Autres calendriers"
     show_this_only: "Afficher uniquement celui-ci"
     hide_calendar: "Masquer ce calendrier"
     people_not_saved: "La modification n'a pas été enregistrée dans votre compte."
@@ -1709,6 +1758,8 @@ sidebar:
   mark_all_read: Tout marquer comme lu
   collapse_all: Réduire toutes les sections
   hidden_teams: Équipes masquées
+  shared_channel: "Canal partagé"
+  shared_with_other_orgs: "Ce canal est partagé avec des membres d'autres organisations"
   see_all_channels: Voir tous les canaux
   see_fewer_channels: Voir moins de canaux
   loading_older: Chargement des conversations plus anciennes
@@ -1735,6 +1786,7 @@ sidebar:
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
   new_channel: Nouveau canal
+  create_team: "Créer une équipe"
   join_team: "Rejoindre une équipe"
   new_message: Nouveau message
   new_items: Nouveaux éléments
@@ -2017,6 +2069,7 @@ conversation:
     threads: "Fils"
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
+    send_to_both: "Envoyer à : fil et conversation"
     close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal
@@ -2844,6 +2897,21 @@ card:
   more_actions: "Autres actions"
   not_supported: "Non pris en charge dans cette application"
   add_app_unavailable: "L'ajout d'applications n'est pas pris en charge"
+team_dialog:
+  creating: "Création de l'équipe..."
+  title: "Créer une équipe"
+  name: "Nom de l'équipe"
+  name_placeholder: "Donnez un nom à votre équipe"
+  kind: "De quel type d'équipe s'agit-il ?"
+  private: "Privée : une autorisation est nécessaire pour la rejoindre"
+  public: "Publique : tous les membres de votre organisation peuvent la rejoindre"
+  name_length: "Le nom d'une équipe peut contenir jusqu'à 256 caractères."
+  name_link: "Les liens ne sont pas autorisés dans le nom de l'équipe"
+  failed: "Un problème est survenu lors de la création de votre équipe. Réessayez."
+  not_allowed: "Vous n'êtes pas autorisé à créer une équipe"
+  name_refused: "L'équipe n'a pas pu être créée avec ce nom. Réessayez avec un autre nom."
+  limit_reached: "L'équipe n'a pas été créée, car vous avez déjà atteint le nombre d'équipes autorisé."
+  created_soon: "L'équipe %{team} a été créée. Elle apparaîtra bientôt dans la liste."
 channel_dialog:
   channel_name: "Nom du canal"
   choose_type: "Choisir un type de canal"
@@ -2891,6 +2959,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Ouvrir dans une nouvelle fenêtre"
   new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
+  not_sent: "Envoyez ou supprimez d'abord le fichier, le message vocal, la modification ou la réponse dans cette fenêtre."
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"
 emoji_popup:

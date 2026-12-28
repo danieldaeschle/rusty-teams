@@ -49,6 +49,7 @@ impl UserInput {
     pub fn touch(&self) {
         let elapsed = self.origin.elapsed().as_millis() as u64;
         self.last_input_millis.store(elapsed, Ordering::Relaxed);
+        crate::graphics_wake::note_input();
     }
 
     fn last_input(&self) -> Option<Instant> {

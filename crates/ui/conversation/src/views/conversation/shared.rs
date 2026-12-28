@@ -27,6 +27,7 @@ use crate::channel_files::{
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
     visible_library_indices,
 };
+use crate::documents::open_preferred_in_app;
 use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
@@ -984,7 +985,9 @@ impl ConversationView {
                         self.shared.listed_at,
                         Instant::now(),
                     ));
-                    if !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx) {
+                    if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                        && !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx)
+                    {
                         self.activate_file(&conversation_id, LIBRARY_KEY, card, source, cx);
                     }
                 }
@@ -1087,13 +1090,15 @@ impl ConversationView {
                 };
                 match item.content {
                     SharedContent::File(card) => {
-                        if !self.preview_file(
-                            card.clone(),
-                            DownloadSource::Share,
-                            &item.message_id,
-                            window,
-                            cx,
-                        ) {
+                        if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                            && !self.preview_file(
+                                card.clone(),
+                                DownloadSource::Share,
+                                &item.message_id,
+                                window,
+                                cx,
+                            )
+                        {
                             self.activate_file(
                                 &conversation_id,
                                 &item.message_id,
@@ -2305,7 +2310,10 @@ impl ConversationView {
             .as_ref()
             .is_some_and(|path| path.current() == folder);
         if still_open {
+            // The name the user is typing for another new folder stays.
+            let names_folder = self.shared.new_folder_open && self.shared.rename_entry.is_none();
             self.load_library(cx);
+            self.shared.new_folder_open = names_folder;
         } else {
             cx.notify();
         }
@@ -3514,6 +3522,12 @@ mod tests {
             window.render_frame(cx);
             assert!(view.read(cx).shared.new_folder_open);
             assert!(view.read(cx).shared.search.is_some());
+            view.update(cx, |view, cx| {
+                // An upload that ends meanwhile reads the folder again.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.finish_change(&folder, Ok(()), "", cx);
+                assert!(view.shared.new_folder_open);
+            });
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);

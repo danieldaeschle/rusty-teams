@@ -26,7 +26,7 @@ impl<R: Remote> SyncEngine<R> {
         let delta = self
             .fetch_newer_channel_graph(team_id, channel_id, first_page)
             .await?;
-        self.mark_shared_replies(team_id, channel_id, &delta).await;
+        self.read_channel_feed(team_id, channel_id, &delta).await;
         Ok(delta)
     }
 

@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-28
 ---
 
-# ADR 0112: Allow automatic sends from selected folders
+# ADR 0121: Allow automatic sends from selected folders
 
 ## Context
 

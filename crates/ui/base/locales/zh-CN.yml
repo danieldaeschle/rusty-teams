@@ -35,6 +35,7 @@ common:
   copy_link: 复制链接
   open_in: "打开方式"
   open_in_app: "在桌面应用中打开"
+  open_in_this_app: "在此应用中打开"
   open_in_browser: "在浏览器中打开"
   preview: "试听"
   stop_preview: "停止试听"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "出了点问题：%{detail}"
   refused_org_no_sign_in: "%{name} 要求登录，但 Rusty Teams 暂时无法在此显示登录页面，已为你打开主组织。"
   refused_org: "未能登录 %{name}，已为你打开主组织。请再次切换到 %{name} 重试。"
+  personal_status_unavailable: "Teams 免费版个人帐户暂不支持此操作，状态未更改。"
   personal_reaction_unavailable: "Teams 免费版个人帐户暂不支持此操作，未发送表情回应。"
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "始终在以下位置打开 Word、PowerPoint 和 Excel 文件"
     office_detail: "适用于此设备。仍可从文件的菜单中在其他位置打开。"
+    this_app: "此应用"
     desktop_app: "桌面应用"
     browser: "浏览器"
   search:
@@ -743,6 +746,7 @@ calls:
     delete_read_only: 只读模式下无法删除会议。
     no_meeting_chat: 此会议聊天不可用
     invite_failed: 无法添加此人
+    merge_failed: "无法合并通话。请重试。"
     no_peer: 无法向此通话添加其他人
     missed: 未接来电
     not_found: 找不到该会议
@@ -850,6 +854,46 @@ calls:
     list_view: "列表视图"
     minimize_preview: "缩小预览"
     expand_preview: "展开预览"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "添加会议室"
+    announce: "宣布"
+    assign_few: "自动向每个会议室分配 %{count} 人"
+    assign_manually: "手动将人员分配到分组讨论室"
+    assign_many: "自动向每个会议室分配 %{count} 人"
+    assign_one: "自动向每个会议室分配 %{count} 人"
+    assign_range: "自动向每个会议室分配 %{min} - %{max} 人"
+    choose_own: "允许用户选择自己的讨论室"
+    choose_room: "选择聊天室"
+    close: "关闭"
+    close_all: "关闭会议室"
+    create: "创建会议室"
+    creating: "正在创建会议室..."
+    default_name: "会议室 %{number}"
+    delete: "删除"
+    delete_question: "是否删除 %{name}?"
+    empty: "此会议室为空"
+    how_many: "你需要多少分组讨论室?"
+    intro: "查看你的会议室并在此按你的需要设置。"
+    is_closed: "已关闭"
+    is_open: "已打开"
+    let_return: "让人员返回主会议"
+    load_failed: "当前无法加载分组讨论室信息"
+    loading: "正在加载的分组讨论室信息"
+    move_people: "自动将人员移动到讨论室"
+    open: "打开"
+    open_all: "打开会议室"
+    remove_all: "删除会议室"
+    remove_detail: "这将删除全部现有会议室。"
+    remove_question: "删除会议室?"
+    rename: "重命名"
+    settings: "会议室设置"
+    shuffle: "随机排列"
+    time_limit: "设置时间限制"
+    time_limit_detail: "我们将在时间过期时将所有人移回主会议室。"
+    title: "分组讨论室"
+    tool: "会议室"
+    unassigned: "未分配"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -966,6 +1010,7 @@ calls:
     you_unavailable: "你没有空"
     rooms_series_hint: "可用性仅针对第一次会议。会议室可能会拒绝没有结束日期的系列会议。"
     rooms_not_booked: "会议已创建,但未保存到任何 Outlook 日历,因此会议室可能未预订。%{url}"
+    options_not_set: "会议的部分选项未能设置。请打开会议进行检查。"
     optional_people: "可选与会者"
     add_optional: "添加可选与会者"
     reminder: "提醒"
@@ -1210,6 +1255,7 @@ calls:
     bypass_lobby: "谁可以绕过大厅"
     chat: "会议聊天"
     choice:
+      default: "默认"
       everyone: "所有人"
       in_meeting_only: "仅限会议期间"
       off: "关"
@@ -1264,6 +1310,8 @@ calls:
     spotlight_all: "为所有人聚焦"
     stop_spotlight: "停止聚焦"
     transfer_menu: "转接…"
+    merge_calls: "合并通话"
+    merging_calls: "正在合并通话..."
     turn_on_incoming_video: "开始接收视频"
     unpin: "取消固定"
     whiteboard: "白板"
@@ -1403,6 +1451,7 @@ calendar:
     my_calendars: 我的日历
     outlook_groups: 组
     people_calendars: "人员日历"
+    other_calendars: "其他日历"
     show_this_only: "仅显示此日历"
     hide_calendar: "隐藏此日历"
     people_not_saved: "更改未保存到你的帐户。"
@@ -1709,6 +1758,8 @@ sidebar:
   mark_all_read: 全部标记为已读
   collapse_all: 折叠所有分区
   hidden_teams: 隐藏的团队
+  shared_channel: "共享频道"
+  shared_with_other_orgs: "此频道与其他组织中的成员共享"
   see_all_channels: 查看所有频道
   see_fewer_channels: 查看更少频道
   loading_older: 正在加载更早的聊天
@@ -1735,6 +1786,7 @@ sidebar:
   delete_section_title: "要删除分区“%{name}”吗？"
   delete_section_detail: 其中的聊天会移回“聊天”。
   new_channel: 新建频道
+  create_team: "创建团队"
   join_team: "加入团队"
   new_message: 新建消息
   new_items: 新建
@@ -2017,6 +2069,7 @@ conversation:
     threads: "会话"
     new: "新会话"
     send_to: "发送到：仅会话"
+    send_to_both: "发送到：会话和聊天"
     close: "关闭会话"
   header:
     back_to_channel: 返回频道
@@ -2844,6 +2897,21 @@ card:
   more_actions: "更多操作"
   not_supported: "此应用不支持此功能"
   add_app_unavailable: "不支持添加应用"
+team_dialog:
+  creating: "正在创建团队..."
+  title: "创建团队"
+  name: "团队名称"
+  name_placeholder: "为你的团队命名"
+  kind: "这将是什么类型的团队？"
+  private: "专用：需要获得许可才能加入"
+  public: "公共：组织中的任何人都可以加入"
+  name_length: "团队名称最多可包含 256 个字符。"
+  name_link: "团队名称中不允许使用链接"
+  failed: "创建团队时遇到问题。请重试。"
+  not_allowed: "你没有创建团队的权限"
+  name_refused: "无法使用所选名称创建团队。请换一个名称重试。"
+  limit_reached: "未创建团队，因为你已达到允许的团队数量上限。"
+  created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
   channel_name: "频道名称"
   choose_type: "选择频道类型"
@@ -2891,6 +2959,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
+  not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:

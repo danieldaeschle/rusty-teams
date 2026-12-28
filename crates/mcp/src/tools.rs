@@ -554,18 +554,17 @@ impl TeamsTools {
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
-        for team in store.sidebar().map_err(failure)?.teams {
-            for channel in team.channels {
-                if policy.can_read(ConversationKind::Channel, &channel.id) {
-                    channels.push(json!({
-                        "id": channel.id,
-                        "team": team.team.name,
-                        "channel": channel.name,
-                        "last_message_at": channel.last_message_at.map(timestamp),
-                        "unread": channel.unread,
-                        "free_until": self.free_until(&channel.id),
-                    }));
-                }
+        let sidebar = store.sidebar().map_err(failure)?;
+        for (team, channel) in sidebar.channels_once() {
+            if policy.can_read(ConversationKind::Channel, &channel.id) {
+                channels.push(json!({
+                    "id": channel.id,
+                    "team": team.team.name,
+                    "channel": channel.name,
+                    "last_message_at": channel.last_message_at.map(timestamp),
+                    "unread": channel.unread,
+                    "free_until": self.free_until(&channel.id),
+                }));
             }
         }
         Ok(render(json!({ "channels": channels })))
@@ -845,21 +844,20 @@ impl TeamsTools {
             });
         }
         if wanted(RecentKind::Channel) {
-            for team in store.sidebar().map_err(failure)?.teams {
-                for channel in team.channels {
-                    if !policy.can_read(ConversationKind::Channel, &channel.id)
-                        || (unread_only && !channel.unread)
-                    {
-                        continue;
-                    }
-                    candidates.push(RecentCandidate {
-                        title: format!("{} / {}", team.team.name, channel.name),
-                        conversation_id: channel.id,
-                        kind: ConversationKind::Channel,
-                        last_message_at: channel.last_message_at,
-                        after: since,
-                    });
+            let sidebar = store.sidebar().map_err(failure)?;
+            for (team, channel) in sidebar.channels_once() {
+                if !policy.can_read(ConversationKind::Channel, &channel.id)
+                    || (unread_only && !channel.unread)
+                {
+                    continue;
                 }
+                candidates.push(RecentCandidate {
+                    title: format!("{} / {}", team.team.name, channel.name),
+                    conversation_id: channel.id.clone(),
+                    kind: ConversationKind::Channel,
+                    last_message_at: channel.last_message_at,
+                    after: since,
+                });
             }
         }
 
@@ -3080,7 +3078,7 @@ fn read_local_file(
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(UNREADABLE);
     }
-    let opened = std::fs::File::open(path).map_err(|_| UNREADABLE)?;
+    let opened = open_without_waiting(path).map_err(|_| UNREADABLE)?;
     if *direct {
         // Inspect the same handle as the snapshot, including hidden attributes that
         // cannot be inferred from the path and hard links to a file with another name.
@@ -3095,6 +3093,16 @@ fn read_local_file(
             .is_some_and(visible_folders);
     }
     Ok(file)
+}
+
+/// A pipe that takes the file's place after the check opens at once too, and `read_opened` turns it
+/// down.
+fn open_without_waiting(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    options.open(path)
 }
 
 /// The review card names the file by the path the open file has, links followed, so nothing
@@ -3632,6 +3640,18 @@ mod tests {
                 .unwrap();
             assert!(made.status.success());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_the_file_is_turned_down_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let pipe = root.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let opened = super::open_without_waiting(&pipe).unwrap();
+        let read = super::read_opened(opened, 100, super::is_file_name);
+        assert_eq!(read.err(), Some(super::UNREADABLE));
     }
 
     /// Otherwise a program could change where the path leads after the file was opened.

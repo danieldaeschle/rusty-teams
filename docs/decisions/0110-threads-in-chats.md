@@ -15,9 +15,12 @@ Teams has threads in some group chats ([#1223](https://github.com/danieldaeschle
 - **Chat:** a message with a thread shows "N replies" below it, like in a Threads channel. Its replies do not stand in the chat.
 - **Thread:** it opens in the same pane beside the chat as a thread of a channel, with its own compose box.
 - **Start one:** "Reply in thread" is offered only in chats the server marks. "Reply" with a quote stays.
+- **Thread and chat:** "Send to" above the compose box of the pane is a choice in these chats. A reply to both is the normal reply of the thread with `properties.isSharedInMain: true`, as Teams web sends it (`shareToL1`). It stands in the thread and in the chat, there with "Replied in thread" as in a Threads channel. The choice is for one message and is kept with the draft of the thread.
+- **New replies:** "New" stands on the line "N replies" when somebody else replied after the chat was last read. In a channel "New" is for a new post, not for a reply. It goes when the thread is opened, and when the chat is opened again. A reply of mine takes it away too: I saw the ones before it. A reply that stands in the chat as well is read there. Teams web keeps a value for unread replies per thread (`replyChainSummary.hasUnreadReplyMessage`); where exactly it draws the mark was not seen.
+- **The "New" line of the chat** goes above the next unread message when the first unread one shows only in its thread.
 - **A reply whose message is not loaded** stands in the chat as before, so that nothing gets lost. Teams does not show it.
 
 ## Consequences
 
-- "Reply in thread and chat" is missing: the request for it is not known.
-- A reply in a thread counts as a normal message of the chat for unread marks and notifications.
+- In a channel "Send to" stays a text: replies go there through Graph, which has no such flag.
+- A reply in a thread counts as a normal message of the chat for the unread mark in the chat list and for notifications. Opening the chat marks both as read, so the mark on a thread lasts at most until the chat is opened again. It belongs to the window: a chat that is open in a second window keeps its own marks, and nothing is synced to other devices.

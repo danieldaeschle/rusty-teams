@@ -381,16 +381,14 @@ pub(super) fn open_transfer_picker(
     let app = view.read(cx).app.clone();
     let other_channels = {
         let state = app.read(cx);
-        let mut list = Vec::new();
-        for team in &state.sidebar.teams {
-            for channel in &team.channels {
-                list.push((
+        (state.sidebar.channels_once())
+            .map(|(team, channel)| {
+                (
                     channel.id.clone(),
                     format!("{} / {}", team.team.name, channel.name),
-                ));
-            }
-        }
-        list
+                )
+            })
+            .collect::<Vec<_>>()
     };
     let excluded_folder_ids: HashSet<String> = entries
         .iter()

@@ -32,7 +32,7 @@ impl<R: Remote> SyncEngine<R> {
         extras: &MessageExtras,
         quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
-        let properties = message_properties(
+        let mut properties = message_properties(
             quotes,
             mentions,
             extras.importance,
@@ -41,6 +41,9 @@ impl<R: Remote> SyncEngine<R> {
         .ok_or(Error::Unsupported(
             "a team, channel or tag mention in a chat",
         ))?;
+        if extras.share_in_main && root_id.is_some() {
+            properties["isSharedInMain"] = json!(true);
+        }
         self.ensure_display_name().await?;
         let me = self
             .me()
@@ -84,6 +87,7 @@ impl<R: Remote> SyncEngine<R> {
             "messageType": "message",
             "createdDateTime": created_at.to_rfc3339(),
             "replyToId": root_id,
+            "sharedInMain": extras.share_in_main && root_id.is_some(),
             "importance": extras.importance,
             "from": {"user": {"id": me.user_id, "displayName": me.display_name}},
             "body": {"contentType": "html", "content": cached_html},

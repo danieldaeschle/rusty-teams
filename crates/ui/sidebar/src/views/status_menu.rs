@@ -375,7 +375,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                     })
                     .checked(active)
                     .on_click(move |_, _, cx| {
-                        app.update(cx, |state, cx| state.switch_org(&org, None, cx));
+                        app.update(cx, |state, cx| state.switch_org(&org, cx));
                     }),
                 )
             },

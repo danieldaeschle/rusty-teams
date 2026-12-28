@@ -332,6 +332,8 @@ mod ffi {
             target_object: *const c_char,
             max_width: u32,
             max_height: u32,
+            sensor_width: u32,
+            sensor_height: u32,
             fps: u32,
             frame_cb: RtPwFrameCb,
             error_cb: RtPwErrorCb,
@@ -512,6 +514,7 @@ impl PipeWireCamera {
         let target_cstr =
             CString::new(target_str).map_err(|_| "invalid PipeWire node name".to_owned())?;
         let (max_width, max_height) = (quality.capture_width(), quality.capture_height());
+        let sensor_height = quality.largest_sensor_height();
         let state = Arc::new(SharedStreamState {
             latest: Mutex::new((None, None)),
             notify: Condvar::new(),
@@ -524,6 +527,8 @@ impl PipeWireCamera {
                 target_cstr.as_ptr(),
                 max_width,
                 max_height,
+                sensor_height * 16 / 9,
+                sensor_height,
                 CAPTURE_FPS,
                 on_stream_frame,
                 on_stream_error,
@@ -634,4 +639,50 @@ impl PipeWireCamera {
     }
 
     pub(crate) fn stop_stream(&mut self) {}
+}
+
+#[cfg(all(test, pipewire_camera_c))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a connected PipeWire camera"]
+    fn pipewire_open_reports_negotiated_hd_format() {
+        let devices = try_list_pipewire_devices().expect("PipeWire available");
+        assert!(!devices.is_empty(), "expected at least one PipeWire camera");
+        let stop = AtomicBool::new(false);
+        for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+            let mut got_frame = false;
+            for dev in &devices {
+                match PipeWireCamera::open(dev, quality, &stop) {
+                    Ok(Some(mut cam)) => {
+                        let frame = cam.read_frame(Duration::from_secs(3), &stop);
+                        let label = cam.format_label();
+                        if matches!(frame, Ok((Some(_), _))) {
+                            got_frame = true;
+                        }
+                        eprintln!(
+                            "PipeWire {:?} ({:?}) -> {} | frame: {:?}",
+                            dev.friendly_name,
+                            quality,
+                            label,
+                            frame.map(|(f, d)| (f.map(|fr| (fr.format, fr.width, fr.height)), d))
+                        );
+                        cam.stop_stream();
+                    }
+                    Ok(None) => {
+                        eprintln!("PipeWire {:?} ({:?}) -> None", dev.friendly_name, quality)
+                    }
+                    Err(e) => eprintln!(
+                        "PipeWire {:?} ({:?}) -> Err({e})",
+                        dev.friendly_name, quality
+                    ),
+                }
+            }
+            assert!(
+                got_frame,
+                "no PipeWire camera delivers a frame at {quality:?}"
+            );
+        }
+    }
 }

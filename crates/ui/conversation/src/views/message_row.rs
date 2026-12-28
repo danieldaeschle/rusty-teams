@@ -834,7 +834,7 @@ fn bubble_meta(
                 theme::accent_text(),
             ))
         })
-        .child(row.time.clone())
+        .child(time_with_day(row))
         .when(own && row.delivery == Delivery::Sending, |meta| {
             meta.child(symbol("schedule", META_CHECK_SIZE, tint))
         })
@@ -946,7 +946,10 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
 }
 
 fn meta_room(row: &MessageRow, own: bool, saved: bool, reminder: bool) -> usize {
-    let mut width = 12. + row.time.chars().count() as f32 * 6.;
+    let time_width: f32 = (time_with_day(row).chars())
+        .map(|letter| if letter.is_ascii() { 6. } else { META_SIZE })
+        .sum();
+    let mut width = 12. + time_width;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
     }
@@ -1040,6 +1043,14 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
     row.author.clone()
 }
 
+/// The time inside the bubble. The first message of a group from a past day names its day too.
+fn time_with_day(row: &MessageRow) -> String {
+    match row.group_day.as_ref().filter(|_| !row.series.has_prev) {
+        Some(day) => format!("{day} {}", row.time),
+        None => row.time.clone(),
+    }
+}
+
 fn left_row(
     row: &MessageRow,
     index: usize,
@@ -1097,7 +1108,7 @@ fn left_row(
         column = column.child(note);
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
-        bot_avatar(bot, AVATAR_SIZE)
+        bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
@@ -1392,7 +1403,7 @@ mod density_tests {
     }
 
     #[test]
-    fn compact_own_display_author_resolves_unknown_and_pending_to_me() {
+    fn a_row_names_its_author_and_its_day() {
         use super::display_author;
         use crate::data::{Directory, Person};
         use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
@@ -1414,6 +1425,7 @@ mod density_tests {
             series: Series::default(),
             time: "09:00".to_owned(),
             day_header: None,
+            group_day: None,
             blocks: Vec::new(),
             mentions_me: false,
             jumbo: None,
@@ -1426,6 +1438,7 @@ mod density_tests {
             files: Vec::new(),
             voice_notes: Vec::new(),
             thread: None,
+            replied_in: None,
             link_preview: None,
             meeting_link: None,
             adaptive_cards: Vec::new(),
@@ -1442,6 +1455,12 @@ mod density_tests {
             translation: None,
             call: None,
         };
+
+        let mut past = base.clone();
+        past.group_day = Some("Wed".to_owned());
+        assert_eq!(super::time_with_day(&past), "Wed 09:00");
+        past.series.has_prev = true;
+        assert_eq!(super::time_with_day(&past), "09:00", "once per group");
         assert_eq!(display_author(&base, &directory), "Dana Demo");
 
         let sending = MessageRow {

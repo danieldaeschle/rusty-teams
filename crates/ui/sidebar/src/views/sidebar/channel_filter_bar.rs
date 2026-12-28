@@ -14,6 +14,7 @@ use crate::chat_filter::{filter_close_box, filter_show_box};
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::create_channel_dialog::open_create_channel_dialog;
+use crate::views::create_team_dialog::open_create_team_dialog;
 use crate::views::widgets::{icon, menu_icon};
 
 pub const CHANNEL_FILTER_TAG: &str = "shell/islands/sidebar/channel-filter";
@@ -86,17 +87,10 @@ impl SidebarView {
         let app = self.state.read(cx);
         let channel_selected = matches!(app.selection, Some(Selection::Channel(_)));
         let read_only = app.mode.read_only;
+        let can_create_teams = app.can_create_teams();
         let team_id = match &app.selection {
             Some(Selection::Channel(channel_id)) => app
-                .sidebar
-                .teams
-                .iter()
-                .find(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .any(|channel| &channel.id == channel_id)
-                })
+                .channel_team(channel_id)
                 .filter(|entry| entry.rights.add_channel && !app.mode.read_only)
                 .map(|entry| entry.team.id.clone()),
             _ => None,
@@ -109,7 +103,7 @@ impl SidebarView {
             .tooltip(tr("sidebar.new_items"))
             .dropdown_menu(move |menu, _, _| {
                 let (state, team_id, sidebar) = (state.clone(), team_id.clone(), sidebar.clone());
-                let join_state = state.clone();
+                let (join_state, team_state) = (state.clone(), state.clone());
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.new_message"))
                         .icon(menu_icon(IconName::MessageSquare))
@@ -130,6 +124,15 @@ impl SidebarView {
                             }
                         }),
                 )
+                .when(can_create_teams, |menu| {
+                    menu.item(
+                        PopupMenuItem::new(tr("sidebar.create_team"))
+                            .icon(menu_icon(IconName::Users))
+                            .on_click(move |_, window, cx| {
+                                open_create_team_dialog(team_state.clone(), window, cx)
+                            }),
+                    )
+                })
                 .item(
                     PopupMenuItem::new(tr("sidebar.join_team"))
                         .icon(menu_icon(IconName::UserPlus))

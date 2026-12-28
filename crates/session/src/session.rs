@@ -23,6 +23,9 @@ pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
 pub const PERSONAL_SESSION_WITHDRAWN: &str =
     "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
+/// Page function: `[key, entry]` of everything in localStorage, with the sealed entries opened.
+pub static TOKEN_CACHE_SCRIPT: LazyLock<String> =
+    LazyLock::new(|| include_str!("../assets/token_cache.js").replace("__UNSEAL__", UNSEAL_SCRIPT));
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
 pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {

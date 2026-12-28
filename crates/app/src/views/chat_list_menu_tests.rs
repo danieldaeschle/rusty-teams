@@ -286,6 +286,32 @@ fn a_file_picker_hidden_by_a_team_page_does_not_block_the_shortcuts(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_document_takes_the_place_of_the_chats_until_it_is_closed(cx: &mut TestAppContext) {
+    const PAGE: &str = "shell/islands/main/document";
+    let (mut visual, app) = shell(cx);
+    let open = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let url = "https://contoso.sharepoint.com/sites/Dev/plan.docx";
+            state::documents::open_link_in_app(url, cx)
+        });
+        collect(visual, None);
+        assert!(visual.debug_bounds(PAGE).is_some());
+        assert!(visual.debug_bounds("sidebar").is_none());
+    };
+    open(&mut visual);
+    click(&mut visual, "document-close");
+    assert!(visual.debug_bounds(PAGE).is_none());
+    assert!(visual.debug_bounds("composer/actions/attach").is_some());
+    press(&mut visual, MARK_ALL_READ);
+    assert_eq!(unread_chats(&visual, &app), 0, "the keys are back");
+    open(&mut visual);
+    visual.dispatch_action(OpenCalendar);
+    collect(&mut visual, None);
+    assert!(visual.debug_bounds(PAGE).is_none());
+    assert!(app.read_with(&visual, |state, _| state.document.is_none()));
+}
+
+#[gpui_kit::test]
 fn the_apps_over_a_narrow_window_keep_the_shortcuts_from_the_list(cx: &mut TestAppContext) {
     let (mut visual, app) = shell(cx);
     visual.simulate_resize(size(px(700.), px(800.)));
@@ -329,4 +355,19 @@ fn a_read_only_app_marks_nothing_as_read(cx: &mut TestAppContext) {
     let before = unread_chats(&visual, &app);
     press(&mut visual, MARK_ALL_READ);
     assert_eq!(unread_chats(&visual, &app), before);
+}
+
+#[gpui_kit::test]
+fn choosing_a_shared_channel_leaves_its_other_team_collapsed(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    visual.dispatch_action(OpenChannelsTab);
+    collect(&mut visual, None);
+    press(&mut visual, COLLAPSE_ALL);
+    app.update(&mut visual, |state, cx| {
+        state.select_channel_in_team("demo-channel-shared", "demo-team-1", cx);
+    });
+    collect(&mut visual, None);
+    let mut collapsed = all_teams(&visual, &app);
+    collapsed.remove("demo-team-1");
+    assert_eq!(stored_collapsed_teams(&visual, &app), collapsed);
 }
