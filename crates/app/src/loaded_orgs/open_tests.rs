@@ -722,6 +722,33 @@ fn a_chat_window_of_another_org_shows_its_org(cx: &mut TestAppContext) {
     assert!(running.home.read_with(cx, |state, _| state.new_chat));
 }
 
+/// Every org has a notes chat under the same id.
+#[gpui_kit::test]
+fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let target = PopOutTarget {
+        conversation_id: NOTES.to_owned(),
+        thread_root: None,
+    };
+    let new_windows = |org: &Entity<AppState>, cx: &mut TestAppContext| {
+        let before = cx.windows();
+        cx.update(|cx| pop_out(org, &target, cx));
+        cx.run_until_parked();
+        let mut windows = cx.windows();
+        windows.retain(|window| !before.contains(window));
+        windows
+    };
+    let home = new_windows(&running.home, cx)[0];
+    let guest = new_windows(&running.guest, cx);
+    assert_eq!(guest.len(), 1, "not the window of the home org");
+    let guest = guest[0];
+    for (org, window) in [(&running.home, home), (&running.guest, guest)] {
+        assert!(new_windows(org, cx).is_empty());
+        let in_front = window.update(cx, |_, window, _| window.is_window_active());
+        assert!(in_front.unwrap(), "its own window comes to the front");
+    }
+}
+
 #[gpui_kit::test]
 fn a_link_clicked_in_a_chat_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
     let running = running_app(cx);

@@ -62,6 +62,8 @@ In **Settings > MCP and CLI**, choose which chats and channels agents can read. 
 
 **Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access, except that a message attaching an image or file by local path always waits for your review.
 
+Agents read and write chats of your home organization only. While another organization is shown, its chats have no **Delegate** and no **Let an agent write here**, and an agent's draft in Activity or in a notification opens in your home organization.
+
 You can also skip review for a limited time in one chat. The control you use determines who gets access.
 
 | Control | Effect |
