@@ -1,6 +1,7 @@
 //! How full the voices of a call sound, for the call report. Only the shape is kept, no sound.
 
 use std::sync::Mutex;
+use std::time::Instant;
 
 use futures_util::StreamExt;
 use libwebrtc::audio_stream::native::NativeAudioStream;
@@ -8,6 +9,7 @@ use libwebrtc::prelude::RtcAudioTrack;
 
 use crate::audio::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::voice_bands::{RunningBands, VoiceBands};
+use crate::wav_dump::ReceivedDump;
 
 /// What goes out, after the microphone's processing.
 pub(crate) static SENT: VoiceMeter = VoiceMeter::new();
@@ -82,8 +84,12 @@ pub(crate) fn text(bands: Option<VoiceBands>) -> String {
 
 pub(crate) async fn listen(track: RtcAudioTrack) {
     let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+    let mut dump = ReceivedDump::from_env();
     while let Some(frame) = stream.next().await {
         RECEIVED.hear(&frame.data);
+        if let Some(dump) = dump.as_mut() {
+            dump.write(&frame.data, Instant::now());
+        }
     }
 }
 

@@ -1,3 +1,5 @@
+use crate::wav_dump::missing_samples;
+
 use super::*;
 
 #[derive(Default)]
@@ -412,22 +414,6 @@ pub(super) async fn record_track(
     }
 }
 
-/// Above the ten frames `NativeAudioStream` queues, so a late recorder task never counts audio
-/// that is still waiting in the queue as missing.
-const RECORDING_GAP_TOLERANCE: Duration = Duration::from_millis(200);
-
-/// The remote track delivers nothing while no packets arrive (DTX). Against the wall clock since
-/// the first frame, the WAV gets that time as silence and keeps the call's timeline.
-fn missing_samples(since_start: Duration, written: usize) -> usize {
-    let expected = (since_start.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
-    let tolerance = (RECORDING_GAP_TOLERANCE.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
-    if expected > written + tolerance {
-        expected - written
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod recording_tests {
     use super::*;
@@ -559,13 +545,6 @@ mod recording_tests {
         for audio in [mic, speaker, replacement, other] {
             audio.stop().await;
         }
-    }
-
-    #[test]
-    fn a_late_queue_adds_nothing_and_a_gap_becomes_silence() {
-        assert_eq!(missing_samples(Duration::from_millis(150), 0), 0);
-        assert_eq!(missing_samples(Duration::from_secs(1), 48_000 - 9_000), 0);
-        assert_eq!(missing_samples(Duration::from_secs(3), 48_000), 96_000);
     }
 
     #[tokio::test]
