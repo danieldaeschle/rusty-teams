@@ -1507,7 +1507,9 @@ impl ConversationView {
             // The opening build reads the scheduled messages when it lands.
             AppEvent::Scheduled if self.is_opening() => {}
             AppEvent::Scheduled => self.rebuild_in_background(cx),
-            AppEvent::Outbox(conversation_id) => {
+            AppEvent::Outbox {
+                conversation_id, ..
+            } => {
                 let is_current = self
                     .current
                     .as_ref()
