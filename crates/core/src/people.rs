@@ -893,8 +893,10 @@ impl<R: Remote> SyncEngine<R> {
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
             let unnamed = |person: &PersonCandidate| {
-                let name = person.display_name.trim();
-                name.is_empty() || name == graph::UNKNOWN_USER_NAME
+                matches!(
+                    person.display_name.trim(),
+                    "" | "?" | store::UNKNOWN_USER_NAME
+                )
             };
             // The chat list leaves out a member the directory has no profile for, such as a
             // person of another organization. The roster has them, their messages have the name.
