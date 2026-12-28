@@ -103,7 +103,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Write with Copilot | Done | Rewrite, Proofread, Adjust in the composer like Teams; chats only, needs a Microsoft 365 Copilot licence |
 | GIFs and stickers | Done | Show and send; composer picker with Emoji, GIF and Sticker tabs; GIF search needs the org to allow it |
 | Schedule send | Done | Server-side, Teams delivers. Text, formatting, mentions, quotes, pictures and files |
-| Unsent messages survive a restart | Done | Sends are saved before they go out and resent on start without duplicates; failed ones keep Retry and Delete. Drafts are kept per chat and show as "Draft:" in the list |
+| Unsent messages survive a restart | Done | Sends are saved before they go out and resent on start without duplicates; failed ones keep Retry and Delete. Drafts are kept per chat and show as "Draft:" in the list; attached files stay with their chat until the app closes |
 
 ## Message actions
 

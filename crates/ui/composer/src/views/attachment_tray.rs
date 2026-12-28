@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -214,6 +215,8 @@ pub struct TrayItem {
     pub name: String,
     pub size: u64,
     pub kind: ItemKind,
+    /// Was put away before, so it belongs to the chat and not to what is written now.
+    waited: bool,
 }
 
 impl ItemKind {
@@ -291,9 +294,90 @@ pub struct AttachmentTray {
     items: Vec<TrayItem>,
     next_id: u64,
     notice: Option<String>,
+    put_away: HashMap<String, PutAway>,
+}
+
+/// The files of a chat that is not open. Their uploads go on.
+#[derive(Debug, Clone, Default)]
+struct PutAway {
+    items: Vec<TrayItem>,
+    notice: Option<String>,
 }
 
 impl AttachmentTray {
+    /// Keeps the files under `place`, the draft they belong to. A picture is part of the text,
+    /// and a file still being read could turn out to be one: the caller decides about them.
+    pub fn put_away(&mut self, place: String) {
+        self.put_away_if(place.clone(), |_| true);
+        if let Some(kept) = self.put_away.get_mut(&place) {
+            kept.notice = self.notice.take();
+        }
+    }
+
+    /// Like `put_away`, but only for the files that were put away before.
+    pub fn put_away_again(&mut self, place: String) {
+        self.put_away_if(place, |item| item.waited);
+    }
+
+    fn put_away_if(&mut self, place: String, wanted: impl Fn(&TrayItem) -> bool) {
+        let (mut files, others): (Vec<_>, Vec<_>) = self
+            .items
+            .drain(..)
+            .partition(|item| matches!(item.kind, ItemKind::File { .. }) && wanted(item));
+        self.items = others;
+        if !files.is_empty() {
+            for file in &mut files {
+                file.waited = true;
+            }
+            self.put_away.entry(place).or_default().items.extend(files);
+        }
+    }
+
+    /// Puts the files of `place` back into the tray.
+    pub fn take_back(&mut self, place: &str) {
+        if let Some(kept) = self.put_away.remove(place) {
+            self.items.extend(kept.items);
+            self.notice = kept.notice;
+        }
+    }
+
+    /// The chat of `old` goes on as `new`.
+    pub fn move_put_away(&mut self, old: &str, new: String) {
+        if let Some(kept) = self.put_away.remove(old) {
+            let target = self.put_away.entry(new).or_default();
+            target.items.extend(kept.items);
+            target.notice = kept.notice.or(target.notice.take());
+        }
+    }
+
+    /// The message of `place` went out with these files.
+    pub fn forget_sent(&mut self, place: &str, attachment_ids: &[String]) {
+        let Some(kept) = self.put_away.get_mut(place) else {
+            return;
+        };
+        kept.items.retain(|item| {
+            !matches!(&item.kind, ItemKind::File { upload: UploadState::Done(done), .. }
+                if attachment_ids.contains(&done.reference.attachment_id))
+        });
+        if kept.items.is_empty() {
+            self.put_away.remove(place);
+        }
+    }
+
+    /// The drafts with files that were put away.
+    pub fn places(&self) -> impl Iterator<Item = &str> {
+        self.put_away.keys().map(String::as_str)
+    }
+
+    pub fn is_put_away(&self, id: u64) -> bool {
+        let mut kept = self.put_away.values().flat_map(|kept| &kept.items);
+        kept.any(|item| item.id == id)
+    }
+
+    fn holds(&self, id: u64) -> bool {
+        self.items.iter().any(|item| item.id == id) || self.is_put_away(id)
+    }
+
     pub fn items(&self) -> &[TrayItem] {
         &self.items
     }
@@ -344,6 +428,7 @@ impl AttachmentTray {
             name,
             size,
             kind,
+            waited: false,
         });
         self.next_id
     }
@@ -491,10 +576,10 @@ impl AttachmentTray {
         }
     }
 
-    /// The bytes are on the server; from here a remove or switch must delete the item.
+    /// The bytes are on the server; from here removing the item must delete them.
     /// Returns the file back when its item is gone, so the caller can delete it.
     pub fn mark_uploaded(&mut self, id: u64, uploaded: UploadedFile) -> Option<UploadedFile> {
-        if !self.items.iter().any(|item| item.id == id) {
+        if !self.holds(id) {
             return Some(uploaded);
         }
         if let Some(ItemKind::File { upload, .. }) = self.kind_of_mut(id)
@@ -507,7 +592,7 @@ impl AttachmentTray {
 
     /// Returns the uploaded file of a result whose item is gone, so the caller can delete it.
     pub fn finish_upload(&mut self, id: u64, result: UploadResult) -> Option<UploadedFile> {
-        if !self.items.iter().any(|item| item.id == id) {
+        if !self.holds(id) {
             return match result {
                 UploadResult::Done(done) | UploadResult::NotShared(done) => done.uploaded,
                 UploadResult::ShareFailed(uploaded) => Some(uploaded),
@@ -524,7 +609,7 @@ impl AttachmentTray {
                 UploadResult::Failed => UploadState::Failed,
             };
             if not_shared {
-                self.notice = Some(tr("attachments.not_shared"));
+                *self.notice_of_mut(id) = Some(tr("attachments.not_shared"));
             }
         }
         None
@@ -722,10 +807,19 @@ impl AttachmentTray {
     }
 
     fn kind_of_mut(&mut self, id: u64) -> Option<&mut ItemKind> {
+        let kept = self.put_away.values_mut().flat_map(|kept| &mut kept.items);
         self.items
             .iter_mut()
+            .chain(kept)
             .find(|item| item.id == id)
             .map(|item| &mut item.kind)
+    }
+
+    /// The notice of the chat that has this item.
+    fn notice_of_mut(&mut self, id: u64) -> &mut Option<String> {
+        let mut kept = self.put_away.values_mut();
+        let kept = kept.find(|kept| kept.items.iter().any(|item| item.id == id));
+        kept.map_or(&mut self.notice, |kept| &mut kept.notice)
     }
 }
 

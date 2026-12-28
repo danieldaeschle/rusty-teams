@@ -36,6 +36,8 @@ impl ConversationView {
         };
         unsent
             || composer.has_uncommitted_start(cx)
+            || composer.has_files_elsewhere(cx)
+            || composer.has_voice_clip()
             || self.has_unsent_reply(cx)
             || self.send_in_flight()
             || self.has_draft_pending()
@@ -65,6 +67,7 @@ impl ConversationView {
             || composer.has_voice_clip()
             || composer.has_content_without_draft(cx)
             || composer.has_uncommitted_start(cx)
+            || composer.has_files_elsewhere(cx)
             || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
@@ -87,7 +90,9 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::Utc;
-    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppContext, WindowOptions,
+    };
     use store::Store;
 
     use super::any_unsent_message;
@@ -135,6 +140,47 @@ mod tests {
                 view.composer
                     .update(cx, |composer, cx| composer.add_paths(file, window, cx));
                 assert!(view.has_unsent_message(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_waits_in_its_channel(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        let attach = |view: &mut ConversationView, name: &str, cx: &mut Context<_>| {
+            let file = mcp::ProposalFile {
+                name: name.into(),
+                path: None,
+                bytes: b"plan".to_vec().into(),
+            };
+            view.composer
+                .update(cx, |composer, cx| composer.add_proposal_files(&[file], cx));
+        };
+        let files = |view: &ConversationView, cx: &App| {
+            let composer = view.composer.read(cx);
+            (
+                composer.has_unstored_content(cx),
+                composer.has_files_elsewhere(cx),
+            )
+        };
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let channel = || Selection::Channel(CHANNEL.into());
+                let chat = || Selection::Chat("demo-chat-mara".into());
+                attach(view, "channel.pdf", cx);
+                view.open(chat(), window, cx);
+                assert_eq!(files(view, cx), (false, true));
+                assert!(view.has_unsent_message(cx));
+                assert!(!view.save_all_typed(cx), "closing the window would lose it");
+                view.open(channel(), window, cx);
+                assert_eq!(files(view, cx), (true, false));
+
+                view.enter_draft(window, cx);
+                assert_eq!(files(view, cx), (false, true));
+                view.leave_draft(window, cx);
+                view.open(channel(), window, cx);
+                assert_eq!(files(view, cx), (true, false));
             });
         })
         .unwrap();

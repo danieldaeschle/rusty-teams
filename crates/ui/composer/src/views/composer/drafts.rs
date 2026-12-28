@@ -8,6 +8,7 @@ use teams_core::Draft;
 
 use super::schedule::{ScheduledContent, scheduled_content};
 use super::{Composer, Outgoing};
+use crate::app_state::selection_for_or_store;
 use crate::local_previews::{draft_preview, load_local_previews};
 use crate::stored_outgoing::{decode, encode, encode_payload, inline_images};
 
@@ -43,10 +44,12 @@ fn content_without_card(draft: Option<Outgoing>) -> DraftContent {
     Some((encode_payload(&draft)?, pictures.collect()))
 }
 
+const THREAD_MARK: &str = ";messageid=";
+
 /// Each thread of a channel has a draft of its own.
 pub(super) fn stored_draft_key(conversation_id: &str, thread_root: Option<&str>) -> String {
     match thread_root {
-        Some(root) => format!("{conversation_id};messageid={root}"),
+        Some(root) => format!("{conversation_id}{THREAD_MARK}{root}"),
         None => conversation_id.to_owned(),
     }
 }
@@ -163,6 +166,39 @@ impl Composer {
             })
             .ok();
         }));
+    }
+
+    /// The draft that what is attached belongs to, also while a message is edited.
+    pub(super) fn place(&self) -> Option<String> {
+        let id = self.conversation_id.as_deref();
+        let id = id.filter(|id| !id.is_empty() && !self.inline)?;
+        Some(stored_draft_key(id, self.draft_thread.as_deref()))
+    }
+
+    /// What is attached stays behind with the draft, except in a chat that was deleted. When the
+    /// new message moves on to other recipients (`carry`), only what waited in the chat before
+    /// stays.
+    pub(super) fn leave_place(&mut self, carry: bool, cx: &App) {
+        self.leave_voice();
+        let Some(place) = self.place().filter(|place| self.is_known(place, cx)) else {
+            return;
+        };
+        if carry {
+            self.tray.put_away_again(place);
+        } else {
+            self.tray.put_away(place);
+        }
+    }
+
+    fn is_known(&self, place: &str, cx: &App) -> bool {
+        let id = place.split(THREAD_MARK).next().unwrap_or(place);
+        let state = self.app.read(cx);
+        selection_for_or_store(&state.sidebar, &state.store, id).is_some()
+    }
+
+    /// Whether files wait in a chat that is not open here.
+    pub fn has_files_elsewhere(&self, cx: &App) -> bool {
+        self.tray.places().any(|place| self.is_known(place, cx))
     }
 
     fn draft_key(&self) -> Option<String> {
@@ -333,6 +369,13 @@ impl Composer {
         if self.scheduling_for.as_deref() == Some(old_id) {
             self.scheduling_for = Some(new_id.to_owned());
         }
+        if old_id != new_id {
+            self.move_waiting_voice(old_id, new_id);
+            self.tray.move_put_away(old_id, new_id.to_owned());
+            if self.is_in(new_id, None) {
+                self.tray.take_back(new_id);
+            }
+        }
         if old_id == new_id || self.conversation_id.as_deref() != Some(old_id) {
             return;
         }
@@ -351,10 +394,12 @@ impl Composer {
         self.preserve_stored_draft = None;
         if has_storable_draft
             || self.has_attachments(cx)
+            || self.keeps_voice()
             || self.editing.is_some()
             || had_pending_save
         {
             self.conversation_id = Some(new_id.to_owned());
+            self.tray.take_back(new_id);
             if has_storable_draft || had_pending_save {
                 self.save_draft_now(cx);
             }

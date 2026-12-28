@@ -171,8 +171,10 @@ impl Composer {
             .as_deref()
             .is_some_and(|chat_id| self.app.read(cx).chat_has_external_member(chat_id))
     }
+    /// The uploads of files that wait in another chat go on.
     pub(super) fn cancel_uploads(&mut self) {
-        for (_, handle) in self.uploads.drain() {
+        let tray = &self.tray;
+        for (_, handle) in self.uploads.extract_if(|id, _| !tray.is_put_away(*id)) {
             handle.cancel();
         }
     }
