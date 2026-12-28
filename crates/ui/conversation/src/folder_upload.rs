@@ -45,6 +45,13 @@ pub fn folder_tree(root: &Path) -> Result<FolderTree, String> {
         return Err(unreadable());
     };
     let canonical = fs::canonicalize(root).map_err(|_| unreadable())?;
+    // A link put in its place after the check above leads somewhere else.
+    let parent = root
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok());
+    if parent.is_none() || canonical.parent() != parent.as_deref() {
+        return Err(unreadable());
+    }
     let mut tree = FolderTree {
         name: name.to_owned(),
         folders: Vec::new(),
