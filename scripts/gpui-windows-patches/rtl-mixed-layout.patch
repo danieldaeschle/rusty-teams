@@ -1,8 +1,8 @@
 diff --git a/src/direct_write.rs b/src/direct_write.rs
-index 2abb241..962e25b 100644
+index 2abb241..e5e6441 100644
 --- a/src/direct_write.rs
 +++ b/src/direct_write.rs
-@@ -560,11 +560,27 @@ impl DirectWriteState {
+@@ -560,11 +560,22 @@ impl DirectWriteState {
                  if let Some(ref fallbacks) = font_info.fallbacks {
                      format.SetFontFallback(fallbacks)?;
                  }
@@ -14,24 +14,19 @@ index 2abb241..962e25b 100644
 +                    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
 +                })?;
  
-+                // A finite layout width is required: DirectWrite anchors an RTL line to the
-+                // right edge of the layout box, and an infinite box would put every glyph at
-+                // x = inf. Keep the box close to the text instead of a huge constant: f32
-+                // coordinates near 1,000,000 are quantized to ~0.06 px, enough to make a
-+                // line that exactly fits appear slightly wider than its measured width.
-+                // The positions are normalized back to x = 0 after drawing.
-+                let layout_width = (text.chars().count() as f32 * font_size.as_f32() * 4.0
-+                    + 64.0)
-+                    .max(256.0);
++                // DirectWrite anchors an RTL line to the right edge of the layout box, so the box
++                // cannot be infinitely wide. With no width at all the positions stay as small, and
++                // as exact, as the text is long. The caller wraps the text itself.
++                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                  let layout = components.factory.CreateTextLayout(
                      text_wide,
                      &format,
 -                    f32::INFINITY,
-+                    layout_width,
++                    0.0,
                      f32::INFINITY,
                  )?;
                  let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
-@@ -617,13 +633,14 @@ impl DirectWriteState {
+@@ -617,13 +628,14 @@ impl DirectWriteState {
                  break_ligatures = !break_ligatures;
              }
  
@@ -50,25 +45,15 @@ index 2abb241..962e25b 100644
              };
              text_layout.Draw(
                  Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
-@@ -631,7 +648,38 @@ impl DirectWriteState {
+@@ -631,7 +643,28 @@ impl DirectWriteState {
                  0.0,
                  0.0,
              )?;
 -            let width = px(renderer_context.width);
-+            // gpui-pre expects a line laid out in visual left-to-right order with
-+            // increasing x. DirectWrite returns runs in visual order, but an RTL run
-+            // carries its glyphs from right to left, so put every run and its glyphs in
-+            // x order here instead of assuming callback or logical order.
-+            for (run, _, _) in &mut positioned_runs {
-+                run.glyphs.sort_by_key(|glyph| glyph.position.x);
-+            }
-+            positioned_runs.sort_by_key(|(run, _, _)| {
-+                run.glyphs
-+                    .first()
-+                    .map_or(Pixels::MAX, |glyph| glyph.position.x)
-+            });
++            // gpui-pre expects the runs of a line from left to right.
++            positioned_runs.sort_by_key(|(_, left, _)| *left);
 +            // Normalize the horizontal origin: an RTL paragraph is laid out against the
-+            // right edge of the finite layout box.
++            // right edge of the layout box.
 +            let mut min_left: Option<Pixels> = None;
 +            let mut max_right: Option<Pixels> = None;
 +            for (_, left, right) in &positioned_runs {
@@ -90,7 +75,7 @@ index 2abb241..962e25b 100644
  
              Ok(LineLayout {
                  font_size,
-@@ -1404,9 +1452,9 @@ impl TextRenderer {
+@@ -1404,9 +1437,9 @@ impl TextRenderer {
  struct RendererContext<'t, 'a, 'b> {
      text_system: &'t mut DirectWriteState,
      components: &'a DirectWriteComponents,
@@ -103,7 +88,7 @@ index 2abb241..962e25b 100644
  }
  
  #[derive(Debug)]
-@@ -1590,14 +1638,20 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+@@ -1590,14 +1623,20 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
              )?
          };
  
@@ -127,7 +112,7 @@ index 2abb241..962e25b 100644
              utf16_idx += cluster_utf16_len;
              for (cluster_glyph_idx, glyph_id) in glyph_ids
                  [glyph_idx..(glyph_idx + cluster_glyph_count)]
-@@ -1609,28 +1663,33 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+@@ -1609,28 +1648,37 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                      color_font && is_color_glyph(font_face, id, &context.components.factory);
                  let this_glyph_idx = glyph_idx + cluster_glyph_idx;
                  let advance = glyph_advances[this_glyph_idx];
@@ -160,6 +145,10 @@ index 2abb241..962e25b 100644
              glyph_idx += cluster_glyph_count;
          }
 -        context.runs.push(ShapedRun { font_id, glyphs });
++        // Only here: in left-to-right text a mark can stand left of its letter and still follows it.
++        if is_rtl {
++            glyphs.sort_by_key(|glyph| glyph.position.x);
++        }
 +        let (run_left, run_right) = if is_rtl {
 +            (px(baselineoriginx - pen), px(baselineoriginx))
 +        } else {
@@ -171,7 +160,7 @@ index 2abb241..962e25b 100644
          Ok(())
      }
  
-@@ -1702,43 +1761,39 @@ unsafe fn slice_from_nullable<'a, T>(
+@@ -1702,43 +1750,39 @@ unsafe fn slice_from_nullable<'a, T>(
      }
  }
  
@@ -243,7 +232,7 @@ index 2abb241..962e25b 100644
  }
  
  fn font_style_to_dwrite(style: FontStyle) -> DWRITE_FONT_STYLE {
-@@ -1974,7 +2029,7 @@ const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
+@@ -1974,7 +2018,7 @@ const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
  #[cfg(test)]
  mod tests {
      use super::{DirectWriteState, DirectWriteTextSystem, GPUState, GlyphLayerTexture};
@@ -252,7 +241,7 @@ index 2abb241..962e25b 100644
      use crate::directx_devices::DirectXDevices;
      use anyhow::Result;
      use gpui::{
-@@ -2025,6 +2080,27 @@ mod tests {
+@@ -2025,6 +2069,27 @@ mod tests {
          assert_eq!(next, None);
      }
  
