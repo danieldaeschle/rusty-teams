@@ -348,6 +348,24 @@ fn membership_type<'de, D: serde::Deserializer<'de>>(
     }))
 }
 
+/// A channel of another team that is shared with a team of the user.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingChannel {
+    pub id: String,
+    pub display_name: String,
+    #[serde(rename = "@odata.id")]
+    pub odata_id: Option<String>,
+}
+
+impl IncomingChannel {
+    /// The team that owns the channel: its messages and files are only found under that one.
+    pub fn host_team_id(&self) -> Option<&str> {
+        let (_, after) = self.odata_id.as_deref()?.split_once("/teams/")?;
+        after.split('/').next().filter(|id| !id.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Photo {
     pub bytes: Vec<u8>,

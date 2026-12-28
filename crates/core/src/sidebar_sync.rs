@@ -1034,6 +1034,25 @@ impl<R: Remote> SyncEngine<R> {
         complete
     }
 
+    /// `None` for a team whose shared channels cannot be read.
+    async fn incoming_channels(
+        &self,
+        team_ids: &[String],
+    ) -> Vec<Option<Vec<graph::IncomingChannel>>> {
+        let report = |error: Error| {
+            self.report(format!("cannot list shared channels of a team: {error}"));
+        };
+        match self.remote.incoming_channels_for_teams(team_ids).await {
+            Ok(listings) => (listings.into_iter())
+                .map(|listing| listing.map_err(report).ok())
+                .collect(),
+            Err(error) => {
+                report(error);
+                team_ids.iter().map(|_| None).collect()
+            }
+        }
+    }
+
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
         let (teams, listed) = match self.remote.joined_teams().await {
             Ok(mut teams) => {
@@ -1061,9 +1080,12 @@ impl<R: Remote> SyncEngine<R> {
         };
         let mut records: Vec<_> = teams.iter().map(team_record).collect();
         let mut team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
-        let shared = match &listed {
-            Some(_) => ChannelOnlyTeams::default(),
-            None => self.channel_only_teams(&team_ids).await,
+        let (incoming, shared) = match &listed {
+            Some(_) => (Vec::new(), ChannelOnlyTeams::default()),
+            None => (
+                self.incoming_channels(&team_ids).await,
+                self.channel_only_teams(&team_ids).await,
+            ),
         };
         let kept: Vec<String> = team_ids.iter().chain(&shared.ids).cloned().collect();
         self.store.remove_teams_except(&kept)?;
@@ -1091,20 +1113,75 @@ impl<R: Remote> SyncEngine<R> {
         refresh.teams = records.len();
         let listings: Vec<_> = listings?;
         let deleted = self.deleted_channel_ids();
+        // A channel has one row. Where it is listed already, a team it is shared with shows that row.
+        let mut listed_ids: HashSet<String> = (listings.iter().flatten().flatten())
+            .map(|channel| channel.id.clone())
+            .collect();
+        let mut incoming = incoming.into_iter();
         for (team_id, listing) in team_ids.iter().zip(listings) {
+            let incoming = incoming.next();
             match listing {
                 Ok(channels) => {
-                    let channel_records: Vec<_> = channels
+                    let mut channel_records: Vec<_> = channels
                         .iter()
                         .filter(|channel| !deleted.contains_key(&channel.id))
                         .map(|channel| channel_record(team_id, channel))
                         .collect();
+                    let mut hosts: HashMap<String, String> = HashMap::new();
+                    // `None` when they could not be read: the stored ones stay.
+                    let mut shares = None;
+                    match incoming {
+                        Some(Some(shared_in)) => {
+                            let mut also_here = Vec::new();
+                            for channel in shared_in {
+                                let Some(host) = channel.host_team_id() else {
+                                    continue;
+                                };
+                                if deleted.contains_key(&channel.id) {
+                                    continue;
+                                }
+                                if !listed_ids.insert(channel.id.clone()) {
+                                    also_here.push(channel.id);
+                                    continue;
+                                }
+                                hosts.insert(channel.id.clone(), host.to_owned());
+                                channel_records.push(channel_record(
+                                    team_id,
+                                    &graph::Channel {
+                                        id: channel.id,
+                                        display_name: channel.display_name,
+                                        membership_type: Some("shared".to_owned()),
+                                    },
+                                ));
+                            }
+                            shares = Some(also_here);
+                        }
+                        // Keep the ones known from before.
+                        Some(None) => {
+                            for record in self.store.incoming_channels(team_id)? {
+                                if let Some(host) = self.store.channel_host(&record.id)?
+                                    && listed_ids.insert(record.id.clone())
+                                {
+                                    hosts.insert(record.id.clone(), host);
+                                    channel_records.push(record);
+                                }
+                            }
+                        }
+                        None => {}
+                    }
                     self.store.upsert_channels(&channel_records)?;
+                    for record in &channel_records {
+                        let host = hosts.get(&record.id).map(String::as_str);
+                        self.store.set_channel_host(&record.id, host)?;
+                    }
                     let kept: Vec<String> = channel_records
                         .iter()
                         .map(|channel| channel.id.clone())
                         .collect();
                     self.store.remove_channels_except(team_id, &kept)?;
+                    if let Some(shares) = shares {
+                        self.store.set_channel_shares(team_id, &shares)?;
+                    }
                     self.store.remove_chats(&kept)?;
                     refresh.channels += channel_records.len();
                 }

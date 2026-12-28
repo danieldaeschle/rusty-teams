@@ -2446,7 +2446,10 @@ impl SidebarView {
         let menu_channel_id = channel.id.clone();
         let selection = Selection::Channel(channel.id.clone());
         h_flex()
-            .id(SharedString::from(format!("channel-{}", channel.id)))
+            .id(SharedString::from(format!(
+                "channel-{}-{}",
+                channel.team_id, channel.id
+            )))
             .debug_selector(|| CHANNEL_ROW_TAG.into())
             .mx(px(6.))
             .h(px(CHANNEL_ROW_HEIGHT))

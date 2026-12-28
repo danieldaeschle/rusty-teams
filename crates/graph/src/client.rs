@@ -4,7 +4,7 @@ use serde_json::Value;
 use session::{ApiResponse, GRAPH, Method, Request, Scope, Session};
 
 use crate::error::{Error, Result};
-use crate::models::{Channel, Message, Tag, Team, User};
+use crate::models::{Channel, IncomingChannel, Message, Tag, Team, User};
 use crate::page::Page;
 use crate::urls;
 
@@ -111,12 +111,27 @@ impl Graph {
         &self,
         team_ids: &[String],
     ) -> Result<Vec<Result<Vec<Channel>>>> {
+        self.list_for_teams(team_ids, urls::channels).await
+    }
+
+    pub async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        self.list_for_teams(team_ids, urls::incoming_channels).await
+    }
+
+    async fn list_for_teams<T: DeserializeOwned>(
+        &self,
+        team_ids: &[String],
+        url: fn(&str) -> String,
+    ) -> Result<Vec<Result<Vec<T>>>> {
         let scope = Scope::graph("Channel.ReadBasic.All");
         let mut listings = Vec::with_capacity(team_ids.len());
         for chunk in team_ids.chunks(BATCH_SIZE) {
             let requests: Vec<Request> = chunk
                 .iter()
-                .map(|team_id| Request::get(urls::channels(team_id)))
+                .map(|team_id| Request::get(url(team_id)))
                 .collect();
             let answers = self.session.batch(&requests, &scope).await?;
             for (request, answer) in requests.iter().zip(answers) {

@@ -159,6 +159,53 @@ impl Store {
         Ok(optional_from_millis(read_until.flatten()))
     }
 
+    pub fn set_channel_host(&self, channel_id: &str, host_team_id: Option<&str>) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE channels SET host_team_id = ?2 WHERE id = ?1",
+            params![channel_id, host_team_id],
+        )?;
+        Ok(())
+    }
+
+    /// Replaces the channels listed under the team that another team's row holds.
+    pub fn set_channel_shares(&self, team_id: &str, channel_ids: &[String]) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM channel_shares WHERE team_id = ?1", [team_id])?;
+        transaction.execute(
+            "INSERT INTO channel_shares (channel_id, team_id)
+             SELECT value, ?1 FROM json_each(?2)",
+            params![team_id, json_ids(channel_ids)],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The team that owns the channel, when it is shared into the team it is listed under.
+    pub fn channel_host(&self, channel_id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        let host: Option<Option<String>> = connection
+            .query_row(
+                "SELECT host_team_id FROM channels WHERE id = ?1",
+                [channel_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(host.flatten())
+    }
+
+    pub fn incoming_channels(&self, team_id: &str) -> Result<Vec<ChannelRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {CHANNEL_COLUMNS} FROM channels
+             WHERE team_id = ?1 AND host_team_id IS NOT NULL"
+        ))?;
+        let channels = statement
+            .query_map([team_id], channel_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(channels)
+    }
+
     pub fn channel(&self, channel_id: &str) -> Result<Option<ChannelRecord>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(

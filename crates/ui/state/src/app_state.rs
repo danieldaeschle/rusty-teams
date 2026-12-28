@@ -3016,7 +3016,7 @@ impl AppState {
     /// Reads the channels that sit in a chat folder, such as the favorite ones.
     pub fn mark_folder_channels_read(&mut self, cx: &mut Context<Self>) {
         let folders = &self.directory.folders;
-        let channels = self.sidebar.teams.iter().flat_map(|team| &team.channels);
+        let channels = self.sidebar.channels_once().map(|(_, channel)| channel);
         let unread: Vec<String> = channels
             .filter(|channel| channel.unread)
             .filter(|channel| {

@@ -1325,24 +1325,23 @@ impl Commands {
                 (chat.last_message_at, item)
             })
             .collect();
-        for team in store.sidebar().map_err(Failure::internal)?.teams {
-            for channel in team.channels {
-                if !policy.can_read(ConversationKind::Channel, &channel.id) {
-                    continue;
-                }
-                let item = json!({
-                    "id": channel.id,
-                    "kind": kind_word(ConversationKind::Channel),
-                    "title": channel.name,
-                    "team_id": team.team.id,
-                    "team": team.team.name,
-                    "last_message_at": channel.last_message_at.map(timestamp),
-                    "unread": channel.unread,
-                    "pinned": pinned.contains(&channel.id),
-                    "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
-                });
-                found.push((channel.last_message_at, item));
+        let sidebar = store.sidebar().map_err(Failure::internal)?;
+        for (team, channel) in sidebar.channels_once() {
+            if !policy.can_read(ConversationKind::Channel, &channel.id) {
+                continue;
             }
+            let item = json!({
+                "id": channel.id,
+                "kind": kind_word(ConversationKind::Channel),
+                "title": channel.name,
+                "team_id": team.team.id,
+                "team": team.team.name,
+                "last_message_at": channel.last_message_at.map(timestamp),
+                "unread": channel.unread,
+                "pinned": pinned.contains(&channel.id),
+                "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
+            });
+            found.push((channel.last_message_at, item));
         }
         found.sort_by(|(left, _), (right, _)| right.cmp(left));
         Ok(found)

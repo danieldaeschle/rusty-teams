@@ -1387,6 +1387,53 @@ async fn shared_channels_of_a_team_the_user_is_not_in_are_listed() {
 }
 
 #[tokio::test]
+async fn a_channel_shared_with_a_joined_team_is_listed_and_read_from_its_host() {
+    let fake = Arc::new(Fake::default());
+    fake.teams.lock().unwrap().push(Team {
+        id: "group-1".to_owned(),
+        display_name: "Guest team".to_owned(),
+    });
+    let shared = "19:partners@thread.tacv2";
+    *fake.incoming.lock().unwrap() = vec![json!({
+        "@odata.id": format!("https://graph.microsoft.com/v1.0/tenants/t/teams/group-host/channels/{shared}"),
+        "id": shared,
+        "displayName": "Partners",
+    })];
+    let engine = engine_with(&fake, SyncConfig::default());
+    let names = || -> Vec<String> {
+        let sidebar = engine.sidebar().unwrap();
+        (sidebar.teams[0].channels.iter())
+            .map(|channel| channel.name.clone())
+            .collect()
+    };
+
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General", "Partners"]);
+    assert_eq!(
+        engine.store().channel_host(shared).unwrap().as_deref(),
+        Some("group-host")
+    );
+
+    engine.prefetch_channel_mentions(shared).await;
+    let calls = fake.calls().join("\n");
+    for call in [
+        format!("roster group-host {shared}"),
+        "tags group-host".to_owned(),
+    ] {
+        assert!(calls.contains(&call), "{calls}");
+    }
+
+    *fake.incoming_fails.lock().unwrap() = true;
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General", "Partners"], "kept when unreadable");
+
+    *fake.incoming_fails.lock().unwrap() = false;
+    fake.incoming.lock().unwrap().clear();
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General"], "no longer shared");
+}
+
+#[tokio::test]
 async fn a_host_team_only_graph_knows_is_listed_with_its_shared_channel() {
     let fake = Arc::new(Fake::default());
     fake.associated.lock().unwrap().push(Team {
@@ -1404,6 +1451,38 @@ async fn a_host_team_only_graph_knows_is_listed_with_its_shared_channel() {
         .map(|channel| channel.name.as_str())
         .collect();
     assert_eq!(channels, ["Hosted"]);
+}
+
+#[tokio::test]
+async fn a_channel_also_shared_with_a_joined_team_shows_under_both_teams() {
+    let fake = Arc::new(Fake::default());
+    for (teams, id, name) in [
+        (&fake.teams, "group-1", "Guest team"),
+        (&fake.associated, "group-host", "Partner team"),
+    ] {
+        teams.lock().unwrap().push(Team {
+            id: id.to_owned(),
+            display_name: name.to_owned(),
+        });
+    }
+    *fake.incoming.lock().unwrap() = vec![json!({
+        "@odata.id": "https://graph.microsoft.com/v1.0/tenants/t/teams/group-host/channels/c",
+        "id": "19:hosted@thread.tacv2",
+        "displayName": "Hosted",
+    })];
+    let engine = engine_with(&fake, SyncConfig::default());
+
+    engine.refresh_sidebar_full().await.unwrap();
+    let sidebar = engine.sidebar().unwrap();
+    let under: Vec<&str> = (sidebar.teams.iter())
+        .filter(|team| team.channels.iter().any(|channel| channel.name == "Hosted"))
+        .map(|team| team.team.name.as_str())
+        .collect();
+    assert_eq!(under, ["Guest team", "Partner team"]);
+    let listed = (sidebar.channels_once())
+        .filter(|(_, channel)| channel.name == "Hosted")
+        .count();
+    assert_eq!(listed, 1);
 }
 
 #[tokio::test]
