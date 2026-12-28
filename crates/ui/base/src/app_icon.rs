@@ -1,7 +1,7 @@
 /// The picture the desktop shows for the app.
 const RUSTY_TEAMS_ICON_PNG: &[u8] = include_bytes!("../../../app/assets/icon/teams-fast-256.png");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppIcon {
     #[default]
     RustyTeams,

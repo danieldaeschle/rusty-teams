@@ -21,7 +21,7 @@ use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::{render_connection_banner, render_pending_call_banner};
 use super::conversation::{ConversationView, any_unsent_message, hosted_conversation};
-use super::dialog_overlay::render_task_dialog;
+use super::dialog_overlay::{render_task_dialog, render_url_dialog};
 use super::document_page::DocumentPage;
 use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
@@ -493,6 +493,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let shell_window = window.window_handle();
+        state.update(cx, |state, _| state.url_dialog_window = Some(shell_window));
         let kept = cx.try_global::<KeptParts>().cloned();
         let reopened = kept.is_some();
         let kept_activity = kept.as_ref().and_then(|kept| {
@@ -743,6 +745,9 @@ impl AppShell {
         let escape_observation = cx.observe_keystrokes(|this, event, _, cx| {
             this.user_input.touch();
             if event.keystroke.key == "escape" && event.action.is_none() {
+                // The page takes Escape itself while it has the keyboard; this covers the frame.
+                this.state
+                    .update(cx, |state, cx| state.close_url_dialog(cx));
                 this.close_rail_flyout(cx);
                 this.state
                     .update(cx, |state, cx| state.escape_call_fullscreen(cx));
@@ -1821,6 +1826,7 @@ impl AppShell {
     fn open_dialogs(&self, cx: &App) -> usize {
         [
             self.state.read(cx).task_dialog.is_some(),
+            self.state.read(cx).url_dialog.is_some(),
             self.forward_dialog.is_some(),
             self.status_dialog.is_some(),
             self.shortcuts_dialog.is_some(),
@@ -1940,7 +1946,7 @@ impl AppShell {
 }
 
 impl AppShell {
-    fn render_splash(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_splash(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.state.read(cx).mode.needs_email_prompt {
             // The cold-start email prompt (ADR 0031) owns the screen instead; there is no
             // backend/browser running yet for the splash's connection/browser-sign-in facts.
@@ -1982,7 +1988,11 @@ impl AppShell {
                 self.splash.hide();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(splash::CONTENT_RISE).await;
-                    this.update(cx, |_, cx| cx.notify()).ok();
+                    this.update(cx, |this, cx| {
+                        this.splash.free_logo(None, cx);
+                        cx.notify();
+                    })
+                    .ok();
                 })
                 .detach();
             }
@@ -2004,7 +2014,7 @@ impl AppShell {
                     .into_any_element()
             });
         let corners = gpui_kit::component::window_corner_radii(window, cx);
-        self.splash.render(&phase, way_home, corners, cx)
+        self.splash.render(&phase, way_home, corners, window, cx)
     }
 
     fn islands(
@@ -2587,6 +2597,7 @@ impl Render for AppShell {
             .children(self.lightbox.clone())
             .children(self.switcher.clone())
             .children(render_task_dialog(self.state.read(cx), window, cx))
+            .children(render_url_dialog(self.state.read(cx), window, cx))
             .children(self.forward_dialog.clone())
             .children(self.status_dialog.clone())
             .children(self.calendar_event_peek.clone())

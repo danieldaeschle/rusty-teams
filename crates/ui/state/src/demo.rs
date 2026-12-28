@@ -1971,6 +1971,7 @@ fn bot_messages() -> Vec<MessageRecord> {
                 {"type": "Action.Submit", "title": "Watch page", "data": {"action": "watch"}},
                 {"type": "Action.Submit", "title": "Stop watching", "data": {"action": "unwatch"}},
                 {"type": "Action.Submit", "title": "Settings", "data": {"msteams": {"type": "task/fetch"}}},
+                {"type": "Action.Submit", "title": "Open page", "data": {"msteams": {"type": "task/fetch"}, "dialog": "page"}},
                 {"type": "Action.ToggleVisibility", "title": "Owner notes", "targetElements": ["owner-note"]},
                 {"type": "Action.ShowCard", "title": "Details", "card": {"body": [
                     {"type": "TextBlock", "wrap": true, "text": "Last edited by **Mara Lindqvist** on Tuesday."}
@@ -2190,7 +2191,8 @@ fn bot_app() -> ChatApp {
         icon_url: None,
         accent_color: None,
         web_application_resource: None,
-        valid_domains: Vec::new(),
+        // The demo page dialog shows example.com.
+        valid_domains: vec!["example.com".to_owned()],
     }
 }
 
@@ -2208,12 +2210,13 @@ pub async fn card_answer(task: CardTask) -> CardAnswer {
             None => return Err("Not supported".to_owned()),
         },
     };
-    let outcome = if data.pointer("/data/type").and_then(|kind| kind.as_str()) == Some("task/fetch")
-    {
+    let outcome = if data.pointer("/data/dialog").and_then(|kind| kind.as_str()) == Some("page") {
+        CardActionOutcome::Dialog(page_dialog())
+    } else if data.pointer("/data/type").and_then(|kind| kind.as_str()) == Some("task/fetch") {
         CardActionOutcome::Dialog(TaskDialog {
             title: None,
-            width: 520,
-            height: 300,
+            width: chatsvc::DialogLength::Pixels(520),
+            height: chatsvc::DialogLength::Pixels(300),
             kind: TaskDialogKind::Card(settings_card().to_string()),
         })
     } else if data.get("action").and_then(|action| action.as_str()) == Some("unwatch") {
@@ -2230,6 +2233,19 @@ pub async fn refresh_answer() -> CardAnswer {
         CardActionOutcome::ReplaceCard(crate::demo_cards::refreshed_card().to_string()),
         Some((bot_app(), BOT_ID.to_owned())),
     ))
+}
+
+/// A dialog with the app's web page, drawn in the main window on Windows.
+fn page_dialog() -> TaskDialog {
+    TaskDialog {
+        title: Some("Release checklist".to_owned()),
+        width: chatsvc::DialogLength::Large,
+        height: chatsvc::DialogLength::Large,
+        kind: TaskDialogKind::Url {
+            url: "https://example.com/".to_owned(),
+            fallback_url: "https://example.com/".to_owned(),
+        },
+    }
 }
 
 fn settings_card() -> serde_json::Value {
@@ -3726,6 +3742,14 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_demo_page_dialog_is_on_the_bot_apps_domains() {
+        let TaskDialogKind::Url { url, .. } = super::page_dialog().kind else {
+            panic!("the page dialog shows a url");
+        };
+        assert!(super::bot_app().allows_task_url(&url));
+    }
+
     use super::*;
 
     #[test]

@@ -1,4 +1,6 @@
-use chatsvc::{ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse};
+use chatsvc::{
+    ChatApp, DialogLength, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
+};
 use serde_json::Value;
 
 use crate::adaptive_card::{CardAction, ExecuteAction, ExecuteTrigger, task_value};
@@ -11,8 +13,8 @@ use crate::receipts::locked;
 use crate::remote::Remote;
 
 const TASK_SUBMIT_NAME: &str = "task/submit";
-const DEFAULT_DIALOG_WIDTH: u32 = 520;
-const DEFAULT_DIALOG_HEIGHT: u32 = 400;
+const DEFAULT_DIALOG_WIDTH: DialogLength = DialogLength::Pixels(520);
+const DEFAULT_DIALOG_HEIGHT: DialogLength = DialogLength::Pixels(400);
 const MAX_FAILURE_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +29,8 @@ pub enum CardActionOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDialog {
     pub title: Option<String>,
-    pub width: u32,
-    pub height: u32,
+    pub width: DialogLength,
+    pub height: DialogLength,
     pub kind: TaskDialogKind,
 }
 

@@ -69,9 +69,11 @@ impl ForwardInfo {
             sender_id: sender
                 .and_then(|sender| sender.user_id())
                 .map(str::to_owned),
-            sender_name: sender
-                .and_then(|sender| sender.display_name())
-                .map(str::to_owned),
+            sender_name: store::resolved_name(
+                sender
+                    .and_then(|sender| sender.display_name())
+                    .map(str::to_owned),
+            ),
             sent_at: content.original_sent_date_time,
             content_html: content.original_message_content,
         })

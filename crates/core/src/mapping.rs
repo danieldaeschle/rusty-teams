@@ -5,7 +5,7 @@ use graph::{Attachment, Chat, Mention, Message, Reaction};
 use regex::Regex;
 use store::{
     ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
-    is_bot_id,
+    is_bot_id, resolved_name,
 };
 
 use crate::adaptive_card::card_content_text;
@@ -116,9 +116,11 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_message_sender_id: preview
             .as_ref()
             .and_then(|preview| preview.sender_id.clone()),
-        last_message_sender_name: preview
-            .as_ref()
-            .and_then(|preview| preview.sender_name.clone()),
+        last_message_sender_name: resolved_name(
+            preview
+                .as_ref()
+                .and_then(|preview| preview.sender_name.clone()),
+        ),
         last_event_system,
         keeps_stored_preview,
         without_last_message: chat.last_message_preview.is_none(),
@@ -192,9 +194,11 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
         sender_id: sender
             .and_then(|sender| sender.user_id())
             .map(str::to_owned),
-        sender_name: sender
-            .and_then(|sender| sender.display_name())
-            .map(str::to_owned),
+        sender_name: resolved_name(
+            sender
+                .and_then(|sender| sender.display_name())
+                .map(str::to_owned),
+        ),
         sender_application_id: sender
             .and_then(|sender| sender.application_id())
             .map(str::to_owned),
@@ -333,11 +337,13 @@ fn quote_info(content: &str) -> Option<QuoteInfo> {
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        sender_name: value
-            .pointer("/messageSender/user/displayName")
-            .or_else(|| value.pointer("/messageSender/application/displayName"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
+        sender_name: resolved_name(
+            value
+                .pointer("/messageSender/user/displayName")
+                .or_else(|| value.pointer("/messageSender/application/displayName"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        ),
     })
 }
 
@@ -565,6 +571,27 @@ mod tests {
         assert_eq!(names, ["Daniel", "Unknown User", "anna@example.com"]);
         assert_eq!(record.title, "Unknown User, anna@example.com");
         assert_eq!(graph::UNKNOWN_USER_NAME, store::UNKNOWN_USER_NAME);
+    }
+
+    #[test]
+    fn an_id_in_place_of_the_sender_name_is_no_name() {
+        let sent_by = |name: &str| {
+            let message: Message = serde_json::from_value(json!({
+                "id": "m",
+                "createdDateTime": "2026-10-06T08:00:00Z",
+                "from": {"user": {"id": "ann", "displayName": name}},
+                "body": {"contentType": "html", "content": "<p>Scheduled a meeting</p>"},
+            }))
+            .unwrap();
+            message_record("c", &message).unwrap()
+        };
+        let unresolved = sent_by("orgid:ann");
+        assert_eq!(unresolved.sender_id.as_deref(), Some("ann"));
+        assert_eq!(unresolved.sender_name, None);
+        assert_eq!(
+            sent_by("Ann Example").sender_name.as_deref(),
+            Some("Ann Example")
+        );
     }
 
     fn record_with_subject(subject: serde_json::Value) -> Option<String> {

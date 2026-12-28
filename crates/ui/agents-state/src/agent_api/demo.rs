@@ -26,7 +26,7 @@ const AGENT_DEMO_PROPOSAL: &str = "I ran the regression suite on staging: 412 pa
 pub fn seed(store: &Store) {
     let selected =
         |ids: &[&str]| mcp::Access::Selected(ids.iter().map(|id| (*id).to_owned()).collect());
-    mcp::save_policy(
+    let _ = mcp::save_policy(
         store,
         &mcp::AgentPolicy {
             enabled: true,

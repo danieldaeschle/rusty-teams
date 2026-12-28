@@ -149,7 +149,15 @@ pub enum AppEvent {
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
     StoredDrafts,
-    Outbox(String),
+    /// A failed notification reply was saved to a draft; an open composer with pending edits absorbs it.
+    UnsentReplySaved {
+        draft_key: String,
+        text: String,
+    },
+    Outbox {
+        conversation_id: String,
+        posted: Option<crate::outbox::ResentMessage>,
+    },
     Scheduled,
     Pins(String),
     Saved,
@@ -352,6 +360,10 @@ pub struct AppState {
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
+    /// An open URL dialog drawn in the main window (Windows, with WebView2).
+    pub url_dialog: Option<crate::task_dialog::UrlDialogFrame>,
+    /// The window whose shell draws `url_dialog`; its page is placed there.
+    pub url_dialog_window: Option<AnyWindowHandle>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
     /// Empty while loading.
@@ -519,11 +531,14 @@ pub struct AppState {
     pub second_ringer: Option<crate::call::second_ringer::SecondRinger>,
     /// Whether the mute button of a USB headset mutes the call. Windows only.
     pub headset_buttons: bool,
+    pub incoming_noise: bool,
     pub call_mic: calling::MicSettings,
     pub call_video_quality: calling::VideoQuality,
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
+    /// Only the visible banner owns this observation. Prejoin may take a receiver.
+    pub(crate) banner_roster: std::rc::Weak<crate::call::prejoin::BannerRoster>,
     pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
@@ -879,6 +894,8 @@ impl AppState {
             pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
+            url_dialog: None,
+            url_dialog_window: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
             user_apps: None,
@@ -1021,11 +1038,13 @@ impl AppState {
             call_heard: crate::call::SpeakerLevel::default().heard(),
             second_ringer: None,
             headset_buttons: true,
+            incoming_noise: false,
             call_mic: calling::MicSettings::default(),
             call_video_quality: calling::VideoQuality::default(),
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
+            banner_roster: Default::default(),
             preview_capture: Default::default(),
             camera_starting: Default::default(),
             prejoin_count: 0,
@@ -1073,6 +1092,8 @@ impl AppState {
         crate::call::apply_sound_output(&state.call_output);
         state.second_ringer = crate::call::second_ringer::load_second_ringer(&state.store);
         state.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&state.store);
+        state.incoming_noise = crate::call::incoming_noise::load_incoming_noise(&state.store);
+        calling::set_incoming_noise_suppression(state.incoming_noise);
         state.call_mic = crate::call::load_mic(&state.store);
         state.call_video_quality = crate::call::load_video_quality(&state.store);
         state.call_effects = crate::call::load_camera_effects(&state.store);
@@ -1821,6 +1842,25 @@ impl AppState {
             .collect();
         if !missing.is_empty() {
             self.request_images_by(missing, data::fetch_public_image, cx);
+        }
+    }
+
+    /// Pictures of a calendar invite. Anyone can send one, so like a card's they come through the
+    /// Teams proxy: the sender's server must not learn who opened the event, nor name a host here.
+    pub fn request_invite_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let (account, public): (Vec<_>, Vec<_>) = images
+            .into_iter()
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .partition(|image| teams_core::is_account_image_url(&image.url));
+        if !account.is_empty() {
+            self.request_images(account, cx);
+        }
+        let public: Vec<_> = public
+            .into_iter()
+            .filter(|image| teams_core::is_remote_image_url(&image.url))
+            .collect();
+        if !public.is_empty() && self.loads_public_images() {
+            self.request_images_by(public, data::fetch_public_image, cx);
         }
     }
 
@@ -3564,8 +3604,9 @@ impl AppState {
                 }
                 if !keys.is_empty() {
                     cx.emit(AppEvent::Images(keys));
-                    // The shell draws an open task dialog and does not listen to image events.
-                    if self.task_dialog.is_some() {
+                    // The shell draws an open task or URL dialog and does not listen to image
+                    // events.
+                    if self.task_dialog.is_some() || self.url_dialog.is_some() {
                         cx.emit(AppEvent::TaskDialog);
                     }
                 }
