@@ -162,6 +162,7 @@ pub(crate) struct Fake {
     pub(crate) roster_delay: std::time::Duration,
     pub(crate) denied_roster: bool,
     pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
+    pub(crate) user_names: Mutex<HashMap<String, String>>,
     pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
     pub(crate) horizon_calls: Mutex<usize>,
@@ -427,6 +428,11 @@ impl Remote for Handle {
                 json!({}),
             )))
         })
+    }
+
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        self.record(format!("user names {}", user_ids.join(",")));
+        self.user_names.lock().unwrap().clone()
     }
 
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
