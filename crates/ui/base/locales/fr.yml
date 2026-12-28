@@ -3137,8 +3137,11 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Dossier"
+  folder_incomplete: "%{name} est incomplet, éléments manquants : %{count}"
+  folder_left_out: "Les liens, les fichiers vides et les fichiers de plus de 250 Mo sont ignorés"
+  folder_too_many_files: "Le dossier contient plus de %{count} fichiers"
+  same_for_all: "Faire de même pour tous les autres fichiers"
   folder_color: "Couleur du dossier"
   color_yellow: "Jaune"
   color_red: "Rouge"

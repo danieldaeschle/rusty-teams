@@ -994,8 +994,11 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Map"
+  folder_incomplete: "%{name} is niet volledig, ontbrekende items: %{count}"
+  folder_left_out: "Koppelingen, lege bestanden en bestanden boven 250 MB worden overgeslagen"
+  folder_too_many_files: "De map heeft meer dan %{count} bestanden"
+  same_for_all: "Hetzelfde doen voor alle andere bestanden"
   folder_color: "Mapkleur"
   color_yellow: "Geel"
   color_red: "Rood"

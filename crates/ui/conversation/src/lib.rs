@@ -2,6 +2,7 @@
 
 pub mod agent_direct;
 pub mod find_in_chat;
+mod folder_upload;
 pub mod inline_video;
 pub mod read_state;
 pub mod recap;

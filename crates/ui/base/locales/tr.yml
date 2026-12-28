@@ -3137,8 +3137,11 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Klasör"
+  folder_incomplete: "%{name} eksik, yüklenmeyen öğe sayısı: %{count}"
+  folder_left_out: "Bağlantılar, boş dosyalar ve 250 MB üzerindeki dosyalar atlanır"
+  folder_too_many_files: "Klasörde %{count} dosyadan fazlası var"
+  same_for_all: "Diğer tüm dosyalar için aynısını yap"
   folder_color: "Klasör rengi"
   color_yellow: "Sarı"
   color_red: "Kırmızı"

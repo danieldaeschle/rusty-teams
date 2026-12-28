@@ -3137,8 +3137,11 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Priečinok"
+  folder_incomplete: "Priečinok %{name} nie je úplný, chýbajúce položky: %{count}"
+  folder_left_out: "Odkazy, prázdne súbory a súbory nad 250 MB sa vynechajú"
+  folder_too_many_files: "Priečinok má viac súborov ako %{count}"
+  same_for_all: "Urobiť to isté so všetkými ostatnými súbormi"
   folder_color: "Farba priečinka"
   color_yellow: "Žltá"
   color_red: "Červená"

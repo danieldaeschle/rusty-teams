@@ -3137,8 +3137,11 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Folder"
+  folder_incomplete: "%{name} is not complete, items missing: %{count}"
+  folder_left_out: "Links, empty files and files over 250 MB are left out"
+  folder_too_many_files: "The folder has more than %{count} files"
+  same_for_all: "Do the same for all other files"
   folder_color: "Folder color"
   color_yellow: "Yellow"
   color_red: "Red"

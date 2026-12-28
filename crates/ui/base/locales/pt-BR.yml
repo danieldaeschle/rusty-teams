@@ -3137,8 +3137,11 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Pasta"
+  folder_incomplete: "%{name} não está completa, itens ausentes: %{count}"
+  folder_left_out: "Links, arquivos vazios e arquivos acima de 250 MB são ignorados"
+  folder_too_many_files: "A pasta tem mais de %{count} arquivos"
+  same_for_all: "Fazer o mesmo com todos os outros arquivos"
   folder_color: "Cor da pasta"
   color_yellow: "Amarelo"
   color_red: "Vermelho"
