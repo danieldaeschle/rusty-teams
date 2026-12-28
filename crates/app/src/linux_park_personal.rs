@@ -132,8 +132,9 @@ struct Sockets {
 }
 
 impl Sockets {
-    fn connected(&self) -> bool {
-        self.messages == Some(true) && self.calls != Some(false)
+    /// `with_calls` tells whether the page had a socket for calls before it was changed.
+    fn connected(&self, with_calls: bool) -> bool {
+        self.messages == Some(true) && self.calls.unwrap_or(!with_calls)
     }
 }
 
@@ -248,6 +249,8 @@ struct Watch {
     /// Whether the full page had the `people` token, so the light one needs it too.
     /// `None` until a full page was seen: the app can start on a tab that is already light.
     with_people: Option<bool>,
+    /// The full page had a socket for calls, so the light one has to get it back.
+    with_calls: bool,
     /// The light page was checked since it loaded.
     checked: bool,
     /// This moved the tab since the full page was last read, so a tab that cannot be read is its
@@ -382,7 +385,7 @@ impl Page {
         }
         match step(parked, &tokens, with_people, quiet, in_call) {
             Step::Stay if parked && !watch.checked && !in_call => {
-                watch.checked = self.check(&tab).await;
+                watch.checked = self.check(&tab, watch.with_calls).await;
             }
             Step::Stay => {}
             // Without a network the working page would be lost for an error page.
@@ -394,9 +397,11 @@ impl Page {
             }
             Step::Lighten => {
                 let sockets = self.read::<Sockets>(SOCKETS_EXPRESSION).await;
-                if !sockets.is_some_and(|sockets| sockets.connected()) || !self.online().await {
+                let sockets = sockets.unwrap_or_default();
+                if !sockets.connected(false) || !self.online().await {
                     return;
                 }
+                watch.with_calls = sockets.calls.is_some();
                 // A short call can have come and gone during these reads.
                 if !self.clock.due(Instant::now()) {
                     return;
@@ -405,7 +410,7 @@ impl Page {
                 match self.lighten(&tab).await {
                     Attempt::Landed => {
                         watch.checked = false;
-                        watch.checked = self.check(&tab).await;
+                        watch.checked = self.check(&tab, watch.with_calls).await;
                     }
                     Attempt::Failed => self.failed(&tab, "it did not load").await,
                     Attempt::Inconclusive => watch.checked = false,
@@ -489,7 +494,7 @@ impl Page {
 
     /// Whether the light page was found working. One that does not work gives way to the full
     /// page; a call or a missing network says nothing, and the next poll checks again.
-    async fn check(&self, tab: &browser::Tab) -> bool {
+    async fn check(&self, tab: &browser::Tab, with_calls: bool) -> bool {
         let deadline = Instant::now() + CONNECT_WAIT;
         let mut sockets = Sockets::default();
         while Instant::now() < deadline {
@@ -503,7 +508,7 @@ impl Page {
             if let Ok(Some(read)) = tokio::time::timeout(left, reading).await {
                 sockets = read;
             }
-            if sockets.connected() {
+            if sockets.connected(with_calls) {
                 self.clock.keep_parking_after(true);
                 self.release_memory().await;
                 record("light page on, everything is connected");
@@ -727,11 +732,15 @@ mod tests {
     #[test]
     fn both_sockets_must_be_back_unless_calls_never_started() {
         let read = |text: &str| serde_json::from_str::<Sockets>(text).unwrap();
-        assert!(read(r#"{"messages":true,"calls":true}"#).connected());
-        assert!(read(r#"{"messages":true,"calls":null}"#).connected());
-        assert!(!read(r#"{"messages":true,"calls":false}"#).connected());
-        assert!(!read(r#"{"messages":null,"calls":true}"#).connected());
-        assert!(!read("{}").connected());
+        for with_calls in [true, false] {
+            assert!(read(r#"{"messages":true,"calls":true}"#).connected(with_calls));
+            assert!(!read(r#"{"messages":true,"calls":false}"#).connected(with_calls));
+            assert!(!read(r#"{"messages":null,"calls":true}"#).connected(with_calls));
+            assert!(!read("{}").connected(with_calls));
+        }
+        let no_calls = read(r#"{"messages":true,"calls":null}"#);
+        assert!(no_calls.connected(false));
+        assert!(!no_calls.connected(true), "calls worked before the change");
     }
 
     #[tokio::test]

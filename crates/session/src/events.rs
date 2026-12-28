@@ -19,8 +19,9 @@ const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The time limit of a request in `personal_cookie_fetch.js` that names none. One that does ends
 /// before its caller here does.
 const PAGE_REQUEST_LIMIT: Duration = Duration::from_secs(180);
-/// On top of its request limit a script can renew its sign-in token twice, 20 seconds each.
-const PAGE_ANSWER_MARGIN: Duration = Duration::from_secs(120);
+/// On top of its request limit a script can renew its sign-in token twice, 20 seconds each. The
+/// usual sum stays below the four minutes before a sign-in ends, when the page has to change.
+const PAGE_ANSWER_MARGIN: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -211,7 +212,7 @@ impl TabControl {
             written.clone(),
         )?;
         if let Some(lease) = lease {
-            answer = self.hold_until_settled(answer, lease, written, timeout);
+            answer = self.hold_until_settled(answer, lease, written, has_write, timeout);
         }
         Self::evaluation_result(answer, timeout)
             .await
@@ -233,23 +234,28 @@ impl TabControl {
             })
     }
 
-    /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer. The page script limits its own requests, so it answers in
-    /// time; one that never does must not keep the page from its next sign-in for ever. The clone
-    /// keeps the connection open for that answer. When the connection is lost all the same, a
-    /// write that went out can go on unseen, so the lease stays for as long as its requests can run.
+    /// A script that only reads can be cut once its caller timed out or went away. One that writes
+    /// goes on in the page, so its lease ends with the script's answer. The page script limits its
+    /// own requests, so it answers in time; one that never does must not keep the page from its
+    /// next sign-in for ever. The clone keeps the connection open for that answer. When the
+    /// connection is lost all the same, a write that went out can go on unseen, so the lease stays
+    /// for as long as its requests can run.
     fn hold_until_settled(
         &self,
         answer: oneshot::Receiver<Result<Value>>,
         lease: PageLease,
         written: Arc<AtomicBool>,
+        has_write: bool,
         timeout: Duration,
     ) -> oneshot::Receiver<Result<Value>> {
-        let (forward, forwarded) = oneshot::channel();
+        let (mut forward, forwarded) = oneshot::channel();
         let connection = self.clone();
         tokio::spawn(async move {
             let limit = timeout.max(PAGE_REQUEST_LIMIT);
-            let settled = tokio::time::timeout(limit + PAGE_ANSWER_MARGIN, answer).await;
+            let settled = tokio::select! {
+                settled = tokio::time::timeout(limit + PAGE_ANSWER_MARGIN, answer) => settled,
+                () = forward.closed(), if !has_write => return,
+            };
             drop(connection);
             let Ok(outcome) = settled else {
                 log::warn!("a page script never answered, its page is free again");
@@ -526,13 +532,21 @@ mod tests {
         let lease = page.clone().read_owned().await;
         let outcome = tab
             .control
-            .evaluate_request("hang()", EVALUATE_TIMEOUT, false, Some(lease))
+            .evaluate_request("hang()", EVALUATE_TIMEOUT, true, Some(lease))
             .await;
         assert!(outcome.is_err());
         let _unanswered = tab.commands.recv().await.unwrap();
         assert!(page.try_write().is_err(), "the script may still run");
         tokio::time::sleep(PAGE_REQUEST_LIMIT + PAGE_ANSWER_MARGIN).await;
         assert!(page.try_write().is_ok());
+
+        let lease = page.clone().read_owned().await;
+        let read = tab
+            .control
+            .evaluate_request("read()", EVALUATE_TIMEOUT, false, Some(lease));
+        assert!(read.await.is_err());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(page.try_write().is_ok(), "nobody waits for this read");
     }
 
     #[tokio::test]
