@@ -14,7 +14,7 @@
 //! The light page only saves memory: whatever goes wrong here ends on the full page, which is how
 //! a personal account ran before.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -43,22 +43,23 @@ const DOCUMENT_EXPRESSION: &str =
 /// How long the sockets may take to come back on the light page.
 const CONNECT_WAIT: Duration = Duration::from_secs(40);
 const CHECK_STEP: Duration = Duration::from_secs(1);
-/// Keeps the full page, for comparing and for support.
-const FULL_PAGE_VARIABLE: &str = "RUSTY_TEAMS_FULL_PAGE";
+/// Turns the light page on. Off until a renewal of the sign-in after a whole token was seen.
+const LIGHT_PAGE_VARIABLE: &str = "RUSTY_TEAMS_LIGHT_PAGE";
 
 /// Seconds left of the tokens the page's scripts use, found by what they are for. It counts the
 /// same entries as `findBearer` in `personal_cookie_fetch.js`. No token value leaves the page.
-const TOKENS_EXPRESSION: &str = r#"(() => {
+static TOKENS_EXPRESSION: LazyLock<String> =
+    LazyLock::new(|| TOKENS_TEMPLATE.replace("__TOKEN_CACHE__", &session::TOKEN_CACHE_SCRIPT));
+
+const TOKENS_TEMPLATE: &str = r#"(async () => {
+  const readTokenCache = __TOKEN_CACHE__;
+  const unsealed = (window.__rustyTeamsUnsealed = window.__rustyTeamsUnsealed || new Map());
   const now = Date.now();
   const found = {signIn: null, people: null, refresh: false};
   const entries = [];
   const homes = new Set();
   let active = null;
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i) || '';
-    let entry;
-    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
-    if (!entry || typeof entry !== 'object') continue;
+  for (const [key, entry] of await readTokenCache(unsealed)) {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) active = entry.homeAccountId;
     if (entry.credentialType === 'AccessToken' && entry.homeAccountId) homes.add(entry.homeAccountId);
     entries.push(entry);
@@ -293,7 +294,7 @@ impl Unreadable {
 }
 
 pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
-    let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some();
+    let keep_full = std::env::var_os(LIGHT_PAGE_VARIABLE).is_none_or(|value| value != "1");
     let page = Page {
         transport: browser::session_transport(&browser, endpoint),
         browser,
@@ -340,7 +341,7 @@ impl Page {
         if !watch.moved {
             return true;
         }
-        if !tab.parked && self.read::<Tokens>(TOKENS_EXPRESSION).await.is_some() {
+        if !tab.parked && self.read::<Tokens>(&TOKENS_EXPRESSION).await.is_some() {
             return true;
         }
         // The network check runs in the page, and it cannot work on an error page.
@@ -364,7 +365,7 @@ impl Page {
         };
         let parked = tab.parked;
         watch.moved |= parked;
-        let Some(tokens) = self.read::<Tokens>(TOKENS_EXPRESSION).await else {
+        let Some(tokens) = self.read::<Tokens>(&TOKENS_EXPRESSION).await else {
             if watch.moved && watch.unreadable.reload_now() {
                 self.full_page(&tab, "the page cannot be read").await;
             }
@@ -509,6 +510,11 @@ impl Page {
                 sockets = read;
             }
             if sockets.connected(with_calls) {
+                let tokens = self.read::<Tokens>(&TOKENS_EXPRESSION).await;
+                if tokens.is_none_or(|tokens| tokens.sign_in.is_none()) {
+                    self.failed(tab, "its sign-in cannot be read").await;
+                    return false;
+                }
                 self.clock.keep_parking_after(true);
                 self.release_memory().await;
                 record("light page on, everything is connected");

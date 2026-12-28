@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "USB kulaklığın sessiz düğmesi aramayı sessize alır. Arama ile kulaklık uyuşmuyorsa kapatın"
     noise_suppression: Gürültü engelleme
     noise_suppression_detail: Mikrofonunuzdaki arka plan gürültüsünü kaldırır
+    incoming_noise: "Gelen seslerde gürültü engelleme"
+    incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
     camera_in_use: Kamera arama tarafından kullanılıyor
@@ -552,6 +554,14 @@ settings:
     app_settings: "Uygulama ayarları"
     app_settings_detail: "\"teams\" komutu bu cihazın bildirimler, tema, dil, bölge ve yazım denetimi gibi ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
+    local_attachments: "İzin verilen klasörlerdeki dosya ve resimleri incelemeden gönder"
+    local_warning: "Yanıltılan bir aracı sizin adınıza özel dosyalar gönderebilir. Ayrı bir klasör kullanın. Klasöre yazabilen herkes gönderilen içeriği değiştirebilir."
+    allowed_folders: "İzin verilen klasörler"
+    folder_rules: "Alt klasörler dahildir. Liste boşsa her zaman inceleme gerekir. Aksi halde inceleme kapalı olmalı veya geçici yazma izni etkin olmalıdır."
+    add_folder: "Klasör ekle"
+    invalid_folder: "Erişilebilir bir klasör seçin. Gizli klasörler, hassas konumlar ve sürücü kökleri hariçtir."
+    policy_not_saved: "Değişiklikler etkin ancak kaydedilemedi. Yeniden başlatıldığında önceki izinler geri gelebilir."
+    recent_sends: "Bu cihazda yakın zamanda incelemeden gönderilenler"
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
     running: "Bu bilgisayardaki agent'lar ve \"teams\" komutu Rusty Teams'e ulaşabilir"
@@ -1751,6 +1761,8 @@ sidebar:
   mark_all_read: Tümünü okundu olarak işaretle
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
+  shared_channel: "Paylaşılan kanal"
+  shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
   see_all_channels: Tüm kanalları gör
   see_fewer_channels: Daha az kanal gör
   loading_older: Eski sohbetler yükleniyor
@@ -2346,15 +2358,16 @@ composer:
     adjust_confident: Kendinden emin
     adjust_enthusiastic: Coşkulu
     adjust_longer: Daha uzun
+    adjust_length: "Uzunluk"
     adjust_professional: Profesyonel
+    adjust_tone: "Üslup"
+    ai_generated: "Yapay zekâ üretti"
     button: Copilot ile yaz
-    custom: Özelleştirilmiş
-    custom_placeholder: Nasıl ayarlanacağını anlatın, ör. daha samimi görünsün
+    custom_placeholder: "Neyin değişmesi gerektiğini yazın"
     disclaimer: Yapay zekâ tarafından oluşturulan içerik yanlış olabilir
     empty: Önce bir ileti yazın, ardından %{name} yeniden yazsın.
     failed: "%{name} bunu yeniden yazamadı:"
-    proofread: "Yazımı denetle"
-    replace: Değiştir
+    proofread: "Yazım ve dil bilgisini düzelt"
     rewrite: Yeniden yaz
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.
     text_only: "%{name} yalnızca metni yeniden yazar. Önce resimleri ve tabloları iletiden çıkarın."
@@ -3125,6 +3138,38 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  upload_folder: "Klasör"
+  folder_incomplete: "%{name} eksik, yüklenmeyen öğe sayısı: %{count}"
+  folder_left_out: "Bağlantılar, boş dosyalar ve 250 MB üzerindeki dosyalar atlanır"
+  folder_too_many_files: "Klasörde %{count} dosyadan fazlası var"
+  same_for_all: "Diğer tüm dosyalar için aynısını yap"
+  new_document: "Yeni"
+  new_word: "Word belgesi"
+  new_excel: "Excel çalışma kitabı"
+  new_powerpoint: "PowerPoint sunusu"
+  new_link: "Bağlantı"
+  new_link_title: "Bağlantı oluştur"
+  new_link_url: "Web adresi (https://...)"
+  new_link_name: "Bağlantı adı"
+  new_link_invalid_url: "Geçerli bir http:// veya https:// web adresi girin."
+  new_link_invalid_name: "Geçerli bir bağlantı adı girin."
+  folder_color: "Klasör rengi"
+  color_yellow: "Sarı"
+  color_red: "Kırmızı"
+  color_orange: "Turuncu"
+  color_green: "Yeşil"
+  color_teal: "Turkuaz"
+  color_blue: "Mavi"
+  color_purple: "Mor"
+  color_pink: "Pembe"
+  color_gray: "Gri"
+  color_light_red: "Açık kırmızı"
+  color_light_orange: "Açık turuncu"
+  color_light_green: "Açık yeşil"
+  color_light_teal: "Açık turkuaz"
+  color_light_blue: "Açık mavi"
+  color_light_purple: "Açık mor"
+  color_light_pink: "Açık pembe"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."
@@ -3197,6 +3242,17 @@ shared_tab:
   copied_count: "Kopyalandı: %{count}"
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
   transfer_items: "%{count} öğe"
+  version_history: "Sürüm geçmişi"
+  version_history_title: "Sürüm geçmişi: %{name}"
+  version_history_loading: "Sürümler yükleniyor..."
+  version_history_empty: "Önceki sürüm bulunamadı."
+  version_label: "Sürüm %{id}"
+  version_current: "Geçerli"
+  version_download: "İndir"
+  version_restore: "Geri yükle"
+  version_restore_title: "\"%{name}\" dosyasının %{id} sürümü geri yüklensin mi?"
+  version_restore_body: "Bu işlem, seçilen sürümün içeriğiyle yeni bir geçerli sürüm oluşturur."
+  version_restored: "%{id} sürümü geri yüklendi."
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"
@@ -3389,6 +3445,7 @@ errors:
     image_files: "resim dosyası önbelleği: %{error}"
     google_credentials: işletim sistemi anahtar zincirindeki Google Takvim kimlik bilgilerine erişilemiyor
     poisoned: veritabanı kilidi bozuldu
+    upload_lock: "dosya yükleme kuyruğu kilitlenemiyor"
   transcript:
     no_recording: bu toplantı sohbetinde tamamlanmış kayıt yok
     no_transcript: kaydın dökümü yok

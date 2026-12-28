@@ -79,7 +79,7 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             Conversation::Channel { team_id } => {
-                let team_thread_id = self.team_thread_id(&team_id)?;
+                let team_thread_id = self.post_thread_id(&team_id)?;
                 let records = self.store.messages_by_id(conversation_id, message_ids)?;
                 let mut by_root: Vec<(String, Vec<TranslateRequest>)> = Vec::new();
                 for message_id in message_ids {

@@ -548,7 +548,11 @@ impl BrowserHost {
 
     /// The work or personal Teams Free browser, with account- and context-scoped profile names.
     /// Personal opens `teams.live.com`, whose idle page gets light (`linux_park_personal`, ADR 0067).
-    pub fn start(&self, store: Arc<store::Store>) -> Arc<dyn session::Transport> {
+    pub fn start(
+        &self,
+        store: Arc<store::Store>,
+        cached_user: session::ExpectedUser,
+    ) -> Arc<dyn session::Transport> {
         let (account, context) = (&self.0.account, self.0.context);
         let personal = context == TeamsContext::Personal;
         let candidates = account.port_candidates(browser::DEFAULT_PORT);
@@ -749,6 +753,7 @@ impl BrowserHost {
             headless_notify,
             park,
             expected_personal_account,
+            (!personal).then_some(cached_user),
         ))
     }
 
@@ -1511,6 +1516,7 @@ struct LinuxTransport {
     headless_notify: Arc<Notify>,
     park: Arc<ParkClock>,
     expected_personal_account: Option<String>,
+    expected_user: Option<session::ExpectedUser>,
 }
 
 impl LinuxTransport {
@@ -1521,6 +1527,7 @@ impl LinuxTransport {
         headless_notify: Arc<Notify>,
         park: Arc<ParkClock>,
         expected_personal_account: Option<String>,
+        expected_user: Option<session::ExpectedUser>,
     ) -> Self {
         LinuxTransport {
             inner: browser::session_transport(&browser, endpoint),
@@ -1529,6 +1536,7 @@ impl LinuxTransport {
             headless_notify,
             park,
             expected_personal_account,
+            expected_user,
         }
     }
 
@@ -1578,6 +1586,10 @@ impl LinuxTransport {
 }
 
 impl session::Transport for LinuxTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.expected_user.as_ref().and_then(|user| user())
+    }
+
     fn supports_cdp(&self) -> bool {
         self.inner.supports_cdp()
     }

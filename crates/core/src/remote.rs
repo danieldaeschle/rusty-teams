@@ -14,8 +14,8 @@ use chatsvc::{
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
-    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
-    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
+    Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
     MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
@@ -25,9 +25,10 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
+    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -76,8 +77,23 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -290,6 +306,15 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
+    }
+
     async fn move_library_item(
         &self,
         _parent: &DriveFolder,
@@ -337,8 +362,35 @@ pub trait Remote {
         Err(FolderDownloadApiError::Unsupported)
     }
 
-    async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
+    async fn create_folder(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+        _rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
+    }
+
+    async fn library_item_versions(&self, _entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Err(Error::Unsupported("listing item versions"))
+    }
+
+    async fn library_item_version(
+        &self,
+        _drive_id: &str,
+        _item_id: &str,
+        _version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Err(Error::Unsupported("reading an item version"))
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _version_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("restoring an item version"))
     }
 
     async fn find_folder_item(
@@ -929,6 +981,10 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session())
             .channel_members(channel_id)
@@ -941,6 +997,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))
@@ -1268,14 +1339,22 @@ impl Remote for Graph {
                     crate::teams_quote::ORGID_PREFIX,
                 );
                 content.push_str(&extras.files_html());
+                let new_files = crate::chat_send::files_property(extras.new_files());
                 Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
+                    .edit_message_with(
                         &conversation,
                         target.message_id(),
                         &content,
-                        mentions_json.as_deref(),
-                        subject,
-                        qtd_msgs.as_deref(),
+                        &EditChanges {
+                            mentions: mentions_json.as_deref(),
+                            subject,
+                            qtd_msgs: qtd_msgs.as_deref(),
+                            importance: extras.importance.map(|importance| match importance {
+                                "normal" => "",
+                                marked => marked,
+                            }),
+                            new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
+                        },
                     )
                     .await?)
             }
@@ -1447,6 +1526,15 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
+    }
+
     async fn move_library_item(
         &self,
         parent: &DriveFolder,
@@ -1496,8 +1584,35 @@ impl Remote for Graph {
             .map_err(FolderDownloadApiError::Operation)
     }
 
-    async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
-        Ok(Graph::create_folder(self, parent, name).await?)
+    async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
+        Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
+    }
+
+    async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Ok(Graph::list_library_item_versions(self, entry).await?)
+    }
+
+    async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Ok(Graph::library_item_version(self, drive_id, item_id, version_id).await?)
+    }
+
+    async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
     }
 
     async fn find_folder_item(

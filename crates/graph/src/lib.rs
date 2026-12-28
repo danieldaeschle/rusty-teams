@@ -25,8 +25,9 @@ pub use files::{
     next_expected_start, percent_done, share_id,
 };
 pub use library::{
-    DriveEntry, FolderDownloadError, FolderDownloadOperation, FolderPublicationGuard,
-    LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+    DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    FolderPublicationGuard, LibraryFolderManifest, LibraryManifestError, LibraryManifestItem,
+    LibraryManifestKind,
 };
 pub use mailbox::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,
@@ -34,8 +35,9 @@ pub use mailbox::{
     parse_automatic_replies, parse_master_categories, parse_working_hours, working_hours_body,
 };
 pub use models::{
-    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, Member, Mention, Message,
-    OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME, User,
+    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, IncomingChannel, Member, Mention,
+    Message, OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME,
+    User,
 };
 pub use outgoing::{
     FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,

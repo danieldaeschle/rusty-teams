@@ -7,7 +7,7 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 | Step | What |
 |---|---|
 | 1 | Read [GUARDRAILS.md](GUARDRAILS.md): where the app must match Teams and where it may differ. It wins over any habit. |
-| 2 | Check [ROADMAP.md](ROADMAP.md), mainly "Out of scope". Features listed there are not merged. |
+| 2 | The goal is every Teams feature that can be built. No feature is ruled out in advance. If one needs a licence or a tenant setting, say in the issue whether you can test it. |
 | 3 | Search open pull requests and issues for the same topic. For a feature, open an issue first and wait for the `status: accepted` label. |
 | 4 | Read the notes under [docs/decisions/](docs/decisions/README.md) for the area you touch. |
 

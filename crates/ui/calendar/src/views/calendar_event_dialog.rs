@@ -250,7 +250,7 @@ impl EventPeek {
                         continue;
                     }
                     image_count += 1;
-                    let source = prepared_image_source(&url);
+                    let source = data_url_source(&url);
                     parts.push(AgendaPart::Image {
                         url,
                         link,
@@ -262,25 +262,26 @@ impl EventPeek {
                 }
             }
         }
-        let account_images: Vec<ImageRef> = parts
+        let images: Vec<ImageRef> = parts
             .iter()
             .filter_map(|part| match part {
-                AgendaPart::Image { url, alt, .. } if teams_core::is_account_image_url(url) => {
-                    Some(ImageRef {
-                        id: url.clone(),
-                        url: url.clone(),
-                        width: None,
-                        height: None,
-                        alt: alt.clone(),
-                    })
-                }
+                AgendaPart::Image {
+                    url,
+                    alt,
+                    source: None,
+                    ..
+                } => Some(ImageRef {
+                    id: url.clone(),
+                    url: url.clone(),
+                    width: None,
+                    height: None,
+                    alt: alt.clone(),
+                }),
                 _ => None,
             })
             .collect();
-        if !account_images.is_empty() {
-            self.state
-                .update(cx, |state, cx| state.request_images(account_images, cx));
-        }
+        self.state
+            .update(cx, |state, cx| state.request_invite_images(images, cx));
         self.agenda = Some((html, parts));
     }
 
@@ -350,19 +351,18 @@ impl EventPeek {
         index: usize,
         cx: &App,
     ) -> AnyElement {
-        let directory = &self.state.read(cx).directory;
+        let state = self.state.read(cx);
+        let directory = &state.directory;
         let cached = directory.image(url).cloned();
         let failed = directory.image_failed(url);
-        let account = teams_core::is_account_image_url(url);
+        let loads = teams_core::is_account_image_url(url)
+            || state.loads_public_images() && teams_core::is_remote_image_url(url);
         let (source, natural) = if let Some(entry) = cached {
             (ImageSource::from(entry.path), entry.size)
-        } else if account {
-            if failed {
-                return agenda_image_fallback(link, alt, index);
-            }
-            return agenda_image_loading(index);
         } else if let Some(source) = prepared {
             (source.clone(), None)
+        } else if loads && !failed {
+            return agenda_image_loading(index);
         } else {
             return agenda_image_fallback(link, alt, index);
         };
@@ -1380,13 +1380,23 @@ pub(super) fn known_details(
     app: &Entity<AppState>,
     cx: &App,
 ) -> CalendarEvent {
-    calendar
-        .read(cx)
-        .calendar_week
-        .events
-        .iter()
-        .chain(app.read(cx).calendar_events.iter())
-        .filter(|known| known.object_id == event.object_id)
+    let grid = &calendar.read(cx).calendar_week.events;
+    let agenda = &app.read(cx).calendar_events;
+    most_detailed(event, grid.iter().chain(agenda)).clone()
+}
+
+/// Two connected calendars can hold an event of the same id, each with its own time and text.
+fn most_detailed<'a>(
+    event: &'a CalendarEvent,
+    known: impl Iterator<Item = &'a CalendarEvent>,
+) -> &'a CalendarEvent {
+    known
+        .filter(|known| {
+            known.object_id == event.object_id
+                && known.source == event.source
+                && known.account_id == event.account_id
+                && known.calendar_id == event.calendar_id
+        })
         .reduce(|best, candidate| {
             if event_detail_score(candidate) > event_detail_score(best) {
                 candidate
@@ -1395,7 +1405,6 @@ pub(super) fn known_details(
             }
         })
         .unwrap_or(event)
-        .clone()
 }
 
 fn event_detail_score(event: &CalendarEvent) -> u8 {
@@ -1627,61 +1636,11 @@ fn agenda_image_size(
     )
 }
 
-fn prepared_image_source(url: &str) -> Option<ImageSource> {
-    if teams_core::is_account_image_url(url) {
-        return None;
-    }
-    if url
-        .get(..5)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
-    {
-        return data_url_source(url);
-    }
-    safe_remote_image_source(url)
-}
-
-fn safe_remote_image_source(raw: &str) -> Option<ImageSource> {
-    let url = url::Url::parse(raw).ok()?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
-    let host = url.host_str()?.to_ascii_lowercase();
-    if host.is_empty()
-        || host == "localhost"
-        || host.starts_with("localhost.")
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-    {
-        return None;
-    }
-    match url.host()? {
-        url::Host::Ipv4(ip)
-            if ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_broadcast()
-                || ip.is_multicast()
-                || ip.is_unspecified() =>
-        {
-            return None;
-        }
-        url::Host::Ipv6(ip)
-            if ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local() =>
-        {
-            return None;
-        }
-        _ => {}
-    }
-    Some(ImageSource::from(url.to_string()))
-}
-
 fn data_url_source(url: &str) -> Option<ImageSource> {
-    if url.len() > MAX_DATA_URL_LENGTH {
+    let data_url = url
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"));
+    if !data_url || url.len() > MAX_DATA_URL_LENGTH {
         return None;
     }
     let bytes = teams_core::data_url_image(url)?;
@@ -1837,7 +1796,28 @@ mod tests {
     use chatsvc::{AttendeeResponseCounts, CalendarEvent, EventAttendee, ResponseType};
     use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
 
-    use super::{accepted_count, attendee_names, hover_lines};
+    use super::{accepted_count, attendee_names, data_url_source, hover_lines, most_detailed};
+
+    #[test]
+    fn a_picture_on_a_server_is_never_loaded_from_there() {
+        assert!(data_url_source("https://sender.example/pixel.png").is_none());
+        assert!(data_url_source("http://10.0.0.1/admin").is_none());
+    }
+
+    #[test]
+    fn details_come_from_the_same_calendar_only() {
+        let copy = |calendar: &str, text: Option<&str>| CalendarEvent {
+            object_id: "event".into(),
+            calendar_id: Some(calendar.into()),
+            body_html: text.map(str::to_owned),
+            ..Default::default()
+        };
+        let shown = copy("work", None);
+        let private = copy("private", Some("private"));
+        assert_eq!(most_detailed(&shown, [&private].into_iter()), &shown);
+        let full = copy("work", Some("work"));
+        assert_eq!(most_detailed(&shown, [&private, &full].into_iter()), &full);
+    }
 
     fn person(name: &str, response: ResponseType) -> EventAttendee {
         EventAttendee {

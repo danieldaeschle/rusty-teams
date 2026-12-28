@@ -1,12 +1,20 @@
 //! Detects when Microsoft refuses work-only Teams resources for a personal (MSA) account,
 //! and reads the signed-in personal account name from the Teams Free page cache.
 
+use std::sync::LazyLock;
+
 use serde_json::Value;
+
+use crate::session::TOKEN_CACHE_SCRIPT;
 
 /// Personal ready check and account name from the Teams Free page's MSAL cache. Bearers never
 /// leave the page; only a fresh `auth.fl.teams` token and, when the cache names one, the signed-in
 /// account name come back.
-pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
+pub static PERSONAL_SIGN_IN_EXPRESSION: LazyLock<String> =
+    LazyLock::new(|| SIGN_IN_TEMPLATE.replace("__TOKEN_CACHE__", &TOKEN_CACHE_SCRIPT));
+
+const SIGN_IN_TEMPLATE: &str = r#"(async () => {
+  const readTokenCache = __TOKEN_CACHE__;
   const now = Date.now();
   let activeHome = null;
   const accounts = [];
@@ -30,11 +38,7 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     add(claims.email, home);
     add(claims.unique_name, home);
   };
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i) || '';
-    let entry;
-    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
-    if (!entry || typeof entry !== 'object') continue;
+  for (const [key, entry] of await readTokenCache(new Map())) {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.username === 'string' && entry.homeAccountId && !plainNames.has(entry.homeAccountId)) {
       plainNames.set(entry.homeAccountId, '');
@@ -300,6 +304,35 @@ mod tests {
         assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("homeAccountId"));
     }
 
+    /// Teams Free seals its token cache too (#1897).
+    #[test]
+    fn a_sealed_token_cache_is_a_sign_in() {
+        let script = format!(
+            r#"{page}
+            const entries = [
+              ['token', {{credentialType: 'AccessToken', tokenType: 'Bearer', secret: 't', homeAccountId: 'home-a',
+                expiresOn: String(Date.now() / 1000 + 3600), target: 'https://auth.fl.teams.microsoft.com/.default'}}],
+              ['account', {{username: 'ada@example.test', homeAccountId: 'home-a'}}],
+            ];
+            sealedPage(entries).then(() => {expression})
+              .then((value) => process.stdout.write(JSON.stringify(value)));"#,
+            page = include_str!("../tests/sealed_page.js"),
+            expression = *PERSONAL_SIGN_IN_EXPRESSION,
+        );
+        let output = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .expect("node runs the Teams Free page probe");
+        let report = String::from_utf8_lossy(&output.stdout);
+        let report = serde_json::from_str(&report).unwrap_or(Value::Null);
+        assert_eq!(
+            ready_personal_account(&parse_personal_sign_in(&report)).as_deref(),
+            Some("ada@example.test"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn the_page_report_binds_ready_to_the_active_account() {
         let report = |entries: &str| {
@@ -310,9 +343,10 @@ mod tests {
                    key(i) {{ return [...store.keys()][i]; }},
                    getItem(k) {{ return store.get(k) ?? null; }}
                  }};
-                 Promise.resolve({PERSONAL_SIGN_IN_EXPRESSION}).then((value) => {{
+                 Promise.resolve({expression}).then((value) => {{
                    process.stdout.write(JSON.stringify(value));
-                 }});"
+                 }});",
+                expression = *PERSONAL_SIGN_IN_EXPRESSION,
             );
             let output = std::process::Command::new("node")
                 .args(["-e", &script])

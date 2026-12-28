@@ -40,10 +40,13 @@ impl Composer {
             .urgent_availability(conversation_id, self.editing.is_some())
     }
 
-    /// Teams sends edits and scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// Teams sends scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// A sent message keeps what it has.
     pub(super) fn sendable_importance(&self, cx: &App) -> MessageImportance {
-        if self.editing.is_some() {
-            return MessageImportance::Normal;
+        match &self.editing {
+            Some(edit) if edit.scheduled.is_some() => return MessageImportance::Normal,
+            Some(_) => return self.importance,
+            None => {}
         }
         allowed_importance(self.importance, self.urgent_availability(cx))
     }
@@ -83,7 +86,7 @@ impl Composer {
     }
 
     pub(super) fn render_delivery_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.delivery_menu || self.editing.is_some() {
+        if !self.delivery_menu || !self.can_add_attachments(cx) {
             return None;
         }
         let selected = self.sendable_importance(cx);
@@ -201,7 +204,7 @@ impl Composer {
     }
 
     pub(super) fn render_urgent_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.sendable_importance(cx) != MessageImportance::Urgent {
+        if self.editing.is_some() || self.sendable_importance(cx) != MessageImportance::Urgent {
             return None;
         }
         let member_count = self

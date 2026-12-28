@@ -895,6 +895,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -1003,6 +1005,38 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  upload_folder: "Carpeta"
+  folder_incomplete: "%{name} no está completa, faltan elementos: %{count}"
+  folder_left_out: "Se omiten los vínculos, los archivos vacíos y los de más de 250 MB"
+  folder_too_many_files: "La carpeta tiene más de %{count} archivos"
+  same_for_all: "Hacer lo mismo con todos los demás archivos"
+  new_document: "Nuevo"
+  new_word: "Documento de Word"
+  new_excel: "Libro de Excel"
+  new_powerpoint: "Presentación de PowerPoint"
+  new_link: "Vínculo"
+  new_link_title: "Crear vínculo"
+  new_link_url: "Dirección web (https://...)"
+  new_link_name: "Nombre del vínculo"
+  new_link_invalid_url: "Escriba una dirección web válida que comience por http:// o https://."
+  new_link_invalid_name: "Escriba un nombre de vínculo válido."
+  folder_color: "Color de carpeta"
+  color_yellow: "Amarillo"
+  color_red: "Rojo"
+  color_orange: "Naranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Morado"
+  color_pink: "Rosa"
+  color_gray: "Gris"
+  color_light_red: "Rojo claro"
+  color_light_orange: "Naranja claro"
+  color_light_green: "Verde claro"
+  color_light_teal: "Turquesa claro"
+  color_light_blue: "Azul claro"
+  color_light_purple: "Morado claro"
+  color_light_pink: "Rosa claro"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
@@ -1040,6 +1074,17 @@ shared_tab:
   permission_denied: "No tienes permiso para modificar este elemento."
   name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
+  version_history: "Historial de versiones"
+  version_history_title: "Historial de versiones: %{name}"
+  version_history_loading: "Cargando versiones..."
+  version_history_empty: "No se encontraron versiones anteriores."
+  version_label: "Versión %{id}"
+  version_current: "Actual"
+  version_download: "Descargar"
+  version_restore: "Restaurar"
+  version_restore_title: "¿Restaurar la versión %{id} de \"%{name}\"?"
+  version_restore_body: "Esto crea una nueva versión actual con el contenido de la versión seleccionada."
+  version_restored: "Versión %{id} restaurada."
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
 proposal:

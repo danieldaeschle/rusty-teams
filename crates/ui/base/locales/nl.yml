@@ -884,6 +884,8 @@ sidebar:
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
   hidden_teams: Verborgen teams
+  shared_channel: "Gedeeld kanaal"
+  shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
   see_all_channels: Alle kanalen zien
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden
@@ -992,6 +994,38 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  upload_folder: "Map"
+  folder_incomplete: "%{name} is niet volledig, ontbrekende items: %{count}"
+  folder_left_out: "Koppelingen, lege bestanden en bestanden boven 250 MB worden overgeslagen"
+  folder_too_many_files: "De map heeft meer dan %{count} bestanden"
+  same_for_all: "Hetzelfde doen voor alle andere bestanden"
+  new_document: "Nieuw"
+  new_word: "Word-document"
+  new_excel: "Excel-werkmap"
+  new_powerpoint: "PowerPoint-presentatie"
+  new_link: "Koppeling"
+  new_link_title: "Koppeling maken"
+  new_link_url: "Webadres (https://...)"
+  new_link_name: "Koppelingsnaam"
+  new_link_invalid_url: "Voer een geldig http://- of https://-webadres in."
+  new_link_invalid_name: "Voer een geldige koppelingsnaam in."
+  folder_color: "Mapkleur"
+  color_yellow: "Geel"
+  color_red: "Rood"
+  color_orange: "Oranje"
+  color_green: "Groen"
+  color_teal: "Turquoise"
+  color_blue: "Blauw"
+  color_purple: "Paars"
+  color_pink: "Roze"
+  color_gray: "Grijs"
+  color_light_red: "Lichtrood"
+  color_light_orange: "Lichtoranje"
+  color_light_green: "Lichtgroen"
+  color_light_teal: "Lichtturquoise"
+  color_light_blue: "Lichtblauw"
+  color_light_purple: "Lichtpaars"
+  color_light_pink: "Lichtroze"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
   folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
@@ -1029,6 +1063,17 @@ shared_tab:
   permission_denied: "Je hebt geen machtiging om dit item te wijzigen."
   name_conflict: "De naam is al in gebruik of de wijziging conflicteert met een andere bewerking."
   copy_links: "Koppelingen kopiëren (%{count})"
+  version_history: "Versiegeschiedenis"
+  version_history_title: "Versiegeschiedenis: %{name}"
+  version_history_loading: "Versies laden..."
+  version_history_empty: "Geen eerdere versies gevonden."
+  version_label: "Versie %{id}"
+  version_current: "Huidig"
+  version_download: "Downloaden"
+  version_restore: "Herstellen"
+  version_restore_title: "Versie %{id} van \"%{name}\" herstellen?"
+  version_restore_body: "Hiermee wordt een nieuwe huidige versie gemaakt met de inhoud van de geselecteerde versie."
+  version_restored: "Versie %{id} hersteld."
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 chat_pop_out:

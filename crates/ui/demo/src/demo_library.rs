@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::DriveEntry;
+use teams_core::{DriveEntry, DriveItemVersion};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -28,6 +28,7 @@ const YEAR_FILES: [(&str, u64); 1] = [("Settings-spec-v3.docx", 120_500)];
 #[derive(Default)]
 pub struct DemoLibrary {
     children: HashMap<String, Vec<DriveEntry>>,
+    versions: HashMap<String, Vec<DriveItemVersion>>,
     next_id: u64,
 }
 
@@ -150,6 +151,65 @@ impl DemoLibrary {
         true
     }
 
+    pub fn item_versions(&mut self, parent_id: &str, item_id: &str) -> Vec<DriveItemVersion> {
+        let entries = self.children.get(parent_id).into_iter().flatten();
+        let Some(entry) = entries
+            .filter(|entry| !entry.is_folder())
+            .find(|entry| entry.id == item_id)
+        else {
+            return Vec::new();
+        };
+        let modified = entry.modified_at.unwrap_or_else(Utc::now);
+        let version = |id: &str, modified_at, modified_by, size| DriveItemVersion {
+            id: id.into(),
+            modified_at: Some(modified_at),
+            modified_by,
+            size: Some(size),
+            download_url: None,
+        };
+        let versions = || {
+            vec![
+                version("2.0", modified, entry.modified_by.clone(), entry.size),
+                version(
+                    "1.0",
+                    modified - Duration::days(3),
+                    Some(AUTHORS[0].to_owned()),
+                    entry.size / 2 + 1,
+                ),
+            ]
+        };
+        self.versions
+            .entry(item_id.to_owned())
+            .or_insert_with(versions)
+            .clone()
+    }
+
+    pub fn restore_item_version(
+        &mut self,
+        parent_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> bool {
+        let mut versions = self.item_versions(parent_id, item_id);
+        let Some(earlier) = versions.iter().find(|version| version.id == version_id) else {
+            return false;
+        };
+        let restored = DriveItemVersion {
+            id: format!("{}.0", versions.len() + 1),
+            modified_at: Some(Utc::now()),
+            ..earlier.clone()
+        };
+        let entries = self.children.get_mut(parent_id).into_iter().flatten();
+        for entry in entries.filter(|entry| entry.id == item_id) {
+            entry.modified_at = restored.modified_at;
+            entry.size = restored.size.unwrap_or(entry.size);
+            entry.e_tag = Some(format!("\"demo-version-{}\"", restored.id));
+        }
+        versions.insert(0, restored);
+        self.versions.insert(item_id.to_owned(), versions);
+        true
+    }
+
     pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
         let Some(entries) = self.children.get_mut(parent_id) else {
             return false;
@@ -167,6 +227,15 @@ impl DemoLibrary {
         entry.web_url = format!("{DEMO_SITE}/{item_id}/{name}");
         entry.modified_at = Some(Utc::now());
         true
+    }
+
+    pub fn set_folder_color(&mut self, parent_id: &str, item_id: &str, color: u8) -> bool {
+        let entry = (self.children.get_mut(parent_id))
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.id == item_id));
+        entry.is_some_and(|entry| {
+            entry.folder_color = Some(color);
+            true
+        })
     }
 
     pub fn delete_item(&mut self, parent_id: &str, item_id: &str) -> bool {
@@ -331,6 +400,24 @@ impl DemoLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_version_is_the_newest_and_the_others_stay() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let file = |demo: &mut DemoLibrary| {
+            let mut entries = demo.children(&root.id).into_iter();
+            entries.find(|entry| !entry.is_folder()).unwrap()
+        };
+        let before = file(&mut demo);
+        let versions = demo.item_versions(&root.id, &before.id);
+        assert!(demo.restore_item_version(&root.id, &before.id, "1.0"));
+        assert!(!demo.restore_item_version(&root.id, &before.id, "9.0"));
+        let after = demo.item_versions(&root.id, &before.id);
+        assert_eq!(after[0].id, "3.0");
+        assert_eq!(after[1..], versions);
+        assert_eq!(Some(file(&mut demo).size), versions[1].size);
+    }
 
     #[test]
     fn folder_color_demo_has_two_distinct_existing_colors_and_plain_files() {

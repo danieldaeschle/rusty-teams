@@ -243,7 +243,7 @@ mod tests {
         let parent = data.path().join(AGENT_FILES_FOLDER);
         for (name, expected) in [
             ("report.pdf", "report.pdf"),
-            ("../../.ssh/config", ".._.._.ssh_config"),
+            ("../../.ssh/config", "_._.._.ssh_config"),
             ("/etc/passwd", "_etc_passwd"),
             ("..", "file"),
             ("", "file"),

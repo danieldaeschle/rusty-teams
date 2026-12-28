@@ -1,9 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
 pub const BOT_MRI_PREFIX: &str = "28:";
 pub const UNKNOWN_USER_NAME: &str = "Unknown User";
+
+/// The services put `orgid:<id>` where a name belongs when they could not look the person up.
+pub const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
+
+/// The name the services sent, unless it is only the id of the person.
+pub fn resolved_name(name: Option<String>) -> Option<String> {
+    name.filter(|name| !name.trim_start().starts_with(UNRESOLVED_NAME_PREFIX))
+}
 
 pub fn is_bot_id(user_id: &str) -> bool {
     user_id.starts_with(BOT_MRI_PREFIX)
@@ -350,6 +358,7 @@ pub struct ChannelLayoutRecord {
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
+    pub external_members: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -377,6 +386,19 @@ pub struct TeamLayoutRecord {
 pub struct Sidebar {
     pub chats: Vec<ChatRecord>,
     pub teams: Vec<SidebarTeam>,
+}
+
+impl Sidebar {
+    /// Every channel once: a shared channel is listed under several teams, and counts under the
+    /// first one that is not hidden.
+    pub fn channels_once(&self) -> impl Iterator<Item = (&SidebarTeam, &ChannelRecord)> {
+        let mut seen = HashSet::new();
+        let shown = self.teams.iter().filter(|team| !team.hidden);
+        let hidden = self.teams.iter().filter(|team| team.hidden);
+        (shown.chain(hidden))
+            .flat_map(|team| team.channels.iter().map(move |channel| (team, channel)))
+            .filter(move |(_, channel)| seen.insert(channel.id.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -8,6 +8,7 @@ pub use folder_manifest::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde_json::json;
 use session::{Method, Request, Scope};
@@ -246,6 +247,37 @@ fn same_library_version(parent: &DriveFolder, listed: &DriveEntry, current: &Dri
         && current.e_tag == listed.e_tag
 }
 
+/// SharePoint's own page sends this request; Graph has none. The body and headers are its older
+/// verbose JSON.
+fn folder_color_request(item: &serde_json::Value, color: u8) -> Option<(Request, Scope)> {
+    let site = item.pointer("/sharepointIds/siteUrl")?.as_str()?;
+    let site = url::Url::parse(site).ok()?;
+    let folder = url::Url::parse(item.get("webUrl")?.as_str()?).ok()?;
+    if site.scheme() != "https" || site.origin() != folder.origin() {
+        return None;
+    }
+    let path = percent_encoding::percent_decode_str(folder.path())
+        .decode_utf8()
+        .ok()?;
+    let origin = site.origin().ascii_serialization();
+    let mut request = Request::with_body(
+        Method::Post,
+        format!(
+            "{origin}{}/_api/foldercoloring/stampcolor(DecodedUrl=@a1)?@a1=%27{}%27",
+            site.path().trim_end_matches('/'),
+            utf8_percent_encode(&path.replace('\'', "''"), NON_ALPHANUMERIC)
+        ),
+        json!({"coloringInformation": {
+            "__metadata": {"type": "SP.FolderColoringInformation"},
+            "ColorHex": color.to_string(),
+        }}),
+    );
+    request.headers = ["Content-Type", "Accept"]
+        .map(|name| (name.to_owned(), "application/json;odata=verbose".to_owned()))
+        .into();
+    Some((request, Scope::new(origin, ".default")))
+}
+
 /// Seconds between the looks for a finished copy, two minutes in all.
 const COPY_CHECKS: [u64; 12] = [0, 1, 2, 3, 5, 8, 11, 15, 15, 20, 20, 20];
 
@@ -261,6 +293,28 @@ impl Graph {
         self.change_library_item_inner(parent, entry, name, None)
             .await
             .map(|_| ())
+    }
+
+    /// `color` is an index of SharePoint's palette, as in `DriveEntry::folder_color`.
+    pub async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        if !entry.is_folder() || !entry.can_modify_in(parent) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_for_color(&parent.drive_id, &entry.id);
+        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
+        let current: DriveEntry = serde_json::from_value(raw.clone())?;
+        if !same_library_version(parent, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let (request, scope) =
+            folder_color_request(&raw, color).ok_or(Error::LibraryItemChanged)?;
+        self.session().send(request, &scope).await?;
+        Ok(())
     }
 
     /// Move an item within the same drive to `destination`, verifying its version first.
@@ -453,24 +507,123 @@ impl Graph {
         Ok(entries)
     }
 
-    pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
+    pub async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         let answer = self
             .session()
             .request(
                 Method::Post,
                 &urls::folder_create(&parent.drive_id, &parent.item_id),
                 &Scope::graph(FILES_SCOPE),
-                Some(json!({
-                    "name": name,
-                    "folder": {},
-                    "@microsoft.graph.conflictBehavior": "rename",
-                })),
+                Some(new_folder(name, rename_on_conflict)),
             )
             .await?;
         let mut entry: DriveEntry = serde_json::from_value(answer.body)?;
         entry.fill_missing_drive_id(&parent.drive_id);
         Ok(entry)
     }
+
+    /// <https://learn.microsoft.com/graph/api/driveitem-list-versions>, newest first.
+    pub async fn list_library_item_versions(
+        &self,
+        entry: &DriveEntry,
+    ) -> Result<Vec<DriveItemVersion>> {
+        if entry.is_folder() || entry.drive_id.is_empty() || entry.id.is_empty() {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_versions(&entry.drive_id, &entry.id);
+        let versions: Vec<RawDriveItemVersion> =
+            self.get_all(&url, Scope::graph(FILES_SCOPE)).await?;
+        Ok(versions.into_iter().map(DriveItemVersion::from).collect())
+    }
+
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-get>
+    pub async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        let url = urls::drive_item_version(drive_id, item_id, version_id);
+        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
+        Ok(serde_json::from_value::<RawDriveItemVersion>(raw)?.into())
+    }
+
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-restoreversion>: the old content
+    /// becomes a new version, and all others stay.
+    pub async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        if entry.is_folder() || !entry.can_modify_in(folder) || version_id.trim().is_empty() {
+            return Err(Error::LibraryItemChanged);
+        }
+        let scope = Scope::graph(FILES_SCOPE);
+        let item_url = urls::drive_item(&folder.drive_id, &entry.id);
+        let raw = self.get(&item_url, &scope).await?;
+        let current: DriveEntry = serde_json::from_value(raw)?;
+        if !same_library_version(folder, entry, &current) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_version_restore(&folder.drive_id, &entry.id, version_id);
+        self.session()
+            .send(Request::with_body(Method::Post, url, json!({})), &scope)
+            .await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveItemVersion {
+    pub id: String,
+    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_by: Option<String>,
+    pub size: Option<u64>,
+    pub download_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawDriveItemVersion {
+    id: String,
+    #[serde(default)]
+    last_modified_date_time: Option<DateTime<Utc>>,
+    #[serde(default)]
+    last_modified_by: Option<RawActor>,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default, rename = "@microsoft.graph.downloadUrl")]
+    download_url: Option<String>,
+}
+
+impl From<RawDriveItemVersion> for DriveItemVersion {
+    fn from(raw: RawDriveItemVersion) -> Self {
+        DriveItemVersion {
+            id: raw.id,
+            modified_at: raw.last_modified_date_time,
+            modified_by: raw
+                .last_modified_by
+                .and_then(|actor| actor.user.or(actor.application))
+                .and_then(|u| u.display_name),
+            size: raw.size,
+            download_url: raw.download_url,
+        }
+    }
+}
+
+/// <https://learn.microsoft.com/graph/api/driveitem-post-children>
+fn new_folder(name: &str, rename_on_conflict: bool) -> serde_json::Value {
+    json!({
+        "name": name,
+        "folder": {},
+        "@microsoft.graph.conflictBehavior": if rename_on_conflict { "rename" } else { "fail" },
+    })
 }
 
 #[cfg(test)]
@@ -496,6 +649,20 @@ mod tests {
         }))
         .unwrap();
         (parent, entry)
+    }
+
+    #[test]
+    fn a_new_folder_never_replaces_one_of_the_same_name() {
+        for (rename, behavior) in [(true, "rename"), (false, "fail")] {
+            assert_eq!(
+                new_folder("Specs", rename),
+                json!({
+                    "name": "Specs",
+                    "folder": {},
+                    "@microsoft.graph.conflictBehavior": behavior
+                })
+            );
+        }
     }
 
     struct MutationTab(session::TabControl);
@@ -1050,6 +1217,34 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_color_goes_to_the_site_that_holds_the_folder() {
+        let item = |web_url: &str| {
+            json!({
+                "webUrl": web_url,
+                "sharepointIds": {"siteUrl": "https://contoso.sharepoint.com/sites/Dev"},
+            })
+        };
+        let folder =
+            item("https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/General/Ada's%20%23");
+        let (request, scope) = folder_color_request(&folder, 10).unwrap();
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://contoso.sharepoint.com/sites/Dev/_api/foldercoloring/stampcolor(DecodedUrl=@a1)\
+             ?@a1=%27%2Fsites%2FDev%2FShared%20Documents%2FGeneral%2FAda%27%27s%20%23%27"
+        );
+        assert_eq!(
+            request.body.unwrap()["coloringInformation"]["ColorHex"],
+            "10"
+        );
+        assert_eq!(
+            scope,
+            Scope::new("https://contoso.sharepoint.com", ".default")
+        );
+        assert!(folder_color_request(&item("https://evil.example/sites/Dev/x"), 1).is_none());
+    }
+
+    #[test]
     fn library_rename_and_delete_use_the_exact_item_and_listed_version() {
         let (parent, entry) = listed_item();
         let rename = mutation_request(&parent, &entry, Some("Revised.docx")).unwrap();
@@ -1353,5 +1548,88 @@ mod tests {
         .await
         .expect("scripted copy did not finish");
         result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_and_restore_library_item_versions_check_etag() {
+        let (parent, entry) = listed_item();
+        let (graph, mut tab) = test_graph().await;
+        let serve = async {
+            for (url, id, author, next) in [
+                (
+                    urls::drive_item_versions("drive", "item"),
+                    "2.0",
+                    "Ada",
+                    Some("https://graph.microsoft.com/v1.0/older"),
+                ),
+                (
+                    "https://graph.microsoft.com/v1.0/older".into(),
+                    "1.0",
+                    "Bob",
+                    None,
+                ),
+            ] {
+                let mut listing = tab.commands.recv().await.expect("expected a versions GET");
+                let expression = listing.params["expression"].as_str().unwrap();
+                assert!(expression.contains(&url), "{url}");
+                assert!(listing.begin_dispatch());
+                let mut body = json!({"value": [{
+                    "id": id,
+                    "lastModifiedDateTime": "2026-12-28T10:00:00Z",
+                    "lastModifiedBy": {"user": {"displayName": author}},
+                    "size": 2048
+                }]});
+                if let Some(next) = next {
+                    body["@odata.nextLink"] = json!(next);
+                }
+                listing.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": 200, "body": body}]}}
+                })));
+            }
+
+            let mut cmd2 = tab.commands.recv().await.expect("expected preflight GET");
+            assert!(cmd2.begin_dispatch());
+            cmd2.respond(Ok(json!({
+                "result": {"value": {"results": [{
+                    "status": 200,
+                    "body": {
+                        "id": "item",
+                        "name": "Report.docx",
+                        "eTag": "\"version\"",
+                        "parentReference": { "driveId": "drive", "id": "parent" }
+                    }
+                }]}}
+            })));
+            let mut cmd3 = tab.commands.recv().await.expect("expected restore POST");
+            let expression = cmd3.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let req = &payload["requests"][0];
+            assert_eq!(req["method"], "POST");
+            assert_eq!(
+                req["url"],
+                urls::drive_item_version_restore("drive", "item", "1.0")
+            );
+            assert!(cmd3.begin_dispatch());
+            cmd3.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": 204, "body": null}]}}
+            })));
+        };
+        let work = async {
+            let versions = graph.list_library_item_versions(&entry).await.unwrap();
+            assert_eq!(versions.len(), 2);
+            assert_eq!(versions[0].id, "2.0");
+            assert_eq!(versions[1].modified_by.as_deref(), Some("Bob"));
+            graph
+                .restore_library_item_version(&parent, &entry, "1.0")
+                .await
+                .unwrap();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(work, serve)
+        })
+        .await
+        .expect("scripted versions did not finish");
     }
 }

@@ -162,6 +162,8 @@ const DEMO_TEAMS: [(&str, &str, [&str; 3]); 4] = [
 ];
 const DEMO_TEAM_ORDER: [&str; 4] = ["demo-team-2", "demo-team-1", "demo-team-3", "demo-team-4"];
 const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
+/// A channel of Product that is shared with Platform.
+const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
 const DEMO_HIDDEN_CHANNEL: &str = "demo-channel-3-3";
 const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     ("demo-channel-1-2", mentions(2, 0, 0)),
@@ -1303,6 +1305,14 @@ pub fn seed(store: &Store) {
             });
         }
     }
+    channels.push(ChannelRecord {
+        id: DEMO_SHARED_CHANNEL.to_owned(),
+        team_id: "demo-team-2".to_owned(),
+        name: "Partner projects".to_owned(),
+        membership_type: Some("shared".to_owned()),
+        last_message_at: Some(at(0, 11, 20)),
+        unread: false,
+    });
     for channel in channels.iter_mut().filter(|channel| {
         DEMO_CHANNEL_MENTIONS
             .iter()
@@ -1311,6 +1321,7 @@ pub fn seed(store: &Store) {
         channel.unread = true;
     }
     let _ = store.upsert_channels(&channels);
+    let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
@@ -1325,6 +1336,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
+    let _ = store.upsert_messages(&partner_channel_messages());
     let _ = store.upsert_messages(&threads_channel_messages());
     // Jonas sent this reply to the channel as well, so it is a post of the channel too.
     let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
@@ -1959,6 +1971,7 @@ fn bot_messages() -> Vec<MessageRecord> {
                 {"type": "Action.Submit", "title": "Watch page", "data": {"action": "watch"}},
                 {"type": "Action.Submit", "title": "Stop watching", "data": {"action": "unwatch"}},
                 {"type": "Action.Submit", "title": "Settings", "data": {"msteams": {"type": "task/fetch"}}},
+                {"type": "Action.Submit", "title": "Open page", "data": {"msteams": {"type": "task/fetch"}, "dialog": "page"}},
                 {"type": "Action.ToggleVisibility", "title": "Owner notes", "targetElements": ["owner-note"]},
                 {"type": "Action.ShowCard", "title": "Details", "card": {"body": [
                     {"type": "TextBlock", "wrap": true, "text": "Last edited by **Mara Lindqvist** on Tuesday."}
@@ -2178,7 +2191,8 @@ fn bot_app() -> ChatApp {
         icon_url: None,
         accent_color: None,
         web_application_resource: None,
-        valid_domains: Vec::new(),
+        // The demo page dialog shows example.com.
+        valid_domains: vec!["example.com".to_owned()],
     }
 }
 
@@ -2196,12 +2210,13 @@ pub async fn card_answer(task: CardTask) -> CardAnswer {
             None => return Err("Not supported".to_owned()),
         },
     };
-    let outcome = if data.pointer("/data/type").and_then(|kind| kind.as_str()) == Some("task/fetch")
-    {
+    let outcome = if data.pointer("/data/dialog").and_then(|kind| kind.as_str()) == Some("page") {
+        CardActionOutcome::Dialog(page_dialog())
+    } else if data.pointer("/data/type").and_then(|kind| kind.as_str()) == Some("task/fetch") {
         CardActionOutcome::Dialog(TaskDialog {
             title: None,
-            width: 520,
-            height: 300,
+            width: chatsvc::DialogLength::Pixels(520),
+            height: chatsvc::DialogLength::Pixels(300),
             kind: TaskDialogKind::Card(settings_card().to_string()),
         })
     } else if data.get("action").and_then(|action| action.as_str()) == Some("unwatch") {
@@ -2218,6 +2233,19 @@ pub async fn refresh_answer() -> CardAnswer {
         CardActionOutcome::ReplaceCard(crate::demo_cards::refreshed_card().to_string()),
         Some((bot_app(), BOT_ID.to_owned())),
     ))
+}
+
+/// A dialog with the app's web page, drawn in the main window on Windows.
+fn page_dialog() -> TaskDialog {
+    TaskDialog {
+        title: Some("Release checklist".to_owned()),
+        width: chatsvc::DialogLength::Large,
+        height: chatsvc::DialogLength::Large,
+        kind: TaskDialogKind::Url {
+            url: "https://example.com/".to_owned(),
+            fallback_url: "https://example.com/".to_owned(),
+        },
+    }
 }
 
 fn settings_card() -> serde_json::Value {
@@ -2916,6 +2944,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
                     threaded: channel.id == DEMO_THREADS_CHANNEL,
+                    external_members: channel.id == DEMO_SHARED_CHANNEL,
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()
@@ -2945,6 +2974,36 @@ const ROLLOUT_REPLIES: [(&str, &str); 12] = [
     (PRIYA_ID, "Rollback steps are in the runbook."),
     (LEA_ID, "All green from QA. Go for Friday."),
 ];
+
+fn partner_channel_messages() -> Vec<MessageRecord> {
+    let post = |id: &str, sender, minute, html: &str| {
+        let time = at(0, 11, minute);
+        message(
+            DEMO_SHARED_CHANNEL,
+            id,
+            None,
+            sender,
+            time,
+            html,
+            "[]",
+            false,
+        )
+    };
+    vec![
+        post(
+            "p1",
+            (MARA_ID, "Mara Lindqvist"),
+            5,
+            "<p>The shared plan for the pilot is in the Files tab.</p>",
+        ),
+        post(
+            "p2",
+            (TOBIAS_ID, "Tobias Klein"),
+            20,
+            "<p>Thanks, we will add our dates this week.</p>",
+        ),
+    ]
+}
 
 fn channel_messages() -> Vec<MessageRecord> {
     let channel = "demo-channel-1-1";
@@ -3683,6 +3742,14 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_demo_page_dialog_is_on_the_bot_apps_domains() {
+        let TaskDialogKind::Url { url, .. } = super::page_dialog().kind else {
+            panic!("the page dialog shows a url");
+        };
+        assert!(super::bot_app().allows_task_url(&url));
+    }
+
     use super::*;
 
     #[test]

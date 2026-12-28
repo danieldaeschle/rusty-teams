@@ -401,6 +401,34 @@ impl Composer {
         }
     }
 
+    /// Incorporates a failed notification reply saved to `draft_key` so a pending composer save
+    /// cannot overwrite it.
+    pub fn absorb_unsent_reply(
+        &mut self,
+        draft_key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_key().as_deref() != Some(draft_key) {
+            return;
+        }
+        if self.draft_save.is_none() && self.composed_text.is_none() && !self.tray.has_chips() {
+            self.reload_stored_draft(window, cx);
+            return;
+        }
+        self.on_change(window, cx);
+        let end = self.draft.text().len();
+        let addition = if end == 0 {
+            text.to_owned()
+        } else {
+            format!("\n{text}")
+        };
+        self.replace_text(end..end, &addition, end, window, cx);
+        self.save_draft_now(cx);
+        cx.notify();
+    }
+
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preserve_stored_draft = None;
         self.saved_images = None;

@@ -430,6 +430,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -725,6 +726,50 @@ async fn local_search_finds_cached_messages_and_titles() {
         engine.search_conversations("plann", 10).unwrap()[0].conversation_id,
         CHAT
     );
+}
+#[tokio::test]
+async fn an_edit_adds_a_file_and_a_picture_once() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let file = graph::FileReference {
+        attachment_id: "f1".into(),
+        content_url: "https://files.example/plan.pdf".into(),
+        name: "plan.pdf".into(),
+    };
+    let added = MessageExtras {
+        files: vec![file],
+        images: vec![graph::HostedImage {
+            content_type: "image/png".into(),
+            bytes: Arc::new(vec![1]),
+        }],
+        importance: Some("high"),
+        ..MessageExtras::default()
+    };
+    // The app shows the file in the cached message before Teams answers.
+    let mut cached = engine.store().messages(CHAT, None, 10).unwrap();
+    let mut cached = cached.remove(0);
+    let message_id = cached.message_id.clone();
+    teams_core::add_files(&mut cached, &added.files);
+    assert_eq!(teams_core::files(&cached).len(), 1);
+    engine.store().upsert_messages(&[cached]).unwrap();
+    let html = "<p>new</p><img src=\"../hostedContents/1/$value\">";
+    engine
+        .edit_post_with(CHAT, &message_id, html, &[], None, &added)
+        .await
+        .unwrap();
+    let sent = fake.extras_sent.lock().unwrap().last().unwrap().clone();
+    assert_eq!(sent.files.len(), 1);
+    assert_eq!(sent.new_files(), &added.files[..]);
+    assert_eq!(sent.importance, Some("high"));
+    let edit = fake
+        .calls()
+        .into_iter()
+        .find(|call| call.starts_with("edit "));
+    let edit = edit.unwrap();
+    assert!(!edit.contains("hostedContents"), "{edit}");
+    assert_eq!(edit.matches("<img").count(), 1);
 }
 #[tokio::test]
 async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {
@@ -1632,6 +1677,7 @@ fn confirm_team_thread(engine: &SyncEngine<Handle>) {
                 notifications: Default::default(),
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
             }],
         }])
         .unwrap();

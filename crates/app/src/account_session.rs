@@ -281,6 +281,7 @@ impl AccountSession {
                 user_data_folder,
                 os_sso: self.os_sso,
                 login_hint: self.login_hint(),
+                expected_user: (self.context == TeamsContext::Work).then(|| self.cached_user()),
                 window_title: sign_in_title,
                 log: |line| app_base::diagnostics::record(line),
                 apps: match self.context {
@@ -302,15 +303,15 @@ impl AccountSession {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(browser) = &self.browser {
-            return browser.start(self.store.clone());
+            return browser.start(self.store.clone(), self.cached_user());
         }
         let endpoint = arguments.endpoint.as_deref();
         let transport = session::CdpTransport::new(endpoint.unwrap_or(session::DEFAULT_ENDPOINT));
         Arc::new(transport.for_user(self.cached_user()))
     }
 
-    /// Whose chats the cache holds. A browser the app does not manage can be signed in as
-    /// somebody else, whose chats must not end up in it.
+    /// Whose chats the cache holds. The browser can be signed in as somebody else, whose chats must
+    /// not end up in it, and who must not send the messages that still wait in it.
     fn cached_user(&self) -> session::ExpectedUser {
         let store = self.store.clone();
         Arc::new(move || teams_core::cached_user_id(&store))

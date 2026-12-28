@@ -168,7 +168,11 @@ fn live_attendance(state: &Value) -> LiveAttendance {
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or_else(|| participants.map_or(0, Vec::len));
-    LiveAttendance { people, count }
+    LiveAttendance {
+        people,
+        count,
+        ..Default::default()
+    }
 }
 
 pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {

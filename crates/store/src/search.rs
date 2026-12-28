@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::error::Result;
-use crate::models::{ConversationHit, MessageRecord, SearchHit};
+use crate::models::{ConversationHit, MessageRecord, SearchHit, resolved_name};
 use crate::sidebar::folded_name;
 use crate::store::{Store, json_ids};
 use crate::text::plain_text;
@@ -187,7 +187,7 @@ fn search_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
     Ok(SearchHit {
         conversation_id: row.get(0)?,
         message_id: row.get(1)?,
-        sender_name: row.get(2)?,
+        sender_name: resolved_name(row.get(2)?),
         created_at: from_millis(row.get(3)?),
         snippet: row.get(4)?,
         sender_id: row.get(5)?,

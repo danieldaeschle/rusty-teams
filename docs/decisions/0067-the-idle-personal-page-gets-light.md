@@ -17,7 +17,7 @@ With a Chromium browser on Linux and macOS, the tab of a personal account moves 
 - A request in the page and a navigation exclude each other. Requests also wait until the returning web app has stopped redirecting itself, for 10 seconds at most. A request keeps the page until it has answered, so each one has a time limit. If the connection is lost during a write, the page stays for that time. A request that only reads gives the page back as soon as nobody waits for it, and one that writes 45 seconds after its limit even without an answer, so a stuck one does not hold up the renewal of the sign-in for long. A call holds the tab from the first ring to its end, since its callbacks arrive through the page. A ring during a navigation stops it, unless the new page is already there.
 - It parks only with its sockets connected (messages and calls), a network, a refresh token and at least 20 minutes left on the tokens. On the park page they must be back within 40 seconds, or the web app is loaded again. After three failures in a row it stays loaded until the next start. A return to the web app that did not load is tried again, and a tab that this never moved is left alone.
 - Only the web app renews the sign-in. It is loaded again four minutes before a token ends, since it does not renew one that is still good, and the tab parks once there is a new one.
-- `RUSTY_TEAMS_FULL_PAGE=1` keeps the web app loaded, and loads it again in a tab found on the park page.
+- It is off until the renewal of the sign-in was seen with a real account over a whole token lifetime. `RUSTY_TEAMS_LIGHT_PAGE=1` turns it on. Without it the web app stays loaded, and it is loaded again in a tab found on the park page.
 
 ## Consequences
 

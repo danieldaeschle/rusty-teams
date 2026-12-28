@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 
 use graph::{
-    DriveEntry, DriveFolder, FolderDownloadError, FolderDownloadOperation, LibraryFolderManifest,
-    LibraryManifestError, UploadedFile,
+    DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    LibraryFolderManifest, LibraryManifestError, UploadedFile,
 };
 
 use crate::engine::{Conversation, SyncEngine};
@@ -144,6 +144,17 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.change_library_item(parent, entry, name).await
     }
 
+    pub async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        self.remote
+            .set_library_folder_color(parent, entry, color)
+            .await
+    }
+
     pub async fn move_library_item(
         &self,
         parent: &DriveFolder,
@@ -178,8 +189,26 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         parent: &DriveFolder,
         name: &str,
+        rename_on_conflict: bool,
     ) -> Result<DriveEntry> {
-        self.remote.create_folder(parent, name).await
+        self.remote
+            .create_folder(parent, name, rename_on_conflict)
+            .await
+    }
+
+    pub async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        self.remote.library_item_versions(entry).await
+    }
+
+    pub async fn restore_library_item_version(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) -> Result<()> {
+        self.remote
+            .restore_library_item_version(folder, entry, version_id)
+            .await
     }
 
     pub async fn find_library_item(

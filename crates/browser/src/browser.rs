@@ -838,7 +838,7 @@ impl Browser {
     /// token in page storage (used by consumer authz inside the page). Bearers never leave the
     /// page (ADR 0031).
     pub async fn personal_sign_in(&self, tab: &Tab) -> PersonalSignIn {
-        let expression = PERSONAL_SIGN_IN_EXPRESSION;
+        let expression = PERSONAL_SIGN_IN_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
                 self.inner.timeouts.probe,

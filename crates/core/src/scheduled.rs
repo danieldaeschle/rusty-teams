@@ -4,7 +4,7 @@ use graph::{FileReference, HostedImage};
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
-use crate::chat_send::{image_file_name, with_ams_images};
+use crate::chat_send::with_ams_images;
 use crate::compose_drafts::{ComposeContent, compose_content_with_extras};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
@@ -243,14 +243,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         images: &[HostedImage],
     ) -> Result<String> {
-        let mut uploaded = Vec::with_capacity(images.len());
-        for image in images {
-            uploaded.push(
-                self.remote
-                    .upload_ams_image(inner_thread_id, &image.bytes, &image_file_name(image))
-                    .await?,
-            );
-        }
+        let uploaded = self.upload_images(inner_thread_id, images).await?;
         Ok(with_ams_images(html, &uploaded))
     }
 

@@ -1302,6 +1302,15 @@ impl Commands {
         &self,
         store: &Store,
     ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
+        self.conversations_with(store, None)
+    }
+
+    /// With a team only its channels, also those that another team shares with it.
+    fn conversations_with(
+        &self,
+        store: &Store,
+        only_team: Option<&str>,
+    ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
         let policy = self.policy();
         let mut pinned = store.pinned_channel_ids().map_err(Failure::internal)?;
         for folder in store.folders().map_err(Failure::internal)? {
@@ -1325,24 +1334,26 @@ impl Commands {
                 (chat.last_message_at, item)
             })
             .collect();
-        for team in store.sidebar().map_err(Failure::internal)?.teams {
-            for channel in team.channels {
-                if !policy.can_read(ConversationKind::Channel, &channel.id) {
-                    continue;
-                }
-                let item = json!({
-                    "id": channel.id,
-                    "kind": kind_word(ConversationKind::Channel),
-                    "title": channel.name,
-                    "team_id": team.team.id,
-                    "team": team.team.name,
-                    "last_message_at": channel.last_message_at.map(timestamp),
-                    "unread": channel.unread,
-                    "pinned": pinned.contains(&channel.id),
-                    "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
-                });
-                found.push((channel.last_message_at, item));
+        let mut sidebar = store.sidebar().map_err(Failure::internal)?;
+        if let Some(id) = only_team {
+            sidebar.teams.retain(|team| team.team.id == id);
+        }
+        for (team, channel) in sidebar.channels_once() {
+            if !policy.can_read(ConversationKind::Channel, &channel.id) {
+                continue;
             }
+            let item = json!({
+                "id": channel.id,
+                "kind": kind_word(ConversationKind::Channel),
+                "title": channel.name,
+                "team_id": team.team.id,
+                "team": team.team.name,
+                "last_message_at": channel.last_message_at.map(timestamp),
+                "unread": channel.unread,
+                "pinned": pinned.contains(&channel.id),
+                "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
+            });
+            found.push((channel.last_message_at, item));
         }
         found.sort_by(|(left, _), (right, _)| right.cmp(left));
         Ok(found)
@@ -1364,7 +1375,7 @@ impl Commands {
         };
         let title = asked.title.as_deref().map(str::to_lowercase);
         let items = self
-            .all_conversations(&store)?
+            .conversations_with(&store, asked.team.as_deref())?
             .into_iter()
             .map(|(_, item)| item)
             .filter(|item| {

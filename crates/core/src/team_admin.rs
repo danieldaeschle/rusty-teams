@@ -87,8 +87,9 @@ impl<R: Remote> SyncEngine<R> {
             .store
             .channel(channel_id)?
             .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let host = self.store.channel_host(channel_id)?;
         self.remote
-            .channel_description(&channel.team_id, channel_id)
+            .channel_description(host.as_deref().unwrap_or(&channel.team_id), channel_id)
             .await
     }
 

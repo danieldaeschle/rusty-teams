@@ -15,8 +15,25 @@ use crate::trouter_events::{CallEvent, classify, decode_body};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attendance {
+    /// Prejoin counts other people for its label and automatic mute threshold.
     pub count: usize,
     pub people: Vec<Attendee>,
+    pub joined_elsewhere: Option<Attendee>,
+}
+
+impl Attendance {
+    /// The banner describes everyone in the meeting, including this account
+    /// if another device is already connected. Keep the shared preview intact.
+    pub fn for_banner(mut self: Arc<Self>) -> Arc<Self> {
+        if self.joined_elsewhere.is_some() {
+            let banner = Arc::make_mut(&mut self);
+            if let Some(person) = banner.joined_elsewhere.take() {
+                banner.count += 1;
+                banner.people.insert(0, person);
+            }
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +43,8 @@ pub struct Attendee {
 }
 
 #[derive(Default)]
-struct PreviewRoster {
+struct PreviewRoster<'a> {
+    observer: Option<&'a crate::signaling::Participant>,
     roster: Roster,
     complete: bool,
     // The total before excluding self and bots, and the sequence it covers.
@@ -36,7 +54,15 @@ struct PreviewRoster {
     last_count: Option<usize>,
 }
 
-impl PreviewRoster {
+impl<'a> PreviewRoster<'a> {
+    fn observing(from: &'a crate::signaling::Participant) -> Self {
+        Self {
+            observer: Some(from),
+            roster: Roster::for_preview(&from.endpoint_id),
+            ..Default::default()
+        }
+    }
+
     fn update(&mut self, body: &Value, snapshot: bool, own_mri: &str) -> Option<Attendance> {
         let sequence = body["sequenceNumber"].as_u64();
         let snapshot = snapshot || body["type"] == "MultiPartyEndpoint";
@@ -60,7 +86,9 @@ impl PreviewRoster {
         if has_snapshot {
             // A sequenced snapshot can retain newer members from queued deltas.
             if full_snapshot && sequence.is_none() {
-                self.roster = Roster::default();
+                self.roster = self.observer.map_or_else(Roster::default, |from| {
+                    Roster::for_preview(&from.endpoint_id)
+                });
             }
             self.roster.apply_preview_snapshot(body);
             // A partial answer leaves queued names for omitted people valid.
@@ -104,11 +132,14 @@ impl PreviewRoster {
             if total < known
                 && !full_snapshot
                 && sequence.is_some()
-                && (has_list || self.partial_limit.is_some())
+                && (has_list || self.partial_limit.is_some() || (self.complete && total > 0))
             {
                 // Keep the entries so queued departures can still identify who
                 // left. Until then, only show names confirmed since the drop.
                 self.partial_limit = joined_total.zip(sequence);
+                if !has_list && self.complete {
+                    self.roster.preview_name_floor = sequence;
+                }
             } else {
                 self.partial_limit = None;
             }
@@ -153,6 +184,23 @@ impl PreviewRoster {
             let later = covered_at.is_some_and(|seq| member.membership_since > seq);
             if excluded_member(member) {
                 excluded += usize::from(!later);
+                if member.joined_elsewhere
+                    && member.mri.eq_ignore_ascii_case(own_mri)
+                    && self
+                        .partial_limit
+                        .is_none_or(|(_, seq)| member.confirmed_at >= seq)
+                    && (later || joined_total != Some(0))
+                    && let Some(from) = self.observer
+                {
+                    attendance.joined_elsewhere = Some(Attendee {
+                        user_id: own_mri.strip_prefix("8:orgid:").map(str::to_owned),
+                        name: if member.display_name.trim().is_empty() {
+                            from.display_name.clone()
+                        } else {
+                            member.display_name.clone()
+                        },
+                    });
+                }
                 continue;
             }
             later_arrivals += usize::from(later);
@@ -242,17 +290,42 @@ impl PreviewRoster {
     }
 }
 
+/// Only an explicit Join may fall back to creating a conversation. A stale
+/// banner must never start a new meeting.
+pub enum RosterSource {
+    /// Only a pending explicit Join holds a receiver for the fallback permit.
+    Banner(String, watch::Sender<()>),
+    Prejoin(Option<String>),
+}
+
+// A trusted host also serves the generic /epconv creation endpoint. Only
+// subscribe automatically to a specific conversation, including after a 409.
+fn running_owner(address: &str) -> bool {
+    let Ok(url) = url::Url::parse(address) else {
+        return false;
+    };
+    let mut path = url.path().trim_end_matches('/').rsplit('/');
+    let Some(id) = path.next() else { return false };
+    !id.is_empty() && matches!(path.next(), Some("conv" | "epconv" | "conversations"))
+}
+
 impl CallEngine {
     /// A separate participant and callback route, with no media invitation.
-    /// Dropping the pending join closes the receiver, including during setup.
-    pub async fn watch_prejoin(
+    /// The last receiver leaving closes the subscription, including during setup.
+    pub async fn watch_attendance(
         &self,
         target: &MeetingTarget,
-        live_url: Option<&str>,
+        source: RosterSource,
         updates: watch::Sender<Arc<Attendance>>,
         report: impl Fn(&str),
     ) {
         let inner = &self.inner;
+        if let RosterSource::Banner(url, _) = &source
+            && !running_owner(url)
+        {
+            report("no running conversation address");
+            return;
+        }
         tokio::select! {
             biased;
             _ = updates.closed() => return,
@@ -270,19 +343,25 @@ impl CallEngine {
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
         // Subscribe before reading the address: it may change during the POST.
         let mut endpoints = inner.callback_changes();
-        let links = inner.callback_links();
-        let mut callbacks = inner.register_route(&links);
         // Teams subscribes to the conversation that already owns the meeting.
         // The cached address can expire between opening the chat and clicking Join.
-        let mut owner = live_url.map(str::to_owned);
+        let (mut owner, permit) = match source {
+            RosterSource::Banner(url, permit) => (Some(url), Some(permit)),
+            RosterSource::Prejoin(url) => (url, None),
+        };
         let mut moves = 0;
+        let explicit_join = || permit.as_ref().is_none_or(|p| !p.is_closed());
         let conversation = loop {
+            // A late callback from an earlier owner must never populate
+            // the replacement roster or end the new observation.
+            let links = inner.callback_links();
+            let mut callbacks = inner.register_route(&links);
             let subscription = match owner.as_deref() {
                 Some(url) => match signaling
                     .subscribe_meeting_at(url, &from, &links, target)
                     .await
                 {
-                    Err(_) if !updates.is_closed() => {
+                    Err(_) if explicit_join() && !updates.is_closed() => {
                         report("live subscription failed, trying meeting service");
                         signaling.subscribe_meeting(&from, &links, target).await
                     }
@@ -295,11 +374,13 @@ impl CallEngine {
                 report("subscription failed");
                 return;
             };
-            let mut roster = PreviewRoster::default();
+            let mut roster = PreviewRoster::observing(&from);
             if let Some(snapshot) = &conversation.roster
                 && let Some(attendance) = roster.update(snapshot, true, &from.mri)
             {
-                report(if attendance.count == 0 {
+                report(if attendance.joined_elsewhere.is_some() {
+                    "attendance ready on another device"
+                } else if attendance.count == 0 {
                     "empty roster"
                 } else {
                     "attendance ready"
@@ -359,13 +440,20 @@ impl CallEngine {
                     }
                 }
             }
-            if moved_to.is_none() || moves == MOST_MOVES {
+            inner.unregister_route(links.call_id());
+            if moved_to.is_none()
+                || moves == MOST_MOVES
+                || updates.is_closed()
+                || (!explicit_join() && !moved_to.as_deref().is_some_and(running_owner))
+            {
                 break conversation;
             }
+            // The next owner may not supply an initial roster or grant the
+            // same lobby visibility. Retire the old list before the POST.
+            updates.send_replace(Arc::default());
             moves += 1;
             owner = moved_to;
         };
-        inner.unregister_route(links.call_id());
         updates.send_replace(Arc::default());
         if cancel_preview(|| signaling.leave(&conversation, &from, LeaveReason::Cancel))
             .await
@@ -395,9 +483,10 @@ impl PreviewEnd {
             .iter()
             .find_map(|key| body.get(key))
             .unwrap_or(body);
-        let codes = ["code", "subCode", "phrase"]
+        // Service phrases are free text. Keep only numeric codes in diagnostics.
+        let codes = ["code", "subCode"]
             .iter()
-            .filter_map(|key| Some(format!(" {key}={}", end.get(key)?)))
+            .filter_map(|key| Some(format!(" {key}={}", end.get(key)?.as_u64()?)))
             .collect::<String>();
         let address = end["conversationUrl"]["Location"].as_str();
         PreviewEnd {
@@ -428,10 +517,30 @@ mod tests {
     const ME: &str = "8:orgid:me";
 
     #[test]
+    fn banner_owner_requires_a_specific_conversation_even_after_a_redirect() {
+        for url in [
+            crate::signaling::EPCONV_URL,
+            "https://api-amer.flightproxy.teams.microsoft.com/api/v2/epconv/?id=42",
+            "https://api.flightproxy.teams.microsoft.com/api/v2/epconv/42/..",
+        ] {
+            assert!(!running_owner(url));
+            let end = PreviewEnd::of(
+                "ended",
+                &json!({"code":409, "conversationUrl":{"Location":url}}),
+            );
+            assert!(!end.moved_to.as_deref().is_some_and(running_owner));
+        }
+        assert!(running_owner(
+            "https://api.flightproxy.teams.microsoft.com/api/v2/ep/owner/conv/42"
+        ));
+    }
+
+    #[test]
     fn a_running_meeting_names_the_conversation_to_subscribe_to() {
         let end = |code: u64, url: &str| {
             let body = json!({"conversationEnd": {
-                "code": code, "subCode": 5704, "conversationUrl": {"Location": url},
+                "code": code, "subCode": 5704, "phrase": "private service text",
+                "conversationUrl": {"Location": url},
             }});
             PreviewEnd::of("conversation ended", &body)
         };
@@ -868,6 +977,84 @@ mod tests {
             Attendance::default()
         );
         assert!(roster.update(&list, false, ME).is_none());
+    }
+
+    #[test]
+    fn banner_preserves_the_remaining_guest_after_a_count_only_drop() {
+        for waiting in [false, true] {
+            let mut roster = PreviewRoster::default();
+            let endpoint = if waiting {
+                json!({"lobby":{}})
+            } else {
+                json!({"call":{}})
+            };
+            let list = json!({"sequenceNumber":1,"participants":{
+                "a":{"state":"active","endpoints":{"a":endpoint}},
+                "b":{"state":"active","details":{"displayName":"Bo"},"endpoints":{"b":{"call":{}}}}
+            }});
+            roster.update(&list, true, ME).unwrap();
+            let drop = json!({"sequenceNumber":3,"participantCounts":{"totalParticipants":1,"lobbyParticipants":0}});
+            let reduced = roster.update(&drop, false, ME).unwrap();
+            assert_eq!(reduced.count, 1);
+            let left = json!({"sequenceNumber":2,"participants":{"a":null}});
+            let result = roster.update(&left, false, ME).unwrap();
+            assert_eq!(result.count, 1);
+            assert_eq!(result.people[0].name, "Bo");
+        }
+    }
+
+    #[test]
+    fn banner_includes_a_companion_call_once_without_changing_prejoin() {
+        let from = crate::signaling::Participant {
+            mri: ME.into(),
+            display_name: "Mara".into(),
+            endpoint_id: "observer".into(),
+            participant_id: "preview".into(),
+            language_id: "en-gb".into(),
+        };
+        let mut roster = PreviewRoster::observing(&from);
+        let snapshot = |endpoints: Value| {
+            json!({"type":"MultiPartyEndpoint",
+            "participants":{(ME):{"endpoints":endpoints}}})
+        };
+        for endpoints in [
+            json!({"observer":{}}),
+            json!({"OBSERVER":{"call":{}}}),
+            json!({"other":{"lobby":{}}}),
+            json!({"other":{"call":{},"endpointState":{"endpointProperties":{"preheatProperties":1}}}}),
+        ] {
+            let update = roster.update(&snapshot(endpoints), true, ME).unwrap();
+            assert_eq!(Arc::new(update).for_banner().count, 0);
+        }
+        let joined = snapshot(json!({"observer":{}, "desktop":{"call":{}}, "phone":{"call":{}}}));
+        let shared = Arc::new(roster.update(&joined, true, ME).unwrap());
+        let banner = shared.clone().for_banner();
+        assert_eq!(banner.count, 1);
+        assert_eq!(banner.people[0].name, "Mara");
+        assert_eq!(banner.people[0].user_id.as_deref(), Some("me"));
+        assert_eq!(shared.count, 0);
+        assert!(shared.people.is_empty());
+
+        let guest = json!({"sequenceNumber":2,"participants":{
+            (ME):{"state":"active","details":{"displayName":"Mara L."}},
+            "8:guest:g":{"state":"active","details":{"displayName":"Guest"},"endpoints":{"g":{"call":{}}}}
+        }});
+        let shared = Arc::new(roster.update(&guest, false, ME).unwrap());
+        assert_eq!(shared.count, 1);
+        let banner = shared.for_banner();
+        assert_eq!(banner.count, 2);
+        assert_eq!(banner.people[0].name, "Mara L.");
+        assert_eq!(banner.people[1].name, "Guest");
+        let left = json!({"sequenceNumber":3,"participants":{
+            (ME):{"state":"active","endpoints":{"observer":{}}}
+        }});
+        let banner = Arc::new(roster.update(&left, false, ME).unwrap()).for_banner();
+        assert_eq!(banner.count, 1);
+        assert_eq!(banner.people[0].name, "Guest");
+        let stale = json!({"sequenceNumber":2,"participants":{
+            (ME):{"state":"active","endpoints":{"desktop":{"call":{}}}}
+        }});
+        assert!(roster.update(&stale, false, ME).is_none());
     }
 
     #[test]

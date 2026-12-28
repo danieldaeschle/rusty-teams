@@ -314,6 +314,7 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         name: "big.bin".into(),
         size: 2 * graph::DOWNLOAD_CHUNK_BYTES + 3,
         cached_url: cached_url.map(str::to_owned),
+        version_id: None,
     };
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -342,6 +343,21 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         calls
             .iter()
             .any(|call| call.starts_with("range https://dl.example/fresh "))
+    );
+    let earlier = teams_core::LibraryFile {
+        version_id: Some("1.0".into()),
+        ..library_file(None)
+    };
+    engine
+        .download_library_file(&earlier, |_| Ok(()), |_| {})
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    assert!(calls.contains(&"resolve version drive/item 1.0".to_owned()));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("range https://dl.example/version "))
     );
 }
 #[tokio::test]
@@ -429,6 +445,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -465,6 +482,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         .unwrap();
     engine.refresh_sidebar().await.unwrap();
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -505,6 +523,7 @@ async fn engines_on_one_picture_folder_see_each_others_downloads() {
         .unwrap();
     home.refresh_sidebar().await.unwrap();
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),

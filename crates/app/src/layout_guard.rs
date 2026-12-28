@@ -1932,9 +1932,13 @@ pub(crate) mod frames {
             visual.simulate_click(adjust.center(), Default::default());
             let menu = ends_inside(&mut visual, ADJUST_MENU_TAG, locale);
             assert!(menu.bottom() <= adjust.top(), "{locale}");
-            visual.simulate_keystrokes("escape");
-            collect(&mut visual, None);
-            assert!(visual.debug_bounds(REWRITE_CLOSE_TAG).is_none(), "{locale}");
+            for open in [true, false] {
+                visual.simulate_keystrokes("escape");
+                collect(&mut visual, None);
+                assert!(visual.debug_bounds(ADJUST_MENU_TAG).is_none(), "{locale}");
+                let row = visual.debug_bounds(REWRITE_CLOSE_TAG);
+                assert_eq!(row.is_some(), open, "{locale}");
+            }
         }
     }
 
@@ -2025,6 +2029,8 @@ pub(crate) mod frames {
             ("demo-channel-1-1", "General", Some(("t1", "t1r1"))),
             ("demo-channel-1-2", "Incidents", None),
             ("demo-channel-1-2", "Incidents", Some(("i1", "i1r1"))),
+            // Shared with another organization, so it carries both marks.
+            ("demo-channel-shared", "Partner projects", None),
         ];
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;
