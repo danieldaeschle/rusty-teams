@@ -16,6 +16,8 @@ const SPEECH_GATE_DB: f32 = 30.0;
 const ROLLOFF_SHARE: f64 = 0.99;
 /// About -55 dBFS: the start of a call before anybody speaks is no speech.
 const QUIETEST_SPEECH: f64 = 60.0 * 60.0 * WINDOW as f64;
+const PAUSE_WINDOW: usize = 4_800;
+const PAUSE_DBFS: f64 = -60.0;
 
 /// Spectral shape of the speech in a recording: level does not matter, so a quieter copy of the
 /// same voice scores the same.
@@ -158,6 +160,60 @@ fn analysis_windows(samples: &[i16]) -> Vec<Window> {
         .collect()
 }
 
+/// One side of the longest pause between sounds. `None` when there is no pause.
+pub fn split_at_longest_pause(samples: &[i16], after: bool) -> Option<&[i16]> {
+    let quiet = quiet_parts(samples);
+    let (mut best_start, mut best_length, mut run_start) = (0, 0, None);
+    let mut heard_sound = false;
+    for (index, &is_quiet) in quiet.iter().enumerate() {
+        match (is_quiet, run_start) {
+            (true, None) if heard_sound => run_start = Some(index),
+            (false, None) => heard_sound = true,
+            (false, Some(start)) => {
+                if index - start > best_length {
+                    (best_start, best_length) = (start, index - start);
+                }
+                run_start = None;
+            }
+            _ => {}
+        }
+    }
+    if best_length == 0 {
+        return None;
+    }
+    Some(if after {
+        &samples[((best_start + best_length) * PAUSE_WINDOW).min(samples.len())..]
+    } else {
+        &samples[..best_start * PAUSE_WINDOW]
+    })
+}
+
+/// The recording from its first to its last sound. `None` when it holds less than a second of it.
+pub fn without_quiet_ends(samples: &[i16]) -> Option<&[i16]> {
+    let quiet = quiet_parts(samples);
+    let sounds = quiet.iter().filter(|&&is_quiet| !is_quiet).count();
+    if sounds * PAUSE_WINDOW < SAMPLE_RATE as usize {
+        return None;
+    }
+    let first = quiet.iter().position(|&is_quiet| !is_quiet)?;
+    let last = quiet.iter().rposition(|&is_quiet| !is_quiet)?;
+    Some(&samples[first * PAUSE_WINDOW..((last + 1) * PAUSE_WINDOW).min(samples.len())])
+}
+
+fn quiet_parts(samples: &[i16]) -> Vec<bool> {
+    samples
+        .chunks(PAUSE_WINDOW)
+        .map(|chunk| {
+            let mean_square = chunk
+                .iter()
+                .map(|&sample| f64::from(sample).powi(2))
+                .sum::<f64>()
+                / chunk.len() as f64;
+            10.0 * (mean_square / 32768f64.powi(2) + 1e-12).log10() < PAUSE_DBFS
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +265,49 @@ mod tests {
     fn silence_has_no_bands() {
         assert_eq!(VoiceBands::measure(&vec![0; WINDOW * 4]), None);
         assert_eq!(VoiceBands::measure(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn a_recording_splits_at_its_longest_pause_between_sounds() {
+        let silence = |seconds: usize| vec![0; SAMPLE_RATE as usize * seconds];
+        let recording = [
+            silence(4),
+            tone(1_000.0, 0.3, 1),
+            silence(1),
+            tone(1_000.0, 0.3, 1),
+            silence(2),
+            tone(200.0, 0.3, 3),
+            silence(5),
+        ]
+        .concat();
+        let second = SAMPLE_RATE as usize;
+        let (before, after) = (
+            split_at_longest_pause(&recording, false).unwrap(),
+            split_at_longest_pause(&recording, true).unwrap(),
+        );
+        assert_eq!(before.len(), 7 * second);
+        assert_eq!(after.len(), 8 * second);
+        assert_eq!(split_at_longest_pause(&tone(1_000.0, 0.3, 2), true), None);
+    }
+
+    #[test]
+    fn quiet_ends_are_cut_but_not_the_pauses_between() {
+        let silence = |seconds: usize| vec![1; SAMPLE_RATE as usize * seconds];
+        let word = tone(1_000.0, 0.3, 1);
+        let recording = [
+            silence(4),
+            word.clone(),
+            silence(2),
+            word.clone(),
+            silence(9),
+        ]
+        .concat();
+        let second = SAMPLE_RATE as usize;
+        let cut = without_quiet_ends(&recording).unwrap();
+        assert_eq!(cut, &recording[4 * second..8 * second]);
+
+        let click = [silence(5), word[..second / 5].to_vec(), silence(5)].concat();
+        assert_eq!(without_quiet_ends(&click), None);
+        assert_eq!(without_quiet_ends(&[]), None);
     }
 }
