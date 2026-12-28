@@ -6,7 +6,7 @@
 //! Usage: cargo run -p calling --release --example voice_bands -- [--part prompt|echo] <reference.wav> [other.wav ...]
 
 use calling::audio::read_wav;
-use calling::voice_bands::{BANDS_HZ, VoiceBands};
+use calling::voice_bands::{BANDS_HZ, VoiceBands, split_at_longest_pause};
 
 fn main() {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -29,7 +29,12 @@ fn main() {
             let samples =
                 read_wav(&bytes).unwrap_or_else(|| panic!("{path}: not 48 kHz mono 16-bit"));
             let samples = match part.as_deref() {
-                Some(name) => split_at_longest_pause(&samples, name == "echo"),
+                Some(name) => {
+                    split_at_longest_pause(&samples, name == "echo").unwrap_or_else(|| {
+                        eprintln!("no pause to split at: --part needs an Echo test call recording");
+                        std::process::exit(1);
+                    })
+                }
                 None => &samples[..],
             };
             let bands = VoiceBands::measure(samples)
@@ -81,45 +86,4 @@ fn file_name(path: &str) -> String {
         || path.to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-const PAUSE_WINDOW: usize = 4_800;
-const PAUSE_DBFS: f64 = -60.0;
-
-fn split_at_longest_pause(samples: &[i16], after: bool) -> &[i16] {
-    let quiet: Vec<bool> = samples
-        .chunks(PAUSE_WINDOW)
-        .map(|chunk| {
-            let mean_square = chunk
-                .iter()
-                .map(|&sample| f64::from(sample).powi(2))
-                .sum::<f64>()
-                / chunk.len() as f64;
-            10.0 * (mean_square / 32768f64.powi(2) + 1e-12).log10() < PAUSE_DBFS
-        })
-        .collect();
-    let (mut best_start, mut best_length, mut run_start) = (0, 0, None);
-    let mut heard_sound = false;
-    for (index, &is_quiet) in quiet.iter().enumerate() {
-        match (is_quiet, run_start) {
-            (true, None) if heard_sound => run_start = Some(index),
-            (false, None) => heard_sound = true,
-            (false, Some(start)) => {
-                if index - start > best_length {
-                    (best_start, best_length) = (start, index - start);
-                }
-                run_start = None;
-            }
-            _ => {}
-        }
-    }
-    if best_length == 0 {
-        eprintln!("no pause to split at: --part needs an Echo test call recording");
-        std::process::exit(1);
-    }
-    if after {
-        &samples[((best_start + best_length) * PAUSE_WINDOW).min(samples.len())..]
-    } else {
-        &samples[..best_start * PAUSE_WINDOW]
-    }
 }
