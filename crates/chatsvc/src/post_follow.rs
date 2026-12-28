@@ -1,6 +1,4 @@
-use std::collections::HashMap;
-
-use serde_json::{Value, json};
+use serde_json::json;
 use session::{Method, Request};
 
 use crate::error::Result;
@@ -54,19 +52,6 @@ impl PostFollowState {
     }
 }
 
-pub fn parse_post_follow_states(body: &Value) -> HashMap<String, PostFollowState> {
-    body.get("rcMetadataList")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let root_id = crate::json_id::id_text(entry.get("rootMessageId")?)?;
-            let state = PostFollowState::from_code(entry.pointer("/rcMetadata/f")?.as_u64()?)?;
-            Some((root_id, state))
-        })
-        .collect()
-}
-
 impl<T: MessageTransport> Messages<T> {
     fn user_conversations_url(&self, user_id: &str) -> String {
         self.base_url
@@ -115,14 +100,6 @@ impl<T: MessageTransport> Messages<T> {
         )
     }
 
-    pub fn post_follow_states_request(&self, channel_id: &str, root_ids: &[u64]) -> Request {
-        Request::with_body(
-            Method::Post,
-            format!("{}/{}/getrcmetadata", self.base_url, encode(channel_id)),
-            json!({"rootMessageIds": root_ids}),
-        )
-    }
-
     /// Teams writes the reply chain metadata first and the `follow` annotation only after it succeeded.
     pub async fn set_post_followed(
         &self,
@@ -142,23 +119,6 @@ impl<T: MessageTransport> Messages<T> {
             .await
             .and_then(|answer| ensure_success(&answer));
         Ok(annotation.err().map(|error| error.to_string()))
-    }
-
-    pub async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        let numeric: Vec<u64> = root_ids.iter().filter_map(|id| id.parse().ok()).collect();
-        if numeric.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let answer = self
-            .transport
-            .send(self.post_follow_states_request(channel_id, &numeric))
-            .await?;
-        ensure_success(&answer)?;
-        Ok(parse_post_follow_states(&answer.body))
     }
 }
 
@@ -183,6 +143,7 @@ mod tests {
 
     use std::sync::Mutex;
 
+    use serde_json::Value;
     use session::ApiResponse;
 
     use super::*;
@@ -281,45 +242,5 @@ mod tests {
             .unwrap();
         assert!(annotation_failure.is_some());
         assert_eq!(messages.transport.requests.lock().unwrap().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn reads_follow_states_of_root_posts() {
-        let body = json!({"conversationId": "19:c", "rcMetadataList": [
-            {"statusCode": 200, "rootMessageId": 11, "rcMetadata": {"lu": 1, "f": 1}},
-            {"statusCode": 200, "rootMessageId": "12", "rcMetadata": {"lu": 1, "f": 3}},
-            {"statusCode": 200, "rootMessageId": 13, "rcMetadata": {"lu": 1, "f": 2}},
-            {"statusCode": 200, "rootMessageId": 14, "rcMetadata": {"lu": 1, "s": 1}},
-            {"statusCode": 404, "rootMessageId": 15},
-        ]});
-        let messages = canned(207, body);
-        let states = messages
-            .post_follow_states("19:c", &["11".into(), "12".into(), "x".into()])
-            .await
-            .unwrap();
-        assert_eq!(states.len(), 3);
-        assert!(states["11"].followed());
-        assert!(!states["12"].followed());
-        assert_eq!(states["13"], PostFollowState::ImplicitFollow);
-        let requests = messages.transport.requests.lock().unwrap();
-        assert_eq!(requests[0].method, Method::Post);
-        assert_eq!(
-            requests[0].url,
-            format!("{BASE}/ME/conversations/19%3Ac/getrcmetadata")
-        );
-        assert_eq!(requests[0].body, Some(json!({"rootMessageIds": [11, 12]})));
-    }
-
-    #[tokio::test]
-    async fn no_numeric_roots_sends_nothing() {
-        let messages = canned(200, json!({}));
-        assert!(
-            messages
-                .post_follow_states("19:c", &[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(messages.transport.requests.lock().unwrap().is_empty());
     }
 }

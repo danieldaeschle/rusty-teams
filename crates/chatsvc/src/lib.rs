@@ -143,7 +143,7 @@ pub use pins::{
     ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
     TeamRights, ThreadState,
 };
-pub use post_follow::{PostFollowState, parse_post_follow_states};
+pub use post_follow::PostFollowState;
 pub use presence::{
     ActivityReporting, EndpointPresence, ForcedAvailability, ForcedKind, PresenceLookup,
     PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,

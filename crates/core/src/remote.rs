@@ -17,11 +17,10 @@ use chatsvc::{
     ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
     Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
-    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
+    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -606,14 +605,6 @@ pub trait Remote {
         _followed: bool,
     ) -> Result<Option<String>> {
         Err(Error::Unsupported("following posts"))
-    }
-
-    async fn post_follow_states(
-        &self,
-        _channel_id: &str,
-        _root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Err(Error::Unsupported("post follow states"))
     }
 
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
@@ -1916,16 +1907,6 @@ impl Remote for Graph {
     ) -> Result<Option<String>> {
         Ok(Messages::new(self.session())
             .set_post_followed(user_id, channel_id, root_id, followed)
-            .await?)
-    }
-
-    async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Ok(Messages::new(self.session())
-            .post_follow_states(channel_id, root_ids)
             .await?)
     }
 
