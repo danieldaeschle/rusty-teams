@@ -651,9 +651,9 @@ mod tests {
         let devices = try_list_pipewire_devices().expect("PipeWire available");
         assert!(!devices.is_empty(), "expected at least one PipeWire camera");
         let stop = AtomicBool::new(false);
-        let mut got_frame = false;
-        for dev in &devices {
-            for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+        for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+            let mut got_frame = false;
+            for dev in &devices {
                 match PipeWireCamera::open(dev, quality, &stop) {
                     Ok(Some(mut cam)) => {
                         let frame = cam.read_frame(Duration::from_secs(3), &stop);
@@ -679,10 +679,10 @@ mod tests {
                     ),
                 }
             }
+            assert!(
+                got_frame,
+                "no PipeWire camera delivers a frame at {quality:?}"
+            );
         }
-        assert!(
-            got_frame,
-            "expected at least one PipeWire camera to deliver a frame"
-        );
     }
 }
