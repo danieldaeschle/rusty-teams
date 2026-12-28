@@ -959,6 +959,7 @@ calls:
     you_unavailable: "You are unavailable"
     rooms_series_hint: "Availability is for the first meeting. A room can decline a series without an end date."
     rooms_not_booked: "Meeting created, but no Outlook calendar saved it, so its rooms may not be booked. %{url}"
+    options_not_set: "Not all options of the meeting could be set. Open the meeting to check them."
     optional_people: "Optional attendees"
     add_optional: "Add optional attendee"
     reminder: "Reminder"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Who can bypass the lobby"
     chat: "Meeting chat"
     choice:
+      default: "Default"
       everyone: "Everyone"
       in_meeting_only: "In-meeting only"
       off: "Off"
@@ -1728,6 +1730,7 @@ sidebar:
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
   new_channel: New channel
+  create_team: "Create team"
   join_team: "Join team"
   new_message: New message
   new_items: New items
@@ -2837,6 +2840,21 @@ card:
   more_actions: "More actions"
   not_supported: "Not supported in this app"
   add_app_unavailable: "Adding apps is not supported"
+team_dialog:
+  creating: "Creating the team..."
+  title: "Create a team"
+  name: "Team name"
+  name_placeholder: "Give your team a name"
+  kind: "What kind of team will this be?"
+  private: "Private: People need permission to join"
+  public: "Public: Anyone in your org can join"
+  name_length: "Team names can have up to 256 characters."
+  name_link: "Links are not allowed in the team name"
+  failed: "We ran into a problem creating your team. Try again."
+  not_allowed: "You don't have permissions to create a team"
+  name_refused: "Team couldn't be created with the name you chose. Try again with a different team name."
+  limit_reached: "The team wasn't created because you've already reached your limit on teams allowed."
+  created_soon: "The %{team} team has been created. It shows up in the list soon."
 channel_dialog:
   channel_name: "Channel name"
   choose_type: "Choose a channel type"
