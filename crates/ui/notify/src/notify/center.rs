@@ -3045,7 +3045,19 @@ impl NotificationCenter {
                         &submitted.reply_text,
                         cx,
                     );
-                    center.open_conversation(&submitted.conversation_id, submitted.message_id, cx);
+                    let target = super::desktop_targets::DesktopTarget {
+                        pending: None,
+                        message: None,
+                        conversation_id: submitted.conversation_id,
+                        message_id: submitted.message_id,
+                        org: submitted.org,
+                        source: Some(draft_source),
+                        is_channel,
+                        mention: submitted.mentions_me,
+                        seen_unread: false,
+                        proposal_id: None,
+                    };
+                    center.open_target(target, cx);
                     center.show_unsent_text(&submitted.reply_text, cx);
                 }
             },
@@ -3427,11 +3439,29 @@ impl NotificationCenter {
                 .ok()
                 .flatten()
                 .and_then(|record| crate::stored_outgoing::decode(&record.payload, &record.images))
-                .filter(|existing| !existing.draft.is_blank());
+                .filter(|existing| {
+                    !existing.draft.is_blank()
+                        || !existing.images.is_empty()
+                        || !existing.files.is_empty()
+                        || !existing.replies.is_empty()
+                        || existing.subject.is_some()
+                });
             let outgoing = match existing {
-                Some(existing) => {
-                    let combined = format!("{}\n{text}", existing.draft.text());
-                    Outgoing::from_markdown(&combined)
+                Some(mut existing) => {
+                    let appended = Outgoing::from_markdown(text);
+                    if existing.draft.text().is_empty() {
+                        existing
+                            .draft
+                            .insert_lines(0..0, &appended.draft.to_lines());
+                    } else {
+                        let end = existing.draft.text().len();
+                        existing.draft.replace(end..end, "\n");
+                        let end = existing.draft.text().len();
+                        existing
+                            .draft
+                            .insert_lines(end..end, &appended.draft.to_lines());
+                    }
+                    existing
                 }
                 None => Outgoing::from_markdown(text),
             };
@@ -4446,6 +4476,48 @@ mod tests {
             let decoded = crate::stored_outgoing::decode(&saved.payload, &saved.images)
                 .expect("saved draft should decode");
             assert_eq!(decoded.draft.text(), "Keep this reply");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn saving_an_unsent_reply_preserves_existing_draft_formatting_and_quotes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (app, center) = read_only_center(window, cx);
+            let mut existing = crate::outgoing::Outgoing::from_markdown("**Important**");
+            existing.replies.push(crate::outgoing::ReplyPreview {
+                message_id: "q1".into(),
+                author: "Mara".into(),
+                excerpt: "Original".into(),
+            });
+            let stored = crate::stored_outgoing::encode(&existing).unwrap();
+            app.read(cx)
+                .store
+                .save_draft(&store::DraftRecord {
+                    conversation_id: "chat-1".into(),
+                    payload: stored.payload,
+                    preview: crate::local_previews::draft_preview(&existing),
+                    images: stored.images,
+                    updated_at: chrono::Utc::now(),
+                })
+                .unwrap();
+
+            center.update(cx, |center, cx| {
+                center.save_unsent_reply_as_draft(&app, "chat-1", None, "Follow-up", cx);
+            });
+
+            let saved = app.read(cx).store.draft("chat-1").unwrap().unwrap();
+            let decoded = crate::stored_outgoing::decode(&saved.payload, &saved.images).unwrap();
+            assert_eq!(decoded.draft.text(), "Important\nFollow-up");
+            assert!(
+                !decoded.draft.marks().is_empty(),
+                "existing formatting kept"
+            );
+            assert_eq!(decoded.replies.len(), 1, "existing quoted reply kept");
+            assert_eq!(decoded.replies[0].message_id, "q1");
         });
     }
 
