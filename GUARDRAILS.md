@@ -30,7 +30,7 @@ Rules for every change, by people and by agents. If a rule here and a habit else
 
 ## Never
 
-- UI for a Teams feature we do not build (see Out of scope in `ROADMAP.md`): no button, no placeholder, no dead click.
+- UI for a Teams feature that is not built yet: no button, no placeholder, no dead click.
 - Own properties or message formats on the server.
 
 ## Internal endpoints

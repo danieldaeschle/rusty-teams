@@ -332,7 +332,12 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let app_name = app.as_ref().map(|(app, _)| app.name.clone());
-        let title = dialog.title.clone().or(app_name).unwrap_or_default();
+        let app_icon = app.as_ref().and_then(|(app, _)| app.icon_url.clone());
+        let title = dialog
+            .title
+            .clone()
+            .or(app_name.clone())
+            .unwrap_or_default();
         let in_dialog = scope.surface == Surface::Dialog;
         match dialog.kind {
             TaskDialogKind::Card(json) => {
@@ -384,12 +389,16 @@ impl AppState {
                     web_application_resource,
                     valid_domains: app.valid_domains,
                     recipient,
+                    app_name,
+                    app_icon,
                 };
                 #[cfg(windows)]
                 open_url_dialog(
                     url_dialog,
                     self.task_dialog_host.clone(),
                     self.engine.clone(),
+                    self.url_dialog_window,
+                    cx.entity(),
                     cx,
                 );
                 #[cfg(not(windows))]
@@ -407,6 +416,19 @@ impl AppState {
             cx.emit(AppEvent::TaskDialog);
             cx.notify();
         }
+    }
+
+    /// Closes the URL dialog drawn in the main window, with its page.
+    pub fn close_url_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(frame) = self.url_dialog.take() else {
+            return;
+        };
+        #[cfg(windows)]
+        crate::task_dialog::hosted::close_embed(frame.id, cx);
+        #[cfg(not(windows))]
+        let _ = frame;
+        cx.emit(AppEvent::TaskDialog);
+        cx.notify();
     }
 
     fn close_task_dialog_later(&mut self, cx: &mut Context<Self>) {
@@ -607,6 +629,33 @@ mod tests {
         assert_eq!(polls.icon_url.as_deref(), Some(cdn));
     }
 
+    /// Opening a URL dialog happens while the app state is being updated: nothing on that path
+    /// may read the state again. It uses the org that opened it, not the shown org's global
+    /// handle, which is left unset here. Without WebView2 the page opens in the browser.
+    #[gpui_kit::test]
+    fn a_url_dialog_opens_from_inside_a_state_update(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
+        let mut bot = app("app-page", "Pages", &["bot-page"]);
+        bot.valid_domains = vec!["bot.example".into()];
+        let page = "https://bot.example/page";
+        cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                let CardActionOutcome::Dialog(dialog) = dialog(TaskDialogKind::Url {
+                    url: page.into(),
+                    fallback_url: page.into(),
+                }) else {
+                    unreachable!()
+                };
+                state.open_task_dialog(&scope, dialog, Some((bot, "28:bot-page".into())), cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url().as_deref(), Some(page));
+        assert!(cx.update(|cx| state.read(cx).url_dialog.is_none()));
+    }
+
     fn finish(cx: &mut TestAppContext, answer: CardAnswer) -> (UrlDialogNext, Option<String>) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
@@ -622,8 +671,8 @@ mod tests {
     fn dialog(kind: TaskDialogKind) -> CardActionOutcome {
         CardActionOutcome::Dialog(TaskDialog {
             title: None,
-            width: 640,
-            height: 300,
+            width: chatsvc::DialogLength::Pixels(640),
+            height: chatsvc::DialogLength::Pixels(300),
             kind,
         })
     }
@@ -738,8 +787,8 @@ mod tests {
             next,
             UrlDialogNext::Navigate {
                 url: "https://bot.example/next".into(),
-                width: 640,
-                height: 300
+                width: chatsvc::DialogLength::Pixels(640),
+                height: chatsvc::DialogLength::Pixels(300)
             }
         );
     }

@@ -14,8 +14,8 @@ use chatsvc::{
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
-    ConversationState, Conversations, DraftList, ForcedAvailability, ForwardResult, Gif, Gifs,
-    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
+    Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
     MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
@@ -1339,14 +1339,22 @@ impl Remote for Graph {
                     crate::teams_quote::ORGID_PREFIX,
                 );
                 content.push_str(&extras.files_html());
+                let new_files = crate::chat_send::files_property(extras.new_files());
                 Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
+                    .edit_message_with(
                         &conversation,
                         target.message_id(),
                         &content,
-                        mentions_json.as_deref(),
-                        subject,
-                        qtd_msgs.as_deref(),
+                        &EditChanges {
+                            mentions: mentions_json.as_deref(),
+                            subject,
+                            qtd_msgs: qtd_msgs.as_deref(),
+                            importance: extras.importance.map(|importance| match importance {
+                                "normal" => "",
+                                marked => marked,
+                            }),
+                            new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
+                        },
                     )
                     .await?)
             }

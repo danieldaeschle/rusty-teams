@@ -20,7 +20,7 @@ use teams_core::DriveEntry;
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
-use app_base::office_files::OfficeFile;
+use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,

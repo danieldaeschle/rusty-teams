@@ -2358,15 +2358,16 @@ composer:
     adjust_confident: Sicuro
     adjust_enthusiastic: Entusiasta
     adjust_longer: Più lungo
+    adjust_length: "Lunghezza"
     adjust_professional: Professionale
+    adjust_tone: "Tono"
+    ai_generated: "Generato dall'IA"
     button: Scrivi con Copilot
-    custom: Personalizzato
-    custom_placeholder: "Descrivi come modificarlo, ad es. rendi il tono più amichevole"
+    custom_placeholder: "Scrivi cosa vuoi modificare"
     disclaimer: "Il contenuto generato dall'IA potrebbe non essere corretto"
     empty: "Digita prima un messaggio, poi lascia che %{name} lo riscriva."
     failed: "%{name} non ha potuto riscrivere questo testo:"
-    proofread: Correggi
-    replace: Sostituisci
+    proofread: "Migliora ortografia e grammatica"
     rewrite: Riscrivi
     switch_hint: "Scegli un altro modello in Impostazioni > Agenti, Scrivi con."
     text_only: "%{name} riscrive solo il testo. Rimuovi prima immagini e tabelle dal messaggio."

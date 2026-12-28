@@ -360,6 +360,10 @@ pub struct AppState {
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
+    /// An open URL dialog drawn in the main window (Windows, with WebView2).
+    pub url_dialog: Option<crate::task_dialog::UrlDialogFrame>,
+    /// The window whose shell draws `url_dialog`; its page is placed there.
+    pub url_dialog_window: Option<AnyWindowHandle>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
     /// Empty while loading.
@@ -890,6 +894,8 @@ impl AppState {
             pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
+            url_dialog: None,
+            url_dialog_window: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
             user_apps: None,
@@ -3598,8 +3604,9 @@ impl AppState {
                 }
                 if !keys.is_empty() {
                     cx.emit(AppEvent::Images(keys));
-                    // The shell draws an open task dialog and does not listen to image events.
-                    if self.task_dialog.is_some() {
+                    // The shell draws an open task or URL dialog and does not listen to image
+                    // events.
+                    if self.task_dialog.is_some() || self.url_dialog.is_some() {
                         cx.emit(AppEvent::TaskDialog);
                     }
                 }

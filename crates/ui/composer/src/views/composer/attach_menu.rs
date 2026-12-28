@@ -207,7 +207,12 @@ impl Composer {
 
     /// Removes file chips, which this chat cannot take, and says why.
     pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let (ids, uploaded) = self.tray.take_files();
+        let (mut ids, mut uploaded) = self.tray.take_files();
+        if let Some(waiting) = &mut self.tray_before_edit {
+            let (waiting_ids, waiting_uploaded) = waiting.take_files();
+            ids.extend(waiting_ids);
+            uploaded.extend(waiting_uploaded);
+        }
         if ids.is_empty() {
             return false;
         }
@@ -345,6 +350,7 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
+        let edited = self.edited_message();
         let (chat, thread_root) = (conversation_id.clone(), self.draft_thread.clone());
         let receiver =
             runtime::spawn(
@@ -353,7 +359,7 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
-                if !this.is_in(&chat, thread_root.as_deref()) {
+                if !this.is_in(&chat, thread_root.as_deref()) || this.edited_message() != edited {
                     return;
                 }
                 match attached {

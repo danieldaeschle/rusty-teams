@@ -198,6 +198,7 @@ mod tests {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: Default::default(),
             hovered: false,
             time: String::new(),
             queued: false,
