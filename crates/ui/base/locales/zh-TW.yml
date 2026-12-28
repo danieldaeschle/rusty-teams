@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: 我的行事曆
     outlook_groups: 群組
     people_calendars: "人員行事曆"
+    other_calendars: "其他行事曆"
     show_this_only: "只顯示此行事曆"
     hide_calendar: "隱藏此行事曆"
     people_not_saved: "變更未儲存到您的帳戶。"
@@ -2013,6 +2014,7 @@ conversation:
     threads: "討論串"
     new: "新討論串"
     send_to: "傳送至：僅討論串"
+    send_to_both: "傳送至：討論串和聊天"
     close: "關閉討論串"
   header:
     back_to_channel: 返回頻道

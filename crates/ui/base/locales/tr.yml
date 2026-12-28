@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
     people_calendars: "Kişilerin takvimleri"
+    other_calendars: "Diğer takvimler"
     show_this_only: "Yalnızca bunu göster"
     hide_calendar: "Bu takvimi gizle"
     people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
@@ -2013,6 +2014,7 @@ conversation:
     threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
+    send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön
