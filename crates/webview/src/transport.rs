@@ -96,6 +96,7 @@ pub struct WebViewTransport {
     state: watch::Receiver<HostState>,
     ready_wait: Duration,
     os_sso: bool,
+    expected_user: Option<session::ExpectedUser>,
     runtime: Handle,
     next_dialog: AtomicU64,
     /// When the last Retry went out, and the `settled` count it was sent at.
@@ -108,6 +109,7 @@ impl WebViewTransport {
         waker: Arc<dyn Fn() + Send + Sync>,
         state: watch::Receiver<HostState>,
         os_sso: bool,
+        expected_user: Option<session::ExpectedUser>,
         runtime: Handle,
     ) -> Self {
         WebViewTransport {
@@ -116,6 +118,7 @@ impl WebViewTransport {
             state,
             ready_wait: READY_WAIT,
             os_sso,
+            expected_user,
             runtime,
             next_dialog: AtomicU64::new(1),
             last_retry: Mutex::new(None),
@@ -225,6 +228,10 @@ fn no_browser(reason: String) -> Error {
 }
 
 impl Transport for WebViewTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.expected_user.as_ref().and_then(|user| user())
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
             let mut state = self.state.clone();
@@ -350,6 +357,7 @@ mod tests {
                 Arc::new(|| {}),
                 receiver,
                 os_sso,
+                None,
                 Handle::current(),
             ),
             state,
