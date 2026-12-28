@@ -824,6 +824,8 @@ fn a_chat_removed_behind_a_page_leaves_the_page_open(cx: &mut TestAppContext) {
 /// A click on a notification or a due reminder of another org.
 #[gpui_kit::test]
 fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
+    // The engine set below answers from its own thread.
+    cx.executor().allow_parking();
     let running = running_app(cx);
     let message_id = running.guest.read_with(cx, |state, _| {
         let messages = state.store.messages(GUEST_CHAT, None, 10).unwrap();
