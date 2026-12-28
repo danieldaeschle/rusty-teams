@@ -25,11 +25,11 @@ Teams lets the organizer edit a meeting and send the update ([Schedule a meeting
 - Edit opens the form only after the meeting has been read with its full body and attendees, never from the list preview.
 - Times go to Graph like those of a new meeting: in the mailbox zone when that gives the same moment, else in UTC. A meeting that starts to repeat gets both times again in the mailbox zone, because a series repeats in the zone of its start.
 - An occurrence of a series is edited as that occurrence only; Repeat is hidden. The id lookup by iCalUId is skipped for occurrences because it finds the series master.
-- Edit is shown to the organizer of a one-day, not all-day Outlook meeting. The form has one date and two times. A meeting that also has a Google or CalDAV copy gets no Edit: the PATCH reaches only Outlook, and [ADR 0002](0002-optional-calendars-beside-outlook.md)'s single entry would split in two.
+- Edit is shown to the organizer of an Outlook meeting that is not all-day. It may run over several days, since the form has an end date (#1516). A meeting that also has a Google or CalDAV copy gets no Edit: the PATCH reaches only Outlook, and [ADR 0002](0002-optional-calendars-beside-outlook.md)'s single entry would split in two.
 
 ## Consequences
 
 - The organizer's details are edited as plain text: links and formatting in their own part become plain text when they change it. The join block keeps its formatting.
-- No "edit the series" yet, no Edit for all-day, multi-day, Google or CalDAV meetings, and no drag to move a meeting in the grid.
+- No "edit the series" yet, no Edit for all-day, Google or CalDAV meetings, and no drag to move a meeting in the grid.
 - Every save costs one extra GET, which keeps the join block and attendee roles current even if the meeting changed elsewhere since the form opened. A change in the moment between that GET and the PATCH can still be overwritten.
 - A Google or CalDAV copy is only known while that calendar is shown. With it switched off, an edit moves the Outlook copy alone and the other one has to be moved by hand.

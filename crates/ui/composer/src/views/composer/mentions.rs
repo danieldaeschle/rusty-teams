@@ -14,6 +14,8 @@ use super::slash::{HEADER_HEIGHT, label};
 
 use super::super::add_people_dialog::{open_add_people, open_add_person};
 use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
+use super::super::new_chat::Pick;
+use super::super::share_contact_dialog::open_share_contact;
 use super::super::widgets::symbol;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
@@ -29,6 +31,8 @@ use teams_core::{MentionCandidate, OBJECT_MARK};
 const GROUP_KIND: &str = "group";
 /// The "Add someone" row stays in view below them.
 const VISIBLE_CANDIDATES: usize = 6;
+/// Japanese and Chinese input methods type the full-width sign.
+const AT_SIGNS: [char; 2] = ['@', '＠'];
 
 pub fn active_mention(
     text: &str,
@@ -39,7 +43,7 @@ pub fn active_mention(
         return None;
     }
     let before = &text[..cursor];
-    let at = before.rfind('@')?;
+    let at = before.rfind(AT_SIGNS)?;
     if before[..at]
         .chars()
         .next_back()
@@ -47,7 +51,7 @@ pub fn active_mention(
     {
         return None;
     }
-    let query = &before[at + 1..];
+    let query = before[at..].trim_start_matches(AT_SIGNS);
     let rejected = query.contains('\n')
         || query.starts_with(char::is_whitespace)
         || query.ends_with(char::is_whitespace)
@@ -103,6 +107,8 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
             .filter(|url| !chatsvc::is_ams_object_url(url))
         {
             Some(url) => bot_avatar(
+                directory,
+                Some(&chatsvc::bot_mri(bot_id)),
                 &BotIdentity {
                     name: name.to_owned(),
                     icon_url: Some(url),
@@ -389,10 +395,10 @@ impl Composer {
         if unchanged {
             return;
         }
-        let (mut candidates, add_someone) = self
+        let (mut candidates, add_someone, share_contact) = self
             .popup
             .take()
-            .map(|popup| (popup.candidates, popup.add_someone))
+            .map(|popup| (popup.candidates, popup.add_someone, popup.share_contact))
             .unwrap_or_default();
         // Enter before the lookup answers must not pick someone the new text rules out,
         // nor keep channel, team, or tag rows once the query is back to bare `@`.
@@ -417,6 +423,7 @@ impl Composer {
                 .filter(|row| !is_everyone(&candidates[*row])),
             candidates,
             add_someone,
+            share_contact,
             moved: false,
             displaced: false,
             scroll: ScrollHandle::new(),
@@ -514,6 +521,7 @@ impl Composer {
     ) {
         drop_unwanted_everyone(&mut candidates, query, self.editing.is_some());
         let add_someone = self.can_add_someone(cx);
+        let share_contact = self.can_share_contact(cx);
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
         };
@@ -529,11 +537,19 @@ impl Composer {
             })
             .collect();
         // A late answer must not move the highlight off the row the user picked by key.
-        let on_add_row = popup.highlighted == Some(popup.candidates.len());
+        let on_action = popup.highlighted.and_then(|row| popup.action_at(row));
         let keep_selection = keep_selection || popup.moved;
         let had_selection = popup.highlighted.is_some() || popup.displaced;
-        popup.highlighted = if on_add_row && add_someone {
-            Some(candidates.len())
+        popup.add_someone = add_someone;
+        popup.share_contact = share_contact;
+        let action_row = on_action.and_then(|action| {
+            popup
+                .actions()
+                .iter()
+                .position(|offered| *offered == action)
+        });
+        popup.highlighted = if let Some(index) = action_row {
+            Some(candidates.len() + index)
         } else if keep_selection && popup.displaced {
             None
         } else if keep_selection {
@@ -544,7 +560,6 @@ impl Composer {
         // A late result must not turn Enter into a different mention or a send.
         popup.displaced = keep_selection && had_selection && popup.highlighted.is_none();
         popup.candidates = candidates;
-        popup.add_someone = add_someone;
         popup.scroll_to_highlighted();
         if !bot_avatars.is_empty() {
             self.app
@@ -552,6 +567,82 @@ impl Composer {
         }
         cx.notify();
     }
+    /// Everywhere in a work account, as in Teams, but not in the notes chat, which has nobody else.
+    fn can_share_contact(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.editing.is_none()
+            && (state.mode.demo || state.engine.is_some())
+            && self.conversation_id.as_deref() != Some(teams_core::NOTES_CHAT_ID)
+    }
+
+    /// Opens the people field for "Share someone's contact info" and puts the picks where the
+    /// typed name was.
+    fn share_contact(
+        &mut self,
+        range: Range<usize>,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.unmark_text(window, cx));
+        let typed = self
+            .input
+            .read(cx)
+            .value()
+            .get(range.clone())
+            .map(str::to_owned);
+        let composer = cx.weak_entity();
+        let on_share = move |picks: Vec<Pick>, window: &mut Window, cx: &mut App| {
+            composer
+                .update(cx, |composer, cx| {
+                    let now = composer.input.read(cx).value();
+                    let unchanged = typed.is_some() && now.get(range.clone()) == typed.as_deref();
+                    let caret = composer.input.read(cx).cursor();
+                    let range = if unchanged {
+                        range.clone()
+                    } else {
+                        caret..caret
+                    };
+                    composer.insert_contacts(range, &picks, window, cx);
+                })
+                .ok();
+        };
+        open_share_contact(&self.app, query, on_share, window, cx);
+    }
+
+    pub(super) fn insert_contacts(
+        &mut self,
+        mut range: Range<usize>,
+        picks: &[Pick],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for pick in picks {
+            self.mention_counter += 1;
+            let token_id = format!("contact-{}-{}", self.mention_counter, pick.user_id);
+            self.mention_inputs.insert(
+                token_id.clone(),
+                teams_core::MentionInput::contact(&pick.user_id, &pick.name),
+            );
+            // The text needs the `@` to be found again; the name alone shows that nobody is
+            // mentioned.
+            let token =
+                InlineToken::new(token_id, format!("@{}", pick.name)).with_label(pick.name.clone());
+            range = self.input.update(cx, |state, cx| {
+                if state
+                    .replace_range_with_token(range.clone(), token, window, cx)
+                    .is_ok()
+                {
+                    state.insert(" ", window, cx);
+                }
+                state.cursor()..state.cursor()
+            });
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     /// Group chats only, for their members, like "Add people" in the member list.
     fn can_add_someone(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
@@ -576,13 +667,17 @@ impl Composer {
             return;
         };
         let Some(candidate) = popup.candidates.get(row) else {
-            if popup.add_someone
-                && let Some(chat_id) = self.conversation_id.clone()
-            {
-                // An open IME composition would replace its text again after the dialog.
-                self.input
-                    .update(cx, |state, cx| state.unmark_text(window, cx));
-                open_add_people(&self.app, &chat_id, false, window, cx);
+            match (popup.action_at(row), self.conversation_id.clone()) {
+                (Some(MentionAction::AddSomeone), Some(chat_id)) => {
+                    // An open IME composition would replace its text again after the dialog.
+                    self.input
+                        .update(cx, |state, cx| state.unmark_text(window, cx));
+                    open_add_people(&self.app, &chat_id, false, window, cx);
+                }
+                (Some(MentionAction::ShareContact), _) => {
+                    self.share_contact(popup.range, &popup.query, window, cx);
+                }
+                _ => {}
             }
             cx.notify();
             return;
@@ -652,13 +747,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let popup = self.popup.as_ref().filter(|popup| popup.row_count() > 0)?;
-        let at_sign = popup.range.start..popup.range.start + 1;
+        let at_sign = popup.range.start..popup.range.end - popup.query.len();
         let anchor = self.input.read(cx).range_to_bounds(&at_sign);
         if anchor.is_none() {
             window.request_animation_frame();
         }
         let visible_rows = popup.candidates.len().min(VISIBLE_CANDIDATES) as f32;
-        let add_row_count = f32::from(u8::from(popup.add_someone));
+        let actions = popup.actions();
+        let add_row_count = actions.len() as f32;
         let popup_height =
             HEADER_HEIGHT + (visible_rows + add_row_count) * POPUP_ROW_HEIGHT + 2. * POPUP_PADDING;
         let directory = &self.app.read(cx).directory;
@@ -669,15 +765,15 @@ impl Composer {
                 candidate_subtitle(candidate),
             )
         });
-        let add_someone = popup.add_someone.then(|| {
-            (
-                symbol_avatar("person_add", 28., 14.),
-                tr("composer.mention.add_someone"),
-                String::new(),
-            )
+        let action_rows = actions.iter().map(|action| {
+            let (icon, text) = match action {
+                MentionAction::AddSomeone => ("person_add", "composer.mention.add_someone"),
+                MentionAction::ShareContact => ("person", "composer.mention.share_contact"),
+            };
+            (symbol_avatar(icon, 28., 14.), tr(text), String::new())
         });
         let mut rows: Vec<_> = people
-            .chain(add_someone)
+            .chain(action_rows)
             .enumerate()
             .map(|(index, (avatar, name, subtitle))| {
                 h_flex()
@@ -724,7 +820,7 @@ impl Composer {
                     }))
             })
             .collect();
-        let add_row = popup.add_someone.then(|| rows.pop()).flatten();
+        let action_rows = rows.split_off(popup.candidates.len());
         let panel = v_flex()
             .id("mention-popup")
             .debug_selector(|| MENTION_POPUP_TAG.into())
@@ -755,7 +851,7 @@ impl Composer {
                         .vertical_scrollbar(&popup.scroll),
                 )
             })
-            .children(add_row);
+            .children(action_rows);
         let Some(anchor) = anchor else {
             return Some(
                 div()

@@ -144,6 +144,13 @@ impl CameraCaptureStats {
         self.clear_counters();
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn update_format(&self, label: impl Into<String>) {
+        if let Ok(mut slot) = self.format.lock() {
+            *slot = label.into();
+        }
+    }
+
     fn clear_counters(&self) {
         for counter in [
             &self.frames,
@@ -316,6 +323,7 @@ pub struct CameraInventory {
     pub cameras: Vec<CameraDevice>,
     pub media_foundation_ok: bool,
     pub directshow_ok: bool,
+    pub pipewire_ok: bool,
 }
 
 impl CameraInventory {
@@ -324,6 +332,7 @@ impl CameraInventory {
             cameras,
             media_foundation_ok: true,
             directshow_ok: true,
+            pipewire_ok: true,
         }
     }
 }
@@ -354,10 +363,27 @@ pub fn list_camera_inventory() -> CameraInventory {
     };
     #[cfg(not(windows))]
     let directshow_ok = true;
+    #[cfg(target_os = "linux")]
+    let pipewire_ok = {
+        let pw_devices = try_query_pipewire_devices();
+        let ok = pw_devices.is_some();
+        if let Some(pw_devices) = pw_devices {
+            let pw_only = crate::camera_pipewire::unique_pipewire_devices(&cameras, pw_devices);
+            cameras.extend(
+                pw_only
+                    .iter()
+                    .map(crate::camera_pipewire::PipeWireDeviceInfo::to_camera_device),
+            );
+        }
+        ok
+    };
+    #[cfg(not(target_os = "linux"))]
+    let pipewire_ok = true;
     CameraInventory {
         cameras,
         media_foundation_ok,
         directshow_ok,
+        pipewire_ok,
     }
 }
 
@@ -478,9 +504,11 @@ pub fn migrated_camera_choice(
     }
     let camera = cameras.get(legacy_index(key)? as usize)?;
     // Legacy numeric indices belong to Media Foundation / AVFoundation lists
-    // and must not migrate to an appended DirectShow virtual camera.
-    (legacy_index(&camera.key).is_none() && !crate::camera_dshow::is_dshow_key(&camera.key))
-        .then(|| DeviceChoice::Device(camera.key.clone()))
+    // and must not migrate to an appended DirectShow or PipeWire camera.
+    (legacy_index(&camera.key).is_none()
+        && !crate::camera_dshow::is_dshow_key(&camera.key)
+        && !crate::camera_pipewire::is_pipewire_key(&camera.key))
+    .then(|| DeviceChoice::Device(camera.key.clone()))
 }
 
 /// The call report line for a saved camera that is not present. It names
@@ -507,11 +535,13 @@ fn listed_camera<'a>(cameras: &'a [CameraDevice], key: &str) -> Option<&'a Camer
     }
     // An old save holds the list position; it counts where the keys are not
     // positions themselves (Linux keys are node numbers) and excludes appended
-    // DirectShow virtual cameras.
+    // DirectShow or PipeWire cameras.
     legacy_index(key)
         .and_then(|position| cameras.get(position as usize))
         .filter(|camera| {
-            legacy_index(&camera.key).is_none() && !crate::camera_dshow::is_dshow_key(&camera.key)
+            legacy_index(&camera.key).is_none()
+                && !crate::camera_dshow::is_dshow_key(&camera.key)
+                && !crate::camera_pipewire::is_pipewire_key(&camera.key)
         })
 }
 
@@ -539,7 +569,10 @@ pub(crate) fn resolved_choice_for_inventory(
     match choice {
         DeviceChoice::Device(key)
             if (crate::camera_dshow::is_dshow_key(key) && !inventory.directshow_ok)
-                || (!crate::camera_dshow::is_dshow_key(key) && !inventory.media_foundation_ok) =>
+                || (crate::camera_pipewire::is_pipewire_key(key) && !inventory.pipewire_ok)
+                || (!crate::camera_dshow::is_dshow_key(key)
+                    && !crate::camera_pipewire::is_pipewire_key(key)
+                    && !inventory.media_foundation_ok) =>
         {
             choice.clone()
         }
@@ -929,18 +962,54 @@ impl CameraSelection {
         self.resolve_with_dshow(|| Some(query()), || Some(Vec::new()))
     }
 
+    #[cfg(test)]
     fn resolve_with_dshow(
         self,
         query_infos: impl FnOnce() -> Option<Vec<nokhwa::utils::CameraInfo>>,
         query_dshow: impl FnOnce() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>>,
     ) -> ResolvedCamera {
+        self.resolve_with_backends(query_infos, query_dshow, || Some(Vec::new()))
+    }
+
+    fn resolve_with_backends(
+        self,
+        query_infos: impl FnOnce() -> Option<Vec<nokhwa::utils::CameraInfo>>,
+        query_dshow: impl FnOnce() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>>,
+        query_pipewire: impl FnOnce() -> Option<Vec<crate::camera_pipewire::PipeWireDeviceInfo>>,
+    ) -> ResolvedCamera {
         let key = match self {
             Self::Saved(choice) => {
-                return resolve_with_dshow(&choice, query_infos(), query_dshow());
+                return resolve_with_backends(
+                    &choice,
+                    query_infos(),
+                    query_dshow(),
+                    query_pipewire(),
+                );
             }
             Self::Exact(key) => key,
             Self::Bound(binding) => binding.key,
         };
+        if let Some(node_name) = crate::camera_pipewire::strip_pipewire_key_prefix(&key) {
+            let node_name = node_name.to_owned();
+            return ResolvedCamera {
+                index: CameraIndex::String(key.clone()),
+                windows_target: String::new(),
+                dshow_device: None,
+                pipewire_device: Some(crate::camera_pipewire::PipeWireDeviceInfo {
+                    node_id: node_name.parse().unwrap_or(0),
+                    node_name: node_name.clone(),
+                    friendly_name: String::new(),
+                    device_api: None,
+                    v4l2_path: None,
+                }),
+                masked: vec![key.clone(), node_name],
+                check: CameraCheck {
+                    capture_key: Some(key),
+                    saved_missing: false,
+                    cameras: Vec::new(),
+                },
+            };
+        }
         if let Some(display_name) = crate::camera_dshow::strip_dshow_key_prefix(&key) {
             let display_name = display_name.to_owned();
             return ResolvedCamera {
@@ -951,6 +1020,7 @@ impl CameraSelection {
                     friendly_name: String::new(),
                     device_path: None,
                 }),
+                pipewire_device: None,
                 masked: vec![key.clone(), display_name],
                 check: CameraCheck {
                     capture_key: Some(key),
@@ -970,6 +1040,7 @@ impl CameraSelection {
             index,
             windows_target: key.clone(),
             dshow_device: None,
+            pipewire_device: None,
             masked: vec![key.clone()],
             check: CameraCheck {
                 capture_key: Some(key),
@@ -986,6 +1057,7 @@ struct ResolvedCamera {
     index: CameraIndex,
     windows_target: String,
     dshow_device: Option<crate::camera_dshow::DShowDeviceInfo>,
+    pipewire_device: Option<crate::camera_pipewire::PipeWireDeviceInfo>,
     masked: Vec<String>,
     check: CameraCheck,
 }
@@ -1039,15 +1111,66 @@ fn match_dshow_device(
     }
 }
 
+#[cfg(test)]
 fn resolve_with_dshow(
     choice: &DeviceChoice,
     media_foundation_infos: Option<Vec<nokhwa::utils::CameraInfo>>,
     directshow_devices: Option<Vec<crate::camera_dshow::DShowDeviceInfo>>,
 ) -> ResolvedCamera {
+    resolve_with_backends(
+        choice,
+        media_foundation_infos,
+        directshow_devices,
+        Some(Vec::new()),
+    )
+}
+
+fn match_pipewire_device(
+    target: &DeviceChoice,
+    primary_ok: bool,
+    primary_cameras: &[CameraDevice],
+    pipewire_only: &[crate::camera_pipewire::PipeWireDeviceInfo],
+) -> Option<crate::camera_pipewire::PipeWireDeviceInfo> {
+    match target {
+        DeviceChoice::SystemDefault => (primary_ok && primary_cameras.is_empty())
+            .then(|| pipewire_only.first().cloned())
+            .flatten(),
+        DeviceChoice::Device(key) => {
+            if let Some(found) = pipewire_only
+                .iter()
+                .find(|device| device.key().eq_ignore_ascii_case(key))
+            {
+                return Some(found.clone());
+            }
+            if legacy_index(key).is_some() {
+                return None;
+            }
+            let matches_primary = primary_cameras.iter().any(|camera| {
+                camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
+            });
+            if matches_primary || !primary_ok {
+                return None;
+            }
+            pipewire_only
+                .iter()
+                .find(|device| device.friendly_name.eq_ignore_ascii_case(key))
+                .cloned()
+        }
+    }
+}
+
+fn resolve_with_backends(
+    choice: &DeviceChoice,
+    media_foundation_infos: Option<Vec<nokhwa::utils::CameraInfo>>,
+    directshow_devices: Option<Vec<crate::camera_dshow::DShowDeviceInfo>>,
+    pipewire_devices: Option<Vec<crate::camera_pipewire::PipeWireDeviceInfo>>,
+) -> ResolvedCamera {
     let media_foundation_ok = media_foundation_infos.is_some();
     let directshow_ok = directshow_devices.is_some();
+    let pipewire_ok = pipewire_devices.is_some();
     let infos = media_foundation_infos.unwrap_or_default();
     let directshow_raw = directshow_devices.unwrap_or_default();
+    let pipewire_raw = pipewire_devices.unwrap_or_default();
 
     let mut cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
     let media_foundation_count = cameras.len();
@@ -1077,11 +1200,18 @@ fn resolve_with_dshow(
             .iter()
             .map(crate::camera_dshow::DShowDeviceInfo::to_camera_device),
     );
+    let pipewire_only = crate::camera_pipewire::unique_pipewire_devices(&cameras, pipewire_raw);
+    cameras.extend(
+        pipewire_only
+            .iter()
+            .map(crate::camera_pipewire::PipeWireDeviceInfo::to_camera_device),
+    );
 
     let inventory = CameraInventory {
         cameras,
         media_foundation_ok,
         directshow_ok,
+        pipewire_ok,
     };
     let target = resolved_choice_for_inventory(&inventory, &effective_choice);
     let cameras = inventory.cameras;
@@ -1112,9 +1242,41 @@ fn resolve_with_dshow(
         ),
     };
 
+    let pipewire_device = if dshow_device.is_some() {
+        None
+    } else {
+        match &target {
+            DeviceChoice::Device(key) => match_pipewire_device(
+                &target,
+                media_foundation_ok,
+                &cameras[..media_foundation_count],
+                &pipewire_only,
+            )
+            .or_else(|| {
+                crate::camera_pipewire::strip_pipewire_key_prefix(key).map(|node_name| {
+                    crate::camera_pipewire::PipeWireDeviceInfo {
+                        node_id: node_name.parse().unwrap_or(0),
+                        node_name: node_name.to_owned(),
+                        friendly_name: String::new(),
+                        device_api: None,
+                        v4l2_path: None,
+                    }
+                })
+            }),
+            DeviceChoice::SystemDefault => match_pipewire_device(
+                &target,
+                media_foundation_ok,
+                &cameras[..media_foundation_count],
+                &pipewire_only,
+            ),
+        }
+    };
+
     let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
     let (index, windows_target) = index_for_choice(&target, &infos);
     let capture_key = if let Some(device) = &dshow_device {
+        Some(device.key())
+    } else if let Some(device) = &pipewire_device {
         Some(device.key())
     } else {
         match &index {
@@ -1131,6 +1293,10 @@ fn resolve_with_dshow(
         masked.push(device.key());
         masked.push(device.display_name.clone());
     }
+    if let Some(device) = &pipewire_device {
+        masked.push(device.key());
+        masked.push(device.node_name.clone());
+    }
     for device in &directshow_only {
         masked.push(device.key());
         masked.push(device.display_name.clone());
@@ -1138,10 +1304,15 @@ fn resolve_with_dshow(
             masked.push(path.clone());
         }
     }
+    for device in &pipewire_only {
+        masked.push(device.key());
+        masked.push(device.node_name.clone());
+    }
     ResolvedCamera {
         index,
         windows_target,
         dshow_device,
+        pipewire_device,
         masked,
         check: CameraCheck {
             capture_key,
@@ -1765,6 +1936,15 @@ fn direct_i420(
 }
 
 /// Asks the camera for the person mask Windows computes, only while something needs it.
+/// Windows gives how sure it is of a person, not how much of one covers the cell. Shown as it is,
+/// a doubtful cell at the outline would let the room shine through.
+fn person_alpha(sure: u8) -> f32 {
+    const ROOM: f32 = 0.35;
+    const PERSON: f32 = 0.75;
+    let t = ((f32::from(sure) / 255. - ROOM) / (PERSON - ROOM)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 struct SystemMask {
     offered: bool,
     on: bool,
@@ -1807,8 +1987,10 @@ impl SystemMask {
         }
         mask.filter(|mask| mask.cells.len() == mask.width * mask.height)
             .map_or(CameraMask::Missing, |mask| {
-                let values = mask.cells.iter().map(|&cell| f32::from(cell) / 255.);
-                CameraMask::Ready(Mask::new(mask.width, mask.height, values.collect()).into_tight())
+                let values = mask.cells.iter().map(|&cell| person_alpha(cell));
+                let mask = Mask::new(mask.width, mask.height, values.collect());
+                // Our edge filter is made for coarser masks and closes narrow gaps.
+                CameraMask::Ready(mask.into_tight().into_matte())
             })
     }
 }
@@ -1817,6 +1999,8 @@ enum OpenCamera {
     Nokhwa(Camera),
     #[cfg(windows)]
     DirectShow(crate::camera_dshow_windows::DirectShowCamera),
+    #[cfg(target_os = "linux")]
+    PipeWire(crate::camera_pipewire_linux::PipeWireCamera),
 }
 
 impl OpenCamera {
@@ -1825,6 +2009,8 @@ impl OpenCamera {
             Self::Nokhwa(camera) => offered_formats(camera),
             #[cfg(windows)]
             Self::DirectShow(camera) => camera.offered_formats(),
+            #[cfg(target_os = "linux")]
+            Self::PipeWire(_) => None,
         }
     }
 
@@ -1835,6 +2021,8 @@ impl OpenCamera {
             }
             #[cfg(windows)]
             Self::DirectShow(camera) => camera.stop_stream(),
+            #[cfg(target_os = "linux")]
+            Self::PipeWire(camera) => camera.stop_stream(),
         }
     }
 }
@@ -1872,6 +2060,17 @@ fn try_query_dshow_devices() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>
     }
 }
 
+fn try_query_pipewire_devices() -> Option<Vec<crate::camera_pipewire::PipeWireDeviceInfo>> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::camera_pipewire_linux::try_list_pipewire_devices()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Some(Vec::new())
+    }
+}
+
 pub fn start_camera(
     choice: impl Into<CameraSelection>,
     quality: VideoQuality,
@@ -1882,7 +2081,7 @@ pub fn start_camera(
     failed: impl FnOnce(String) + Send + 'static,
     checked: impl FnOnce(CameraCheck) + Send + 'static,
 ) -> Result<Capture> {
-    start_camera_with_dshow(
+    start_camera_with_backends(
         choice.into(),
         quality,
         blur,
@@ -1893,6 +2092,7 @@ pub fn start_camera(
         checked,
         try_query_camera_infos,
         try_query_dshow_devices,
+        try_query_pipewire_devices,
         open_camera,
     )
 }
@@ -1969,6 +2169,7 @@ fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
 /// `start_camera` with the camera list queries and the open passed in. The
 /// queries run on the capture thread, so the caller (the UI thread for a
 /// preview) never waits for a driver.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn start_camera_with_dshow(
     choice: CameraSelection,
@@ -1981,6 +2182,44 @@ fn start_camera_with_dshow(
     checked: impl FnOnce(CameraCheck) + Send + 'static,
     query_infos: impl FnOnce() -> Option<Vec<nokhwa::utils::CameraInfo>> + Send + 'static,
     query_dshow: impl FnOnce() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>> + Send + 'static,
+    open: impl FnOnce(
+        CameraIndex,
+        VideoQuality,
+    ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError>
+    + Send
+    + 'static,
+) -> Result<Capture> {
+    start_camera_with_backends(
+        choice,
+        quality,
+        blur,
+        stats,
+        on_opened,
+        deliver,
+        failed,
+        checked,
+        query_infos,
+        query_dshow,
+        || Some(Vec::new()),
+        open,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_camera_with_backends(
+    choice: CameraSelection,
+    quality: VideoQuality,
+    blur: Arc<BlurSettings>,
+    stats: Arc<CameraCaptureStats>,
+    on_opened: impl FnOnce(String) + Send + 'static,
+    deliver: impl FnMut(I420Buffer) + Send + 'static,
+    failed: impl FnOnce(String) + Send + 'static,
+    checked: impl FnOnce(CameraCheck) + Send + 'static,
+    query_infos: impl FnOnce() -> Option<Vec<nokhwa::utils::CameraInfo>> + Send + 'static,
+    query_dshow: impl FnOnce() -> Option<Vec<crate::camera_dshow::DShowDeviceInfo>> + Send + 'static,
+    query_pipewire: impl FnOnce() -> Option<Vec<crate::camera_pipewire::PipeWireDeviceInfo>>
+    + Send
+    + 'static,
     open: impl FnOnce(
         CameraIndex,
         VideoQuality,
@@ -2019,9 +2258,10 @@ fn start_camera_with_dshow(
             index,
             windows_target,
             dshow_device,
+            pipewire_device,
             masked,
             check,
-        } = choice.resolve_with_dshow(query_infos, query_dshow);
+        } = choice.resolve_with_backends(query_infos, query_dshow, query_pipewire);
         let key = check
             .capture_key
             .clone()
@@ -2034,9 +2274,9 @@ fn start_camera_with_dshow(
         let Some(_claim) = CameraClaim::acquire(key) else {
             return fail("camera still in use".into());
         };
-        let (mut camera, label, tuning) = match dshow_device {
+        let (mut camera, label, tuning) = match (dshow_device, pipewire_device) {
             #[cfg(windows)]
-            Some(device) => {
+            (Some(device), _) => {
                 match crate::camera_dshow_windows::DirectShowCamera::open(&device, quality, &stop) {
                     Ok(Some(dshow_camera)) => {
                         let label = dshow_camera.format_label();
@@ -2050,8 +2290,25 @@ fn start_camera_with_dshow(
                 }
             }
             #[cfg(not(windows))]
-            Some(_) => return fail("DirectShow camera is only available on Windows".to_owned()),
-            None => match open(index.clone(), quality) {
+            (Some(_), _) => {
+                return fail("DirectShow camera is only available on Windows".to_owned());
+            }
+            #[cfg(target_os = "linux")]
+            (None, Some(device)) => {
+                match crate::camera_pipewire_linux::PipeWireCamera::open(&device, quality, &stop) {
+                    Ok(Some(pw_camera)) => {
+                        let label = pw_camera.format_label();
+                        (OpenCamera::PipeWire(pw_camera), label, None)
+                    }
+                    Ok(None) => return,
+                    Err(error) => return fail(failure_detail(&error, &masked)),
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            (None, Some(_)) => {
+                return fail("PipeWire camera is only available on Linux".to_owned());
+            }
+            (None, None) => match open(index.clone(), quality) {
                 Ok((nokhwa_camera, label)) => {
                     let tuning = tune_uvc_controls(&index, &windows_target);
                     (OpenCamera::Nokhwa(nokhwa_camera), label, tuning)
@@ -2242,6 +2499,76 @@ fn start_camera_with_dshow(
                         progress.had_frame.store(true, Ordering::Relaxed);
                         (wait, buffer, started.elapsed(), CameraMask::None)
                     }
+                    #[cfg(target_os = "linux")]
+                    OpenCamera::PipeWire(pw_camera) => {
+                        let limit = if had_frame {
+                            STALL_LIMIT
+                        } else {
+                            FIRST_FRAME_LIMIT
+                        };
+                        let remaining = limit.saturating_sub(waited);
+                        let (frame, read_waited) = match pw_camera.read_frame(remaining, &stop) {
+                            Ok(result) => {
+                                progress.reads.fetch_add(1, Ordering::Relaxed);
+                                result
+                            }
+                            Err(reason) => {
+                                pw_camera.stop_stream();
+                                return Some(failure_detail(&reason, &masked));
+                            }
+                        };
+                        if stop.load(Ordering::SeqCst) {
+                            return None;
+                        }
+                        let Some(frame) = frame else {
+                            pw_camera.stop_stream();
+                            let reason = format!("no frames for {} s", limit.as_secs());
+                            return Some(failure_detail(&reason, &masked));
+                        };
+                        let wait = asked.elapsed();
+                        if had_frame && waited.is_zero() && effects.skip_if_pending() {
+                            stats.note_skipped(wait);
+                            return None;
+                        }
+                        let started = Instant::now();
+                        let Some(buffer) = crate::camera_pipewire::pipewire_frame_to_i420(
+                            &frame,
+                            &mut rgba_scratch,
+                        ) else {
+                            stats.note_failed_read();
+                            if !std::mem::replace(&mut warned_undecodable, true) {
+                                eprintln!(
+                                    "calls: PipeWire camera delivered an undecodable {} frame",
+                                    frame.format.label()
+                                );
+                            }
+                            let decode_elapsed = started.elapsed().min(FAILED_READ_LIMIT);
+                            waited = waited
+                                .saturating_add(read_waited)
+                                .saturating_add(decode_elapsed);
+                            if read_waited.is_zero() && decode_elapsed < RETRY_PAUSE {
+                                std::thread::sleep(RETRY_PAUSE);
+                                waited = waited.saturating_add(RETRY_PAUSE);
+                            }
+                            if capture_stalled(waited, had_frame) {
+                                pw_camera.stop_stream();
+                                let reason = format!(
+                                    "no decodable frames for {} s ({})",
+                                    limit.as_secs(),
+                                    frame.format.label()
+                                );
+                                return Some(failure_detail(&reason, &masked));
+                            }
+                            return None;
+                        };
+                        if !had_frame {
+                            stats.update_format(pw_camera.format_label());
+                        }
+                        waited = Duration::ZERO;
+                        had_frame = true;
+                        progress.had_frame.store(true, Ordering::Relaxed);
+                        (wait, buffer, started.elapsed(), CameraMask::None)
+                    }
                 };
                 let started = Instant::now();
                 let buffer = fit_widescreen(buffer, quality);
@@ -2351,7 +2678,10 @@ mod tests {
         let CameraMask::Ready(ready) = mask.of_frame(Some(cells(2)), (1280, 720)) else {
             panic!("the mask fits");
         };
-        assert_eq!((ready.values, ready.tight), (vec![1., 1.], true));
+        assert!(ready.tight && ready.matte);
+        assert_eq!(ready.values, vec![1., 1.]);
+        assert_eq!((person_alpha(80), person_alpha(200)), (0., 1.));
+        assert!((0.3..0.7).contains(&person_alpha(140)));
         assert!(matches!(
             mask.of_frame(Some(cells(2)), (640, 480)),
             CameraMask::None
@@ -3977,6 +4307,154 @@ mod tests {
         assert!(
             frames >= 20,
             "expected >= 20 frames in 1 s from {label}, got {frames}"
+        );
+    }
+
+    #[test]
+    fn resolve_with_backends_falls_back_to_pipewire_for_system_default_when_primary_is_empty() {
+        let pw = vec![crate::camera_pipewire::PipeWireDeviceInfo {
+            node_id: 42,
+            node_name: "libcamera_input._pci-0000_00_14.0".into(),
+            friendly_name: "Built-in Front Camera".into(),
+            device_api: Some("libcamera".into()),
+            v4l2_path: None,
+        }];
+        let resolved = resolve_with_backends(
+            &DeviceChoice::SystemDefault,
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(pw),
+        );
+        assert_eq!(
+            resolved.pipewire_device.as_ref().map(|d| d.node_id),
+            Some(42)
+        );
+        assert_eq!(
+            resolved.check.capture_key.as_deref(),
+            Some("pipewire:libcamera_input._pci-0000_00_14.0")
+        );
+        assert!(!resolved.check.saved_missing);
+    }
+
+    #[test]
+    fn resolve_with_backends_selects_explicit_pipewire_camera_alongside_v4l2() {
+        let v4l2 = vec![nokhwa::utils::CameraInfo::new(
+            "USB Webcam",
+            "",
+            "",
+            CameraIndex::Index(0),
+        )];
+        let pw = vec![
+            crate::camera_pipewire::PipeWireDeviceInfo {
+                node_id: 10,
+                node_name: "v4l2_input.usb".into(),
+                friendly_name: "USB Webcam".into(),
+                device_api: Some("v4l2".into()),
+                v4l2_path: Some("/dev/video0".into()),
+            },
+            crate::camera_pipewire::PipeWireDeviceInfo {
+                node_id: 42,
+                node_name: "libcamera_input.mipi".into(),
+                friendly_name: "Built-in Front Camera".into(),
+                device_api: Some("libcamera".into()),
+                v4l2_path: None,
+            },
+        ];
+        let resolved = resolve_with_backends(
+            &DeviceChoice::Device("pipewire:libcamera_input.mipi".into()),
+            Some(v4l2),
+            Some(Vec::new()),
+            Some(pw),
+        );
+        assert_eq!(resolved.check.cameras.len(), 3);
+        assert_eq!(
+            resolved.pipewire_device.as_ref().map(|d| d.node_id),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn exact_and_bound_selection_keep_pipewire_key_without_enumeration() {
+        let exact = CameraSelection::Exact("pipewire:libcamera_input.mipi".into())
+            .resolve_with_backends(|| None, || None, || None);
+        assert_eq!(
+            exact.pipewire_device.as_ref().map(|d| d.node_name.as_str()),
+            Some("libcamera_input.mipi")
+        );
+        assert_eq!(
+            exact.check.capture_key.as_deref(),
+            Some("pipewire:libcamera_input.mipi")
+        );
+
+        let bound = CameraSelection::Bound(
+            CameraBinding::for_capture("pipewire:libcamera_input.mipi".into()).unwrap(),
+        )
+        .resolve_with_backends(|| None, || None, || None);
+        assert_eq!(
+            bound.pipewire_device.as_ref().map(|d| d.node_name.as_str()),
+            Some("libcamera_input.mipi")
+        );
+    }
+
+    #[test]
+    fn resolve_with_backends_preserves_saved_pipewire_key_when_pipewire_fails() {
+        let v4l2 = vec![nokhwa::utils::CameraInfo::new(
+            "USB Webcam",
+            "",
+            "",
+            CameraIndex::Index(0),
+        )];
+        let resolved = resolve_with_backends(
+            &DeviceChoice::Device("pipewire:libcamera_input.mipi".into()),
+            Some(v4l2),
+            Some(Vec::new()),
+            None,
+        );
+        assert!(!resolved.check.saved_missing);
+        assert_eq!(
+            resolved
+                .pipewire_device
+                .as_ref()
+                .map(|d| d.node_name.as_str()),
+            Some("libcamera_input.mipi")
+        );
+    }
+
+    #[test]
+    fn resolve_with_backends_matches_pipewire_by_friendly_name_fallback() {
+        let pw = vec![crate::camera_pipewire::PipeWireDeviceInfo {
+            node_id: 77,
+            node_name: "libcamera_input.mipi".into(),
+            friendly_name: "Built-in Front Camera".into(),
+            device_api: Some("libcamera".into()),
+            v4l2_path: None,
+        }];
+        let resolved = resolve_with_backends(
+            &DeviceChoice::Device("built-in front camera".into()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(pw),
+        );
+        assert_eq!(
+            resolved.pipewire_device.as_ref().map(|d| d.node_id),
+            Some(77)
+        );
+    }
+
+    #[test]
+    fn numeric_legacy_index_never_migrates_or_resolves_to_pipewire_camera() {
+        let cameras = vec![CameraDevice {
+            key: "pipewire:libcamera_input.mipi".into(),
+            name: "Built-in Front Camera".into(),
+            dshow_alias: None,
+        }];
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("0".into()), &cameras),
+            None
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &DeviceChoice::Device("0".into())),
+            DeviceChoice::SystemDefault
         );
     }
 }

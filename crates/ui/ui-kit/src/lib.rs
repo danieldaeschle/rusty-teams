@@ -18,6 +18,7 @@ pub mod render;
 pub mod scroll_edge;
 pub mod search_filters;
 pub mod settings_controls;
+pub mod settings_file;
 pub mod settings_rows;
 pub mod settings_search;
 pub mod spinner;
@@ -28,6 +29,8 @@ pub mod widgets;
 pub mod window_corners;
 pub mod zoom;
 
+#[cfg(test)]
+mod bottom_list;
 #[cfg(test)]
 mod scrollable_layout;
 #[cfg(test)]

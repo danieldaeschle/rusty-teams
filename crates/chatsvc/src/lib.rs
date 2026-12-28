@@ -22,6 +22,7 @@ pub mod drafts;
 pub mod emotions;
 pub mod endpoints;
 mod error;
+pub mod followed_people;
 pub mod forward;
 pub mod gifs;
 pub mod google_calendar;
@@ -135,8 +136,9 @@ pub use members::{
 pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{ConversationRef, Messages, new_client_message_id};
 pub use pins::{
-    ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
-    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelFeed, ChannelLayout, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
+    ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
+    TeamRights, ThreadState,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{
@@ -170,8 +172,9 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
-    LinkedFolder, Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
+    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam, JoinedByCode,
+    LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamCreation,
+    TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

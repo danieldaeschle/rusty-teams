@@ -18,10 +18,17 @@ pub fn pop_in_tooltip() -> String {
 const CHAT_WINDOW_SIZE: (f32, f32) = (760., 820.);
 const CHAT_WINDOW_MIN_SIZE: (f32, f32) = (420., 480.);
 
+/// Keyed by org too: every org has its own notes chat under the same id.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PoppedOut {
+    org: EntityId,
+    target: PopOutTarget,
+}
+
 #[derive(Default)]
 struct ChatPopOuts {
-    windows: HashMap<PopOutTarget, AnyWindowHandle>,
-    opening: Vec<PopOutTarget>,
+    windows: HashMap<PoppedOut, (AnyWindowHandle, WeakEntity<ChatPopOutView>)>,
+    opening: Vec<PoppedOut>,
 }
 
 impl Global for ChatPopOuts {}
@@ -40,7 +47,14 @@ impl ChatPopOutView {
         cx: &mut Context<Self>,
     ) -> Self {
         let handle = window.window_handle();
+        let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
+            closing
+                .update(cx, |view, cx| {
+                    view.conversation
+                        .update(cx, |conversation, cx| conversation.save_typed_drafts(cx))
+                })
+                .ok();
             forget(handle, cx);
             true
         });
@@ -59,6 +73,11 @@ impl ChatPopOutView {
             image_viewer,
             focus,
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn conversation(&self) -> &Entity<ConversationView> {
+        &self.conversation
     }
 }
 
@@ -81,21 +100,51 @@ fn forget(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<ChatPopOuts>() {
         cx.global_mut::<ChatPopOuts>()
             .windows
-            .retain(|_, window| *window != handle);
+            .retain(|_, (window, _)| *window != handle);
     }
 }
 
-pub(super) fn rekey_window(old_id: &str, new_id: &str, cx: &mut App) {
+pub(super) fn rekey_window(app: &Entity<AppState>, old_id: &str, new_id: &str, cx: &mut App) {
     if cx.has_global::<ChatPopOuts>() {
         let windows = &mut cx.global_mut::<ChatPopOuts>().windows;
-        let whole = |id: &str| PopOutTarget {
-            conversation_id: id.to_owned(),
-            thread_root: None,
+        let whole = |id: &str| PoppedOut {
+            org: app.entity_id(),
+            target: PopOutTarget {
+                conversation_id: id.to_owned(),
+                thread_root: None,
+            },
         };
         if let Some(handle) = windows.remove(&whole(old_id)) {
             windows.entry(whole(new_id)).or_insert(handle);
         }
     }
+}
+
+/// Closes the chat windows of an org the app stops. What is typed there is saved as a draft. A
+/// window with something no draft holds, such as a file or a reply under a post, stays open.
+pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
+    let Some(pop_outs) = cx.try_global::<ChatPopOuts>() else {
+        return;
+    };
+    let org = app.entity_id();
+    let of_org = pop_outs.windows.iter().filter(|(key, _)| key.org == org);
+    let windows: Vec<_> = of_org.map(|(_, window)| window.clone()).collect();
+    // The views read the org's state, which can be updating here.
+    cx.defer(move |cx| {
+        for (window, view) in windows {
+            let saved = view.update(cx, |view, cx| {
+                view.conversation
+                    .update(cx, |conversation, cx| conversation.save_all_typed(cx))
+            });
+            if !saved.unwrap_or(true) {
+                continue;
+            }
+            forget(window, cx);
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+    });
 }
 
 fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Selection {
@@ -104,23 +153,36 @@ fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Sele
         .unwrap_or_else(|| Selection::Chat(conversation_id.to_owned()))
 }
 
+/// Chats of two orgs can look alike, so the window of a guest org names it.
+fn window_title(state: &AppState, selection: &Selection) -> String {
+    let title = selection_title(&state.sidebar, selection);
+    match state.orgs.active_guest() {
+        Some(org) => format!("{title} | {}", org.name),
+        None => title,
+    }
+}
+
 pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
+    let key = PoppedOut {
+        org: app.entity_id(),
+        target: target.clone(),
+    };
     let pop_outs = cx.default_global::<ChatPopOuts>();
-    if pop_outs.opening.contains(target) {
+    if pop_outs.opening.contains(&key) {
         return;
     }
-    if let Some(handle) = pop_outs.windows.get(target).copied() {
+    if let Some(handle) = pop_outs.windows.get(&key).map(|(window, _)| *window) {
         if handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
         {
             return;
         }
-        cx.global_mut::<ChatPopOuts>().windows.remove(target);
+        cx.global_mut::<ChatPopOuts>().windows.remove(&key);
     }
-    cx.global_mut::<ChatPopOuts>().opening.push(target.clone());
+    cx.global_mut::<ChatPopOuts>().opening.push(key.clone());
     let selection = selection_of(app, &target.conversation_id, cx);
-    let title = selection_title(&app.read(cx).sidebar, &selection);
+    let title = window_title(app.read(cx), &selection);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -137,14 +199,13 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     let (app, target) = (app.clone(), target.clone());
     // open_window draws right away, and the conversation view reads the app entity while rendering.
     cx.defer(move |cx| {
-        let shown = target.clone();
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| ChatPopOutView::new(app, shown, window, cx))
+            cx.new(|cx| ChatPopOutView::new(app, target, window, cx))
         });
         let pop_outs = cx.global_mut::<ChatPopOuts>();
-        pop_outs.opening.retain(|opening| opening != &target);
-        if let Ok((handle, _)) = opened {
-            pop_outs.windows.insert(target, handle);
+        pop_outs.opening.retain(|opening| opening != &key);
+        if let Ok((handle, view)) = opened {
+            pop_outs.windows.insert(key, (handle, view.downgrade()));
         }
     });
 }
@@ -167,4 +228,35 @@ pub fn return_to_main_window(
             .ok();
     }
     window.remove_window();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use app_base::orgs::Org;
+
+    use super::window_title;
+    use crate::app_state::{AppState, Mode, Selection};
+
+    #[test]
+    fn the_window_of_a_guest_org_names_it() {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        let org = |id: &str, name: &str, guest| Org {
+            id: id.into(),
+            name: name.into(),
+            guest,
+            member: false,
+        };
+        let home = org("home", "Contoso", false);
+        let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+        state.orgs.list = vec![home.clone(), guest.clone()];
+        let notes = Selection::Chat("48:notes".into());
+
+        state.orgs.activate(&home);
+        assert!(!window_title(&state, &notes).contains("Contoso"));
+        state.orgs.activate(&guest);
+        assert!(window_title(&state, &notes).ends_with(" | Fabrikam"));
+    }
 }

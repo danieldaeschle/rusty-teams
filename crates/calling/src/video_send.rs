@@ -42,7 +42,7 @@ use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
 use crate::urgent::{FrameStop, Urgent};
 use crate::video_frame::{
-    FrameGate, PERSON_FPS, SCREEN_FPS, VideoHub, VideoKey, picture_from_i420,
+    FrameGate, PERSON_FPS, SCREEN_FPS, VideoHub, VideoKey, surface_from_i420,
 };
 use crate::video_layout::VideoLines;
 use crate::video_pattern::{PatternKind, spawn_pattern};
@@ -166,20 +166,17 @@ impl LocalSink {
         if *key == VideoKey::LocalCamera && !hub.self_view_enabled() {
             return;
         }
-        if gate.admit(Instant::now())
-            && let Some(mut picture) = picture_from_i420(frame.buffer, key.max_width())
-        {
-            if self
+        if gate.admit(Instant::now()) {
+            let mirror = self
                 .mirror
                 .as_ref()
-                .is_some_and(|settings| settings.effects().mirror)
-            {
-                picture.flip_horizontally();
+                .is_some_and(|settings| settings.effects().mirror);
+            if let Some(surface) = surface_from_i420(frame.buffer, key.max_width(), mirror) {
+                hub.publish_surface_if(key.clone(), surface, || {
+                    self.camera_generation
+                        .is_none_or(|generation| generation == hub.camera_generation())
+                });
             }
-            hub.publish_if(key.clone(), picture, || {
-                self.camera_generation
-                    .is_none_or(|generation| generation == hub.camera_generation())
-            });
         }
     }
 
@@ -2338,6 +2335,7 @@ mod tests {
                 ],
                 media_foundation_ok: false,
                 directshow_ok: true,
+                pipewire_ok: true,
             },
         ));
         // When both backends enumerate cleanly and another DirectShow camera is
@@ -2359,6 +2357,7 @@ mod tests {
                 ],
                 media_foundation_ok: true,
                 directshow_ok: true,
+                pipewire_ok: true,
             },
         ));
         // Applying a saved Media Foundation choice while MF enumeration failed
@@ -2373,6 +2372,7 @@ mod tests {
                 }],
                 media_foundation_ok: false,
                 directshow_ok: true,
+                pipewire_ok: true,
             },
         ));
     }

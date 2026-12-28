@@ -48,6 +48,8 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         "importance": text(properties, &["importance"]),
         "subject": text(properties, &["subject"]),
         "reactions": reactions(native),
+        "replyToId": thread_root(native).filter(|root| *root != id),
+        "sharedInMain": properties["isSharedInMain"].as_bool() == Some(true),
     });
     if is_event(message_type) {
         message["messageType"] = json!("systemEventMessage");
@@ -123,6 +125,15 @@ impl QuotedMessage {
         json!({"messageId":self.message_id, "messagePreview":self.preview, "messageSender":sender})
             .to_string()
     }
+}
+
+/// `.../conversations/{conversation};messageid={root}`: a message in the thread of `root`. The root
+/// itself names its own id there.
+fn thread_root(native: &Value) -> Option<String> {
+    let link = text(native, &["conversationLink"])?;
+    let (_, root) = link.rsplit('/').next()?.split_once(";messageid=")?;
+    let root = root.split([';', '?']).next()?;
+    (!root.is_empty() && root.bytes().all(|byte| byte.is_ascii_digit())).then(|| root.to_owned())
 }
 
 fn is_user_message(message_type: &str) -> bool {
@@ -392,6 +403,34 @@ mod tests {
         assert!(record.edited_at.is_some());
         assert!(record.mentions_json.contains("\"user_id\":\"bob\""));
         assert_eq!(record.importance, store::MessageImportance::High);
+    }
+
+    #[test]
+    fn a_reply_in_a_chat_thread_names_the_message_it_answers() {
+        let mut message = native("RichText/Html", "<p>yes</p>", json!({}));
+        let mut root = |link: &str| {
+            message["conversationLink"] =
+                json!(format!("https://x/v1/users/ME/conversations/{link}"));
+            graph_message(CHAT, &message).unwrap().reply_to_id
+        };
+        assert_eq!(root("19:a@thread.v2"), None);
+        assert_eq!(root("19:a@thread.v2;messageid=1794474789021"), None);
+        assert_eq!(
+            root("19:a@thread.v2;messageid=1794474000000").as_deref(),
+            Some("1794474000000")
+        );
+    }
+
+    #[test]
+    fn a_reply_sent_to_the_chat_too_says_so() {
+        let shared = |properties: Value| {
+            let message = native("RichText/Html", "<p>yes</p>", properties);
+            let record = message_record(CHAT, &graph_message(CHAT, &message).unwrap());
+            record.unwrap().shared_in_main
+        };
+        assert!(shared(json!({"isSharedInMain": true})));
+        assert!(!shared(json!({"isSharedInMain": false})));
+        assert!(!shared(json!({})));
     }
 
     #[test]

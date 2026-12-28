@@ -15,6 +15,7 @@ test-support = []
 base64.workspace = true
 chrono.workspace = true
 cpal = "0.17"
+rusty_aac = { version = "2.3", default-features = false }
 chatsvc.workspace = true
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
@@ -63,6 +64,9 @@ ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "
 
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31", "directml"] }
+# GPU compositing of camera backgrounds (gpu_effects). Direct3D 12 alone: every Windows has it.
+pollster = "0.2"
+wgpu = { version = "29.0.4", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
@@ -87,6 +91,10 @@ windows-core = "0.62"
 
 [build-dependencies]
 flate2 = "1"
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 
 [target.'cfg(windows)'.dev-dependencies]
 webview.workspace = true

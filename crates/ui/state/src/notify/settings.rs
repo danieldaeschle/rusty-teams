@@ -20,6 +20,30 @@ pub fn save(store: &Store, settings: &Settings) {
 }
 
 fn serialize(settings: &Settings) -> String {
+    let lines = items(settings).into_iter();
+    lines
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `settings` with one of its [`items`] changed. None for an unknown key or a value it cannot have.
+pub fn changed(settings: &Settings, key: &str, value: &str) -> Option<Settings> {
+    let mut items = items(settings);
+    items.iter_mut().find(|(known, _)| known == key)?.1 = value.to_owned();
+    let text: Vec<String> = (items.iter())
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    let changed = Settings {
+        account: settings.account.clone(),
+        ..parse(&text.join("\n"))
+    };
+    // A value that does not exist was left out or replaced.
+    (self::items(&changed) == items).then_some(changed)
+}
+
+/// Every setting of this device by its key, with its value as text.
+pub fn items(settings: &Settings) -> Vec<(String, String)> {
     let sounds = &settings.sounds;
     let ringtones = RingtoneCallType::ALL.map(|call_type| {
         (
@@ -64,12 +88,14 @@ fn serialize(settings: &Settings) -> String {
             "mute_in_calls".to_owned(),
             settings.mute_in_calls.to_string(),
         ),
+        (
+            "use_teams_sound".to_owned(),
+            settings.use_teams_sound.to_string(),
+        ),
     ]
     .into_iter()
     .chain(ringtones)
-    .map(|(key, value)| format!("{key}={value}"))
-    .collect::<Vec<_>>()
-    .join("\n")
+    .collect()
 }
 
 fn parse(text: &str) -> Settings {
@@ -96,6 +122,7 @@ fn parse(text: &str) -> Settings {
             "show_in_tray" => settings.show_in_tray = flag,
             "close_to_tray" => settings.close_to_tray = flag,
             "mute_in_calls" => settings.mute_in_calls = flag,
+            "use_teams_sound" => settings.use_teams_sound = flag,
             _ => set_ringtone(&mut sounds.ringtones, key, value),
         }
     }
@@ -135,6 +162,7 @@ mod tests {
             show_in_tray: false,
             close_to_tray: false,
             mute_in_calls: true,
+            use_teams_sound: false,
             sounds: SoundSettings {
                 notification_sound: false,
                 notification_sound_type: AlertSound::Ping,
@@ -150,6 +178,21 @@ mod tests {
             },
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn use_teams_sound_defaults_on_and_falls_back_when_os_notifications_are_off() {
+        let defaults = parse("");
+        assert!(defaults.use_teams_sound);
+        assert!(defaults.plays_teams_notification_sound());
+        let mut os_sound = parse("use_teams_sound=false\nin_app_only=false");
+        assert!(!os_sound.use_teams_sound);
+        assert_eq!(
+            os_sound.plays_teams_notification_sound(),
+            !cfg!(target_os = "linux")
+        );
+        os_sound.in_app_only = true;
+        assert!(os_sound.plays_teams_notification_sound());
     }
 
     #[test]
@@ -190,6 +233,26 @@ mod tests {
     fn empty_or_garbage_gives_defaults() {
         assert_eq!(parse(""), Settings::default());
         assert_eq!(parse("junk\ncorner=nowhere"), Settings::default());
+    }
+
+    #[test]
+    fn one_setting_is_changed_by_its_key() {
+        let settings = Settings::default();
+        let quiet = changed(&settings, "all_off", "true").unwrap();
+        assert!(quiet.all_off);
+        assert_eq!(changed(&quiet, "all_off", "false"), Some(settings.clone()));
+        let corner = changed(&settings, "corner", Corner::TopLeft.key()).unwrap();
+        assert_eq!(corner.corner, Corner::TopLeft);
+        for (key, value) in [
+            ("all_off", "maybe"),
+            ("corner", "nowhere"),
+            ("sound_type", "nothing"),
+            ("ringtone.regular", "nothing"),
+            ("unknown", "true"),
+            ("sound", "true\nall_off=true"),
+        ] {
+            assert_eq!(changed(&settings, key, value), None, "{key}={value}");
+        }
     }
 
     #[test]

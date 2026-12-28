@@ -96,10 +96,14 @@ impl PresenceLookup {
         let scope = Scope::new(endpoint.resource, PRESENCE_SERVICE_SCOPE);
         let url = format!("{}/pubsub/subscriptions/{endpoint_id}", endpoint.base);
         for (index, chunk) in user_ids.chunks(MAX_SUBSCRIBE_IDS).enumerate() {
+            let mris: Vec<String> = chunk
+                .iter()
+                .map(|user_id| format!("{ORGID_PREFIX}{user_id}"))
+                .collect();
             let request = Request {
                 method: Method::Post,
                 headers: subscribe_headers(endpoint_id),
-                body: Some(subscribe_body(trouter_uri, chunk, purge && index == 0)),
+                body: Some(subscribe_body(trouter_uri, &mris, purge && index == 0)),
                 ..Request::get(url.clone())
             };
             let answer = self.session.send(request, &scope).await?;
@@ -116,17 +120,17 @@ fn client_headers() -> Vec<(String, String)> {
 }
 
 // The service answers 400 naming each of the three x-ms-* client headers when one is missing.
-fn subscribe_headers(endpoint_id: &str) -> Vec<(String, String)> {
+pub(super) fn subscribe_headers(endpoint_id: &str) -> Vec<(String, String)> {
     let mut headers = client_headers();
     headers.push(("x-ms-endpoint-id".into(), endpoint_id.into()));
     headers.push(("x-ms-client-type".into(), "cdlworker".into()));
     headers
 }
 
-fn subscribe_body(trouter_uri: &str, user_ids: &[String], purge: bool) -> Value {
-    let additions: Vec<Value> = user_ids
+pub(super) fn subscribe_body(trouter_uri: &str, mris: &[String], purge: bool) -> Value {
+    let additions: Vec<Value> = mris
         .iter()
-        .map(|user_id| json!({"mri": format!("{ORGID_PREFIX}{user_id}"), "source": "ups"}))
+        .map(|mri| json!({"mri": mri, "source": "ups"}))
         .collect();
     json!({
         "trouterUri": trouter_uri,
@@ -171,7 +175,11 @@ mod tests {
 
     #[test]
     fn subscribe_body_carries_mris_and_purge_flag() {
-        let body = subscribe_body("https://t/unifiedPresenceService", &["a".into()], true);
+        let body = subscribe_body(
+            "https://t/unifiedPresenceService",
+            &["8:orgid:a".into()],
+            true,
+        );
         assert_eq!(
             body,
             json!({

@@ -242,6 +242,28 @@ impl<T: Render> Entity<T> {
     pub fn cached(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
         ViewElement::new(self).cached(style)
     }
+
+    /// Like [`Self::cached`], but a parent redraw alone does not invalidate this view.
+    ///
+    /// Pass `changed` when the parent supplies new content. Notifications, layout changes
+    /// and window refreshes still invalidate the cache. Paint ranges are only valid for
+    /// the previous frame, so a reused parent also forces a fresh paint next time.
+    #[track_caller]
+    pub fn cached_apart(self, style: StyleRefinement, changed: bool) -> ViewElement<Entity<T>> {
+        let mut element = ViewElement::new(self).cached(style);
+        element.reuse = if changed { Reuse::Never } else { Reuse::Apart };
+        element
+    }
+}
+
+/// When a cached view may show what it drew in the last frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reuse {
+    /// Invalidate when a cached ancestor redraws.
+    Default,
+    /// Allow reuse when a cached ancestor redraws.
+    Apart,
+    Never,
 }
 
 /// The element type for [`View`] implementations. Wraps a `View` and hooks it
@@ -251,6 +273,7 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
+    reuse: Reuse,
     #[cfg(debug_assertions)]
     source: &'static core::panic::Location<'static>,
 }
@@ -263,6 +286,7 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
+            reuse: Reuse::Default,
             view: Some(view),
             #[cfg(debug_assertions)]
             source: core::panic::Location::caller(),
@@ -297,6 +321,9 @@ struct ViewElementState {
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
     accessed_entities: FxHashSet<EntityId>,
+    /// Frame that owns these ranges. Reusing an ancestor can move the child
+    /// without redrawing it, leaving its ranges stale.
+    frame_number: u64,
 }
 
 struct ViewElementCacheKey {
@@ -365,6 +392,7 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 global_id,
                 bounds,
+                self.reuse,
                 element,
                 window,
                 cx,
@@ -463,6 +491,7 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
+    reuse: Reuse,
     element: &mut Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
@@ -486,7 +515,14 @@ fn prepaint_view(
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && !window.dirty_views.contains(&entity_id)
-                    && !window.refreshing
+                    && match reuse {
+                        Reuse::Default => !window.refreshing,
+                        Reuse::Apart => {
+                            (!window.refreshing || window.refreshing_by_view)
+                                && element_state.frame_number + 1 == window.frame_number
+                        }
+                        Reuse::Never => false,
+                    }
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -499,6 +535,8 @@ fn prepaint_view(
                 }
 
                 let refreshing = mem::replace(&mut window.refreshing, true);
+                let refreshing_by_view = window.refreshing_by_view;
+                window.refreshing_by_view |= !refreshing;
                 let prepaint_start = window.prepaint_index();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
@@ -509,11 +547,13 @@ fn prepaint_view(
 
                 let prepaint_end = window.prepaint_index();
                 window.refreshing = refreshing;
+                window.refreshing_by_view = refreshing_by_view;
 
                 (
                     Some(element),
                     ViewElementState {
                         accessed_entities,
+                        frame_number: 0,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
@@ -570,6 +610,8 @@ fn paint_view(
 
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
+                    // Prepaint alone does not guarantee that a hidden view was painted.
+                    element_state.frame_number = window.frame_number;
 
                     ((), element_state)
                 },

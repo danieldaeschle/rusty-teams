@@ -1,8 +1,8 @@
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui_kit::App;
 
@@ -12,6 +12,7 @@ use super::second_ringer::SecondRinger;
 pub const TEAMS_SOUND_BASE_URL: &str = chatsvc::teams_cdn::SOUND_BASE_URL;
 const SOUND_DIRECTORY: &str = "sounds";
 const PARTIAL_SUFFIX: &str = ".partial";
+static NEXT_PARTIAL: AtomicU64 = AtomicU64::new(0);
 
 pub fn cache_directory() -> Option<PathBuf> {
     store::account::process()
@@ -31,9 +32,35 @@ pub fn read_cached(directory: &Path, file_name: &str) -> Option<Vec<u8>> {
 
 pub fn write_cached(directory: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(directory)?;
-    let partial = directory.join(format!("{file_name}{PARTIAL_SUFFIX}"));
-    fs::write(&partial, bytes)?;
-    fs::rename(&partial, directory.join(file_name))
+    // Loads of the same sound can finish together. Unique names and create_new
+    // keep concurrent writers and stale partial files from sharing a path.
+    let (partial, mut file) = loop {
+        let sequence = NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!(
+            "{file_name}.{}.{sequence}{PARTIAL_SUFFIX}",
+            std::process::id()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => break (path, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&partial, directory.join(file_name)) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn load(file_name: &'static str, cx: &App) -> gpui_kit::Task<Option<Vec<u8>>> {
@@ -173,5 +200,50 @@ mod tests {
         write_cached(&sounds, "junk.mp3", b"<Error/>").unwrap();
         assert_eq!(read_cached(&sounds, "junk.mp3"), None);
         assert_eq!(read_cached(&sounds, "missing.mp3"), None);
+    }
+
+    #[test]
+    fn a_cache_write_does_not_touch_another_writers_partial_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let sounds = directory.path().join("sounds");
+        let shared_partial = sounds.join("end.mp3.partial");
+        std::fs::create_dir_all(&shared_partial).unwrap();
+
+        write_cached(&sounds, "end.mp3", b"ID3 tone").unwrap();
+
+        assert_eq!(
+            read_cached(&sounds, "end.mp3").as_deref(),
+            Some(&b"ID3 tone"[..])
+        );
+        assert!(shared_partial.is_dir());
+    }
+
+    #[test]
+    fn concurrent_cache_writes_publish_one_complete_sound() {
+        let directory = tempfile::tempdir().unwrap();
+        let sounds = directory.path().join("sounds");
+        let payloads: Vec<Vec<u8>> = (0..4)
+            .map(|index| {
+                let mut bytes = b"ID3\x04\x00".to_vec();
+                bytes.extend(vec![index as u8; 32 * 1024 + index as usize]);
+                bytes
+            })
+            .collect();
+        let barrier = std::sync::Barrier::new(payloads.len());
+
+        std::thread::scope(|scope| {
+            for payload in &payloads {
+                let barrier = &barrier;
+                let sounds = &sounds;
+                scope.spawn(move || {
+                    barrier.wait();
+                    write_cached(sounds, "end.mp3", payload).unwrap();
+                });
+            }
+        });
+
+        let cached = read_cached(&sounds, "end.mp3").unwrap();
+        assert!(payloads.contains(&cached));
+        assert_eq!(std::fs::read_dir(&sounds).unwrap().count(), 1);
     }
 }

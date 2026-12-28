@@ -562,6 +562,7 @@ calls:
     microphone: Micrófono
     speaker: Altavoz
     mute_speaker: "Silenciar altavoz"
+    unmute_speaker: "Activar el sonido del altavoz"
     return_main: Volver a la reunión principal
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
@@ -621,6 +622,7 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    options_not_set: "No se pudieron establecer todas las opciones de la reunión. Abre la reunión para comprobarlas."
     err_repeat_until: "La serie no puede terminar antes de su primera reunión."
     recurring: "Periódica"
     repeat_every: "Repetir cada"
@@ -752,6 +754,20 @@ calendar:
     show_all: Mostrar todo
     show_fewer: Mostrar menos
     series: Serie
+  filter:
+    all: "Todos"
+    meetings: "Reuniones"
+    private: "Privado"
+    title: "Filtrar"
+    appointments: "Citas"
+    organizer: "Soy el organizador"
+    attendee: "Soy asistente"
+    canceled: "Cancelados"
+    categories: "Categorías"
+    recurrence: "Periodicidad"
+    single: "Único"
+    privacy: "Privacidad"
+    not_private: "No privado"
   weekday:
     mon: Lunes
     tue: Martes
@@ -879,6 +895,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -1033,3 +1051,13 @@ proposal:
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+  not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
+members:
+  participants: "Participantes"
+  participants_count: "Participantes (%{count})"
+  agents_count: "Agentes (%{count})"
+  agent: "Agente"
+  remove_agent_detail: "La aplicación del agente se elimina de este chat."
+errors:
+  core:
+    no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"

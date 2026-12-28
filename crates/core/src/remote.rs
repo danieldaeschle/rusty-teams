@@ -26,8 +26,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -78,6 +79,17 @@ pub trait Remote {
     }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -151,6 +163,15 @@ pub trait Remote {
         bytes: &[u8],
         filename: &str,
     ) -> Result<chatsvc::ams::AmsImage>;
+    /// The recording of a voice message, for the members of `conversation_id`.
+    async fn upload_ams_voice(
+        &self,
+        _conversation_id: &str,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a voice message"))
+    }
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -193,7 +214,7 @@ pub trait Remote {
         channel_id: &str,
         notifications: store::ChannelNotifications,
     ) -> Result<()>;
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()>;
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()>;
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     async fn unset_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     /// `subject` replaces the post subject, an empty one removes it; `None` sends none.
@@ -281,6 +302,23 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn move_library_item(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("moving a library item"))
+    }
+
+    async fn copy_library_item(
+        &self,
+        _entry: &DriveEntry,
+        _destination: &DriveFolder,
+    ) -> Result<()> {
+        Err(Error::Unsupported("copying a library item"))
+    }
+
     async fn delete_library_file_guarded(
         &self,
         _parent: &DriveFolder,
@@ -315,6 +353,14 @@ pub trait Remote {
         Err(Error::Unsupported("creating a folder"))
     }
 
+    async fn find_folder_item(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Err(Error::Unsupported("checking a library item"))
+    }
+
     async fn upload_file(
         &self,
         _destination: &UploadDestination,
@@ -323,6 +369,27 @@ pub trait Remote {
         _progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Err(Error::Unsupported("a file upload"))
+    }
+
+    async fn upload_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _file_name: &str,
+        _bytes: &[u8],
+        _rename_on_conflict: bool,
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("a library file upload"))
+    }
+
+    async fn replace_library_file(
+        &self,
+        _folder: &DriveFolder,
+        _entry: &DriveEntry,
+        _bytes: &[u8],
+        _progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Err(Error::Unsupported("replacing a library file"))
     }
 
     async fn share_file(
@@ -587,6 +654,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an agent"))
+    }
+
     async fn team_apps(&self, _team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("team apps"))
     }
@@ -614,6 +685,17 @@ pub trait Remote {
         _page_size: usize,
     ) -> Result<Vec<MessageEmotions>> {
         Err(Error::Unsupported("chat service reactions"))
+    }
+
+    /// The feed of a Threads channel as the Teams web client reads it: the ids of the replies that
+    /// were also sent to the channel (Graph does not tell) and the follow and read state of each
+    /// thread on the page.
+    async fn channel_feed(
+        &self,
+        _team_thread_id: &str,
+        _channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Err(Error::Unsupported("the channel feed"))
     }
 
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
@@ -697,6 +779,15 @@ pub trait Remote {
 
     async fn sound_settings(&self) -> Result<SoundSettings> {
         Err(Error::Unsupported("sound settings"))
+    }
+
+    /// The people whose status the user follows, on the account.
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Err(Error::Unsupported("followed people"))
+    }
+
+    async fn set_followed(&self, _user_id: &str, _tenant_id: &str, _follow: bool) -> Result<()> {
+        Err(Error::Unsupported("followed people"))
     }
 
     async fn chat_settings(&self) -> Result<ChatSettingsDocument> {
@@ -868,6 +959,21 @@ impl Remote for Graph {
             .collect())
     }
 
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
     async fn chat_messages(
         &self,
         chat_id: &str,
@@ -1002,6 +1108,17 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_voice(conversation_id, bytes, filename)
+            .await?)
+    }
+
     async fn set_message_cards(
         &self,
         conversation: &ConversationRef,
@@ -1101,9 +1218,9 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
         Ok(Messages::new(self.session())
-            .send_typing(conversation, active)
+            .send_typing(conversation)
             .await?)
     }
 
@@ -1357,6 +1474,19 @@ impl Remote for Graph {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
     }
 
+    async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        Ok(Graph::move_library_item(self, parent, entry, destination).await?)
+    }
+
+    async fn copy_library_item(&self, entry: &DriveEntry, destination: &DriveFolder) -> Result<()> {
+        Ok(Graph::copy_library_item(self, entry, destination).await?)
+    }
+
     async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,
@@ -1397,6 +1527,14 @@ impl Remote for Graph {
         Ok(Graph::create_folder(self, parent, name).await?)
     }
 
+    async fn find_folder_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        Ok(Graph::find_folder_item(self, folder, file_name).await?)
+    }
+
     async fn upload_file(
         &self,
         destination: &UploadDestination,
@@ -1405,6 +1543,37 @@ impl Remote for Graph {
         progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         Ok(Graph::upload_file(self, destination, file_name, bytes, progress).await?)
+    }
+
+    async fn upload_library_file(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(
+            Graph::upload_library_file(
+                self,
+                folder,
+                file_name,
+                bytes,
+                rename_on_conflict,
+                progress,
+            )
+            .await?,
+        )
+    }
+
+    async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        Ok(Graph::replace_library_file(self, folder, entry, bytes, progress).await?)
     }
 
     async fn share_file(
@@ -1753,6 +1922,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_bot_app(chat_id, bot_id)
+            .await?)
+    }
+
     async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session())
             .team_apps(team_thread_id)
@@ -1789,6 +1964,16 @@ impl Remote for Graph {
                 newest_message_id,
                 page_size,
             )
+            .await?)
+    }
+
+    async fn channel_feed(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        Ok(Pins::new(self.session())
+            .channel_feed(team_thread_id, channel_id)
             .await?)
     }
 
@@ -1880,6 +2065,22 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .patch(patch)
             .await?)
+    }
+
+    async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        Ok(
+            chatsvc::followed_people::FollowedPeople::new(self.session())
+                .list()
+                .await?,
+        )
+    }
+
+    async fn set_followed(&self, user_id: &str, tenant_id: &str, follow: bool) -> Result<()> {
+        let people = chatsvc::followed_people::FollowedPeople::new(self.session());
+        Ok(match follow {
+            true => people.follow(user_id, tenant_id).await?,
+            false => people.unfollow(user_id).await?,
+        })
     }
 
     async fn sound_settings(&self) -> Result<SoundSettings> {

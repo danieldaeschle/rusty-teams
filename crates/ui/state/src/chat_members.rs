@@ -9,27 +9,43 @@ pub struct MemberRow {
     pub user_id: Option<String>,
     pub name: String,
     pub is_self: bool,
+    /// An agent or bot: shown with a subtitle; removable like a person when
+    /// the chat allows it, which removes its app from the chat.
+    pub is_agent: bool,
     pub removable: bool,
 }
 
+/// One list of participants, people and agents together, as Teams shows it.
 pub fn member_rows(chat: &ChatRecord, me: Option<&Person>) -> Vec<MemberRow> {
     let my_user_id = me.map(|person| person.user_id.as_str());
     let removal_allowed = can_change_members(chat, my_user_id);
+    let row = |member: &store::MemberRecord, is_agent: bool| {
+        let is_self = member.user_id.is_some() && member.user_id.as_deref() == my_user_id;
+        MemberRow {
+            user_id: member.user_id.clone(),
+            name: member.display_name.clone(),
+            is_self,
+            is_agent,
+            removable: removal_allowed && !is_self && member.user_id.is_some(),
+        }
+    };
     let mut rows: Vec<MemberRow> = chat
         .members
         .iter()
-        .map(|member| {
-            let is_self = member.user_id.is_some() && member.user_id.as_deref() == my_user_id;
-            MemberRow {
-                user_id: member.user_id.clone(),
-                name: member.display_name.clone(),
-                is_self,
-                removable: removal_allowed && !is_self && member.user_id.is_some(),
-            }
-        })
+        .map(|member| row(member, member.is_bot()))
+        .chain(chat.bots.iter().map(|member| row(member, true)))
         .collect();
     rows.sort_by_cached_key(|row| store::name_sort_key(&row.name));
     rows
+}
+
+/// How many people and how many agents the popup title names. A 1:1 bot
+/// chat keeps its bot among the members and counts it as the other side.
+pub fn participant_counts(chat: &ChatRecord) -> (usize, usize) {
+    if is_one_on_one(chat) {
+        return (chat.members.len(), 0);
+    }
+    (chat.members.len(), chat.bots.len())
 }
 
 pub fn can_leave(chat: &ChatRecord, me: Option<&Person>) -> bool {
@@ -124,6 +140,46 @@ mod tests {
         );
         assert!(rows.iter().any(|row| row.is_self && row.name == "Daniel"));
         assert!(can_leave(&chat, Some(&me())));
+    }
+
+    #[test]
+    fn agents_join_the_list_with_a_remove_button_and_count_separately() {
+        let mut chat = group(vec![
+            member("me", "Daniel"),
+            member("u1", "Anna"),
+            member("u2", "Zoe"),
+        ]);
+        chat.bots = vec![member("28:helper", "Helper")];
+        let rows = member_rows(&chat, Some(&me()));
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["Anna", "Daniel", "Helper", "Zoe"]);
+        let helper = rows.iter().find(|row| row.name == "Helper").unwrap();
+        assert!(helper.is_agent);
+        assert!(helper.removable);
+        assert_eq!(participant_counts(&chat), (3, 1));
+        // People still decide whether the chat can be left or emptied.
+        assert!(can_leave(&chat, Some(&me())));
+        // Below the people threshold nobody is removable, agents included.
+        let mut small = group(vec![member("me", "Daniel"), member("u1", "Anna")]);
+        small.bots = vec![member("28:helper", "Helper")];
+        let rows = member_rows(&small, Some(&me()));
+        assert!(rows.iter().all(|row| !row.removable));
+    }
+
+    #[test]
+    fn a_one_on_one_bot_chat_counts_the_bot_as_the_other_side() {
+        let chat = ChatRecord {
+            id: "19:me_helper@unq.gbl.spaces".to_owned(),
+            kind: "oneOnOne".to_owned(),
+            members: vec![member("me", "Daniel"), member("28:helper", "Helper")],
+            ..ChatRecord::default()
+        };
+        assert_eq!(participant_counts(&chat), (2, 0));
+        let rows = member_rows(&chat, Some(&me()));
+        let helper = rows.iter().find(|row| row.name == "Helper").unwrap();
+        assert!(helper.is_agent);
+        // A 1:1 chat has no member changes, so its bot is not removable.
+        assert!(!helper.removable);
     }
 
     #[test]

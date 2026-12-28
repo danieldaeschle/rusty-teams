@@ -35,6 +35,7 @@ common:
   copy_link: Copier le lien
   open_in: "Ouvrir dans"
   open_in_app: "Ouvrir dans l'application de bureau"
+  open_in_this_app: "Ouvrir dans cette application"
   open_in_browser: "Ouvrir dans le navigateur"
   preview: "Aperçu"
   stop_preview: "Arrêter l'aperçu"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Un problème est survenu : %{detail}"
   refused_org_no_sign_in: "%{name} demande une connexion que Rusty Teams ne peut pas encore afficher ici, votre organisation d'accueil est donc ouverte"
   refused_org: "La connexion à %{name} ne s'est pas terminée, votre organisation d'accueil est donc ouverte. Repassez sur %{name} pour réessayer."
+  personal_status_unavailable: "Pas encore disponible sur Teams Free personnel : statut non modifié"
   personal_reaction_unavailable: "Pas encore disponible sur Teams Free personnel : réaction non envoyée"
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Toujours ouvrir les fichiers Word, PowerPoint et Excel dans"
     office_detail: "Valable sur cet appareil. Le menu d'un fichier permet toujours de l'ouvrir ailleurs."
+    this_app: "Cette application"
     desktop_app: "Application de bureau"
     browser: "Navigateur"
   search:
@@ -96,6 +99,8 @@ settings:
     agent_runs: "Exécutions des agents"
   devices:
     auto_gain: "Régler automatiquement la sensibilité du micro"
+    headset_buttons: "Synchroniser les boutons de l'appareil"
+    headset_buttons_detail: "Le bouton muet d'un casque USB coupe le micro de l'appel. Désactivez-le si l'appel et le casque ne concordent pas"
     noise_suppression: Suppression du bruit
     noise_suppression_detail: "Supprime le bruit de fond capté par votre microphone"
     off_in_music_mode: Désactivé lorsque le mode musique est actif
@@ -258,6 +263,13 @@ settings:
     weekend_detail: "Ce qu'Aujourd'hui affiche dans Semaine de travail lorsque aujourd'hui n'est pas un jour ouvré"
     weekend_next: Afficher la semaine suivante
     weekend_this: Afficher cette semaine
+    secondary_time_zone: "Autre fuseau horaire"
+    secondary_time_zone_detail: "Affiche une deuxième colonne d'heures à côté de votre heure locale dans les vues jour et semaine"
+    secondary_time_zone_none: "Aucun"
+    show_secondary_time_zone: "Afficher dans le calendrier"
+    show_secondary_time_zone_detail: "Affiche le deuxième fuseau horaire à côté des heures du calendrier"
+    show_week_numbers: Afficher les numéros de semaine
+    show_week_numbers_detail: "Dans la vue mois et le sélecteur de date, enregistré sur cet appareil"
     open_expanded: Ouvrir les détails de la réunion dans la vue complète
     open_expanded_detail: Un clic sur une réunion ignore la petite carte
     work_hours_not_saved: "Les heures de travail n'ont pas été enregistrées dans votre boîte aux lettres."
@@ -274,6 +286,8 @@ settings:
     os_sso: "Se connecter avec le compte Windows"
     os_sso_detail: "Désactivé : Microsoft demande quel compte utiliser. S'applique à la prochaine connexion"
     open_in_background: "Ouvrir l'application en arrière-plan"
+    teams_links: "Ouvrir les liens Teams dans Rusty Teams"
+    teams_links_detail: "Les liens de réunion et de conversation d'autres applications s'ouvrent ici. L'activation ouvre les paramètres Windows, où vous choisissez Rusty Teams pour les liens MSTEAMS"
     reopen_last_view: "Reprendre là où vous en étiez"
     reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
@@ -353,6 +367,8 @@ settings:
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications
+    use_teams_sound: "Utiliser le son Teams pour les notifications"
+    use_teams_sound_detail: "Désactivé : le système joue son propre son pour les notifications du bureau"
     urgent_sounds: Lire des sons pour les notifications urgentes et les contacts prioritaires
     call_sounds: Lire des sons pour les appels entrants, les demandes de participation et les notifications de début de réunion
     busy_sounds: Lire des sons lorsque je suis occupé ou en réunion
@@ -381,6 +397,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Réduire automatiquement la barre d'applications"
     app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
+    settings_file_read_only: "Le fichier de paramètres %{path} est en lecture seule ; les modifications restent actives jusqu’au redémarrage."
+    settings_file_invalid: "Non valide dans %{path}, la valeur par défaut est utilisée : %{keys}"
+    settings_file_unreadable: "Impossible de lire %{path}. Les derniers paramètres restent utilisés jusqu'à sa correction."
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
     color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
@@ -513,9 +532,25 @@ settings:
     out_of_date: "Obsolète - Mettre à jour"
     port: "Port"
     port_detail: "Seul cet ordinateur peut se connecter"
+    port_detail_proxy: "Cet ordinateur et votre proxy peuvent se connecter"
     port_in_use: "Le port %{port} est utilisé par un autre programme. Choisissez un autre port, puis appuyez de nouveau sur Installer pour chaque agent."
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
+    proxy_host: "Hôte du proxy inverse"
+    proxy_host_detail: "Facultatif : le nom d'hôte exact de votre propre proxy, pour MCP uniquement. Toute personne disposant du jeton peut alors utiliser de l'extérieur tout ce qui est autorisé ici"
+    proxy_host_invalid: "Saisissez un seul nom d’hôte sans jokers, chemins ni espaces. Rien n’a été enregistré."
     removing: "Suppression..."
+    organize: "Organiser ma liste de conversations"
+    organize_detail: "La commande « teams » peut épingler, désactiver et masquer des conversations, modifier vos sections, enregistrer des messages, et lire et écrire vos brouillons. Elle modifie aussi les personnes que vous suivez et votre numérotation abrégée. Personne d'autre ne le voit"
+    manage: "Modifier les conversations de groupe"
+    manage_detail: "La commande « teams » peut démarrer des conversations, renommer des conversations de groupe, ajouter et retirer des personnes, épingler des messages et quitter des conversations. Vous confirmez chaque modification sur une carte dans l'application"
+    status: "Définir mon statut"
+    status_detail: "La commande « teams » peut définir votre statut, votre message de statut et votre lieu de travail. Vous confirmez chaque modification sur une carte au-dessus de la liste des conversations"
+    calls: "Appels"
+    calls_detail: "La commande « teams » peut lire votre liste d'appels et l'appel en cours, raccrocher et désactiver le micro et la caméra. Elle ne peut pas les activer. Elle n'appelle une conversation qu'après votre confirmation"
+    runs: "Exécutions des agents"
+    runs_detail: "La commande « teams » peut lister vos agents et leurs exécutions dans les conversations autorisées, lire la réponse d'une exécution et l'arrêter. Elle ne peut pas en démarrer"
+    app_settings: "Paramètres de l'application"
+    app_settings_detail: "La commande « teams » peut lire et modifier les paramètres de cet appareil, par exemple les notifications, le thème, la langue, la région et la vérification orthographique. Elle peut aussi quitter l'application et installer les mises à jour. Elle ne peut pas modifier ce qui est autorisé ici"
     review: "Vérifier avant l'envoi"
     review_off: "Désactivé : les agents envoient et réagissent immédiatement, en votre nom"
     review_on: "Carte au-dessus de la zone de rédaction, note sous un message. Vous décidez"
@@ -599,6 +634,8 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  upcoming_events: "Événements à venir"
+  all_events: "Tous les événements"
   up_next: "À suivre"
   now: "Maintenant"
   back_to_meeting: Revenir à la réunion
@@ -642,6 +679,7 @@ notify:
   agent_failed: "%{agent} a échoué : %{action} pour %{sender}"
   agent_finished: "%{agent} a terminé : %{action} pour %{sender}"
   auto_start_failed: "Impossible de modifier le démarrage automatique : %{error}"
+  teams_links_failed: "Impossible de configurer les liens Teams : %{error}"
   sent_picture: "A envoyé une image"
   ends_current_call: "Accepter met fin à l'appel en cours"
 install:
@@ -685,7 +723,9 @@ install:
   update_failed: "La recherche de mises à jour a échoué : %{detail}"
   download_failed: "Le téléchargement de la mise à jour a échoué : %{detail}"
 calls:
+  camera_blocked_by_windows: "Windows bloque la caméra pour les applications de bureau. Autorisez-la dans les paramètres Windows, sous Confidentialité et sécurité > Caméra."
   notice:
+    card_outdated: "Cette carte n'est plus à jour. Rien n'a été fait."
     not_connected: Pas encore connecté à Teams
     already_in_call: "Vous êtes déjà en appel"
     call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
@@ -699,6 +739,7 @@ calls:
     delete_read_only: Les réunions ne peuvent pas être supprimées en mode lecture seule.
     no_meeting_chat: "La conversation de cette réunion n'est pas disponible"
     invite_failed: "Impossible d'ajouter cette personne"
+    merge_failed: "Impossible de fusionner les appels. Réessayez."
     no_peer: Cet appel ne peut pas être étendu
     missed: Appel manqué
     not_found: Impossible de trouver cette réunion
@@ -806,6 +847,46 @@ calls:
     list_view: "Affichage en liste"
     minimize_preview: "Réduire l'aperçu"
     expand_preview: "Agrandir l'aperçu"
+  breakout:
+    action_failed: "Cela n'a pas fonctionné."
+    add: "Ajouter une salle"
+    announce: "Publier une annonce"
+    assign_few: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_manually: "Affecter manuellement des personnes aux salles"
+    assign_many: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_one: "Affecter automatiquement %{count} personne à chaque salle"
+    assign_range: "Attribuer automatiquement %{min} - %{max} des personnes dans chaque pièce"
+    choose_own: "Autoriser les utilisateurs à choisir leurs propres salles"
+    choose_room: "Sélectionner une salle"
+    close: "Fermer"
+    close_all: "Fermer les salles"
+    create: "Créer des salles"
+    creating: "Nous créons vos salles..."
+    default_name: "Salle %{number}"
+    delete: "Supprimer"
+    delete_question: "Supprimer %{name} ?"
+    empty: "Cette salle est vide"
+    how_many: "De combien de salles avez-vous besoin ?"
+    intro: "Affichez vos salles et configurez-les comme vous le souhaitez, tout est là."
+    is_closed: "Fermée"
+    is_open: "Ouverte"
+    let_return: "Permettre aux utilisateurs de revenir à la réunion principale"
+    load_failed: "Nous ne pouvons pas charger les informations sur les salles pour petit groupe pour le moment"
+    loading: "Informations sur la salle de réunion en cours de chargement"
+    move_people: "Déplacer automatiquement les personnes vers les séances ouvertes"
+    open: "Ouvrir"
+    open_all: "Ouvrir les salles"
+    remove_all: "Supprimer les salles"
+    remove_detail: "Cette opération supprimera toutes les salles existantes."
+    remove_question: "Supprimer les salles ?"
+    rename: "Renommer"
+    settings: "Paramètres des salles"
+    shuffle: "Aléatoire"
+    time_limit: "Définir une limite de temps"
+    time_limit_detail: "Nous replacerons tout le monde à la réunion principale lorsque le temps sera écoulé."
+    title: "Salles pour petit groupe"
+    tool: "Salles"
+    unassigned: "Non affecté(e)"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -847,6 +928,7 @@ calls:
     microphone: Microphone
     speaker: Haut-parleur
     mute_speaker: "Désactiver le haut-parleur"
+    unmute_speaker: "Réactiver le haut-parleur"
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -921,6 +1003,7 @@ calls:
     you_unavailable: "Vous n'êtes pas disponible"
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
+    options_not_set: "Certaines options de la réunion n'ont pas pu être définies. Ouvrez la réunion pour les vérifier."
     optional_people: "Participants facultatifs"
     add_optional: "Ajouter un participant facultatif"
     reminder: "Rappel"
@@ -1141,6 +1224,11 @@ calls:
     turn_off_effects: "Désactiver les effets"
     turn_off_incoming: "Désactiver la vidéo entrante"
     video: "Vidéo"
+  alone:
+    title: "Vous êtes seul dans cette réunion"
+    detail: "Sans réponse, vous quitterez la réunion automatiquement dans %{minutes} minutes."
+    detail_one: "Sans réponse, vous quitterez la réunion automatiquement d'ici une minute."
+    stay: "Rester"
   hold:
     local_detail: "%{name} ne peut pas vous entendre et vous ne pouvez pas l'entendre."
     remote_detail: "%{name} a mis l'appel en attente."
@@ -1160,6 +1248,7 @@ calls:
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
     choice:
+      default: "Par défaut"
       everyone: "Tout le monde"
       in_meeting_only: "Pendant la réunion uniquement"
       off: "Désactivée"
@@ -1214,6 +1303,8 @@ calls:
     spotlight_all: "Mettre en focus pour tous"
     stop_spotlight: "Arrêter le focus"
     transfer_menu: "Transférer..."
+    merge_calls: "Fusionner les appels"
+    merging_calls: "Fusion des appels..."
     turn_on_incoming_video: "Activer la vidéo entrante"
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
@@ -1353,6 +1444,7 @@ calendar:
     my_calendars: Mes calendriers
     outlook_groups: Groupes
     people_calendars: "Calendriers des personnes"
+    other_calendars: "Autres calendriers"
     show_this_only: "Afficher uniquement celui-ci"
     hide_calendar: "Masquer ce calendrier"
     people_not_saved: "La modification n'a pas été enregistrée dans votre compte."
@@ -1382,6 +1474,20 @@ calendar:
     show_all: Tout afficher
     show_fewer: Afficher moins
     series: Série
+  filter:
+    all: "Tout"
+    meetings: "Réunions"
+    private: "Privé"
+    title: "Filtrer"
+    appointments: "Rendez-vous"
+    organizer: "Je suis l’organisateur"
+    attendee: "Je suis participant"
+    canceled: "Annulé"
+    categories: "Catégories"
+    recurrence: "Périodicité"
+    single: "Unique"
+    privacy: "Confidentialité"
+    not_private: "Non privé"
   weekday:
     mon: Lundi
     tue: Mardi
@@ -1460,6 +1566,8 @@ agents:
     empty: "Aucune exécution d'agent pour l'instant. Survolez un message et cliquez sur le bouton robot."
     running: En cours
     show: Afficher
+    cancel_follow_up: "Annuler la relance"
+    follow_ups: "Relances"
   settings:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans votre accord."
     on_this_computer: SUR CET ORDINATEUR
@@ -1515,6 +1623,7 @@ agents:
     output: "Sortie"
     output_claude: "Claude stream-json - étapes en direct"
     output_copilot: "Copilot JSON - étapes en direct"
+    output_opencode: "OpenCode JSON"
     output_hint: "Le texte brut n'affiche que l'heure et la dernière ligne."
     output_text: "Texte brut - heure et dernière ligne"
     prompt: "Invite"
@@ -1642,6 +1751,8 @@ sidebar:
   mark_all_read: Tout marquer comme lu
   collapse_all: Réduire toutes les sections
   hidden_teams: Équipes masquées
+  shared_channel: "Canal partagé"
+  shared_with_other_orgs: "Ce canal est partagé avec des membres d'autres organisations"
   see_all_channels: Voir tous les canaux
   see_fewer_channels: Voir moins de canaux
   loading_older: Chargement des conversations plus anciennes
@@ -1668,6 +1779,7 @@ sidebar:
   delete_section_title: "Supprimer la section « %{name} » ?"
   delete_section_detail: "Les conversations qu'elle contient reviennent dans Conversations."
   new_channel: Nouveau canal
+  create_team: "Créer une équipe"
   join_team: "Rejoindre une équipe"
   new_message: Nouveau message
   new_items: Nouveaux éléments
@@ -1950,6 +2062,7 @@ conversation:
     threads: "Fils"
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
+    send_to_both: "Envoyer à : fil et conversation"
     close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal
@@ -2045,6 +2158,7 @@ conversation:
   beginning: "Ceci est le début de la conversation"
   no_posts: "Aucune publication dans ce canal pour le moment"
 proposal:
+  no_urgent: "Les messages urgents ne sont pas possibles dans cette conversation"
   send_and_allow: Envoyer et autoriser pendant
   pill_unreact: "retirer %{emoji}"
   pill_delete: "supprimer ce message"
@@ -2062,7 +2176,12 @@ proposal:
   return_to_posts: "Revenez aux publications du canal pour modifier ce brouillon."
   composer_busy: "Terminez ou effacez le brouillon actuel avant de modifier celui-ci."
   proposes_post: "%{agent} propose une publication"
+  proposes_forward: "%{agent} propose de transférer un message"
   proposes_reply: "%{agent} propose une réponse"
+  proposes_messages: "%{agent} propose %{count} messages"
+  batch_held_typing: "%{count} retenu(s) car %{name} écrit"
+  batch_held_reply: "%{count} retenu(s) car un nouveau message est arrivé"
+  batch_held_access: "%{count} retenu(s) car l'accès en écriture a pris fin"
   outdated: "La réponse de %{agent} n'est plus à jour : vous avez répondu à %{time}"
   could_not_send: "Impossible d'envoyer : %{reason}"
   read_only: "mode lecture seule"
@@ -2078,6 +2197,13 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  voice:
+    record: "Enregistrer un message vocal"
+    send: "Envoyer le message vocal"
+    sending: "Envoi du message vocal"
+    discard: "Supprimer l'enregistrement"
+    not_recorded: "Échec de l'enregistrement : %{detail}"
+    not_sent: "Le message vocal n'a pas été envoyé : %{detail}"
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
   message_to: "Écrire à %{name}"
@@ -2189,6 +2315,7 @@ composer:
     style_heading_3: "Titre 3"
   mention:
     add_someone: "Ajouter quelqu'un à la conversation"
+    share_contact: "Partager les coordonnées de quelqu'un"
     channel: "Canal"
     everyone: "Avertir tous les membres de la conversation"
     not_in_chat: "Pas dans cette conversation"
@@ -2239,12 +2366,10 @@ composer:
     bad_time: "Saisissez une heure du type 14:30."
     blocked_blank: "Rien à planifier pour le moment"
     blocked_editing: "Impossible de planifier pendant la modification"
-    blocked_files: "Impossible de planifier des messages contenant des images ou des fichiers pour le moment"
+    blocked_upload: "Un fichier n'est pas encore chargé"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"
     blocked_notes: "Indisponible dans vos notes"
     blocked_read_only: "Mode lecture seule"
-    blocked_replies: "Impossible de planifier des réponses pour le moment"
-    blocked_reply: "Ouvrez la conversation pour planifier une réponse"
     confirm: "Planifier"
     custom: "Personnalisé..."
     send: "Planifier l'envoi"
@@ -2289,6 +2414,7 @@ composer:
     delete_column: "Supprimer la colonne"
     delete_table: "Supprimer le tableau"
   code_plain_text: "Texte brut"
+  code_auto_detect_language: "Détecter automatiquement la langue"
 fun_picker:
   popular: Populaires
   recent: Récemment utilisés
@@ -2465,6 +2591,7 @@ state:
     count_one: "%{count} réponse"
     count_other: "%{count} réponses"
     last_reply: "Dernière réponse %{time}"
+    replied_in_thread: "Réponse dans le fil de discussion :"
     from_one: "%{count} réponse de %{people}"
     from_other: "%{count} réponses de %{people}"
     two: "%{first} et %{second}"
@@ -2537,6 +2664,8 @@ state:
     now_available: "Désormais disponible"
     now_offline: "Désormais hors connexion"
     following: "Vous suivez désormais la présence de %{name}"
+    follow_limit: "Vous pouvez suivre au maximum %{count} personnes."
+    unfollow_failed: "Vous suivez toujours %{name}, la désactivation a échoué. Réessayez."
     unfollowing: "Vous ne suivez plus la présence de %{name}"
     out_of_office: "Absent(e) du bureau"
     in_call: "En appel"
@@ -2714,6 +2843,10 @@ activity:
   replied_to_message: "%{names} a répondu au message"
   replied_to_post: "%{names} a répondu à votre publication"
   voicemail_from: "Messagerie vocale de %{actor}"
+share_contact:
+  info: "Cette personne ne sera ni @mentionnée ni avertie"
+  share: "Partager"
+  title: "Partager les coordonnées de quelqu'un dans le message"
 add_people:
   all_history: "Inclure tout l'historique de la conversation"
   no_history: "Ne pas inclure l'historique de la conversation"
@@ -2757,6 +2890,21 @@ card:
   more_actions: "Autres actions"
   not_supported: "Non pris en charge dans cette application"
   add_app_unavailable: "L'ajout d'applications n'est pas pris en charge"
+team_dialog:
+  creating: "Création de l'équipe..."
+  title: "Créer une équipe"
+  name: "Nom de l'équipe"
+  name_placeholder: "Donnez un nom à votre équipe"
+  kind: "De quel type d'équipe s'agit-il ?"
+  private: "Privée : une autorisation est nécessaire pour la rejoindre"
+  public: "Publique : tous les membres de votre organisation peuvent la rejoindre"
+  name_length: "Le nom d'une équipe peut contenir jusqu'à 256 caractères."
+  name_link: "Les liens ne sont pas autorisés dans le nom de l'équipe"
+  failed: "Un problème est survenu lors de la création de votre équipe. Réessayez."
+  not_allowed: "Vous n'êtes pas autorisé à créer une équipe"
+  name_refused: "L'équipe n'a pas pu être créée avec ce nom. Réessayez avec un autre nom."
+  limit_reached: "L'équipe n'a pas été créée, car vous avez déjà atteint le nombre d'équipes autorisé."
+  created_soon: "L'équipe %{team} a été créée. Elle apparaîtra bientôt dans la liste."
 channel_dialog:
   channel_name: "Nom du canal"
   choose_type: "Choisir un type de canal"
@@ -2804,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Ouvrir dans une nouvelle fenêtre"
   new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
+  not_sent: "Envoyez ou supprimez d'abord le fichier, le message vocal, la modification ou la réponse dans cette fenêtre."
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"
 emoji_popup:
@@ -2854,7 +3003,12 @@ meeting_proposal:
 members:
   add_people: "Ajouter des personnes"
   people_count: "Personnes (%{count})"
+  participants: "Participants"
+  participants_count: "Participants (%{count})"
+  agents_count: "Agents (%{count})"
+  agent: "Agent"
   remove_detail: "Cette personne conservera l'accès à l'historique de la conversation."
+  remove_agent_detail: "L'application de l'agent est retirée de cette conversation."
   remove_from_chat: "Retirer de la conversation"
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
@@ -2998,6 +3152,11 @@ shared_tab:
   refresh: "Actualiser le dossier"
   sort_ascending: "Croissant"
   sort_descending: "Décroissant"
+  upload_conflict_title: "%{name} existe déjà"
+  upload_conflict_body: "Un fichier portant ce nom existe déjà dans ce dossier. Voulez-vous le remplacer ou charger une copie ?"
+  upload_conflict_folder_body: "Un dossier nommé « %{name} » existe déjà dans ce dossier. Charger une copie sous un autre nom ?"
+  replace: "Remplacer"
+  upload_a_copy: "Charger une copie"
   change_running: "Une autre modification est encore en cours, réessayez dans un instant"
   rename: "Renommer"
   delete_title: "Supprimer « %{name} » ?"
@@ -3027,6 +3186,19 @@ shared_tab:
   open_sharepoint: "Ouvrir dans SharePoint ↗"
   saved: "Enregistré"
   size: "Taille"
+  move_to: "Déplacer vers"
+  copy_to: "Copier vers"
+  move_title: "Déplacer %{name} vers"
+  copy_title: "Copier %{name} vers"
+  move_here: "Déplacer ici"
+  copy_here: "Copier ici"
+  move_same_library: "Le déplacement n'est possible que dans la même bibliothèque. Copiez plutôt les fichiers."
+  transfer_empty: "Aucun sous-dossier ici"
+  other_channels: "Canaux"
+  moved_count: "Déplacés : %{count}"
+  copied_count: "Copiés : %{count}"
+  transfer_partial: "Terminés : %{succeeded}, échecs : %{failed}. %{reason}"
+  transfer_items: "%{count} éléments"
 switcher:
   created_by: "Créé par %{author}"
   find_in_this_channel: "Rechercher dans ce canal"
@@ -3131,6 +3303,10 @@ agent_run:
   wakes_up: "Se réveille à %{time} - %{reason}"
   revision_requested: "Modifications demandées - %{feedback}"
   woke_up: "Réveillé - %{reason}"
+  follows_up: "Relance à %{time} si personne ne répond"
+  followed_up: "Relancé - personne n'a répondu"
+  follow_up_replied: "Relance abandonnée - quelqu'un a répondu"
+  follow_up_unreadable: "Relance abandonnée - conversation illisible"
   age_now: "à l'instant"
   age_minutes: "%{n} min"
   age_hours: "%{n} h"
@@ -3147,7 +3323,9 @@ agent_api:
   not_valid: "%{path} n'est pas valide : %{message}"
   cannot_start_server: "impossible de démarrer le serveur MCP sur le port %{port} : %{error}"
   could_not_update: "Impossible de mettre à jour %{target} : %{error}"
+  proposes_change: "%{agent} propose : %{action}"
   proposes_meeting: "%{agent} propose une réunion : %{subject}"
+  proposes_new_chat: "%{agent} a préparé une nouvelle conversation avec %{people}"
   meetings_off: "L'organisation de réunions est désactivée - %{subject} n'a pas été créée"
   could_not_create: "Impossible de créer %{subject} : %{reason}"
   proposes_reply: "%{agent} propose une réponse"
@@ -3159,6 +3337,8 @@ agent_api:
   reaction_to: "%{glyph} à : %{excerpt}"
   not_in_contacts: "%{name} (ne figure pas dans vos contacts)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams s'exécute sans fenêtre sur cet ordinateur. Quittez-le d'abord (teams app quit), puis redémarrez-le."
   gifs_disabled: "Les GIF sont désactivés par l'organisation"
   core:
     cannot_write: "impossible d'écrire le fichier : %{error}"
@@ -3174,6 +3354,7 @@ errors:
     picture_too_big_to_shrink: "l'image ne peut pas être suffisamment réduite"
     posted_without_banner: "publié sans la bannière"
     stale_older_link: "le lien vers l'historique plus ancien de la conversation n'est plus utilisable"
+    no_agent_entitlement: "cet agent n'a aucune application dans la conversation à supprimer"
   chatsvc:
     unexpected_answer: "réponse inattendue du service : %{error}"
     stale_link: "le lien vers la page plus ancienne n'est plus utilisable : %{error}"
@@ -3242,6 +3423,7 @@ errors:
     delivery_failed: "échec de la remise : %{error}"
     exited_with_code: "terminé avec le code %{code}"
   browser:
+    no_window: "ce démarrage n'ouvre pas de fenêtre de connexion. Démarrez une fois Rusty Teams avec une fenêtre"
     no_browser: "aucun navigateur sur %{endpoint}"
     chrome_not_found: "Chrome introuvable : %{error}"
     environment: "impossible de lire l'environnement Windows : %{error}"
@@ -3259,6 +3441,7 @@ errors:
 out_of_office:
   title: "Absent du bureau"
   turn_on: "Activer les réponses automatiques"
+  turn_off: "Désactiver les réponses automatiques"
   intro: "Configurez un message pour informer les autres que vous êtes en congé ou indisponible. Votre statut d'absence sera également synchronisé avec votre calendrier Outlook."
   message_label: "Message d'absence"
   message_info: "Votre message s'affichera lorsque quelqu'un vous contactera dans Teams ou ouvrira votre profil. Il sera également envoyé en réponse automatique dans Outlook."
@@ -3279,3 +3462,10 @@ out_of_office:
   saving: "Enregistrement…"
   save_failed: "Impossible d'enregistrer les paramètres d'absence"
   conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."
+voice_note:
+  play: "Lire le message vocal"
+  pause: "Pause"
+  loading: "Chargement du message vocal"
+  retry: "Réessayer"
+  failed: "Impossible de lire le message vocal"
+  position: "Position dans le message vocal"

@@ -1,8 +1,10 @@
 //! The thread pane of a Threads channel: a second conversation view, pinned to one thread, beside the channel.
 
+use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,6 +18,7 @@ use crate::theme;
 use crate::views::composer::Composer;
 use crate::views::widgets::icon;
 
+pub const THREAD_PANE_SEND_TO_TAG: &str = "thread-pane/send-to";
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
 pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/header-divider";
 pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle";
@@ -55,6 +58,15 @@ const HEADER_HEIGHT: f32 = 48.;
 const HEADER_PADDING: f32 = 16.;
 const BUTTON_SIZE: f32 = 32.;
 const SEND_TO_HEIGHT: f32 = 28.;
+/// The padding of the button, so that its text starts where the plain text does.
+const SEND_TO_INSET: f32 = 4.;
+
+fn send_to_label(share: bool) -> &'static str {
+    match share {
+        true => "conversation.thread_pane.send_to_both",
+        false => "conversation.thread_pane.send_to",
+    }
+}
 
 /// What the pane view tells the channel view that hosts it.
 pub enum PaneEvent {
@@ -70,21 +82,15 @@ pub(super) struct ThreadPane {
 }
 
 impl ConversationView {
-    /// A view of one thread of a channel, for the pane beside the channel's posts.
+    /// A view of one thread of a channel or chat, for the pane beside it.
     fn for_thread_pane(
         app: Entity<crate::app_state::AppState>,
-        channel_id: String,
+        selection: Selection,
         root_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(
-            app,
-            Some(Selection::Channel(channel_id)),
-            Some(root_id),
-            window,
-            cx,
-        );
+        let mut view = Self::build(app, Some(selection), Some(root_id), window, cx);
         view.in_pane = true;
         view.composer.update(cx, |composer, cx| {
             composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
@@ -144,6 +150,7 @@ impl ConversationView {
             window.blur(cx);
         }
         self.remember_open_thread(Some(&pane.root_id), cx);
+        self.note_thread_seen(&pane.root_id, cx);
         self.thread_pane = Some(pane);
         cx.notify();
     }
@@ -155,7 +162,11 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> ThreadPane {
         let app = self.app.clone();
-        let view = cx.new(|cx| Self::for_thread_pane(app, channel_id, root_id.clone(), window, cx));
+        let selection = match self.in_chat() {
+            true => Selection::Chat(channel_id),
+            false => Selection::Channel(channel_id),
+        };
+        let view = cx.new(|cx| Self::for_thread_pane(app, selection, root_id.clone(), window, cx));
         let subscription = cx.subscribe_in(
             &view,
             window,
@@ -190,6 +201,8 @@ impl ConversationView {
         let Some(pane) = self.thread_pane.take() else {
             return false;
         };
+        // What arrived while it was open was read in it.
+        self.note_thread_seen(&pane.root_id, cx);
         pane.view.update(cx, |view, cx| {
             view.save_draft_now(cx);
             view.stop_typing(cx);
@@ -205,6 +218,45 @@ impl ConversationView {
         }
         cx.notify();
         true
+    }
+
+    /// Takes "New" off a thread of a chat, until the next reply. The rows can hold only a part of
+    /// its replies, the pane shows all.
+    fn note_thread_seen(&mut self, root_id: &str, cx: &App) {
+        if !self.in_chat() {
+            return;
+        }
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let chat_id = current.selection.conversation_id();
+        let messages = self.app.read(cx).store.thread_messages(chat_id, root_id);
+        if let Some(newest) = messages.ok().and_then(|messages| messages.last().cloned()) {
+            let seen = current.threads_seen.entry(root_id.to_owned());
+            seen.and_modify(|seen| *seen = newest.created_at.max(*seen))
+                .or_insert(newest.created_at);
+        }
+        for row in self.rows.borrow_mut().iter_mut() {
+            if let Row::Message(message) = row
+                && message.key == root_id
+                && let Some(thread) = message.thread.as_mut()
+            {
+                thread.is_new = false;
+            }
+        }
+    }
+
+    pub(super) fn mark_new_threads(&self, rows: &mut [Row], read_until: DateTime<Utc>) {
+        let seen = self.current.as_ref().map(|current| &current.threads_seen);
+        for row in rows {
+            if let Row::Message(message) = row
+                && let Some(thread) = message.thread.as_mut()
+                && self.pane_root() != Some(message.key.as_str())
+            {
+                let seen = seen.and_then(|seen| seen.get(&message.key)).copied();
+                thread.mark_new_after(seen.map_or(read_until, |seen| seen.max(read_until)));
+            }
+        }
     }
 
     fn remember_open_thread(&self, root_id: Option<&str>, cx: &App) {
@@ -528,9 +580,24 @@ impl ConversationView {
             .into_any_element()
     }
 
-    /// Where a reply from the pane goes. Only the thread for now, so it is text and not a choice.
-    pub(super) fn render_pane_send_to(&self) -> Option<AnyElement> {
+    /// Whether a reply can go to the chat as well. The channels have no request for it yet.
+    fn can_share_in_main(&self, cx: &App) -> bool {
+        self.chat_has_threads(cx) && !self.composer.read(cx).is_editing()
+    }
+
+    /// Whether Teams offers threads in this chat.
+    pub(super) fn chat_has_threads(&self, cx: &App) -> bool {
+        let Some(chat_id) = self.chat_id() else {
+            return false;
+        };
+        let mut chats = self.app.read(cx).sidebar.chats.iter();
+        chats.any(|chat| chat.id == chat_id && chat.threaded == Some(true))
+    }
+
+    /// Where a reply from the pane goes: a choice in a chat, and text in a channel.
+    pub(super) fn render_pane_send_to(&self, cx: &App) -> Option<AnyElement> {
         self.in_pane.then(|| {
+            let choice = self.can_share_in_main(cx).then(|| self.send_to_choice(cx));
             v_flex()
                 .w_full()
                 .h(px(SEND_TO_HEIGHT))
@@ -539,9 +606,41 @@ impl ConversationView {
                 .px(px(HEADER_PADDING))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("conversation.thread_pane.send_to"))
+                .map(|line| match choice {
+                    Some(choice) => line.child(h_flex().ml(px(-SEND_TO_INSET)).child(choice)),
+                    None => line.child(tr("conversation.thread_pane.send_to")),
+                })
                 .into_any_element()
         })
+    }
+
+    fn send_to_choice(&self, cx: &App) -> impl IntoElement {
+        let shares = self.composer.read(cx).shares_in_main();
+        let composer = self.composer.downgrade();
+        Button::new("thread-pane-send-to")
+            .ghost()
+            .xsmall()
+            .label(tr(send_to_label(shares)))
+            .dropdown_caret(true)
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted())
+            .debug_selector(|| THREAD_PANE_SEND_TO_TAG.into())
+            .dropdown_menu(move |popup, _, _| {
+                [false, true].into_iter().fold(popup, |popup, share| {
+                    let composer = composer.clone();
+                    popup.item(
+                        PopupMenuItem::new(tr(send_to_label(share)))
+                            .checked(share == shares)
+                            .on_click(move |_, _, cx| {
+                                composer
+                                    .update(cx, |composer, cx| {
+                                        composer.set_share_in_main(share, cx)
+                                    })
+                                    .ok();
+                            }),
+                    )
+                })
+            })
     }
 }
 
@@ -679,6 +778,80 @@ mod tests {
             .app
             .read_with(cx, |state, _| super::stored_pane_width(&state.store));
         assert_eq!(stored, 480.);
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_sent_to_the_channel_is_a_post_of_it_with_no_follow_of_its_own(
+        cx: &mut TestAppContext,
+    ) {
+        // The demo has a reply of the postmortem thread that was also sent to the channel.
+        let s = setup(cx);
+        s.view.read_with(cx, |view, cx| {
+            let keys: Vec<String> = view
+                .rows
+                .borrow()
+                .iter()
+                .map(|row| row.key().to_owned())
+                .collect();
+            assert!(keys.contains(&"i3r2".to_owned()), "{keys:?}");
+            assert!(keys.contains(&"i3".to_owned()));
+            assert!(
+                !keys.contains(&"i3r1".to_owned()),
+                "a reply that was not shared stays in its thread"
+            );
+            assert!(
+                view.post_follow("i3", cx).is_some(),
+                "the post can be followed"
+            );
+            // `i3r2` is in the rows (asserted above), so None is the guard and not a missing key.
+            assert_eq!(
+                view.post_follow("i3r2", cx),
+                None,
+                "a reply has no follow state of its own, following it would write to Teams"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn every_way_to_open_the_thread_of_a_shared_reply_opens_the_one_of_its_post(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::rows::Row;
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let key_of = |id: &str| {
+                rows.iter()
+                    .find_map(|row| match row {
+                        Row::Post(post) if post.root.key == id => {
+                            Some(super::super::render_env::thread_key(&post.root))
+                        }
+                        _ => None,
+                    })
+                    .expect("a post of that message")
+            };
+            // The right-click menu and the toolbar take the thread from here.
+            assert_eq!(key_of("i3r2"), "i3");
+            assert_eq!(key_of("i3"), "i3");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shared_reply_names_its_thread_by_the_start_of_its_post(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let copy = rows
+                .iter()
+                .find_map(|row| match row {
+                    crate::rows::Row::Post(post) if post.root.key == "i3r2" => Some(post),
+                    _ => None,
+                })
+                .expect("the shared reply is a post");
+            let said = copy.replied_in.as_ref().expect("it names its thread");
+            assert_eq!(said.root_id, "i3");
+            assert!(said.preview.starts_with("Customers report"));
+        });
     }
 
     #[gpui_kit::test]
@@ -898,8 +1071,8 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Vec::new(), &[], None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );
@@ -934,8 +1107,8 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Vec::new(), &[], None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );
@@ -971,8 +1144,8 @@ mod tests {
                 let loaded = view.load_draft(
                     "an answer",
                     &[],
-                    (Vec::new(), &[]),
-                    (Some(reply.as_str()), None),
+                    (Vec::new(), &[], None),
+                    (Some(reply.as_str()), None, Default::default()),
                     window,
                     cx,
                 );
@@ -1031,20 +1204,16 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn escape_cancels_a_new_post_before_it_closes_the_pane(cx: &mut TestAppContext) {
+    fn escape_closes_the_pane_because_a_threads_channel_has_no_post_card_to_cancel(
+        cx: &mut TestAppContext,
+    ) {
         let s = setup(cx);
         let root = s.answered.clone();
         cx.update_window(s.window, |_, window, cx| {
             s.view.update(cx, |view, cx| {
                 view.open_new_post(window, cx);
                 view.open_thread(root, window, cx);
-                assert!(view.new_post_open);
-                assert!(view.on_escape(window, cx));
                 assert!(!view.new_post_open);
-                assert!(
-                    view.thread_pane.is_some(),
-                    "the pane waits for the next Esc"
-                );
                 assert!(view.on_escape(window, cx));
                 assert!(view.thread_pane.is_none());
             });
@@ -1321,6 +1490,148 @@ mod tests {
             assert_eq!(text(&channel, cx), None);
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn send_to_is_a_choice_only_in_a_chat_with_threads_and_for_one_message(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let open = |selection: Selection, root: &str, cx: &mut TestAppContext| {
+            s.app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.select(selection, cx)
+            });
+            cx.run_until_parked();
+            cx.update_window(s.window, |_, window, cx| {
+                s.view
+                    .update(cx, |view, cx| view.open_thread(root.into(), window, cx));
+            })
+            .unwrap();
+            pane_of(&s.view, cx)
+        };
+        let channel = open(Selection::Channel(CHANNEL.into()), &s.answered, cx);
+        channel.read_with(cx, |pane, cx| assert!(!pane.can_share_in_main(cx)));
+
+        let pane = open(Selection::Chat("demo-chat-atlas".into()), "u2", cx);
+        pane.read_with(cx, |pane, cx| assert!(pane.can_share_in_main(cx)));
+        let set_threaded = |threaded, cx: &mut TestAppContext| {
+            s.app.update(cx, |state, _| {
+                for chat in &mut state.sidebar.chats {
+                    chat.threaded = threaded;
+                }
+            })
+        };
+        set_threaded(Some(false), cx);
+        pane.read_with(cx, |pane, cx| assert!(!pane.can_share_in_main(cx)));
+        set_threaded(Some(true), cx);
+        let composer = pane.read_with(cx, |pane, _| pane.composer.clone());
+        cx.update_window(s.window, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("for everybody", window, cx);
+                composer.set_share_in_main(true, cx);
+                assert!(composer.unsent(cx).unwrap().share_in_main);
+                composer.submit_current(window, cx);
+                assert!(!composer.shares_in_main(), "the next one is for the thread");
+            })
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_new_reply_marks_its_thread_in_a_chat_until_the_thread_was_open(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-atlas";
+        let s = setup(cx);
+        let is_new = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            s.view.read_with(cx, |view, _| {
+                let rows = view.rows.borrow();
+                rows.iter()
+                    .find_map(|row| match row {
+                        Row::Message(message) if message.key == "u2" => message.thread.as_ref(),
+                        _ => None,
+                    })
+                    .expect("the thread")
+                    .is_new
+            })
+        };
+        let reply = |minute, cx: &mut TestAppContext| {
+            let mut record = s.app.read_with(cx, |state, _| {
+                let found = state.store.messages_by_id(CHAT, &["u2-r3".to_owned()]);
+                found.unwrap().remove("u2-r3").unwrap()
+            });
+            record.message_id = format!("late-{minute}");
+            record.created_at += chrono::Duration::minutes(minute);
+            s.app.update(cx, |state, _| {
+                state.store.upsert_messages(&[record]).unwrap();
+            });
+            s.view.update(cx, |view, cx| view.rebuild(false, cx));
+        };
+        s.app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            state.select(Selection::Chat(CHAT.into()), cx)
+        });
+        assert!(is_new(cx), "Mara replied after I read the chat");
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("u2".into(), window, cx));
+        })
+        .unwrap();
+        assert!(!is_new(cx), "the thread is open");
+        reply(60, cx);
+        assert!(!is_new(cx), "the reply shows in the open thread");
+        s.view
+            .update(cx, |view, cx| view.close_thread_pane(None, cx));
+        s.view.update(cx, |view, cx| view.rebuild(false, cx));
+        assert!(!is_new(cx), "it was read there");
+        reply(61, cx);
+        assert!(is_new(cx), "this one came after the thread was closed");
+
+        // A jump to an old message shows a part of the chat, here without the replies.
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                for row in view.rows.borrow_mut().iter_mut() {
+                    if let Row::Message(message) = row {
+                        message.thread = None;
+                    }
+                }
+                view.open_thread("u2".into(), window, cx);
+                view.close_thread_pane(None, cx);
+                view.rebuild(false, cx);
+            });
+        })
+        .unwrap();
+        assert!(!is_new(cx), "the pane showed all replies");
+    }
+
+    #[gpui_kit::test]
+    fn the_new_line_goes_to_the_next_message_when_the_first_unread_is_in_a_thread(
+        cx: &mut TestAppContext,
+    ) {
+        const CHAT: &str = "demo-chat-atlas";
+        let s = setup(cx);
+        s.app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            state.select(Selection::Chat(CHAT.into()), cx)
+        });
+        cx.run_until_parked();
+        s.view.update(cx, |view, cx| {
+            let current = view.current.as_mut().unwrap();
+            current.first_unread = Some("u2-r3".into());
+            // The demo day has messages that are still to come in the morning.
+            current.opened_at = Utc::now() + chrono::Duration::days(1);
+            view.rebuild(false, cx);
+        });
+        cx.run_until_parked();
+        s.view.read_with(cx, |view, _| {
+            let rows = view.rows.borrow();
+            let marked: Vec<&str> = rows
+                .iter()
+                .filter(|row| matches!(row, Row::Message(message) if message.new_marker))
+                .map(Row::key)
+                .collect();
+            assert_eq!(marked, ["u3"]);
+        });
     }
 
     #[gpui_kit::test]

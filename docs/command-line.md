@@ -1,12 +1,21 @@
 # The `teams` command
 
-The Rusty Teams program is also a command line client. It asks the running app, so the app has to be open.
+The Rusty Teams program is also a command line client. It asks the running app. While the app is closed, it still reads [what the app stored](#while-the-app-is-closed).
 
 ```bash
 teams conversation list --kind meeting
+teams tab list "19:abc@thread.tacv2"
 teams message list "19:abc@thread.v2" --since 7d
 teams message search "release notes" --from Mara
 ```
+
+`teams file add CHANNEL PATH...` puts files into the files of a channel. It needs the right to write there and waits on a card above the chat list.
+
+`teams org list` shows the organizations of your account. `teams app report` writes the files for a bug report on this computer and shows the folder.
+
+`teams app quit` quits the app; during a call it asks in its window first (`asking`). `teams app update` restarts the app into an update that is ready (`installing`), otherwise the app looks for one and shows the result in its window (`checking`). Both need **App settings**.
+
+`teams app open CONVERSATION [MESSAGE]` shows a conversation in the app, which marks it as read.
 
 `teams --help` lists all commands, `teams message list --help` explains one.
 
@@ -38,6 +47,74 @@ Lists show 50 items, newest first. `--limit N` changes that, `--all` gets everyt
 
 Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
 
+## Saved and pinned messages
+
+```bash
+teams message list --saved
+teams message list "19:abc@thread.v2" --pinned -o json
+```
+
+`--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `teams message set CONVERSATION MESSAGE --saved on` saves one, `off` takes it off the list again, and `--followed on` tells you of new replies to a post in a channel; that needs **Organize my chat list** in Settings. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
+
+## Scheduled messages
+
+```bash
+teams message list --state scheduled
+```
+
+Shows what you scheduled in Teams, of all allowed conversations or of one, the next one first. `time` is when it goes out. `message get`, `edit` and `delete` do not work on these messages yet, so change them in the app.
+
+## Activity
+
+```bash
+teams activity list --unread
+teams activity set "ACTIVITY_ID" --read on
+```
+
+Mentions, reactions, replies and calls of the conversations you allowed, the newest first, as the app last got them. `set` needs **Organize my chat list**.
+
+## People and who is available
+
+```bash
+teams person search "ada"
+teams person get "PERSON_ID"
+teams presence get
+teams presence get "PERSON_ID" "PERSON_ID"
+teams member list "19:abc@thread.v2" --presence -o json | jq -r '.items[] | select(.availability == "Available") | .name'
+```
+
+Works for the members of a chat you allowed, not for channels. `availability` is empty for people whose status Teams does not tell.
+
+`person get` shows what the profile card shows: mail address, phone, job, manager, time zone, status message and automatic reply. `person get me` is you. `person set ID --followed on` tells you when somebody is available, `--speed-dial on` puts them on your speed dial; both stay in the app and need **Organize my chat list**. `person search`, `person get` and `presence get` know only the people in chats you allowed, not everybody in your organization. `chat_id` is your chat with that person, when you allowed it. `presence get` without a person is your own status.
+
+```bash
+teams presence set --status dnd --message "In focus time" --for 2h
+teams presence set --location office
+teams presence clear
+```
+
+These need **Set my status** in Settings. Others see your status, so each change waits on a card above the chat list, also when the review of messages is off. `--status` takes `available`, `busy`, `dnd`, `brb`, `away` or `offline`. `--for` counts from the moment you confirm. A place counts for today. `clear` goes back to the automatic status and removes the message and the place.
+
+```bash
+teams absence get
+teams absence set --reply "Back on Monday" --external-reply "I am away until Monday" --until 2027-01-04
+teams absence clear
+```
+
+These are your automatic replies in Teams and Outlook, with the same setting and the same card. Without `--external-reply` nobody outside your organization gets one. Whether all external senders or only your contacts get it stays as you set it in the app. Without `--until` the replies go out until you turn them off.
+
+## Without a window
+
+`teams --no-window` starts the app for a computer that is always on, also one without a screen. Sign in once with a window before. The commands and MCP work as usual, but whatever needs your confirmation or a window is refused with exit code 3. Nothing rings there, and your status is not touched. `teams app quit` ends it.
+
+## While the app is closed
+
+These commands then read what the app stored last: `conversation list` and `get`, `message list`, `get` and `search`, `team list`, `member list`, `folder list`, `tab list`, `file list`, `person search` and `recording list`. The choice of chats and channels in the settings holds as always.
+
+- Nothing newer is in it, and nothing older than the app has loaded. One line on the error output says so, and `json` has `"offline": true`.
+- Everything else ends with code 3, also `--saved`, `--pinned` and `--state scheduled`.
+- The command changes nothing in the data of the app. After an update of the app, start it once first.
+
 ## Exit codes
 
 | Code | Meaning | What to do |
@@ -45,7 +122,7 @@ Times are RFC 3339, a date (`2026-12-24`), or `24h` and `7d` for that long ago.
 | 0 | Done | |
 | 1 | Unexpected error | Report it |
 | 2 | Wrong arguments, or the target file exists | Fix the command |
-| 3 | App closed, local access off, or an older version still runs | `teams app status` |
+| 3 | App closed (for commands that need it), local access off, not signed in, no window there, or an older version still runs | `teams app status` |
 | 4 | Not found or not allowed | Check the id and the settings |
 | 5 | Teams or the network failed | Try again |
 | 6 | Not done: discarded, changes requested, outdated, replaced by a newer draft or refused by Teams | Read `state` and `feedback` in the output |
@@ -58,14 +135,51 @@ With `json` and `jsonl` an error is one object on the error output: `{"error": {
 ```bash
 teams message send "19:abc@thread.v2" "The build is **green**"
 tail -n 20 build.log | teams message send "19:abc@thread.v2" - --timeout 10m
+teams message send "19:abc@thread.v2" "Good morning" --at +12h
+teams message send "19:abc@thread.v2" "The server is down" --importance important
+teams gif search party --limit 5
+teams message send "19:abc@thread.v2" --gif "https://media1.giphy.com/media/abc/giphy.gif"
+teams message forward "19:abc@thread.v2" 1700000000000 --to "19:def@thread.v2" --comment "FYI"
 teams reaction add "19:abc@thread.v2" 1700000000000 👍
 ```
 
 Turn on **Write messages and reactions** in Settings first. With **Review before sending** on, the command shows a draft in the app and waits for your decision. `--timeout 10m` stops waiting, `--no-wait` does not wait at all. The draft stays in the app in both cases.
 
-Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
+Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `--at` lets Teams send the message later, at most 7 days ahead and only with text; exit code 0 then means that Teams keeps it. `message forward` needs write access to the chat it goes to, and the review shows there. Channels cannot be the target.
+
+`message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
+
+## Organize your chat list
+
+```bash
+teams folder list
+teams folder create "Release"
+teams conversation set "19:abc@thread.v2" --folder "FOLDER_ID"
+teams conversation set "19:abc@thread.v2" --pinned on
+teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
+while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
+```
+
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
+
+`conversation set ID --read off` marks a chat as unread, `message set ID MESSAGE --read off` from that message on. `conversation set ID --read on` works for channels only: in a chat the others could see that you read it, so open it in the app.
+
+`draft get ID` shows what you typed in a conversation and did not send, `draft set ID TEXT` puts a text in the compose box and `draft delete ID` empties it. Nothing is sent. `get` returns plain text, and `has_more` when the draft also has pictures, files, a quote or a subject. `set` refuses to replace such a draft.
+
+## Change a group chat
+
+```bash
+teams conversation create --member "PERSON_ID" "PERSON_ID" --title "Release 43"
+teams conversation set "19:abc@thread.v2" --title "Release 43"
+teams member add "19:abc@thread.v2" "PERSON_ID" "PERSON_ID"
+teams member remove "19:abc@thread.v2" "PERSON_ID"
+teams message set "19:abc@thread.v2" "MESSAGE_ID" --pinned on
+teams conversation leave "19:abc@thread.v2"
+```
+
+Turn on **Change group chats** in Settings first. The others in the chat notice these changes, so each one waits on a card in that chat (a new chat on one above the chat list), also when the review of messages is off. The command waits for your answer as `message send` does, with `--no-wait` and `--timeout`. A change that still waits is gone when the app closes. `conversation clear` removes the messages of a chat so far, for you only and for good. New people do not see the earlier messages, and you can add only people from chats you allowed (`person search` shows their ids).
 
 ## Calendar and events
 
@@ -73,11 +187,87 @@ Exit code 0 means that you accepted it. For a message the command then waits up 
 teams meeting list --until +2d
 teams availability list mara@example.com jonas@example.com --since 2026-12-28 --until 2026-12-29
 teams meeting create "Release sync" --start 2026-12-28T10:00:00+01:00 --end 2026-12-28T10:30:00+01:00 --invite mara@example.com
+teams recording list "19:meeting_abc@thread.v2"
 teams transcript get "19:meeting_abc@thread.v2"
+teams attendance get "19:meeting_abc@thread.v2"
 teams event watch -o jsonl --type new_message | jq -r '.preview'
 ```
 
-Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript. `meeting create` waits for your review like a message. `event watch` runs until you stop it and shows only what happens from then on.
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
+
+`meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**, as do `meeting delete ID` and `meeting forward ID --to EMAIL...`, which wait on the same card. `meeting set ID` changes the title, time, place or text of a meeting you organize or invites more people; of a series it changes only that one. `meeting set ID --option NAME=VALUE...` changes the Teams options of a meeting you organize, of a series for all of them: `lobby` (`everyone`, `trusted`, `org`, `org-no-guests`, `invited`, `me`), `present` (`everyone`, `org`, `me`), `chat` (`on`, `meeting`, `off`), and `mic`, `camera`, `reactions`, `record` (`on`, `off`). It waits on the same card, and `meeting get ID` shows what is set now. `meeting set ID --category NAME...` colors a meeting in your own calendar; nobody else sees it, so it is done at once. Deleting a meeting you organize cancels it for everybody; deleting another one removes it from your calendar only. `calendar list` shows the other calendars of your mailbox and those of your groups, and `meeting list --calendar ID` what is in one of them. `calendar set ID --shown on|off` ticks one in the app's calendar or unticks it, which only you see; it also needs **Organize my chat list**. `meeting get ID` shows the people and the text and needs **Calendar details**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
+
+`event watch` runs until you stop it and shows only what happens from then on.
+
+## Calls
+
+```bash
+teams call list --missed
+teams call get
+teams call set --mic off --camera off
+teams call leave
+teams call decline
+teams call join "https://teams.microsoft.com/meet/123?p=abc"
+teams call start "19:abc@thread.v2"
+```
+
+Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
+
+```bash
+teams participant list
+teams participant admit --everyone
+teams participant set --everyone --muted on
+teams participant set "8:orgid:..." --spotlight on --role presenter
+teams participant add "8:orgid:..."
+```
+
+These are about the call that runs now. `list` answers at once, everything else waits on a card in the app, because others in the call notice it. A card does nothing any more when the call has ended, or when a person on it has left or was admitted meanwhile; the result is `stale` then. `done` means that the call has got the request; if Teams refuses it, the app shows that in its window. To a call of two you add one person at a time.
+
+```bash
+teams share list
+teams share start "window:1234" --sound
+teams share stop
+```
+
+`share list` shows the screens and windows of this computer. `share start` waits on a card that names the call, the window and the sound. The sound counts for this share only, your choice in the app stays. When the window was closed or has another title by then, or the call is on hold, nothing is shared and the result is `stale`. On Wayland the list has only `screen` and `window`, and your system asks which one after the card. `share stop` runs at once.
+
+## Agents and their runs
+
+```bash
+teams agent list
+teams run list --running
+teams run get 7
+teams run stop 7
+teams run start answer "19:abc@thread.v2" "MESSAGE_ID"
+```
+
+Turn on **Agent runs** in Settings first. `run list` shows the runs about conversations you allowed, the newest first, and `run get` also what the agent answered. `run stop` works at once. `run start` takes the `id` of an action from `agent list` and opens the dialog for this message in the app, where you start the agent yourself.
+
+## Settings of this device
+
+```bash
+teams setting list
+teams setting set all_off on
+teams setting set corner top_left
+teams setting set theme light
+teams setting set language de
+teams setting set zoom 110
+teams setting set clock 24h
+```
+
+Turn on **App settings** in Settings first. The command reads and changes notifications, sounds, ringtones and the tray, and these, at once. A switch is `on` or `off`. What the command itself may do is not among them.
+
+| Key | Values |
+|---|---|
+| `theme` | `system`, `light`, `dark`, `contrast` |
+| `color_scheme` | `rusty-teams`, `teams` or the id of a scheme of yours |
+| `zoom` | A step of the app in percent: `50`, `67`, `75`, `80`, `90`, `100`, `110`, `125`, `150`, `175`, `200`, `250`, `300`, `400` |
+| `font` | `teams` or `system`, on Linux only |
+| `language` | `auto` or a code such as `de` |
+| `region` | `auto` or a country code such as `CH` |
+| `clock` | `auto`, `24h`, `12h` |
+| `first_day` | `auto`, `monday`, `sunday`, `saturday` |
+| `spellcheck`, `markdown`, `actions_on_right_click`, `app_bar_auto_collapse` | `on`, `off` |
 
 ## Export a chat with its pictures and files
 

@@ -690,6 +690,13 @@ impl NewChatDraft {
         self.on_query_changed(cx);
     }
 
+    /// Starts with this search, as if it had been typed.
+    pub fn search_for(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        self.on_query_changed(cx);
+    }
+
     pub fn focus_query(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |input, cx| input.focus(window, cx));
     }

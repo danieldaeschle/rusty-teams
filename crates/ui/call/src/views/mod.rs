@@ -1,4 +1,5 @@
 mod call_banner;
+pub mod call_breakout;
 pub mod call_control_fold;
 pub mod call_end_view;
 pub mod call_extras;
@@ -22,6 +23,7 @@ pub mod call_view;
 pub mod call_view_menu;
 pub mod call_window;
 pub mod calls_page;
+pub mod hand_badge;
 pub mod prejoin_view;
 pub mod share_bar;
 pub mod share_panel;

@@ -1,0 +1,40 @@
+# Compiles the Windows setup program around a small test program, installs and removes it
+# (a few minutes, no Rust build). build.yml packs the real app.
+name: Windows setup
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/windows-setup.yml", "packaging/windows/**"]
+  pull_request:
+    paths: [".github/workflows/windows-setup.yml", "packaging/windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Install and remove
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compile
+        shell: pwsh
+        run: |
+          'fn main() { std::thread::sleep(std::time::Duration::from_secs(600)); }' | Set-Content "$env:RUNNER_TEMP\teams.rs"
+          rustc "$env:RUNNER_TEMP\teams.rs" -o "$env:RUNNER_TEMP\teams.exe"
+          foreach ($arch in 'arm64', 'amd64') {
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=0.0.1-test.1" "/DArch=$arch" "/DBinary=$env:RUNNER_TEMP\teams.exe" "/O$env:RUNNER_TEMP\setup" packaging\windows\rusty-teams.iss
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Install and remove
+        shell: pwsh
+        run: packaging\windows\setup-test.ps1 "$env:RUNNER_TEMP\setup\rusty-teams-0.0.1-test.1-windows-amd64-setup.exe"

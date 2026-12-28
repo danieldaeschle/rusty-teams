@@ -354,6 +354,117 @@ impl Composer {
         self.app
             .update(cx, |state, cx| state.add_spellcheck_word(&word, cx));
     }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn apply_macos_typing_aid(
+        &mut self,
+        typed: Option<char>,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::spellcheck::macos;
+
+        if !typed.is_some_and(macos::is_boundary) {
+            return;
+        }
+        if self.popup_is_open()
+            || self.mention_is_pending()
+            || self.is_composing(window, cx)
+            || self.undone_value.as_deref() == Some(self.draft.text())
+            || self.draft.in_code(cursor)
+        {
+            return;
+        }
+        let unchecked = self.unchecked_ranges(cx);
+        let Some((range, replacement)) =
+            run_macos_typing_aid(self.draft.text(), cursor, &unchecked, &self.app, cx)
+        else {
+            return;
+        };
+        let before = self.draft.clone();
+        let new_cursor = cursor + replacement.len() - range.len();
+        self.draft.replace(range, &replacement);
+        self.finish_conversion(before, new_cursor, window, cx);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_macos_typing_aid(
+    text: &str,
+    cursor: usize,
+    unchecked: &[Range<usize>],
+    app: &Entity<crate::app_state::AppState>,
+    cx: &App,
+) -> Option<(Range<usize>, String)> {
+    use crate::spellcheck::macos;
+
+    let settings = macos::system_settings();
+    if !settings.autocorrect
+        && !settings.auto_capitalize
+        && !settings.double_space_period
+        && !settings.text_replacements
+    {
+        return None;
+    }
+    let replacements = settings
+        .text_replacements
+        .then(macos::system_text_replacements);
+    let empty_replacements;
+    let replacements = match replacements.as_deref() {
+        Some(loaded) => loaded,
+        None => {
+            empty_replacements = macos::TextReplacements::default();
+            &empty_replacements
+        }
+    };
+    let spellcheck = &app.read(cx).spellcheck;
+    macos::substitute(
+        text,
+        cursor,
+        unchecked,
+        &spellcheck.own_words,
+        spellcheck.enabled,
+        settings,
+        replacements,
+        macos::correction,
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn apply_macos_input_typing_aid(
+    input: &Entity<gpui_kit::component::input::InputState>,
+    previous: &mut String,
+    app: &Entity<crate::app_state::AppState>,
+    window: &mut Window,
+    cx: &mut Context<Composer>,
+) {
+    use crate::spellcheck::macos;
+
+    let (value, cursor, composing) = input.update(cx, |state, cx| {
+        (
+            state.value().to_string(),
+            state.cursor(),
+            state.marked_text_range(window, cx).is_some(),
+        )
+    });
+    let before = std::mem::replace(previous, value.clone());
+    if composing {
+        return;
+    }
+    let typed = crate::emoji::typed_char(&before, &value, cursor);
+    if !typed.is_some_and(macos::is_boundary) {
+        return;
+    }
+    let Some((range, replacement)) = run_macos_typing_aid(&value, cursor, &[], app, cx) else {
+        return;
+    };
+    let new_cursor = cursor + replacement.len() - range.len();
+    previous.replace_range(range.clone(), &replacement);
+    input.update(cx, |state, cx| {
+        state.apply_edits(&[(range, replacement)], window, cx);
+        state.set_selected_range(new_cursor..new_cursor, cx);
+    });
 }
 
 #[cfg(test)]

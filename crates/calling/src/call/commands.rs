@@ -1461,6 +1461,55 @@ pub(super) async fn on_command(
                 timeline,
             );
         }
+        Some(CallCommand::Merge {
+            callee,
+            replaces,
+            group_thread,
+        }) => {
+            let thread = group_thread.or_else(|| s.meeting_chat.clone());
+            let invitee = Invitee {
+                callee,
+                participant_id: uuid::Uuid::new_v4().to_string(),
+                replaces: Some(replaces),
+            };
+            let result = s
+                .remote
+                .signaling
+                .add_invitees(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &[invitee],
+                    thread.as_deref(),
+                    s.meeting_target.as_ref(),
+                    &s.links,
+                )
+                .await;
+            match result {
+                Ok(status) => {
+                    timeline.record("merge calls", format!("status {status}"));
+                    s.merge_pending = true;
+                }
+                Err(error) => {
+                    timeline.record("merge calls failed", error.to_string());
+                    control.send(CallUpdate::MergeResult { succeeded: false });
+                }
+            }
+        }
+        Some(CallCommand::BreakoutRooms(request)) => {
+            let Some(target) = s.meeting_target.clone() else {
+                control.send(CallUpdate::BreakoutRooms(Err(
+                    "Only a meeting has breakout rooms".to_owned(),
+                )));
+                return Ok(DriveStep::Next);
+            };
+            let session = inner.session.clone();
+            let updates = control.updates();
+            tokio::spawn(async move {
+                let rooms = breakout_rooms::run(&session, &target, &request).await;
+                let rooms = rooms.map_err(|error| error.to_string());
+                let _ = updates.send(CallUpdate::BreakoutRooms(rooms));
+            });
+        }
         Some(CallCommand::LoadMeetingOptions) => {
             let update = match &s.meeting_target {
                 Some(target) => meeting_options::fetch(&inner.session, target)
@@ -1654,8 +1703,9 @@ pub(super) async fn on_command(
             if cleared_switch {
                 s.switch_held = false;
             }
-            if !s.remote_set {
-                if !hold && (cleared_switch || s.hold_requested == Some(true)) {
+            // A hold asked for this early stays requested until the other side has answered.
+            if !s.remote_set && !hold {
+                if cleared_switch || s.hold_requested == Some(true) {
                     s.hold_requested = None;
                     mic_start::silence_sent_audio(s, live, control);
                     settle_direct_hold(s, control);

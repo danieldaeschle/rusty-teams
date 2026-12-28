@@ -644,6 +644,40 @@ async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
     );
 }
 #[tokio::test]
+async fn create_team_sends_the_trimmed_name_and_refreshes_the_list() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    let mut events = engine.subscribe();
+    let created = engine
+        .create_team(
+            "  Planning ",
+            " Roadmap ",
+            chatsvc::TeamPrivacy::Public,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        created,
+        chatsvc::CreateTeamOutcome::Created { .. }
+    ));
+    assert_eq!(
+        source.calls.lock().unwrap()[0],
+        "create team Planning 'Roadmap' Public true"
+    );
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| event == CoreEvent::SidebarChanged)
+    );
+    assert!(
+        engine
+            .create_team("   ", "", chatsvc::TeamPrivacy::Private, false)
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
 async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description() {
     let fake = Arc::new(Fake::default());
     let source = FakeFolders::new();
@@ -897,4 +931,321 @@ async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
         engine.fill_channel(CHANNEL).await.unwrap();
         assert_eq!(cached(), 60);
     }
+}
+
+/// The team's General channel, which is not the channel under test: the feed takes the team's
+/// thread id and the channel id, and the two must not be mixed up.
+const GENERAL: &str = "19:general@thread.tacv2";
+
+/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
+fn make_threaded(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: GENERAL.into(),
+            team_id: "team-1".into(),
+            name: "General".into(),
+            membership_type: Some("standard".into()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let layout = |channel_id: &str, general, threaded| store::ChannelLayoutRecord {
+        channel_id: channel_id.into(),
+        general,
+        hidden: false,
+        tabs: Vec::new(),
+        notifications: store::ChannelNotifications::default(),
+        substrate_group_id: None,
+        threaded,
+        external_members: false,
+    };
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            team_id: "team-1".into(),
+            copy_blocked: false,
+            hidden: false,
+            rights: store::TeamRights::default(),
+            channels: vec![layout(GENERAL, true, false), layout(CHANNEL, false, true)],
+        }])
+        .unwrap();
+}
+
+fn feed_calls(fake: &Fake) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|call| call.starts_with("channel_feed"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_reply_the_feed_names_as_shared_is_marked_by_its_id_in_a_threads_channel() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        engine.store().shared_reply_ids(CHANNEL).unwrap(),
+        ["r0030-0".to_owned()].into_iter().collect()
+    );
+    assert!(
+        fake.calls()
+            .contains(&format!("channel_feed {GENERAL} {CHANNEL}")),
+        "the feed is asked with the team's thread id first and the channel second"
+    );
+    // The view hears of it, so it builds the post.
+    let mut changed = false;
+    while let Ok(event) = events.try_recv() {
+        changed |= event
+            == CoreEvent::MessagesChanged {
+                conversation_id: CHANNEL.to_owned(),
+            };
+    }
+    assert!(changed);
+}
+
+#[tokio::test]
+async fn a_failed_feed_keeps_what_is_known_and_the_sync_still_succeeds() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 1);
+    let marked = || engine.store().shared_reply_ids(CHANNEL).unwrap();
+    assert_eq!(marked().len(), 1);
+
+    // A read that fails is tried, and the sync still brings the new reply.
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "the failing read was tried");
+    assert_eq!(delta.added.len(), 1, "the reply arrived all the same");
+    assert_eq!(marked().len(), 1, "what was known is kept");
+
+    // A feed that no longer names the reply does not take its mark away.
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 3).replies[2].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 3);
+    assert_eq!(marked().len(), 1);
+}
+
+#[tokio::test]
+async fn the_feed_is_not_read_for_a_posts_channel() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.feed_shared_replies.lock().unwrap() = Some(vec!["r0030-0".to_owned()]);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 0, "a Posts channel never asks");
+    assert!(engine.store().shared_reply_ids(CHANNEL).unwrap().is_empty());
+    assert!(engine.store().thread_states(CHANNEL).unwrap().is_empty());
+}
+
+/// The first page of the channel holds no post, so a sync cannot bring a reply by itself and only
+/// the feed can make the view hear of something.
+fn without_bootstrap_reply(fake: &Fake) {
+    *fake.channel_pages.lock().unwrap() = vec![Vec::new()];
+}
+
+fn thread_state(root: &str, follow: chatsvc::FeedFollow) -> chatsvc::ThreadState {
+    chatsvc::ThreadState {
+        root_id: root.to_owned(),
+        follow,
+        seen_reply_id: Some(70),
+        unread_after: Some(60),
+    }
+}
+
+#[tokio::test]
+async fn the_first_sync_of_a_threads_channel_reads_the_feed_once_even_without_a_reply() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 1, "the first open asks");
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        feed_calls(&fake),
+        1,
+        "a sync without a reply does not ask again"
+    );
+    *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 1).replies[0].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "a reply does");
+}
+
+#[tokio::test]
+async fn a_feed_that_failed_is_read_again_by_the_next_sync_without_a_reply() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    make_threaded(&engine);
+    *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        feed_calls(&fake),
+        1,
+        "the read failed: the fake has no feed"
+    );
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "tried again");
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "and done");
+}
+
+#[tokio::test]
+async fn the_state_of_the_threads_in_the_feed_is_stored_replaced_and_announced() {
+    use chatsvc::FeedFollow;
+    use chatsvc::PostFollowState::{ExplicitFollow, ImplicitFollow};
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() = vec![
+        thread_state("1100", FeedFollow::State(ImplicitFollow)),
+        thread_state("1200", FeedFollow::Unknown),
+    ];
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].root_id, "1100");
+    assert_eq!(stored[0].follow, Some(2));
+    assert_eq!(stored[0].unread_after, Some(60));
+    assert_eq!(stored[1].follow, None);
+    let mut announced = false;
+    while let Ok(event) = events.try_recv() {
+        announced |= event
+            == CoreEvent::MessagesChanged {
+                conversation_id: CHANNEL.to_owned(),
+            };
+    }
+    assert!(announced, "the view hears of new thread state");
+
+    // The next read replaces a thread's state and leaves one that is not on the page alone.
+    *fake.feed_threads.lock().unwrap() =
+        vec![thread_state("1100", FeedFollow::State(ExplicitFollow))];
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(stored.len(), 2, "1200 is not on the page and is kept");
+    assert_eq!(stored[0].follow, Some(1));
+}
+
+#[tokio::test]
+async fn a_failed_feed_keeps_the_thread_state_that_is_known() {
+    use chatsvc::FeedFollow;
+    use chatsvc::PostFollowState::ImplicitFollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() =
+        vec![thread_state("1100", FeedFollow::State(ImplicitFollow))];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unchanged_feed_does_not_announce_again_and_a_follow_the_feed_leaves_out_is_kept() {
+    use chatsvc::FeedFollow;
+    use chatsvc::PostFollowState::ExplicitUnfollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() =
+        vec![thread_state("1100", FeedFollow::State(ExplicitUnfollow))];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let count = |events: &mut tokio::sync::broadcast::Receiver<CoreEvent>| {
+        let mut changes = 0;
+        while let Ok(event) = events.try_recv() {
+            changes += usize::from(
+                event
+                    == CoreEvent::MessagesChanged {
+                        conversation_id: CHANNEL.to_owned(),
+                    },
+            );
+        }
+        changes
+    };
+    let mut events = engine.subscribe();
+
+    // A sync with a reply while the feed fails: what the reply announces by itself.
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let alone = count(&mut events);
+
+    // The same with a feed that repeats the thread but makes no statement about following.
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() = vec![thread_state("1100", FeedFollow::Unknown)];
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 3).replies[2].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let with_feed = count(&mut events);
+
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(stored[0].follow, Some(3), "the unfollow is not forgotten");
+    assert_eq!(
+        with_feed, alone,
+        "an unchanged feed announces nothing of its own"
+    );
+}
+
+#[tokio::test]
+async fn a_feed_that_fails_after_a_good_read_is_read_again_by_a_sync_without_a_reply() {
+    use chatsvc::FeedFollow;
+    use chatsvc::PostFollowState::ImplicitFollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    make_threaded(&engine);
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() =
+        vec![thread_state("1100", FeedFollow::State(ImplicitFollow))];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 1);
+
+    // The next sync brings a reply and the feed fails: the state stays as it was.
+    *fake.feed_shared_replies.lock().unwrap() = None;
+    *fake.delta_items.lock().unwrap() = vec![thread(30, 30, 2).replies[1].clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 2, "the reply made it ask, and it failed");
+
+    // A sync after that brings nothing, and the feed is asked again because the last read failed.
+    *fake.delta_items.lock().unwrap() = Vec::new();
+    *fake.feed_shared_replies.lock().unwrap() = Some(Vec::new());
+    *fake.feed_threads.lock().unwrap() = vec![chatsvc::ThreadState {
+        unread_after: Some(99),
+        ..thread_state("1100", FeedFollow::State(ImplicitFollow))
+    }];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(feed_calls(&fake), 3, "read again without a reply");
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(
+        stored[0].unread_after,
+        Some(99),
+        "and the new state is stored"
+    );
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        feed_calls(&fake),
+        3,
+        "once it worked, a sync without a reply leaves it"
+    );
 }

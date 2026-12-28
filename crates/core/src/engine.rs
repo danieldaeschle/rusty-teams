@@ -2,11 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
+use chatsvc::{ChatApp, ConversationRef, ConversationState, TrouterEndpoint};
 use chrono::{DateTime, Duration, Utc};
 use graph::{DriveFolder, Graph, MESSAGE_PAGE_SIZE, Message};
 use store::{
-    ImageFileCache, MessageChanges, MessageImportance, MessageRecord, Sidebar, Store, SyncState,
+    ChatRecord, ImageFileCache, MessageChanges, MessageImportance, MessageRecord, Sidebar, Store,
+    SyncState,
 };
 use tokio::sync::{OnceCell, broadcast};
 
@@ -159,6 +160,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
     pub(crate) presence_subscribing: tokio::sync::Mutex<()>,
     pub(crate) avatars_in_flight: Mutex<HashSet<String>>,
+    /// Threads channels whose feed was read since the app started: the first sync of the others
+    /// reads it even when no reply came, and so does the one after a read that failed.
+    pub(crate) feed_read: Mutex<HashSet<String>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -166,7 +170,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Apart from the chats: their listing is another request and may lag behind chatsvc.
     pub(crate) confirmed_channel_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
-    pub(crate) image_files: Option<ImageFileCache>,
+    pub(crate) image_files: Option<Arc<ImageFileCache>>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
     pub(crate) mention_cache: MentionCache,
     preview_changed: AtomicBool,
@@ -240,6 +244,7 @@ impl<R: Remote> SyncEngine<R> {
             presence_endpoint: Mutex::new(None),
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
+            feed_read: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),
@@ -403,14 +408,33 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn refresh_thread(&self, conversation_id: &str, root_id: &str) -> Result<Delta> {
-        let Conversation::Channel { team_id } = self.resolve(conversation_id).await? else {
-            return Err(Error::Unsupported("refreshing a thread of a chat"));
+        let delta = match self.resolve(conversation_id).await? {
+            Conversation::Channel { team_id } => {
+                self.refresh_channel_thread(&team_id, conversation_id, root_id)
+                    .await?
+            }
+            Conversation::Chat => self.refresh_chat_thread(conversation_id, root_id).await?,
         };
-        let delta = self
-            .refresh_channel_thread(&team_id, conversation_id, root_id)
-            .await?;
         self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
+    }
+
+    /// A thread of a chat is a list of its own in the chat service, as one of a channel is.
+    async fn refresh_chat_thread(&self, chat_id: &str, root_id: &str) -> Result<Delta> {
+        let thread = ConversationRef::channel_reply(chat_id, root_id).conversation_id();
+        let page = self
+            .remote
+            .chat_messages(&thread, None, self.config.page_size)
+            .await?;
+        let mut records: Vec<MessageRecord> = page
+            .items
+            .iter()
+            .filter_map(|message| message_record(chat_id, message))
+            .collect();
+        for record in &mut records {
+            record.reply_to_id = (record.message_id != root_id).then(|| root_id.to_owned());
+        }
+        self.ingest(chat_id, records)
     }
 
     pub async fn load_older(&self, conversation_id: &str) -> Result<Vec<MessageRecord>> {
@@ -522,17 +546,38 @@ impl<R: Remote> SyncEngine<R> {
         unread_count().map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX))
     }
 
-    pub fn unread_importance(&self, conversation_id: &str) -> MessageImportance {
-        let importance = || -> Result<MessageImportance> {
-            let Some(chat) = self.store.chat(conversation_id)?.filter(|chat| chat.unread) else {
-                return Ok(MessageImportance::Normal);
-            };
-            let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
+    /// [`Self::unread_count`] of each unread chat among `chats`, which come fresh from the store.
+    pub fn unread_counts(&self, chats: &[ChatRecord]) -> HashMap<String, u32> {
+        self.of_unread(chats, |chat, my_user_id| {
+            let cached = self
+                .store
+                .count_messages_after(&chat.id, chat.last_read_at, my_user_id)
+                .map_or(0, |count| count.max(1));
+            u32::try_from(cached).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// The importance of the last message of each unread chat among `chats`.
+    pub fn unread_importance(&self, chats: &[ChatRecord]) -> HashMap<String, MessageImportance> {
+        self.of_unread(chats, |chat, my_user_id| {
             self.store
-                .unread_last_message_importance(conversation_id, chat.last_read_at, &my_user_id)
-                .map_err(Into::into)
-        };
-        importance().unwrap_or_default()
+                .unread_last_message_importance(&chat.id, chat.last_read_at, my_user_id)
+                .unwrap_or_default()
+        })
+    }
+
+    fn of_unread<T>(
+        &self,
+        chats: &[ChatRecord],
+        value: impl Fn(&ChatRecord, &str) -> T,
+    ) -> HashMap<String, T> {
+        let my_user_id = self.store.meta(META_USER_ID).ok().flatten();
+        let my_user_id = my_user_id.unwrap_or_default();
+        chats
+            .iter()
+            .filter(|chat| chat.unread)
+            .map(|chat| (chat.id.clone(), value(chat, &my_user_id)))
+            .collect()
     }
 
     pub(crate) async fn my_user_id(&self) -> Result<String> {
@@ -573,6 +618,15 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// The tenant of the signed-in account, cached after the first lookup.
+    pub async fn followed_people(&self) -> Result<Vec<chatsvc::followed_people::FollowedContact>> {
+        self.remote.followed_people().await
+    }
+
+    pub async fn set_followed(&self, user_id: &str, follow: bool) -> Result<()> {
+        let tenant_id = self.my_tenant_id().await?;
+        self.remote.set_followed(user_id, &tenant_id, follow).await
+    }
+
     pub async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
@@ -630,8 +684,9 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(Conversation::Chat);
         }
         if let Some(channel) = self.store.channel(conversation_id)? {
+            let host = self.store.channel_host(conversation_id)?;
             return Ok(Conversation::Channel {
-                team_id: channel.team_id,
+                team_id: host.unwrap_or(channel.team_id),
             });
         }
         if self.store.chat(conversation_id)?.is_some() {

@@ -459,6 +459,15 @@ pub fn channel_badge(team: &SidebarTeam, channel_id: &str) -> Option<MentionBadg
 
 /// The collapsed team row sums personal mentions of every channel, the icons only of shown channels.
 pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
+    badge_without(team, expanded, &HashSet::new())
+}
+
+/// The badge of the team, without the personal mentions of the channels in `counted`.
+fn badge_without(
+    team: &SidebarTeam,
+    expanded: bool,
+    counted: &HashSet<&str>,
+) -> Option<MentionBadge> {
     if expanded || team.mentions.is_empty() || !team_has_unread(team) {
         return None;
     }
@@ -469,7 +478,9 @@ pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
         let Some(mentions) = team.mentions.get(&channel.id) else {
             continue;
         };
-        personal += mentions.personal;
+        if !counted.contains(channel.id.as_str()) {
+            personal += mentions.personal;
+        }
         if (!has_channel || !has_team) && channel_shown(team, &channel.id) {
             has_channel |= mentions.channel > 0;
             has_team |= mentions.team > 0;
@@ -484,6 +495,43 @@ pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
     } else {
         None
     }
+}
+
+/// The teams whose rows stand in the open section. The others are behind "Hidden teams".
+fn listed_teams(teams: &[SidebarTeam]) -> impl Iterator<Item = &SidebarTeam> {
+    teams
+        .iter()
+        .filter(|team| !team.hidden || team_hoisted(team))
+}
+
+pub fn teams_have_unread(teams: &[SidebarTeam]) -> bool {
+    listed_teams(teams).any(team_has_unread)
+}
+
+/// All listed teams together, for their closed section.
+pub fn teams_badge(teams: &[SidebarTeam]) -> Option<MentionBadge> {
+    let rank = |badge: &MentionBadge| match badge {
+        MentionBadge::Team => 0,
+        MentionBadge::Channel => 1,
+        MentionBadge::Count(_) => 2,
+    };
+    // A shared channel is listed under several teams and counts once.
+    let mut counted = HashSet::new();
+    listed_teams(teams)
+        .filter_map(|team| {
+            let badge = badge_without(team, false, &counted);
+            if matches!(badge, Some(MentionBadge::Count(_))) {
+                counted.extend(team.channels.iter().map(|channel| channel.id.as_str()));
+            }
+            badge
+        })
+        .reduce(|sum, badge| match (sum, badge) {
+            (MentionBadge::Count(sum), MentionBadge::Count(count)) => {
+                MentionBadge::Count(sum + count)
+            }
+            (sum, badge) if rank(&badge) > rank(&sum) => badge,
+            (sum, _) => sum,
+        })
 }
 
 pub fn channel_shows_unread(team: &SidebarTeam, channel: &ChannelRecord) -> bool {
@@ -1542,6 +1590,38 @@ mod tests {
         assert_eq!(team_badge(&icons_only, false), Some(MentionBadge::Team));
         let read = with_mentions(team("t", false, &["a"], &[]), &[("a", 1, 0, 0)]);
         assert_eq!(team_badge(&read, false), None);
+    }
+
+    #[test]
+    fn the_closed_section_sums_the_counts_of_the_listed_teams_and_prefers_them_to_icons() {
+        let unread = |hidden: bool, personal: u32, channel: u32, whole_team: u32| {
+            let entry = team("t", hidden, &["a"], &[]);
+            let mentions = [("a", personal, channel, whole_team)];
+            with_unread(with_mentions(entry, &mentions), &["a"])
+        };
+        assert_eq!(teams_badge(&[]), None);
+        let plain = [unread(false, 0, 0, 0)];
+        assert_eq!(teams_badge(&plain), None);
+        assert!(teams_have_unread(&plain));
+        let (count, channel, whole) = (
+            unread(false, 2, 0, 0),
+            unread(false, 0, 1, 0),
+            unread(false, 0, 0, 1),
+        );
+        let icons = [whole.clone(), channel.clone(), whole.clone()];
+        assert_eq!(teams_badge(&icons), Some(MentionBadge::Channel));
+        let other = with_unread(
+            with_mentions(team("u", false, &["b"], &[]), &[("b", 2, 0, 0)]),
+            &["b"],
+        );
+        let all = [channel, count.clone(), whole, other];
+        assert_eq!(teams_badge(&all), Some(MentionBadge::Count(4)));
+        let shared = [count.clone(), count];
+        assert_eq!(teams_badge(&shared), Some(MentionBadge::Count(2)));
+        // The open section would not show where it comes from.
+        let hidden = [unread(true, 0, 1, 0)];
+        assert_eq!(teams_badge(&hidden), None);
+        assert!(!teams_have_unread(&hidden));
     }
 
     #[test]

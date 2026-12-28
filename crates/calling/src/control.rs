@@ -5,6 +5,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::background::BackgroundChoice;
 use crate::breakout::BreakoutMove;
+use crate::breakout_rooms::{MeetingRooms, RoomsRequest};
 use crate::camera::CameraDevice;
 use crate::captions::{CaptionEntry, CaptionState};
 use crate::devices::{DeviceChoice, DeviceLists};
@@ -106,6 +107,13 @@ pub enum CallCommand {
         callees: Vec<Callee>,
         group_thread: Option<String>,
     },
+    /// Takes a person out of another call and into this one.
+    Merge {
+        callee: Callee,
+        replaces: Replacement,
+        group_thread: Option<String>,
+    },
+    BreakoutRooms(RoomsRequest),
     LoadMeetingOptions,
     SaveMeetingOptions(Vec<OptionWrite>),
     SetCaptions(bool),
@@ -222,8 +230,15 @@ pub enum CallUpdate {
     BreakoutRoom {
         main: MeetingTarget,
     },
+    /// What the service has after a request of the organizer.
+    BreakoutRooms(std::result::Result<MeetingRooms, String>),
+    /// The threads of the rooms that are open now.
+    OpenBreakoutRooms(Vec<String>),
     ReplacementLink(Replacement),
     TransferResult {
+        succeeded: bool,
+    },
+    MergeResult {
         succeeded: bool,
     },
     Capability(MeetingCapability),

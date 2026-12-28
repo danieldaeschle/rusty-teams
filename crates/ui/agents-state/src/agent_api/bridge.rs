@@ -15,13 +15,13 @@ use teams_core::CoreEvent;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::body::body_blocks;
-use super::extras::message_extras;
 use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
 use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};
 use crate::runtime;
+use mcp::extras::message_extras;
 
 const PREVIEW_CHARACTERS: usize = 200;
 const NEW_MESSAGE_BATCH: usize = 50;
@@ -109,8 +109,14 @@ fn entry(
     status: ProposalStatus,
     store: &Store,
 ) -> ProposalEntry {
+    let message_bodies = proposal
+        .messages
+        .iter()
+        .map(|text| Arc::new(body_blocks(text, &proposal.mentions)))
+        .collect();
     ProposalEntry {
         body: Arc::new(body_blocks(&proposal.text, &proposal.mentions)),
+        message_bodies,
         mention_labels: mention_labels(&proposal, store),
         proposal,
         images,
@@ -164,9 +170,15 @@ pub fn apply(
             reactions.remove(&(conversation_id, message_id));
         }
         UiEvent::MeetingProposalsChanged
+        | UiEvent::ChangeProposalsChanged
         | UiEvent::WakeupScheduled(_)
+        | UiEvent::FollowUpScheduled(_)
+        | UiEvent::MessageArrived { .. }
         | UiEvent::RevisionRequested(_)
-        | UiEvent::AgentListening { .. } => {}
+        | UiEvent::AgentListening { .. }
+        | UiEvent::NewChatDrafted(_)
+        | UiEvent::AppAsked { .. }
+        | UiEvent::TypedDraftChanged => {}
     }
 }
 

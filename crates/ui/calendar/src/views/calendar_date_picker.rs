@@ -21,6 +21,7 @@ pub struct DatePicker {
     month: NaiveDate,
     shown: Vec<NaiveDate>,
     first_day: Weekday,
+    show_week_numbers: bool,
     popover: WeakEntity<PopoverState>,
 }
 
@@ -30,6 +31,7 @@ impl DatePicker {
         shown: Vec<NaiveDate>,
         first_day: Weekday,
         month: NaiveDate,
+        show_week_numbers: bool,
         popover: WeakEntity<PopoverState>,
     ) -> Self {
         DatePicker {
@@ -37,6 +39,7 @@ impl DatePicker {
             month: first_of_month(month),
             shown,
             first_day,
+            show_week_numbers,
             popover,
         }
     }
@@ -74,6 +77,7 @@ impl Render for DatePicker {
             self.first_day,
             today,
             CELL_SIZE,
+            self.show_week_numbers,
             ..,
             Rc::new(move |date, window, cx| {
                 picker
@@ -96,6 +100,7 @@ pub fn date_picker_button(
     shown: Vec<NaiveDate>,
     first_day: Weekday,
     month: NaiveDate,
+    show_week_numbers: bool,
 ) -> AnyElement {
     let calendar_state = calendar_state.clone();
     let picker: Rc<RefCell<Option<Entity<DatePicker>>>> = Rc::default();
@@ -121,8 +126,16 @@ pub fn date_picker_button(
             }
             let popover = cx.entity().downgrade();
             let calendar_state = calendar_state.clone();
-            let created = cx
-                .new(|_| DatePicker::new(calendar_state, shown.clone(), first_day, month, popover));
+            let created = cx.new(|_| {
+                DatePicker::new(
+                    calendar_state,
+                    shown.clone(),
+                    first_day,
+                    month,
+                    show_week_numbers,
+                    popover,
+                )
+            });
             *picker.borrow_mut() = Some(created.clone());
             created
         })

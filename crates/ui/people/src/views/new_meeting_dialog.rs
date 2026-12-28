@@ -1,6 +1,9 @@
+use std::rc::Rc;
+
+use calling::OptionPicks;
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike as _, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -15,17 +18,18 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::meeting_option_picks::{EditPicks, option_picks_view};
 use super::meeting_print::MeetingPrint;
 use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
-use super::scheduler::{DAY_VIEW_WIDTH, Scheduler, TimeChanged};
+use super::scheduler::{DAY_VIEW_WIDTH, FormTimeFields, Scheduler, TimeChanged};
 use super::series_field::SeriesField;
 use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
 use crate::call::{
     FormValues, Invitee, MeetingEdit, all_day_window, default_window, draft_from_form, edit_for,
-    form_window, only_optional,
+    form_moments, form_window, only_optional,
 };
 use crate::external_browser;
 use crate::i18n::{tr, tr_with};
@@ -57,6 +61,7 @@ pub const SCHEDULER_TAG: &str = "new-meeting/scheduler";
 pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
 pub const RECURRING_TAG: &str = "new-meeting/recurring";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
+pub const MEETING_OPTIONS_TAG: &str = "new-meeting/meeting-options";
 pub const PRINT_TAG: &str = "new-meeting/print";
 pub const PRINT_ALL_TAG: &str = "new-meeting/print-all";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
@@ -69,6 +74,9 @@ struct MeetingForm {
     optional_shown: bool,
     date: Entity<DatePickerState>,
     start: Entity<TimeFieldState>,
+    end_date: Entity<DatePickerState>,
+    /// The date the end was last moved along with.
+    followed_date: NaiveDate,
     end: Entity<TimeFieldState>,
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
@@ -79,6 +87,10 @@ struct MeetingForm {
     show_as: Option<ShowAs>,
     edit: Option<MeetingEdit>,
     options: EventOptions,
+    meeting_options: OptionPicks,
+    /// The Teams options are in place of the form.
+    meeting_options_open: bool,
+    meeting_options_focus: FocusHandle,
     /// Only Outlook has categories.
     saves_to_outlook: bool,
     /// The own day beside the form, or in place of it everybody's.
@@ -116,10 +128,16 @@ impl MeetingForm {
         let (people, optional) = (people_field(), people_field());
         let date = date_field(Some(start_moment.date()), window, cx);
         let start = time_field(start_moment.time(), window, cx);
+        let end_date = date_field(Some(end_moment.date()), window, cx);
         let end = time_field(end_moment.time(), window, cx);
         let series = {
-            let (date, start, end) = (date.clone(), start.clone(), end.clone());
-            cx.new(|cx| SeriesField::new(date, start, end, window, cx))
+            let when = FormTimeFields {
+                date: date.clone(),
+                start: start.clone(),
+                end_date: end_date.clone(),
+                end: end.clone(),
+            };
+            cx.new(|cx| SeriesField::new(when, window, cx))
         };
         let details = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -134,6 +152,11 @@ impl MeetingForm {
         let room_state = state.clone();
         let room = cx.new(|cx| RoomField::new(room_state, window, cx));
         let mut subscriptions = vec![
+            // The Scheduler and the series move the date too, and tell it with a notify only.
+            cx.observe_in(&date, window, |form: &mut Self, _, window, cx| {
+                form.move_end_date(window, cx)
+            }),
+            cx.observe(&end_date, |form: &mut Self, _, cx| form.check_rooms(cx)),
             cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
                 form.check_rooms(cx)
             }),
@@ -169,8 +192,13 @@ impl MeetingForm {
         ];
         let scheduler = {
             let (state, date) = (state.clone(), date.clone());
-            let (start, end) = (start.clone(), end.clone());
-            cx.new(|cx| Scheduler::new(state, date, start, end, Vec::new(), None, cx))
+            let when = FormTimeFields {
+                date,
+                start: start.clone(),
+                end_date: end_date.clone(),
+                end: end.clone(),
+            };
+            cx.new(|cx| Scheduler::new(state, when, Vec::new(), None, cx))
         };
         subscriptions.push(
             cx.subscribe(&scheduler, |form: &mut Self, _, _: &TimeChanged, cx| {
@@ -185,6 +213,8 @@ impl MeetingForm {
             optional_shown: false,
             date,
             start,
+            end_date,
+            followed_date: start_moment.date(),
             end,
             room,
             details,
@@ -196,6 +226,9 @@ impl MeetingForm {
                 reminder: Some(DEFAULT_REMINDER),
                 ..EventOptions::default()
             },
+            meeting_options: OptionPicks::default(),
+            meeting_options_open: false,
+            meeting_options_focus: cx.focus_handle(),
             saves_to_outlook,
             scheduler,
             scheduler_open: false,
@@ -210,17 +243,45 @@ impl MeetingForm {
         form
     }
 
+    /// Another date moves the whole meeting, so it keeps the number of days it runs over. An end
+    /// that was picked before its start stays, unless it still is too early.
+    fn move_end_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(date) = self.date.read(cx).date().start() else {
+            return;
+        };
+        let from = std::mem::replace(&mut self.followed_date, date);
+        if from == date {
+            return;
+        }
+        let end_date = self.end_date.read(cx).date().start().unwrap_or(from);
+        let end_date = match end_date < from {
+            true => end_date.max(date),
+            false => date + (end_date - from),
+        };
+        self.end_date
+            .update(cx, |field, cx| field.set_date(end_date, window, cx));
+    }
+
+    /// When the typed times say that the meeting starts and ends, `None` without a date.
+    fn typed_times(&self, cx: &App) -> Option<(NaiveDateTime, NaiveDateTime)> {
+        let date = self.date.read(cx).date().start()?;
+        let end_date = self.end_date.read(cx).date().start().unwrap_or(date);
+        Some((
+            date.and_time(self.start.read(cx).time()),
+            end_date.and_time(self.end.read(cx).time()),
+        ))
+    }
+
     /// The time the rooms would be booked for.
     fn room_window(&self, cx: &App) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-        let date = self.date.read(cx).date().start()?;
+        let (start, end) = self.typed_times(cx)?;
         if self.options.all_day {
             let mailbox_zone = self.state.read(cx).own_time_zone.as_deref();
-            return all_day_window(date, mailbox_zone, &Local);
+            return all_day_window(start.date(), end.date(), mailbox_zone, &Local);
         }
-        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
         match self.zone {
-            Some(picked) => form_window(date, start, end, &picked.zone),
-            None => form_window(date, start, end, &Local),
+            Some(picked) => form_window(start, end, &picked.zone),
+            None => form_window(start, end, &Local),
         }
     }
 
@@ -290,27 +351,32 @@ impl MeetingForm {
         cx.notify();
     }
 
-    /// Why the form cannot be printed, for the same reasons it could not be saved.
+    /// Why the form cannot be printed, for the same reasons its times could not be saved.
     fn print_error(&self, cx: &App) -> Option<String> {
-        let date = self.date.read(cx).date().start();
-        if date.is_none() {
+        let Some((start, end)) = self.typed_times(cx) else {
             return Some(tr("calls.meeting.err_date"));
+        };
+        if self.options.all_day {
+            return (end.date() < start.date()).then(|| tr("calls.meeting.err_order"));
         }
-        let (start, end) = (self.start.read(cx).time(), self.end.read(cx).time());
-        // In the night the clocks go back a meeting may end at an earlier time than it starts.
-        let untouched = self.edit.as_ref().is_some_and(|edit| {
-            let minutes = |time: NaiveTime| (time.hour(), time.minute());
-            date == edit.original.date
-                && minutes(start) == minutes(edit.original.start)
-                && minutes(end) == minutes(edit.original.end)
-        });
-        let backwards = !self.options.all_day && !untouched && end <= start;
-        backwards.then(|| tr("calls.meeting.err_order"))
+        let kept = (self.edit.as_ref())
+            .map(|edit| {
+                edit.kept_moments(
+                    (Some(start.date()), start.time()),
+                    (Some(end.date()), end.time()),
+                )
+            })
+            .unwrap_or_default();
+        let moments = match self.zone {
+            Some(picked) => form_moments((start, end), &picked.zone, kept),
+            None => form_moments((start, end), &Local, kept),
+        };
+        moments.err()
     }
 
     /// What the form has now, `None` without a date.
     fn printed(&self, cx: &App) -> Option<MeetingPrint> {
-        let date = self.date.read(cx).date().start()?;
+        let (start, end) = self.typed_times(cx)?;
         let title = self.title.read(cx).value().trim().to_owned();
         let room = self.room.read(cx);
         let names = |people: Vec<Invitee>| people.into_iter().map(|person| person.name).collect();
@@ -324,8 +390,8 @@ impl MeetingForm {
             places: (room.picked().iter().map(|room| room.name.clone()))
                 .chain(room.typed_location(cx))
                 .collect(),
-            start: date.and_time(self.start.read(cx).time()),
-            end: date.and_time(self.end.read(cx).time()),
+            start,
+            end,
             all_day: self.options.all_day,
             zone: self.zone,
             show_as: self.show_as(),
@@ -356,6 +422,48 @@ impl MeetingForm {
             .ok();
         })
         .detach();
+    }
+
+    fn set_meeting_options_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.meeting_options_open = open;
+        // As for the preview: the focused field leaves the screen.
+        if open {
+            self.meeting_options_focus.focus(window, cx);
+        } else {
+            self.title.update(cx, |title, cx| title.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn meeting_options_view(&self, cx: &mut Context<Self>) -> Div {
+        let form = cx.entity();
+        let edit_picks: EditPicks = Rc::new(move |edit, cx| {
+            form.update(cx, |form, cx| {
+                edit(&mut form.meeting_options);
+                cx.notify();
+            })
+        });
+        v_flex()
+            .track_focus(&self.meeting_options_focus)
+            .gap(px(FIELD_GAP))
+            .child(option_picks_view(&edit_picks, &self.meeting_options))
+            .child(
+                h_flex().child(
+                    Button::new("meeting-options-back")
+                        .debug_selector(|| MEETING_OPTIONS_TAG.into())
+                        .icon(IconName::ArrowLeft)
+                        .label(tr("calls.meeting.back_to_form"))
+                        .on_click(cx.listener(|form, _, window, cx| {
+                            form.set_meeting_options_open(false, window, cx)
+                        })),
+                ),
+            )
+            .children(self.error_line())
     }
 
     fn print_view(&self, printed: &MeetingPrint, cx: &mut Context<Self>) -> Div {
@@ -465,6 +573,7 @@ impl MeetingForm {
             subject: self.title.read(cx).value().to_string(),
             date: self.date.read(cx).date().start(),
             start: self.start.read(cx).time(),
+            end_date: self.end_date.read(cx).date().start(),
             end: self.end.read(cx).time(),
             repeat: self.series.read(cx).repeat(),
             details: self.details.read(cx).value().to_string(),
@@ -488,7 +597,7 @@ impl MeetingForm {
                 None => draft_from_form(values, &Local, time_zone_name),
             },
         };
-        let draft = match draft {
+        let mut draft = match draft {
             Ok(draft) => draft,
             Err(message) => {
                 self.error = Some(message);
@@ -496,6 +605,7 @@ impl MeetingForm {
                 return;
             }
         };
+        draft.meeting_options = self.meeting_options.clone();
         self.error = None;
         self.sending = true;
         let edit = self.edit.clone();
@@ -587,6 +697,18 @@ pub fn labeled(label: &str, field: impl IntoElement) -> Div {
         .child(field)
 }
 
+/// A date beside its time. A whole day has no `time`.
+pub fn date_and_time(date: &Entity<DatePickerState>, time: Option<&Entity<TimeFieldState>>) -> Div {
+    h_flex()
+        .gap(px(8.))
+        .child(
+            div()
+                .w(px(DATE_FIELD_WIDTH))
+                .child(DatePicker::new(date).cleanable(false)),
+        )
+        .children(time.map(|time| div().w(px(TIME_FIELD_WIDTH)).child(TimeField::new(time))))
+}
+
 impl Render for MeetingForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.print_open
@@ -605,6 +727,9 @@ impl Render for MeetingForm {
                         .on_click(cx.listener(|form, _, _, cx| form.set_scheduler_open(false, cx))),
                 ),
             );
+        }
+        if self.meeting_options_open {
+            return self.meeting_options_view(cx);
         }
         let show_as_form = cx.entity();
         let current_show_as = self.show_as();
@@ -807,22 +932,20 @@ impl Render for MeetingForm {
                     .debug_selector(|| "new-meeting/when".into())
                     .gap(px(8.))
                     .items_end()
-                    .child(div().w(px(DATE_FIELD_WIDTH)).child(labeled(
-                        &tr("calls.meeting.date"),
-                        DatePicker::new(&self.date).cleanable(false),
-                    )))
-                    .when(!all_day, |row| {
-                        row.child(div().w(px(TIME_FIELD_WIDTH)).child(labeled(
-                            &tr("calls.meeting.start"),
-                            TimeField::new(&self.start),
-                        )))
-                        .child(
-                            div().w(px(TIME_FIELD_WIDTH)).child(labeled(
-                                &tr("calls.meeting.end"),
-                                TimeField::new(&self.end),
-                            )),
-                        )
-                    })
+                    .child(labeled(
+                        &tr("calls.meeting.start"),
+                        date_and_time(&self.date, (!all_day).then_some(&self.start)),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .debug_selector(|| "new-meeting/until".into())
+                    .gap(px(8.))
+                    .items_end()
+                    .child(labeled(
+                        &tr("calls.meeting.end"),
+                        date_and_time(&self.end_date, (!all_day).then_some(&self.end)),
+                    ))
                     // An edit keeps the kind of meeting: with times, online or not, private or not.
                     .when(!editing, |row| {
                         row.child(
@@ -889,9 +1012,24 @@ impl Render for MeetingForm {
                 form.child(
                     h_flex()
                         .debug_selector(|| "new-meeting/switches".into())
-                        .gap(px(24.))
+                        .flex_wrap()
+                        .gap_x(px(24.))
+                        .gap_y(px(8.))
                         .items_center()
                         .child(teams_switch)
+                        .when(self.options.teams_meeting, |row| {
+                            row.child(
+                                Button::new("meeting-options")
+                                    .debug_selector(|| MEETING_OPTIONS_TAG.into())
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Settings)
+                                    .label(tr("calls.options.title"))
+                                    .on_click(cx.listener(|form, _, window, cx| {
+                                        form.set_meeting_options_open(true, window, cx)
+                                    })),
+                            )
+                        })
                         .child(private_switch),
                 )
             })
@@ -919,6 +1057,19 @@ pub fn open_new_meeting_at(
 ) {
     let when = (date.and_time(start), date.and_time(end));
     open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
+}
+
+/// New meeting over the whole of `date`. `time` is what the form shows when all day is turned off.
+pub fn open_new_all_day_meeting(
+    state: Entity<AppState>,
+    date: NaiveDate,
+    (start, end): (NaiveTime, NaiveTime),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let when = (date.and_time(start), date.and_time(end));
+    let form = open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
+    form.update(cx, |form, cx| form.set_all_day(true, cx));
 }
 
 /// The people of an existing meeting are known by address only. As typed addresses they keep it
@@ -951,7 +1102,8 @@ pub fn open_edit_meeting(
     let date = values
         .date
         .unwrap_or_else(|| edit.original_start.with_timezone(&Local).date_naive());
-    let when = (date.and_time(values.start), date.and_time(values.end));
+    let end_date = values.end_date.unwrap_or(date);
+    let when = (date.and_time(values.start), end_date.and_time(values.end));
     let people = picks(&values.people);
     open_meeting_form(state, people, Some(when), Some(edit), window, cx);
 }
@@ -1069,6 +1221,7 @@ fn open_meeting_form(
             (false, false, true) => tr("common.send"),
         };
         let print_open = form.read(cx).print_open;
+        let meeting_options_open = form.read(cx).meeting_options_open;
         let open_print = {
             let form = form.clone();
             move |open| {
@@ -1093,17 +1246,20 @@ fn open_meeting_form(
                     .on_click(move |_, _, cx| print_form.update(cx, |form, cx| form.print(cx))),
             );
         let footer = DialogFooter::new()
-            .when(!form.read(cx).scheduler_open, |footer| {
-                footer.child(
-                    Button::new("meeting-print")
-                        .debug_selector(|| PRINT_TAG.into())
-                        .ghost()
-                        .icon(IconName::Printer)
-                        .label(tr("calls.meeting.print"))
-                        .disabled(sending)
-                        .on_click(open_print(true)),
-                )
-            })
+            .when(
+                !form.read(cx).scheduler_open && !meeting_options_open,
+                |footer| {
+                    footer.child(
+                        Button::new("meeting-print")
+                            .debug_selector(|| PRINT_TAG.into())
+                            .ghost()
+                            .icon(IconName::Printer)
+                            .label(tr("calls.meeting.print"))
+                            .disabled(sending)
+                            .on_click(open_print(true)),
+                    )
+                },
+            )
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
@@ -1122,6 +1278,8 @@ fn open_meeting_form(
         dialog
             .title(if print_open {
                 tr("calls.meeting.print")
+            } else if meeting_options_open {
+                tr("calls.options.title")
             } else if editing {
                 tr("calls.meeting.edit_title")
             } else {
@@ -1129,7 +1287,7 @@ fn open_meeting_form(
             })
             .w(px(if form.read(cx).scheduler_open {
                 SCHEDULER_WIDTH
-            } else if !print_open && form.read(cx).shows_day(window) {
+            } else if !print_open && !meeting_options_open && form.read(cx).shows_day(window) {
                 DIALOG_WIDTH + DAY_GAP + DAY_VIEW_WIDTH
             } else {
                 DIALOG_WIDTH
@@ -1149,6 +1307,19 @@ fn open_meeting_form(
                     form.update(cx, |form, cx| form.set_print_open(false, window, cx));
                     false
                 })
+            })
+            .when(meeting_options_open, |dialog| {
+                let form = form.clone();
+                let back = move |window: &mut Window, cx: &mut App| {
+                    form.update(cx, |form, cx| {
+                        form.set_meeting_options_open(false, window, cx)
+                    });
+                    false
+                };
+                let confirm = back.clone();
+                dialog
+                    .on_ok(move |_, window, cx| confirm(window, cx))
+                    .on_cancel(move |_, window, cx| back(window, cx))
             })
             .child(form.clone())
             .footer(if print_open { print_footer } else { footer })
@@ -1176,6 +1347,27 @@ mod tests {
     use crate::app_state::{AppState, Mode};
     use crate::views::series_field::{SERIES_SUMMARY_TAG, series_day_selector};
 
+    fn day(day: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    fn pick(
+        field: &Entity<super::DatePickerState>,
+        date: chrono::NaiveDate,
+        visual: &mut VisualTestContext,
+    ) {
+        visual.update(|window, cx| {
+            field.update(cx, |field, cx| field.set_date(date, window, cx));
+        });
+        visual.run_until_parked();
+    }
+
+    fn end_date(form: &Entity<MeetingForm>, visual: &VisualTestContext) -> chrono::NaiveDate {
+        form.read_with(visual, |form, cx| {
+            form.end_date.read(cx).date().start().unwrap()
+        })
+    }
+
     fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<MeetingForm>) {
         open_at((12, 0), (12, 30), cx)
     }
@@ -1191,11 +1383,8 @@ mod tests {
             demo: true,
             ..Default::default()
         };
-        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
-        let when = (
-            date.and_hms_opt(start.0, start.1, 0).unwrap(),
-            date.and_hms_opt(end.0, end.1, 0).unwrap(),
-        );
+        let at = |(hour, minute)| day(23).and_hms_opt(hour, minute, 0).unwrap();
+        let when = (at(start), at(end));
         let (handle, form) = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, mode));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -1284,6 +1473,101 @@ mod tests {
         assert!(visual.debug_bounds(DAY_VIEW_TAG).is_some());
         click(&mut visual, ALL_DAY_TAG);
         assert!(visual.debug_bounds(DAY_VIEW_TAG).is_none(), "all day");
+    }
+
+    #[gpui_kit::test]
+    fn another_date_keeps_the_number_of_days(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let (date, until) = form.read_with(&visual, |form, _| {
+            (form.date.clone(), form.end_date.clone())
+        });
+        pick(&date, day(24), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(24));
+        pick(&until, day(26), &mut visual);
+        pick(&date, day(28), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(30));
+        pick(&date, day(1), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(3));
+    }
+
+    #[gpui_kit::test]
+    fn an_end_date_picked_first_waits_for_the_start(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let (date, until) = form.read_with(&visual, |form, _| {
+            (form.date.clone(), form.end_date.clone())
+        });
+        pick(&until, day(21), &mut visual);
+        pick(&date, day(20), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(21));
+        pick(&until, day(10), &mut visual);
+        pick(&date, day(12), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(12));
+    }
+
+    #[gpui_kit::test]
+    fn the_rooms_are_checked_until_the_last_day(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let until = form.read_with(&visual, |form, _| form.end_date.clone());
+        let checked = |visual: &VisualTestContext| {
+            form.read_with(visual, |form, cx| {
+                let window = form.room.read(cx).checked_window();
+                window.map(|(start, end)| (end - start).num_minutes())
+            })
+        };
+        pick(&until, day(25), &mut visual);
+        assert_eq!(checked(&visual), Some(2 * 24 * 60 + 30));
+        click(&mut visual, ALL_DAY_TAG);
+        assert_eq!(checked(&visual), Some(3 * 24 * 60));
+        pick(&until, day(22), &mut visual);
+        assert_eq!(checked(&visual), None);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.set_print_open(true, window, cx);
+                assert!(!form.print_open && form.error.is_some());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_dragged_block_keeps_the_length_of_a_meeting_over_days(cx: &mut TestAppContext) {
+        use crate::views::scheduler::DAY_BLOCK_TAG;
+        use gpui_kit::{MouseButton, point, px, size};
+        let (mut visual, form) = open_at((22, 0), (1, 0), cx);
+        visual.simulate_resize(size(px(1200.), px(900.)));
+        let until = form.read_with(&visual, |form, _| form.end_date.clone());
+        pick(&until, day(24), &mut visual);
+        let drag = |hours: f32, visual: &mut VisualTestContext| {
+            let from = visual.debug_bounds(DAY_BLOCK_TAG).expect("block").center();
+            let to = from + point(px(0.), px(44. * hours));
+            visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            form.read_with(visual, |form, cx| {
+                form.typed_times(cx)
+                    .map(|(start, end)| (start.to_string(), end.to_string()))
+                    .unwrap()
+            })
+        };
+        assert_eq!(
+            drag(-0.5, &mut visual),
+            ("2026-12-23 21:30:00".into(), "2026-12-24 00:30:00".into())
+        );
+        assert_eq!(
+            drag(-2.5, &mut visual),
+            ("2026-12-23 19:00:00".into(), "2026-12-23 22:00:00".into())
+        );
+        pick(&until, day(24), &mut visual);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                let hour = |hour| chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+                (form.start).update(cx, |field, cx| field.set_time(hour(22), window, cx));
+                (form.end).update(cx, |field, cx| field.set_time(hour(1), window, cx));
+            })
+        });
+        assert_eq!(
+            drag(-1., &mut visual),
+            ("2026-12-23 21:00:00".into(), "2026-12-24 00:00:00".into())
+        );
     }
 
     #[gpui_kit::test]
@@ -1481,6 +1765,47 @@ mod tests {
                 assert!(!form.print_open && form.error.is_some(), "no date");
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_teams_options_are_picked_in_place_of_the_form(cx: &mut TestAppContext) {
+        use super::MEETING_OPTIONS_TAG;
+        use calling::OptionPicks;
+        use calling::meeting_options::BYPASS_CHOICES;
+        let (mut visual, form) = open(cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)));
+        click(&mut visual, MEETING_OPTIONS_TAG);
+        assert!(visual.debug_bounds(ALL_DAY_TAG).is_none());
+        form.update(&mut visual, |form, _| {
+            assert!(form.meeting_options.is_empty(), "nothing is preset");
+        });
+        // "Default" is the first entry and the current one.
+        click(&mut visual, "pick-bypass");
+        visual.simulate_keystrokes("down down enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let form = form.read(cx);
+            assert!(form.meeting_options_focus.contains_focused(window, cx));
+            assert_eq!(
+                form.meeting_options,
+                OptionPicks {
+                    bypass_lobby: Some(BYPASS_CHOICES[0].0),
+                    ..Default::default()
+                }
+            );
+        });
+        click(&mut visual, MEETING_OPTIONS_TAG);
+        assert!(visual.debug_bounds(ALL_DAY_TAG).is_some(), "back");
+        form.update(&mut visual, |form, cx| {
+            assert!(!form.meeting_options.is_empty(), "the pick is kept");
+            form.options.teams_meeting = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(MEETING_OPTIONS_TAG).is_none(),
+            "without a Teams link there are none"
+        );
     }
 
     #[gpui_kit::test]
