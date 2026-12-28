@@ -1537,7 +1537,7 @@ agents:
     write_with: Écrire avec
     rewrite_hint: "Réécrit dans la zone de rédaction et dans le panneau de l'assistant de conversation. Microsoft Copilot nécessite une licence."
     writer_unavailable: "%{name} (indisponible)"
-    writer_without_tool_limit: "Cet agent peut utiliser ses outils pendant qu'il écrit. Un message cité d'une autre personne pourrait tenter de l'y pousser."
+    writer_without_tool_limit: "Cet agent peut utiliser ses outils pendant qu'il écrit. Un message d'une autre personne pourrait tenter de l'y pousser."
     proofread_prompt: "Invite de relecture"
     proofread_prompt_hint: "Ce que la relecture demande à votre propre agent. Microsoft Copilot utilise la sienne."
     proofread_prompt_reset: "Réinitialiser"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "impossible de se connecter aux canaux du processus"
     no_result: "terminé sans résultat"
     too_many_tool_calls: "Arrêt après un trop grand nombre d’appels d’outils"
-    no_answer: "aucune réponse en 10 secondes"
+    no_answer: "aucune réponse en %{seconds} secondes"
     not_chat_api: "cet agent est une commande, pas une API de conversation"
     is_command: "cet agent est une commande"
     no_models: "le point de terminaison n'a listé aucun modèle"

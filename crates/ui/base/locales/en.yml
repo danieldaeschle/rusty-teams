@@ -1537,7 +1537,7 @@ agents:
     write_with: Write with
     rewrite_hint: Rewrite in the composer and the chat assistant island. Microsoft Copilot needs the licence.
     writer_unavailable: "%{name} (not available)"
-    writer_without_tool_limit: "This agent can use its tools while it writes. A quoted message from someone else could try to make it do that."
+    writer_without_tool_limit: "This agent can use its tools while it writes. A message from someone else could try to make it do that."
     proofread_prompt: "Proofread prompt"
     proofread_prompt_hint: "What Proofread asks your own agent. Microsoft Copilot uses its own."
     proofread_prompt_reset: "Reset"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "cannot attach to the process pipes"
     no_result: "exited without a result"
     too_many_tool_calls: "stopped after too many tool calls"
-    no_answer: "no answer within 10 seconds"
+    no_answer: "no answer within %{seconds} seconds"
     not_chat_api: "this agent is a command, not a chat API"
     is_command: "this agent is a command"
     no_models: "the endpoint listed no models"

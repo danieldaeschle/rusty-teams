@@ -11,7 +11,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    ComposeAction, ComposeAdjustment, Draft, MentionInput, OBJECT_MARK, TABLE_MARK, html_to_spans,
+    ComposeAction, ComposeAdjustment, Draft, MarkKind, MentionInput, OBJECT_MARK, TABLE_MARK,
+    html_to_spans,
 };
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
@@ -58,12 +59,22 @@ pub(super) struct RewritePanel {
     pub(super) adjust_menu: bool,
     result: Option<RewriteResult>,
     generation: u64,
+    /// The own agent at work on the answer.
+    writing: Option<tokio::task::AbortHandle>,
     custom_input: Option<Entity<InputState>>,
     custom_open: bool,
     _custom_events: Option<Subscription>,
 }
 
 impl RewritePanel {
+    /// Gives up the answer under way, and stops the agent that writes it.
+    fn start_over(&mut self) {
+        self.generation += 1;
+        if let Some(writing) = self.writing.take() {
+            writing.abort();
+        }
+    }
+
     pub(super) fn input_focused(&self, window: &Window, cx: &App) -> bool {
         self.custom_input
             .as_ref()
@@ -170,13 +181,13 @@ impl Composer {
         self.rewrite.adjust_menu = false;
         self.rewrite.custom_open = false;
         self.rewrite.result = None;
-        self.rewrite.generation += 1;
+        self.rewrite.start_over();
         was_open
     }
 
     fn request_rewrite(&mut self, action: ComposeAction, cx: &mut Context<Self>) {
         self.rewrite.adjust_menu = false;
-        self.rewrite.generation += 1;
+        self.rewrite.start_over();
         let generation = self.rewrite.generation;
         let draft = self.current_draft(cx);
         let demo = self.app.read(cx).mode.demo;
@@ -220,14 +231,13 @@ impl Composer {
                 if formatted { &user_html } else { &plain },
                 formatted,
             );
-            let receiver = runtime::spawn(async move {
+            let (receiver, writing) = runtime::spawn_abortable(async move {
                 agents::complete_text(&profile, REWRITE_SYSTEM, &instruction).await
             });
+            self.rewrite.writing = Some(writing);
             cx.spawn(async move |this, cx| {
                 let answer = match receiver.await {
-                    Ok(Ok(html)) if formatted => {
-                        RewriteAnswer::Ready(Draft::from_spans(&html_to_spans(&html)).trimmed())
-                    }
+                    Ok(Ok(html)) if formatted => RewriteAnswer::Ready(html_answer(&html)),
                     Ok(Ok(text)) => RewriteAnswer::Ready(Draft::from_markdown(&text)),
                     Ok(Err(error)) => RewriteAnswer::Failed(format!(
                         "{failed} {}",
@@ -308,14 +318,16 @@ impl Composer {
             .unwrap_or_default();
         self.replies
             .iter()
-            .map(|reply| {
-                let text = records
-                    .get(&reply.message_id)
-                    .filter(|record| !record.deleted)
+            .filter_map(|reply| {
+                let record = records.get(&reply.message_id);
+                if record.is_some_and(|record| record.deleted) {
+                    return None;
+                }
+                let text = record
                     .map(crate::rows::message_text)
                     .filter(|text| !text.trim().is_empty())
                     .unwrap_or_else(|| reply.excerpt.clone());
-                (reply.author.clone(), text)
+                Some((reply.author.clone(), text))
             })
             .collect()
     }
@@ -587,6 +599,16 @@ impl Composer {
                         .text_color(theme::text())
                         .child(draft.plain_text()),
                 )
+                .children(
+                    new_links(draft, &self.current_draft(cx))
+                        .into_iter()
+                        .map(|url| {
+                            div()
+                                .text_size(theme::text_small())
+                                .text_color(theme::amber())
+                                .child(url)
+                        }),
+                )
                 .child(
                     h_flex()
                         .w_full()
@@ -753,6 +775,41 @@ fn rewrite_instruction(
     parts.join("\n\n")
 }
 
+/// The draft in an answer that should be HTML. A small model may still fence it, or answer with
+/// Markdown.
+fn html_answer(answer: &str) -> Draft {
+    let answer = answer.trim();
+    let html = answer
+        .strip_prefix("```")
+        .and_then(|rest| rest.strip_suffix("```"))
+        .and_then(|rest| rest.split_once('\n'))
+        .map_or(answer, |(_, html)| html.trim());
+    if html.starts_with('<') {
+        Draft::from_spans(&html_to_spans(html)).trimmed()
+    } else {
+        Draft::from_markdown(answer)
+    }
+}
+
+/// Addresses behind a link that the answer brings along. A quoted message could make the agent add
+/// one, and the text of the answer does not show it.
+fn new_links(answer: &Draft, before: &Draft) -> Vec<String> {
+    let links = |draft: &Draft| -> Vec<String> {
+        let kinds = draft.marks().iter().map(|mark| &mark.kind);
+        kinds
+            .filter_map(|kind| match kind {
+                MarkKind::Link(url) => Some(url.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let known = links(before);
+    let mut new = links(answer);
+    new.retain(|url| !known.contains(url));
+    new.dedup();
+    new
+}
+
 fn demo_rewrite(text: &str) -> String {
     let trimmed = text.trim().trim_end_matches(['.', '!', '?']);
     let mut characters = trimmed.chars();
@@ -787,7 +844,7 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComposeAction, demo_rewrite, rewrite_instruction};
+    use super::{ComposeAction, Draft, demo_rewrite, html_answer, new_links, rewrite_instruction};
 
     #[test]
     fn the_demo_answer_tidies_the_draft() {
@@ -812,5 +869,30 @@ mod tests {
         let alone = rewrite_instruction(&ComposeAction::Rewrite, "Fix.", &[], "<b>a</b>", true);
         assert!(!alone.contains("Fix.") && !alone.contains("wrote:"));
         assert!(alone.contains("The draft is HTML"));
+    }
+
+    #[test]
+    fn a_link_that_only_the_answer_has_is_named() {
+        let before = html_answer("<p><a href=\"https://a.example\">notes</a></p>");
+        let answer = html_answer(
+            "<p><a href=\"https://a.example\">notes</a> <a href=\"https://b.example\">page</a></p>",
+        );
+        assert_eq!(new_links(&answer, &before), ["https://b.example"]);
+        assert!(new_links(&before, &before).is_empty());
+    }
+
+    #[test]
+    fn an_answer_to_a_formatted_draft_may_be_fenced_or_markdown() {
+        let bold = Draft::from_markdown("**It works.**");
+        for answer in [
+            "<p><strong>It works.</strong></p>",
+            "```html\n<p><strong>It works.</strong></p>\n```",
+            "**It works.**",
+        ] {
+            let draft = html_answer(answer);
+            assert_eq!(draft.text(), "It works.", "{answer}");
+            assert_eq!(draft.marks(), bold.marks(), "{answer}");
+        }
+        assert_eq!(html_answer("one\ntwo").text(), "one\ntwo");
     }
 }

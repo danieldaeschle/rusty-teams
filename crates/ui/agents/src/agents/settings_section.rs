@@ -1080,6 +1080,7 @@ impl AgentsSettings {
         let writer = settings.write_with_profile();
         let unlimited = writer.is_some_and(agents::writes_without_tool_limit);
         let write_label = writer.map_or(copilot, |agent| agent.name.clone());
+        let own_prompt = proofread.read(cx).value().trim() != agents::DEFAULT_PROOFREAD_PROMPT;
         let reset = this.clone();
         let rescan = this.clone();
         let found_rows = found.iter().enumerate().map(|(index, hit)| {
@@ -1195,7 +1196,7 @@ impl AgentsSettings {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(tr("agents.settings.proofread_prompt")),
                             )
-                            .when(!settings.proofread_prompt.is_empty(), |row| {
+                            .when(own_prompt, |row| {
                                 row.child(
                                     Button::new("reset-proofread-prompt")
                                         .link()

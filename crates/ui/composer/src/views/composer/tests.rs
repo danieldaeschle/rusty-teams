@@ -2271,13 +2271,18 @@ mod keys {
                     body_html: "<p>first line</p><p>second line</p>".into(),
                     ..Default::default()
                 };
+                let deleted = store::MessageRecord {
+                    message_id: "deleted".into(),
+                    deleted: true,
+                    ..stored.clone()
+                };
                 composer
                     .app
                     .read(cx)
                     .store
-                    .upsert_messages(&[stored])
+                    .upsert_messages(&[stored, deleted])
                     .unwrap();
-                for id in ["m1", "gone"] {
+                for id in ["m1", "deleted", "gone"] {
                     let reply = super::super::ReplyPreview {
                         message_id: id.into(),
                         author: "Bo".into(),
@@ -2286,6 +2291,7 @@ mod keys {
                     assert!(composer.add_reply(reply, cx));
                 }
                 let quotes = composer.quoted_messages("chat", cx);
+                assert_eq!(quotes.len(), 2, "{quotes:?}");
                 assert!(quotes[0].1.contains("second line"), "{quotes:?}");
                 assert_eq!(quotes[1], ("Bo".to_owned(), "first line".to_owned()));
             });

@@ -1332,7 +1332,7 @@ agents:
     write_with: 文章作成に使う
     rewrite_hint: 作成ボックスとチャット アシスタントのアイランドで書き直します。Microsoft Copilot にはライセンスが必要です。
     writer_unavailable: "%{name} (利用できません)"
-    writer_without_tool_limit: "このエージェントは文章の作成中にツールを使用できます。引用された他の人のメッセージが、それを促そうとする可能性があります。"
+    writer_without_tool_limit: "このエージェントは文章の作成中にツールを使用できます。他の人のメッセージが、それを促そうとする可能性があります。"
     proofread_prompt: "校正プロンプト"
     proofread_prompt_hint: "校正で自分のエージェントに依頼する内容です。Microsoft Copilot は独自のプロンプトを使用します。"
     proofread_prompt_reset: "リセット"
@@ -2925,7 +2925,7 @@ errors:
   agent:
     no_pipes: "プロセスのパイプに接続できません"
     no_result: "結果を返さずに終了しました"
-    no_answer: "10 秒以内に応答がありませんでした"
+    no_answer: "%{seconds} 秒以内に応答がありませんでした"
     not_chat_api: "このエージェントはコマンドであり、チャット API ではありません"
     is_command: "このエージェントはコマンドです"
     no_models: "エンドポイントにモデルがありませんでした"

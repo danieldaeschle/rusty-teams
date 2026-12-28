@@ -1537,7 +1537,7 @@ agents:
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
     writer_unavailable: "%{name}（不可用）"
-    writer_without_tool_limit: "此智能体在写作时可以使用其工具。引用的他人消息可能会试图诱使它这样做。"
+    writer_without_tool_limit: "此智能体在写作时可以使用其工具。他人的消息可能会试图诱使它这样做。"
     proofread_prompt: "校对提示词"
     proofread_prompt_hint: "校对时向你自己的智能体提出的要求。Microsoft Copilot 使用其自带的提示词。"
     proofread_prompt_reset: "重置"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "无法连接到进程管道"
     no_result: "已退出，未返回结果"
     too_many_tool_calls: "工具调用次数过多，已停止"
-    no_answer: "10 秒内无响应"
+    no_answer: "%{seconds} 秒内无响应"
     not_chat_api: "此智能体使用命令运行，不提供聊天 API"
     is_command: "此智能体使用命令运行"
     no_models: "端点未列出任何模型"

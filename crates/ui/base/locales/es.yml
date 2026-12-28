@@ -832,7 +832,7 @@ agents:
     write_with: Escribir con
     rewrite_hint: Reescribe en el redactor y en el recuadro del asistente del chat. Microsoft Copilot necesita la licencia.
     writer_unavailable: "%{name} (no disponible)"
-    writer_without_tool_limit: "Este agente puede usar sus herramientas mientras escribe. Un mensaje citado de otra persona podría intentar que lo haga."
+    writer_without_tool_limit: "Este agente puede usar sus herramientas mientras escribe. Un mensaje de otra persona podría intentar que lo haga."
     proofread_prompt: "Instrucción de corrección"
     proofread_prompt_hint: "Lo que la corrección pide a tu propio agente. Microsoft Copilot usa la suya."
     proofread_prompt_reset: "Restablecer"

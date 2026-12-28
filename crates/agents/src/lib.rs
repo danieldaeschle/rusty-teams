@@ -18,7 +18,7 @@ pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, list_models, next_turn};
 pub use context::{
     MessageContext, ThreadMessage, build_follow_up_prompt, build_prompt, build_session_prompt,
-    build_wakeup_prompt,
+    build_wakeup_prompt, untrusted,
 };
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};

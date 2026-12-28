@@ -1537,7 +1537,7 @@ agents:
     write_with: 協作寫作模型
     rewrite_hint: 在撰寫方塊與聊天助理列中改寫文字。Microsoft Copilot 需具備對應授權。
     writer_unavailable: "%{name}（無法使用）"
-    writer_without_tool_limit: "此代理程式在撰寫時可以使用其工具。引用的他人訊息可能會試圖誘使它這麼做。"
+    writer_without_tool_limit: "此代理程式在撰寫時可以使用其工具。他人的訊息可能會試圖誘使它這麼做。"
     proofread_prompt: "校對提示詞"
     proofread_prompt_hint: "校對時向你自己的代理程式提出的要求。Microsoft Copilot 使用其自有的提示詞。"
     proofread_prompt_reset: "重設"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "無法連接至處理程序管道"
     no_result: "結束時未回傳結果"
     too_many_tool_calls: "工具呼叫次數過多，已停止"
-    no_answer: "10 秒內沒有回應"
+    no_answer: "%{seconds} 秒內沒有回應"
     not_chat_api: "此代理程式為指令型工具，非聊天 API"
     is_command: "此代理程式為指令型工具"
     no_models: "端點未列出任何模型"

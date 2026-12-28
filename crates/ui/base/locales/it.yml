@@ -1537,7 +1537,7 @@ agents:
     write_with: Scrivi con
     rewrite_hint: "Riscrivi nella casella di composizione e nell'isola dell'assistente della chat. Microsoft Copilot richiede la licenza."
     writer_unavailable: "%{name} (non disponibile)"
-    writer_without_tool_limit: "Questo agente può usare i suoi strumenti mentre scrive. Un messaggio citato di un'altra persona potrebbe cercare di farglielo fare."
+    writer_without_tool_limit: "Questo agente può usare i suoi strumenti mentre scrive. Un messaggio di un'altra persona potrebbe cercare di farglielo fare."
     proofread_prompt: "Prompt di correzione"
     proofread_prompt_hint: "Cosa chiede la correzione al tuo agente. Microsoft Copilot usa il proprio."
     proofread_prompt_reset: "Reimposta"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: impossibile collegarsi alle pipe del processo
     no_result: terminato senza un risultato
     too_many_tool_calls: interrotto dopo troppe chiamate agli strumenti
-    no_answer: nessuna risposta entro 10 secondi
+    no_answer: "nessuna risposta entro %{seconds} secondi"
     not_chat_api: "questo agente è un comando, non un'API di chat"
     is_command: questo agente è un comando
     no_models: "l'endpoint non ha restituito alcun modello"

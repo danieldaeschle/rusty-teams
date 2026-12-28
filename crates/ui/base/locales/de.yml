@@ -1537,7 +1537,7 @@ agents:
     write_with: Schreiben mit
     rewrite_hint: Umschreiben im Editor und im Chat-Assistenten-Insel. Microsoft Copilot benötigt die Lizenz.
     writer_unavailable: "%{name} (nicht verfügbar)"
-    writer_without_tool_limit: "Dieser Agent kann beim Schreiben seine Werkzeuge benutzen. Eine zitierte Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
+    writer_without_tool_limit: "Dieser Agent kann beim Schreiben seine Werkzeuge benutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     proofread_prompt: "Prompt zum Korrekturlesen"
     proofread_prompt_hint: "Was beim Korrekturlesen dein eigener Agent gefragt wird. Microsoft Copilot nutzt seinen eigenen Prompt."
     proofread_prompt_reset: "Zurücksetzen"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "Verbindung zu den Prozess-Pipes nicht möglich"
     no_result: "ohne Ergebnis beendet"
     too_many_tool_calls: "nach zu vielen Werkzeugaufrufen abgebrochen"
-    no_answer: "keine Antwort innerhalb von 10 Sekunden"
+    no_answer: "keine Antwort innerhalb von %{seconds} Sekunden"
     not_chat_api: "dieser Agent ist ein Befehl, keine Chat-API"
     is_command: "dieser Agent ist ein Befehl"
     no_models: "der Endpunkt hat keine Modelle aufgelistet"

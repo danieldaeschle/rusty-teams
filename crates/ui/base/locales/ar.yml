@@ -1537,7 +1537,7 @@ agents:
     write_with: الكتابة باستخدام
     rewrite_hint: أعد الكتابة في محرر الرسائل وجزيرة مساعد الدردشة. يتطلب Microsoft Copilot ترخيصًا.
     writer_unavailable: "%{name} (غير متاح)"
-    writer_without_tool_limit: "يمكن لهذا الوكيل استخدام أدواته أثناء الكتابة. قد تحاول رسالة مقتبسة من شخص آخر دفعه إلى ذلك."
+    writer_without_tool_limit: "يمكن لهذا الوكيل استخدام أدواته أثناء الكتابة. قد تحاول رسالة من شخص آخر دفعه إلى ذلك."
     proofread_prompt: "موجّه التدقيق"
     proofread_prompt_hint: "ما يطلبه التدقيق من وكيلك الخاص. يستخدم Microsoft Copilot موجّهه الخاص."
     proofread_prompt_reset: "إعادة تعيين"
@@ -3362,7 +3362,7 @@ errors:
     no_pipes: "لا يمكن التثبيت على أنابيب العملية"
     no_result: "خرج بدون نتيجة"
     too_many_tool_calls: "تم التوقف بعد عدد كبير جدًا من استدعاءات الأدوات"
-    no_answer: "لا إجابة خلال 10 ثوانٍ"
+    no_answer: "لا إجابة خلال %{seconds} ثوانٍ"
     not_chat_api: "هذا الوكيل أمر، وليس واجهة برمجة تطبيقات للمحادثة"
     is_command: "هذا الوكيل أمر"
     no_models: "لم تُدرج نقطة النهاية أي نماذج"

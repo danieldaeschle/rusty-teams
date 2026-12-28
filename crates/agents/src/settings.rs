@@ -141,6 +141,10 @@ impl AgentSettings {
     /// there was an action to give.
     pub fn remove_agent(&mut self, agent_id: &str) -> Option<String> {
         self.agents.retain(|agent| agent.id != agent_id);
+        // A new agent can get the same id, and must not become the writer unasked.
+        if self.write_with == agent_id {
+            self.write_with.clear();
+        }
         let heir = self.agents.first()?;
         let mut given = false;
         for action in &mut self.actions {
@@ -506,6 +510,7 @@ mod tests {
     fn a_deleted_agent_leaves_its_actions_to_another_one() {
         let mut settings = AgentSettings::default();
         let deleted = settings.actions[0].agent_id.clone();
+        settings.write_with = deleted.clone();
         let heir = settings
             .agents
             .iter()
@@ -513,6 +518,7 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(settings.remove_agent(&deleted), Some(heir.name));
+        assert!(settings.write_with.is_empty());
         assert_eq!(settings.actions[0].agent_id, heir.id);
         assert_eq!(
             settings.actions_with_agent().count(),
