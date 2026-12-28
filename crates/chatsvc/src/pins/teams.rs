@@ -54,6 +54,8 @@ pub struct ListedTeam {
     /// The group id, as Graph names the team.
     pub id: String,
     pub name: String,
+    /// The id of the General channel, by which the Teams service names the team.
+    pub thread_id: Option<String>,
     /// The user is not in the team, only in shared channels of it. Graph does not list it then.
     pub channel_only: bool,
     pub channels: Vec<ListedChannel>,
@@ -139,6 +141,7 @@ fn listed_team(team: &Value) -> Option<ListedTeam> {
     Some(ListedTeam {
         id,
         name: text(team, "displayName")?,
+        thread_id: general_id,
         channel_only,
         channels,
     })
@@ -331,6 +334,7 @@ mod tests {
             [ListedTeam {
                 id: "group-a".into(),
                 name: "Design".into(),
+                thread_id: Some("19:a@thread.tacv2".into()),
                 channel_only: false,
                 channels: vec![
                     ListedChannel {

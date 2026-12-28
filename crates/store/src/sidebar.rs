@@ -112,7 +112,7 @@ impl Store {
                 row.channel.id.clone(),
             )
         });
-        let mut mentions: HashMap<String, ChannelMentions> = connection
+        let mentions: HashMap<String, ChannelMentions> = connection
             .prepare_cached("SELECT channel_id, personal, channel, team FROM channel_mentions")?
             .query_map([], |row| {
                 Ok((

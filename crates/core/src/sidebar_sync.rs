@@ -945,6 +945,10 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
         }
+        // Read before the filter: a team added from Graph below may be in this list too.
+        let thread_ids = (listed.iter())
+            .filter_map(|team| Some((team.id.clone(), team.thread_id.clone()?)))
+            .collect();
         listed.retain(|team| {
             team.channel_only && !team.channels.is_empty() && !joined.contains(&team.id)
         });
@@ -966,7 +970,11 @@ impl<R: Remote> SyncEngine<R> {
                 "cannot store the teams with shared channels: {error}"
             ));
         }
-        ChannelOnlyTeams { ids, listed }
+        ChannelOnlyTeams {
+            ids,
+            listed,
+            thread_ids,
+        }
     }
 
     /// Adds the teams Graph associates with the user that are not in `listed` yet, with their
@@ -1026,6 +1034,7 @@ impl<R: Remote> SyncEngine<R> {
                 listed.push(chatsvc::ListedTeam {
                     id: team.id,
                     name: team.display_name,
+                    thread_id: None,
                     channel_only: true,
                     channels,
                 });
@@ -1110,6 +1119,9 @@ impl<R: Remote> SyncEngine<R> {
         // After the channels arrived: the window may read the store in between, and a team without
         // its channels would show as an empty one.
         self.store.upsert_teams(&records)?;
+        for (team_id, thread_id) in &shared.thread_ids {
+            self.store.set_team_thread_id(team_id, thread_id)?;
+        }
         refresh.teams = records.len();
         let listings: Vec<_> = listings?;
         let deleted = self.deleted_channel_ids();
@@ -1201,6 +1213,7 @@ const META_CHANNEL_ONLY_TEAMS: &str = "channel_only_teams";
 struct ChannelOnlyTeams {
     ids: Vec<String>,
     listed: Vec<chatsvc::ListedTeam>,
+    thread_ids: Vec<(String, String)>,
 }
 
 /// Chats a folder can hold. Channels (`@thread.tacv2`) and message links stay on the team list.

@@ -1311,6 +1311,7 @@ fn guest_listing() -> Vec<chatsvc::ListedTeam> {
     vec![chatsvc::ListedTeam {
         id: "group-1".to_owned(),
         name: "Host team".to_owned(),
+        thread_id: None,
         channel_only: false,
         channels: vec![
             chatsvc::ListedChannel {
@@ -1432,6 +1433,31 @@ async fn a_channel_shared_with_a_joined_team_is_listed_and_read_from_its_host() 
     fake.incoming.lock().unwrap().clear();
     engine.refresh_sidebar_full().await.unwrap();
     assert_eq!(names(), ["General"], "no longer shared");
+}
+
+#[tokio::test]
+async fn a_post_is_pinned_in_a_channel_of_a_team_the_user_is_not_in() {
+    let fake = Arc::new(Fake::default());
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.channel_only = true;
+    shared.thread_id = Some("19:host-general@thread.tacv2".to_owned());
+    shared.channels.remove(0);
+    folders.listing = vec![shared];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+    engine.refresh_sidebar().await.unwrap();
+    let channel = "19:design@thread.tacv2";
+
+    engine.pin_message(channel, "30").await.unwrap();
+    engine.pinbar(channel).await.unwrap();
+
+    let calls = fake.calls().join("\n");
+    for call in [
+        format!("post pin 19:host-general@thread.tacv2 {channel} 30 true"),
+        format!("channel pins 19:host-general@thread.tacv2 {channel}"),
+    ] {
+        assert!(calls.contains(&call), "{calls}");
+    }
 }
 
 #[tokio::test]

@@ -23,6 +23,26 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    pub fn set_team_thread_id(&self, team_id: &str, thread_id: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE teams SET thread_id = ?2 WHERE id = ?1",
+            params![team_id, thread_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn listed_team_thread_id(&self, team_id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        let found: Option<Option<String>> = connection
+            .query_row(
+                "SELECT thread_id FROM teams WHERE id = ?1",
+                [team_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.flatten())
+    }
+
     pub fn upsert_channels(&self, channels: &[ChannelRecord]) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
