@@ -270,7 +270,7 @@ if [[ $CONTAINERS = 1 ]]; then
         # shellcheck disable=SC2016 # $(teams) and $out expand in the container shell
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" -v "$TMP/repo-wrong:/repo-wrong:ro" "$image" sh -ec '
           rpm --import /repo/rpm/rusty-teams-archive-key.asc
-          zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
+          zypper --non-interactive addrepo --gpgcheck-allow-unsigned-package \
             file:///repo/rpm/x86_64 rusty-teams
           zypper --non-interactive --gpg-auto-import-keys refresh
           zypper --non-interactive install rusty-teams=1.0
@@ -278,7 +278,7 @@ if [[ $CONTAINERS = 1 ]]; then
           zypper --non-interactive update rusty-teams
           test "$(teams)" = 1.1
           zypper --non-interactive removerepo rusty-teams
-          zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
+          zypper --non-interactive addrepo --gpgcheck-allow-unsigned-package \
             file:///repo-wrong/rpm/x86_64 rusty-teams
           if out="$(zypper --non-interactive refresh 2>&1)"; then
             echo "zypper accepted wrong-key metadata" >&2; exit 1
@@ -286,7 +286,7 @@ if [[ $CONTAINERS = 1 ]]; then
           printf "%s\n" "$out" | grep -qi "signature\|gpg" || {
             echo "zypper refused for an unexpected reason: $out" >&2; exit 1; }
           zypper --non-interactive removerepo rusty-teams
-          zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
+          zypper --non-interactive addrepo --gpgcheck-allow-unsigned-package \
             file:///repo/rpm/x86_64 rusty-teams
           zypper --non-interactive refresh' ;;
       archlinux:*)
