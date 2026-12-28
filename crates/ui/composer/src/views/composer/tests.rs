@@ -78,6 +78,25 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn a_full_width_at_sign_opens_a_mention_query() {
+    for (text, expected) in [
+        ("＠", Some((0, ""))),
+        ("＠田中", Some((0, "田中"))),
+        ("hi ＠Ma", Some((3, "Ma"))),
+        ("よろしく　＠田中", Some((15, "田中"))),
+        ("@Mara ＠田中", Some((6, "田中"))),
+        ("a＠b", None),
+        ("＠田中 ", None),
+    ] {
+        assert_eq!(
+            active_mention(text, text.len(), &[]),
+            expected.map(|(start, query)| (start..text.len(), query.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn at_sign_right_after_an_image_opens_a_mention_query() {
     let text = format!("{}@Ma", teams_core::OBJECT_MARK);
     let image = 0..teams_core::OBJECT_MARK.len_utf8();
@@ -3383,6 +3402,13 @@ two https://c.d"
         assert_eq!(typist.value(), "@Mara Lindqvist ");
         assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
         assert_eq!(typist.outgoing().mentions.len(), 1);
+
+        mark(&mut typist, "＠ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist @Mara Lindqvist ");
     }
 
     #[gpui_kit::test]
