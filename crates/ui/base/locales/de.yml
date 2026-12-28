@@ -1751,6 +1751,8 @@ sidebar:
   mark_all_read: Alle als gelesen markieren
   collapse_all: Alle Abschnitte einklappen
   hidden_teams: Ausgeblendete Teams
+  shared_channel: "Geteilter Kanal"
+  shared_with_other_orgs: "Dieser Kanal wird für Mitglieder in anderen Organisationen freigegeben"
   see_all_channels: Alle Kanäle anzeigen
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen

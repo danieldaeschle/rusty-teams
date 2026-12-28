@@ -26,8 +26,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -78,6 +79,17 @@ pub trait Remote {
     }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -941,6 +953,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))

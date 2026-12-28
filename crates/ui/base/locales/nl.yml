@@ -884,6 +884,8 @@ sidebar:
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
   hidden_teams: Verborgen teams
+  shared_channel: "Gedeeld kanaal"
+  shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
   see_all_channels: Alle kanalen zien
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden

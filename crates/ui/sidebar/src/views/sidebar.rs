@@ -112,6 +112,7 @@ pub const TEAM_ROW_TAG: &str = "sidebar/team-row";
 pub const CHANNEL_ROW_TAG: &str = "sidebar/channel-row";
 pub const SEE_ALL_CHANNELS_TAG: &str = "sidebar/see-all-channels";
 const PRIVATE_MEMBERSHIP: &str = "private";
+const SHARED_MEMBERSHIP: &str = "shared";
 const REVEAL_ROW_HEIGHT: f32 = 32.;
 const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
 pub const NEW_ITEMS_TAG: &str = "chat-list-new-items";
@@ -1067,17 +1068,7 @@ impl SidebarView {
         let Some(Selection::Channel(channel_id)) = state.selection.clone() else {
             return;
         };
-        let team_id = state
-            .sidebar
-            .teams
-            .iter()
-            .find(|entry| {
-                entry
-                    .channels
-                    .iter()
-                    .any(|channel| channel.id == channel_id)
-            })
-            .map(|entry| entry.team.id.clone());
+        let team_id = (state.channel_team(&channel_id)).map(|entry| entry.team.id.clone());
         if let Some(team_id) = team_id
             && self.collapsed_teams.remove(&team_id)
         {
@@ -2314,7 +2305,17 @@ impl SidebarView {
         if !expanded {
             return;
         }
-        let is_selected = |channel: &ChannelRecord| matches!(selected, Some(Selection::Channel(id)) if id == &channel.id);
+        // A channel listed under several teams is highlighted in one of them.
+        let shown_in = match selected {
+            Some(Selection::Channel(id)) => {
+                (state.channel_team(id)).map(|team| team.team.id == entry.team.id)
+            }
+            _ => None,
+        };
+        let is_selected = |channel: &ChannelRecord| {
+            shown_in != Some(false)
+                && matches!(selected, Some(Selection::Channel(id)) if id == &channel.id)
+        };
         let rows = team_channel_rows(entry, hoisted_only, revealed, is_selected);
         for channel in &rows.shown {
             band.place_with(CHANNEL_ROW_HEIGHT, || {
@@ -2445,8 +2446,12 @@ impl SidebarView {
         let menu_state = self.state.clone();
         let menu_channel_id = channel.id.clone();
         let selection = Selection::Channel(channel.id.clone());
+        let team_id = channel.team_id.clone();
         h_flex()
-            .id(SharedString::from(format!("channel-{}", channel.id)))
+            .id(SharedString::from(format!(
+                "channel-{}-{}",
+                channel.team_id, channel.id
+            )))
             .debug_selector(|| CHANNEL_ROW_TAG.into())
             .mx(px(6.))
             .h(px(CHANNEL_ROW_HEIGHT))
@@ -2486,6 +2491,13 @@ impl SidebarView {
                             14.,
                             theme::text_muted(),
                         )))
+                    })
+                    .when(is_shared_channel(channel), |name| {
+                        name.child(div().flex_none().child(symbol(
+                            "shared_channel",
+                            14.,
+                            theme::text_muted(),
+                        )))
                     }),
             )
             .children(notification_badge(notifications.level))
@@ -2501,7 +2513,7 @@ impl SidebarView {
             .on_click(move |_, _, cx| {
                 let channel_id = selection.conversation_id();
                 state.update(cx, |state, cx| {
-                    state.select_channel_from_sidebar(channel_id, cx)
+                    state.select_channel_in_team(channel_id, &team_id, cx)
                 });
             })
             .context_menu(move |popup, window, cx| {
@@ -2887,6 +2899,13 @@ fn is_private_channel(channel: &ChannelRecord) -> bool {
         .membership_type
         .as_deref()
         .is_some_and(|membership| membership.eq_ignore_ascii_case(PRIVATE_MEMBERSHIP))
+}
+
+fn is_shared_channel(channel: &ChannelRecord) -> bool {
+    channel
+        .membership_type
+        .as_deref()
+        .is_some_and(|membership| membership.eq_ignore_ascii_case(SHARED_MEMBERSHIP))
 }
 
 fn channel_activity(channel: &ChannelRecord) -> String {

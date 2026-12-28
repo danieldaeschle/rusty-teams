@@ -61,7 +61,10 @@ impl<R: Remote> SyncEngine<R> {
             .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
         Ok(channel_link(&ChannelAddress {
             tenant_id: self.my_tenant_id().await?,
-            group_id: channel.team_id,
+            group_id: self
+                .store
+                .channel_host(channel_id)?
+                .unwrap_or(channel.team_id),
             channel_id: channel.id,
             channel_name: channel.name,
             membership_type: channel.membership_type,

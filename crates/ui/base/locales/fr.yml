@@ -1751,6 +1751,8 @@ sidebar:
   mark_all_read: Tout marquer comme lu
   collapse_all: Réduire toutes les sections
   hidden_teams: Équipes masquées
+  shared_channel: "Canal partagé"
+  shared_with_other_orgs: "Ce canal est partagé avec des membres d'autres organisations"
   see_all_channels: Voir tous les canaux
   see_fewer_channels: Voir moins de canaux
   loading_older: Chargement des conversations plus anciennes

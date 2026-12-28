@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
@@ -350,6 +350,7 @@ pub struct ChannelLayoutRecord {
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
+    pub external_members: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -377,6 +378,19 @@ pub struct TeamLayoutRecord {
 pub struct Sidebar {
     pub chats: Vec<ChatRecord>,
     pub teams: Vec<SidebarTeam>,
+}
+
+impl Sidebar {
+    /// Every channel once: a shared channel is listed under several teams, and counts under the
+    /// first one that is not hidden.
+    pub fn channels_once(&self) -> impl Iterator<Item = (&SidebarTeam, &ChannelRecord)> {
+        let mut seen = HashSet::new();
+        let shown = self.teams.iter().filter(|team| !team.hidden);
+        let hidden = self.teams.iter().filter(|team| team.hidden);
+        (shown.chain(hidden))
+            .flat_map(|team| team.channels.iter().map(move |channel| (team, channel)))
+            .filter(move |(_, channel)| seen.insert(channel.id.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
