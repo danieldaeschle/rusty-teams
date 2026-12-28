@@ -90,8 +90,13 @@ impl<R: Remote> SyncEngine<R> {
         } else {
             PostFollowState::ExplicitUnfollow
         };
-        self.store
-            .set_thread_follow(channel_id, root_id, state.code())?;
+        // Teams has the change already: a cache that cannot be written does not undo it.
+        if let Err(error) = self
+            .store
+            .set_thread_follow(channel_id, root_id, state.code())
+        {
+            log::warn!("follow state of a thread not stored: {error}");
+        }
         Ok(annotation)
     }
 
