@@ -75,7 +75,14 @@ impl RemoteCommand {
             RemoteCommand::Hold(true) => HOLD_COMMAND.to_owned(),
             RemoteCommand::Hold(false) => RESUME_COMMAND.to_owned(),
             RemoteCommand::OpenLink(link) => format!("{OPEN_LINK_COMMAND}{link}"),
-            RemoteCommand::Open(OpenTarget::Conversation(id)) => {
+            // The command line names no message.
+            RemoteCommand::Open(
+                OpenTarget::Conversation(id)
+                | OpenTarget::Message {
+                    conversation_id: id,
+                    ..
+                },
+            ) => {
                 format!("{OPEN_CONVERSATION_COMMAND}{id}")
             }
             RemoteCommand::Open(OpenTarget::Chat(index)) => format!("{OPEN_CHAT_COMMAND}{index}"),
