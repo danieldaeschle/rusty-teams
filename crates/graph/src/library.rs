@@ -1816,7 +1816,15 @@ mod tests {
 
             let mut create_cmd = tab.commands.recv().await.expect("expected createLink POST");
             let expression = create_cmd.params["expression"].as_str().unwrap();
-            assert!(expression.contains(&urls::drive_item_create_link("drive", "item")));
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let req = &payload["requests"][0];
+            assert_eq!(req["method"], "POST");
+            assert_eq!(req["url"], urls::drive_item_create_link("drive", "item"));
+            let sent: serde_json::Value =
+                serde_json::from_str(req["body"].as_str().unwrap()).unwrap();
+            assert_eq!(sent, json!({"type": "view", "scope": "organization"}));
             assert!(create_cmd.begin_dispatch());
             create_cmd.respond(Ok(json!({
                 "result": {"value": {"results": [{

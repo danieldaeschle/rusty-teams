@@ -15,7 +15,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
 use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
@@ -3616,11 +3616,19 @@ impl ShareLinkDialog {
         }
         let (link_type, link_scope) = (self.link_type, self.link_scope);
         let item_id = self.entry.id.clone();
-        let (demo, engine) = {
+        let (demo, engine, org_epoch, shown) = {
             let view = self.view.read(cx);
             let state = view.app.read(cx);
-            (state.mode.demo, state.engine.clone())
+            (
+                state.mode.demo,
+                state.engine.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
         };
+        if !shown {
+            return;
+        }
 
         if demo {
             let created = self.view.update(cx, |view, _| {
@@ -3645,6 +3653,7 @@ impl ShareLinkDialog {
         };
 
         self.busy = true;
+        self.created_url = None;
         self.status = None;
         cx.notify();
 
@@ -3662,6 +3671,18 @@ impl ShareLinkDialog {
             };
             this.update(cx, |dialog, cx| {
                 dialog.busy = false;
+                let (same_org, selection_matches) = {
+                    let view = dialog.view.read(cx);
+                    let state = view.app.read(cx);
+                    (
+                        state.shown && state.org_visibility_epoch() == org_epoch,
+                        dialog.link_type == link_type && dialog.link_scope == link_scope,
+                    )
+                };
+                if !same_org || !selection_matches {
+                    cx.notify();
+                    return;
+                }
                 match outcome {
                     Ok(perm) => {
                         if let Some(url) = perm.link_url {
@@ -3700,65 +3721,89 @@ impl Render for ShareLinkDialog {
         }
 
         let view_btn = {
-            let btn = Button::new("share-role-view").label(tr("shared_tab.share_role_view"));
+            let btn = Button::new("share-role-view")
+                .label(tr("shared_tab.share_role_view"))
+                .disabled(self.busy);
             let btn = if self.link_type == ShareLinkType::View {
                 btn.primary()
             } else {
                 btn.ghost()
             };
             btn.on_click(cx.listener(|dialog, _, _, cx| {
+                if dialog.busy {
+                    return;
+                }
                 dialog.link_type = ShareLinkType::View;
+                dialog.created_url = None;
                 dialog.status = None;
                 cx.notify();
             }))
         };
         let edit_btn = {
-            let btn = Button::new("share-role-edit").label(tr("shared_tab.share_role_edit"));
+            let btn = Button::new("share-role-edit")
+                .label(tr("shared_tab.share_role_edit"))
+                .disabled(self.busy);
             let btn = if self.link_type == ShareLinkType::Edit {
                 btn.primary()
             } else {
                 btn.ghost()
             };
             btn.on_click(cx.listener(|dialog, _, _, cx| {
+                if dialog.busy {
+                    return;
+                }
                 dialog.link_type = ShareLinkType::Edit;
+                dialog.created_url = None;
                 dialog.status = None;
                 cx.notify();
             }))
         };
         let org_btn = {
-            let btn = Button::new("share-scope-org").label(tr("shared_tab.share_scope_org"));
+            let btn = Button::new("share-scope-org")
+                .label(tr("shared_tab.share_scope_org"))
+                .disabled(self.busy);
             let btn = if self.link_scope == ShareLinkScope::Organization {
                 btn.primary()
             } else {
                 btn.ghost()
             };
             btn.on_click(cx.listener(|dialog, _, _, cx| {
+                if dialog.busy {
+                    return;
+                }
                 dialog.link_scope = ShareLinkScope::Organization;
+                dialog.created_url = None;
                 dialog.status = None;
                 cx.notify();
             }))
         };
         let anyone_btn = {
-            let btn = Button::new("share-scope-anyone").label(tr("shared_tab.share_scope_anyone"));
+            let btn = Button::new("share-scope-anyone")
+                .label(tr("shared_tab.share_scope_anyone"))
+                .disabled(self.busy);
             let btn = if self.link_scope == ShareLinkScope::Anonymous {
                 btn.primary()
             } else {
                 btn.ghost()
             };
             btn.on_click(cx.listener(|dialog, _, _, cx| {
+                if dialog.busy {
+                    return;
+                }
                 dialog.link_scope = ShareLinkScope::Anonymous;
+                dialog.created_url = None;
                 dialog.status = None;
                 cx.notify();
             }))
         };
-        let mut create_btn = Button::new("share-create-link")
+        let create_btn = Button::new("share-create-link")
             .primary()
-            .label(tr("shared_tab.share_create_link"));
-        if !self.busy {
-            create_btn = create_btn.on_click(cx.listener(|dialog, _, _, cx| {
+            .label(tr("shared_tab.share_create_link"))
+            .disabled(self.busy)
+            .loading(self.busy)
+            .on_click(cx.listener(|dialog, _, _, cx| {
                 dialog.create_link(cx);
             }));
-        }
 
         let builder = v_flex()
             .gap_2()
