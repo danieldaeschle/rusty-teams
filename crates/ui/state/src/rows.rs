@@ -779,6 +779,16 @@ fn reactor_name(reaction: &ReactionInfo, context: &RowContext) -> String {
 
 const REPLY_EXCERPT_CHARS: usize = 90;
 
+/// When the user last wrote something in `rows`, up to `until`. A call they started is an own row
+/// too, but starting one reads nothing.
+pub fn last_sent_at(rows: &[Row], until: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    rows.iter()
+        .flat_map(Row::messages)
+        .filter(|row| row.own && row.call.is_none() && row.created_at <= until)
+        .map(|row| row.created_at)
+        .max()
+}
+
 pub fn message_text(record: &MessageRecord) -> String {
     let own_spans: Vec<Span> = message_spans(record)
         .into_iter()
@@ -3520,6 +3530,24 @@ mod tests {
         assert_eq!(call_of(&rows[1]).title, "Call started");
         assert_eq!(call_of(&rows[1]).detail, "11:00");
         assert!(call_of(&rows[1]).started);
+    }
+
+    #[test]
+    fn a_call_i_started_is_not_the_last_thing_i_wrote() {
+        let mut mine = record("mine", None, 8, 6);
+        mine.sender_id = Some("me".into());
+        let written_at = mine.created_at;
+        let later = record("theirs", None, 12, 6);
+        let until = later.created_at;
+        let ended = call_event_of(CallPhase::Ended, "one", "me", Some(60), &["u", "me"]);
+        let records = [mine, call_record("call", 10, ended), later];
+        let rows = flat_rows(&records, &call_context(), false);
+        assert!(
+            rows.iter()
+                .flat_map(Row::messages)
+                .any(|row| row.own && row.call.is_some())
+        );
+        assert_eq!(last_sent_at(&rows, until), Some(written_at));
     }
 
     #[test]
