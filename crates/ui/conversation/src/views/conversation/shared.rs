@@ -1040,6 +1040,14 @@ impl ConversationView {
                     self.open_transfer_dialog(TransferKind::Copy, vec![entry], window, cx);
                 }
             }
+            SharedCommand::FolderColor(index, generation, color) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                    && entry.folder_color != Some(color)
+                {
+                    self.change_library_item(entry, LibraryChange::Color(color), cx);
+                }
+            }
             SharedCommand::Delete(index, generation) => {
                 if self.library_mutation_allowed(cx)
                     && let Some(entry) = self.shared.mutable_entry(index, generation)
@@ -1786,7 +1794,7 @@ impl ConversationView {
                 cx.notify();
             } else {
                 self.shared.clear_edit();
-                self.change_library_item(entry, Some(name), cx);
+                self.change_library_item(entry, LibraryChange::Rename(name), cx);
             }
             return;
         }
@@ -2221,7 +2229,7 @@ impl ConversationView {
     fn change_library_item(
         &mut self,
         entry: DriveEntry,
-        name: Option<String>,
+        change: LibraryChange,
         cx: &mut Context<Self>,
     ) {
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
@@ -2236,11 +2244,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            let succeeded = match name {
-                Some(name) => self
-                    .demo_library
-                    .rename_item(&folder.item_id, &entry.id, &name),
-                None => self.demo_library.delete_item(&folder.item_id, &entry.id),
+            let (library, parent) = (&mut self.demo_library, &folder.item_id);
+            let succeeded = match change {
+                LibraryChange::Rename(name) => library.rename_item(parent, &entry.id, &name),
+                LibraryChange::Delete => library.delete_item(parent, &entry.id),
+                LibraryChange::Color(color) => library.set_folder_color(parent, &entry.id, color),
             };
             if !succeeded {
                 self.notice = Some(tr("shared_tab.change_failed"));
@@ -2261,9 +2269,16 @@ impl ConversationView {
         let changed_folder = entry.is_folder().then(|| entry.folder());
         let target = folder.clone();
         let receiver = runtime::spawn(async move {
-            engine
-                .change_library_item(&target, &entry, name.as_deref())
-                .await
+            let name = match &change {
+                LibraryChange::Rename(name) => Some(name.as_str()),
+                LibraryChange::Delete => None,
+                LibraryChange::Color(color) => {
+                    return engine
+                        .set_library_folder_color(&target, &entry, *color)
+                        .await;
+                }
+            };
+            engine.change_library_item(&target, &entry, name).await
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -2714,7 +2729,7 @@ fn confirm_delete(
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
                 view.update(cx, |view, cx| {
-                    view.change_library_item(entry.clone(), None, cx)
+                    view.change_library_item(entry.clone(), LibraryChange::Delete, cx)
                 });
             });
         alert
@@ -2845,6 +2860,12 @@ fn is_item_changed_error(error: &teams_core::Error) -> bool {
 
 pub(super) fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
+}
+
+enum LibraryChange {
+    Rename(String),
+    Delete,
+    Color(u8),
 }
 
 fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {

@@ -77,6 +77,10 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
     /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
@@ -300,6 +304,15 @@ pub trait Remote {
         _name: Option<&str>,
     ) -> Result<()> {
         Err(Error::Unsupported("changing a library item"))
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
     }
 
     async fn move_library_item(
@@ -941,6 +954,10 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session())
             .channel_members(channel_id)
@@ -1472,6 +1489,15 @@ impl Remote for Graph {
         name: Option<&str>,
     ) -> Result<()> {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
     }
 
     async fn move_library_item(

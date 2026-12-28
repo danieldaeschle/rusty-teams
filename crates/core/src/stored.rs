@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Utc};
 use scraper::{ElementRef, Html};
 use serde::{Deserialize, Serialize};
-use store::MessageRecord;
+use store::{MessageRecord, UNRESOLVED_NAME_PREFIX, resolved_name};
 
 use crate::adaptive_card::{AdaptiveCard, card_content_text};
 use crate::ams_video::{thumbnail_video_url, video_thumbnail_url};
@@ -369,6 +369,10 @@ pub fn quotes(record: &MessageRecord) -> Vec<QuoteInfo> {
     attachments(record)
         .into_iter()
         .filter_map(|attachment| attachment.quote)
+        .map(|quote| QuoteInfo {
+            sender_name: resolved_name(quote.sender_name),
+            ..quote
+        })
         .collect()
 }
 
@@ -414,7 +418,7 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
     Some(QuoteInfo {
         message_id: blockquote.value().attr("itemid")?.to_owned(),
         preview: text_of("preview").unwrap_or_default(),
-        sender_name: text_of("mri"),
+        sender_name: resolved_name(text_of("mri")),
     })
 }
 
@@ -1014,7 +1018,7 @@ pub fn translated_spans(
     linked_message_spans_with(&translated, &|_| None, forward_header)
 }
 
-/// A reply carries its own copy of the quoted sender's name, which can be wrong for a bot. Each quote with a name shows `sender_name(message_id)` when known instead.
+/// A reply carries its own copy of the quoted sender's name, which can be wrong for a bot or missing. Each quote shows `sender_name(message_id)` when known instead, and no name rather than an id.
 pub fn rename_quoted_senders<'a>(
     spans: &mut [Span],
     sender_name: impl Fn(&str) -> Option<&'a str>,
@@ -1024,11 +1028,40 @@ pub fn rename_quoted_senders<'a>(
             message_id: Some(message_id),
             children,
         } = span
-            && let Some(Span::Bold(shown)) = children.first_mut()
-            && let Some(name) = sender_name(message_id)
         {
-            *shown = vec![Span::Text(name.to_owned())];
+            let Some(name) = sender_name(message_id) else {
+                drop_unresolved_name(children);
+                continue;
+            };
+            let name = Span::Bold(vec![Span::Text(name.to_owned())]);
+            match children.first_mut() {
+                Some(shown @ Span::Bold(_)) => *shown = name,
+                _ => {
+                    // Without a name, the space before the time was trimmed as the start of the quote.
+                    if let Some(Span::Text(time)) = children.first_mut()
+                        && !time.starts_with(char::is_whitespace)
+                    {
+                        time.insert(0, ' ');
+                    }
+                    children.insert(0, name);
+                }
+            }
         }
+    }
+}
+
+fn drop_unresolved_name(quote: &mut Vec<Span>) {
+    let unresolved = matches!(
+        quote.first(),
+        Some(Span::Bold(name))
+            if matches!(name.first(), Some(Span::Text(text)) if text.trim_start().starts_with(UNRESOLVED_NAME_PREFIX))
+    );
+    if !unresolved {
+        return;
+    }
+    quote.remove(0);
+    if let Some(Span::Text(time)) = quote.first_mut() {
+        *time = time.trim_start().to_owned();
     }
 }
 
@@ -1094,6 +1127,7 @@ fn with_inline_quotes(
         let Some(mut quote) = attachment.quote else {
             continue;
         };
+        quote.sender_name = resolved_name(quote.sender_name);
         if let Some(text) = quoted_text(&quote.message_id).filter(|text| !text.trim().is_empty()) {
             quote.preview = text;
         }
@@ -1276,6 +1310,43 @@ mod tests {
     use chrono::Utc;
 
     use super::*;
+
+    fn quote_info_name(name: &str) -> Option<String> {
+        inline_reply_quote(&MessageRecord {
+            body_html: quote_html(&QuoteInfo {
+                message_id: "1700000000000".into(),
+                preview: "Scheduled a meeting".into(),
+                sender_name: Some(name.to_owned()),
+            }),
+            ..MessageRecord::default()
+        })
+        .unwrap()
+        .sender_name
+    }
+
+    #[test]
+    fn a_quote_without_a_name_gets_the_one_of_the_quoted_message() {
+        let spans = |name: Option<&str>| {
+            html_to_spans(&quote_html(&QuoteInfo {
+                message_id: "1700000000000".into(),
+                preview: "Scheduled a meeting".into(),
+                sender_name: name.map(str::to_owned),
+            }))
+        };
+        let ada = |id: &str| (id == "1700000000000").then_some("Ada Example");
+        assert_eq!(quote_info_name("orgid:user-ada"), None, "an id is no name");
+        for name in [None, Some("Wrong Bot")] {
+            let mut renamed = spans(name);
+            rename_quoted_senders(&mut renamed, ada);
+            assert_eq!(renamed, spans(Some("Ada Example")));
+        }
+        let mut unknown = spans(None);
+        rename_quoted_senders(&mut unknown, |_| None);
+        assert_eq!(unknown, spans(None));
+        let mut unresolved = spans(Some("orgid:user-ada"));
+        rename_quoted_senders(&mut unresolved, |_| None);
+        assert_eq!(unresolved, spans(None));
+    }
 
     #[test]
     fn only_text_and_code_files_have_a_preview_language() {

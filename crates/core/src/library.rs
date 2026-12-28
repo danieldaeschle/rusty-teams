@@ -144,6 +144,17 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.change_library_item(parent, entry, name).await
     }
 
+    pub async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        self.remote
+            .set_library_folder_color(parent, entry, color)
+            .await
+    }
+
     pub async fn move_library_item(
         &self,
         parent: &DriveFolder,
