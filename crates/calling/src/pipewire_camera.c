@@ -480,10 +480,13 @@ static void on_stream_process(void *userdata) {
 }
 
 static const struct spa_pod *raw_format(
-    struct spa_pod_builder *b, struct spa_rectangle max_size, uint32_t fps) {
-    struct spa_rectangle min_size = SPA_RECTANGLE(320, 180);
+    struct spa_pod_builder *b,
+    struct spa_rectangle min_size,
+    struct spa_rectangle max_size,
+    uint32_t min_fps_num,
+    uint32_t fps) {
     struct spa_fraction def_fps = SPA_FRACTION(fps, 1);
-    struct spa_fraction min_fps = SPA_FRACTION(1, 1);
+    struct spa_fraction min_fps = SPA_FRACTION(min_fps_num, 1);
     struct spa_fraction max_fps = SPA_FRACTION(fps > 60 ? fps : 60, 1);
     return (const struct spa_pod *)spa_pod_builder_add_object(
         b,
@@ -511,10 +514,13 @@ static const struct spa_pod *raw_format(
 }
 
 static const struct spa_pod *mjpeg_format(
-    struct spa_pod_builder *b, struct spa_rectangle max_size, uint32_t fps) {
-    struct spa_rectangle min_size = SPA_RECTANGLE(320, 180);
+    struct spa_pod_builder *b,
+    struct spa_rectangle min_size,
+    struct spa_rectangle max_size,
+    uint32_t min_fps_num,
+    uint32_t fps) {
     struct spa_fraction def_fps = SPA_FRACTION(fps, 1);
-    struct spa_fraction min_fps = SPA_FRACTION(1, 1);
+    struct spa_fraction min_fps = SPA_FRACTION(min_fps_num, 1);
     struct spa_fraction max_fps = SPA_FRACTION(fps > 60 ? fps : 60, 1);
     return (const struct spa_pod *)spa_pod_builder_add_object(
         b,
@@ -607,17 +613,37 @@ struct rt_pw_stream_handle *rt_pw_stream_start(
     };
     api->pw_stream_add_listener(h->stream, &h->stream_listener, &stream_events, h);
 
-    uint8_t pod_buf[2048];
+    uint8_t pod_buf[4096];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
-    // In this order: a camera that only has larger pictures than asked for comes last, and its
-    // pictures are scaled down.
-    const struct spa_pod *params[4];
+    // Prefer exact target size (e.g. 1920x1080 for 1080p, 1280x720 for Auto/720p) at smooth
+    // framerate (~fps, allowing 29.97/30) in raw then MJPEG, then 720p+ HD at smooth fps if
+    // target was >720p (so a 720p-only USB camera under 1080p still picks 720p MJPEG over
+    // 640x480 YUY2), then any <=wanted resolution, and finally oversized sensor modes.
+    const struct spa_pod *params[8];
+    size_t n_params = 0;
     struct spa_rectangle wanted = SPA_RECTANGLE(max_width, max_height);
     struct spa_rectangle largest = SPA_RECTANGLE(sensor_width, sensor_height);
-    params[0] = raw_format(&b, wanted, fps);
-    params[1] = mjpeg_format(&b, wanted, fps);
-    params[2] = raw_format(&b, largest, fps);
-    params[3] = mjpeg_format(&b, largest, fps);
+    struct spa_rectangle hd_min = SPA_RECTANGLE(
+        max_width < 1280 ? max_width : 1280,
+        max_height < 720 ? max_height : 720);
+    struct spa_rectangle floor_min = SPA_RECTANGLE(
+        max_width < 320 ? max_width : 320,
+        max_height < 180 ? max_height : 180);
+    struct spa_rectangle largest_min = SPA_RECTANGLE(
+        sensor_width < 320 ? sensor_width : 320,
+        sensor_height < 180 ? sensor_height : 180);
+    uint32_t target_fps = fps > 0 ? fps : 1;
+    uint32_t smooth_min_fps = target_fps > 1 ? target_fps - 1 : 1;
+    params[n_params++] = raw_format(&b, wanted, wanted, smooth_min_fps, target_fps);
+    params[n_params++] = mjpeg_format(&b, wanted, wanted, smooth_min_fps, target_fps);
+    if (wanted.width > hd_min.width || wanted.height > hd_min.height) {
+        params[n_params++] = raw_format(&b, hd_min, wanted, smooth_min_fps, target_fps);
+        params[n_params++] = mjpeg_format(&b, hd_min, wanted, smooth_min_fps, target_fps);
+    }
+    params[n_params++] = raw_format(&b, floor_min, wanted, 1, target_fps);
+    params[n_params++] = mjpeg_format(&b, floor_min, wanted, 1, target_fps);
+    params[n_params++] = raw_format(&b, largest_min, largest, 1, target_fps);
+    params[n_params++] = mjpeg_format(&b, largest_min, largest, 1, target_fps);
 
     if (api->pw_stream_connect(
             h->stream,
@@ -625,7 +651,7 @@ struct rt_pw_stream_handle *rt_pw_stream_start(
             PW_ID_ANY,
             (enum pw_stream_flags)(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS),
             params,
-            SPA_N_ELEMENTS(params)) < 0) {
+            (uint32_t)n_params) < 0) {
         spa_hook_remove(&h->stream_listener);
         api->pw_stream_destroy(h->stream);
         api->pw_core_disconnect(h->core);
