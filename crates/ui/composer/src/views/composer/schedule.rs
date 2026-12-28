@@ -325,7 +325,7 @@ impl Composer {
         self.tray.clear();
         self.clear_stored_draft(cx);
         self.replies.clear();
-        self.reset_importance();
+        self.reset_delivery();
         self.close_popup();
         if self.preserve_stored_draft.is_some() {
             self.load_stored_draft(window, cx);

@@ -160,6 +160,9 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+    /// Set on a message that arrives with word that it was also sent to the chat. Not set on a
+    /// record read back: [`crate::Store::shared_reply_ids`] has them.
+    pub shared_in_main: bool,
 }
 
 impl MessageRecord {
