@@ -423,10 +423,16 @@ const SHAPES: &[(&str, &[(&str, u32)])] = &[
     ),
     (
         "powershell",
-        &[(
-            r"(?m)(^|\|)\s*(\$\w+\s*=\s*)?(Add|Clear|Convert(From|To)?|Copy|Export|ForEach|Format|Get|Import|Install|Invoke|Measure|Move|New|Out|Remove|Rename|Restart|Select|Set|Sort|Start|Stop|Test|Where|Write)-[A-Z][a-z]\w+\s*(\s-[A-Z]|\s\$|\{|\|\s*((Add|Clear|ConvertFrom|ConvertTo|Export|ForEach|Format|Group|Measure|Out|Remove|Restart|Select|Set|Sort|Start|Stop|Where|Write)-[A-Z]|%|\?))",
-            4,
-        )],
+        &[
+            (
+                r"(?m)(^|\|)\s*(\$\w+\s*=\s*)?(Add|Clear|Convert(From|To)?|Copy|Export|ForEach|Format|Get|Import|Install|Invoke|Measure|Move|New|Out|Remove|Rename|Restart|Select|Set|Sort|Start|Stop|Test|Where|Write)-[A-Z][a-z]\w+\s*(\s-[A-Z]|\s\$|\{|\|\s*((Add|Clear|ConvertFrom|ConvertTo|Export|ForEach|Format|Group|Measure|Out|Remove|Restart|Select|Set|Sort|Start|Stop|Where|Write)-[A-Z]|%|\?))",
+                4,
+            ),
+            (
+                r"(?m)^\s*\$\w+\s*=\s*(Get|Import|Invoke|New|Read|Select|Start|Test)-[A-Z][a-z]\w+\s*;?\s*$",
+                4,
+            ),
+        ],
     ),
     (
         "php",
@@ -909,6 +915,7 @@ mod tests {
             ("npm install react react-dom", "bash"),
             ("$p = Get-Process -Name code;", "powershell"),
             ("Get-Service | Where-Object Status", "powershell"),
+            ("$p = Get-Process;", "powershell"),
             ("git push origin main", "bash"),
             ("try:\n    run()\nexcept ValueError:\n    pass", "python"),
             ("Remove-Item -Recurse build", "powershell"),
