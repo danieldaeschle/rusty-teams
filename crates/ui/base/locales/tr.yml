@@ -3127,6 +3127,23 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  folder_color: "Klasör rengi"
+  color_yellow: "Sarı"
+  color_red: "Kırmızı"
+  color_orange: "Turuncu"
+  color_green: "Yeşil"
+  color_teal: "Turkuaz"
+  color_blue: "Mavi"
+  color_purple: "Mor"
+  color_pink: "Pembe"
+  color_gray: "Gri"
+  color_light_red: "Açık kırmızı"
+  color_light_orange: "Açık turuncu"
+  color_light_green: "Açık yeşil"
+  color_light_teal: "Açık turkuaz"
+  color_light_blue: "Açık mavi"
+  color_light_purple: "Açık mor"
+  color_light_pink: "Açık pembe"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."

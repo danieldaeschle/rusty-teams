@@ -306,6 +306,15 @@ pub trait Remote {
         Err(Error::Unsupported("changing a library item"))
     }
 
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
+    }
+
     async fn move_library_item(
         &self,
         _parent: &DriveFolder,
@@ -1480,6 +1489,15 @@ impl Remote for Graph {
         name: Option<&str>,
     ) -> Result<()> {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
     }
 
     async fn move_library_item(
