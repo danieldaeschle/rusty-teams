@@ -244,25 +244,7 @@ impl Store {
         parameters: impl rusqlite::Params,
     ) -> Result<Vec<SavedRecording>> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(&format!(
-            "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
-                    json_extract(call_event_json, '$.recording.name'),
-                    json_extract(call_event_json, '$.duration_seconds'),
-                    (SELECT MAX(began.created_at) FROM messages began
-                     WHERE began.conversation_id = ready.conversation_id
-                       AND began.created_at <= ready.created_at
-                       AND began.call_event_json IS NOT NULL
-                       AND json_valid(began.call_event_json)
-                       AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
-                       AND json_extract(began.call_event_json, '$.call_id')
-                           = json_extract(ready.call_event_json, '$.call_id'))
-             FROM messages ready
-             WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
-               AND call_event_json IS NOT NULL AND json_valid(call_event_json)
-               AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
-               AND json_extract(call_event_json, '$.recording.url') IS NOT NULL
-             ORDER BY created_at DESC, message_id DESC"
-        ))?;
+        let mut statement = connection.prepare_cached(&saved_recordings_sql(filter))?;
         let recordings = statement
             .query_map(parameters, |row| {
                 Ok(SavedRecording {
@@ -915,6 +897,30 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
     })
 }
 
+/// The `+` keeps SQLite off the index that is sorted by time but reads every message of the chat:
+/// only the few call events are wanted, and they have an index of their own.
+fn saved_recordings_sql(filter: &str) -> String {
+    format!(
+        "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
+                json_extract(call_event_json, '$.recording.name'),
+                json_extract(call_event_json, '$.duration_seconds'),
+                (SELECT MAX(began.created_at) FROM messages began
+                 WHERE began.conversation_id = ready.conversation_id
+                   AND began.created_at <= ready.created_at
+                   AND began.call_event_json IS NOT NULL
+                   AND json_valid(began.call_event_json)
+                   AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
+                   AND json_extract(began.call_event_json, '$.call_id')
+                       = json_extract(ready.call_event_json, '$.call_id'))
+         FROM messages ready
+         WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
+           AND call_event_json IS NOT NULL AND json_valid(call_event_json)
+           AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
+           AND json_extract(call_event_json, '$.recording.url') IS NOT NULL
+         ORDER BY +created_at DESC, message_id DESC"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -974,6 +980,23 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
+    }
+
+    #[test]
+    fn recordings_of_a_chat_are_found_without_reading_its_messages() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = explain_plan(
+            &store,
+            &super::saved_recordings_sql("created_at BETWEEN ?2 AND ?3"),
+        );
+        let searches: Vec<&String> = plan.iter().filter(|s| s.starts_with("SEARCH")).collect();
+        assert_eq!(searches.len(), 2, "{plan:?}");
+        assert!(
+            searches
+                .iter()
+                .all(|s| s.contains("messages_by_call_event")),
+            "{plan:?}"
+        );
     }
 
     #[test]
