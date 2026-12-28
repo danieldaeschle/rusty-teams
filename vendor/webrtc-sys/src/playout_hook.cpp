@@ -23,8 +23,13 @@ class HookedMixer : public webrtc::AudioMixer {
   void Mix(size_t number_of_channels, webrtc::AudioFrame* frame) override {
     mixer_->Mix(number_of_channels, frame);
     if (frame->muted()) {
+      if (!silent_) {
+        silent_ = true;
+        playout_mixed(rust::Slice<int16_t>(), frame->num_channels());
+      }
       return;
     }
+    silent_ = false;
     playout_mixed(
         rust::Slice<int16_t>(frame->mutable_data(),
                              frame->samples_per_channel() * frame->num_channels()),
@@ -34,6 +39,8 @@ class HookedMixer : public webrtc::AudioMixer {
  private:
   const webrtc::scoped_refptr<webrtc::AudioMixer> mixer_ =
       webrtc::AudioMixerImpl::Create();
+  // Only `Mix` uses it, and WebRTC never runs that twice at once.
+  bool silent_ = true;
 };
 
 }  // namespace

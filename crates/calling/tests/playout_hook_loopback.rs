@@ -12,9 +12,13 @@ const SAMPLE_RATE: u32 = 48_000;
 const FRAME_SAMPLES: u32 = SAMPLE_RATE / 100;
 
 static LOUD_FRAMES: AtomicUsize = AtomicUsize::new(0);
+static SILENCES: AtomicUsize = AtomicUsize::new(0);
 
 fn count(samples: &mut [i16], channels: usize) {
     assert_eq!(samples.len() % channels, 0);
+    if samples.is_empty() {
+        SILENCES.fetch_add(1, Ordering::Relaxed);
+    }
     if samples.iter().any(|sample| sample.unsigned_abs() > 1000) {
         LOUD_FRAMES.fetch_add(1, Ordering::Relaxed);
     }
@@ -79,9 +83,20 @@ async fn received_sound_goes_through_the_playout_hook() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // The voice stops, and the call goes on.
+    let before_the_end = SILENCES.load(Ordering::Relaxed);
+    for _ in 0..1000 {
+        if SILENCES.load(Ordering::Relaxed) > before_the_end {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let silences = SILENCES.load(Ordering::Relaxed) - before_the_end;
     webrtc_sys::playout_hook::set_playout_hook(None);
     sender.close();
     receiver.close();
     let heard = LOUD_FRAMES.load(Ordering::Relaxed);
     assert!(heard >= 20, "only {heard} frames reached the hook");
+    assert_eq!(silences, 1, "the end of the sound is reported once");
 }

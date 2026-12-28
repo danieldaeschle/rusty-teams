@@ -542,6 +542,17 @@ impl NoiseStage {
         self.budget.tick_cooldown();
     }
 
+    /// Drops the sound that the filters still hold and keeps the count of slow frames. The copies
+    /// are made here, in the silence, and not with the first word after it.
+    pub(crate) fn forget_sound(&mut self) {
+        for model in self.channels.iter_mut().filter(|model| model.is_some()) {
+            *model = ready_model();
+        }
+        for apm in self.fallback_ns.iter_mut().flatten() {
+            *apm = AudioProcessingModule::new(false, false, false, true);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn forget_budget(&mut self) {
         self.budget = FrameBudget::new();

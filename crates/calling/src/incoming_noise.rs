@@ -55,6 +55,10 @@ impl IncomingStage {
     }
 
     fn process(&mut self, samples: &mut [i16], channels: usize) {
+        if samples.is_empty() {
+            self.noise.forget_sound();
+            return;
+        }
         if channels == 0 {
             return;
         }
@@ -183,6 +187,44 @@ mod tests {
         }
         assert!(after / before < 0.3, "energy ratio {}", after / before);
         assert!(stage.overloaded, "it stays with the simple filter");
+    }
+
+    #[test]
+    fn nothing_said_before_a_silence_comes_out_after_it() {
+        let after_a_pause = |reported: bool| {
+            let mut stage = with_model();
+            // Ends in the middle of a syllable.
+            for index in 0..63 {
+                unhurried(&mut stage, &mut speech(index, FRAME_SAMPLES, -12.0), 1);
+            }
+            if reported {
+                stage.process(&mut [], 1);
+            }
+            (0..6)
+                .map(|_| {
+                    let mut frame = vec![0; FRAME_SAMPLES];
+                    unhurried(&mut stage, &mut frame, 1);
+                    energy(&frame)
+                })
+                .fold(0.0, f32::max)
+        };
+        let (kept, dropped) = (after_a_pause(false), after_a_pause(true));
+        assert!(kept > 10_000.0, "the filter holds sound: {kept}");
+        assert!(dropped < kept / 1000.0, "{dropped} of {kept} is left");
+    }
+
+    #[test]
+    fn a_silence_does_not_forgive_a_slow_computer() {
+        let mut stage = with_model();
+        while !stage.overloaded {
+            stage.spent(Duration::from_secs(1));
+            stage.process(&mut [], 1);
+            while stage.noise.in_cooldown() {
+                stage.noise.tick_cooldown();
+            }
+        }
+        stage.process(&mut [], 1);
+        assert!(stage.overloaded);
     }
 
     #[test]
