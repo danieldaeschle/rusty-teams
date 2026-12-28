@@ -183,6 +183,17 @@ pub struct Answering {
     pub newer_posts: bool,
 }
 
+/// A reaction to the message shown, given on the card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ToastReaction {
+    #[default]
+    None,
+    Sending,
+    /// Shown large on the card before it goes, as in Teams.
+    Sent(String),
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastModel {
     pub id: u64,
@@ -207,6 +218,7 @@ pub struct ToastModel {
     /// Set from opening the reply field of a channel post until it is closed. Stays when newer
     /// posts came meanwhile: the card still shows the old one, and its reply can be opened again.
     pub answering: Option<Answering>,
+    pub reaction: ToastReaction,
     pub hovered: bool,
     pub time: String,
     pub queued: bool,
@@ -233,6 +245,10 @@ impl ToastModel {
 
     pub fn holds_open(&self) -> bool {
         self.reply != ReplyState::Closed
+            || matches!(
+                self.reaction,
+                ToastReaction::Sending | ToastReaction::Sent(_)
+            )
     }
 
     pub fn open_reply(&mut self, now: Instant) {
@@ -264,6 +280,7 @@ impl ToastModel {
             && !self.reminder
             && !self.watched()
             && self.answering.is_none()
+            && !matches!(self.reaction, ToastReaction::Sent(_))
             && !self.dismissed
             && !self.is_leaving()
     }
@@ -335,6 +352,9 @@ impl ToastStack {
                 .is_none_or(|shown| shown <= incoming.created_at)
             {
                 existing.message_id = incoming.message_id.clone();
+                if existing.reaction == ToastReaction::Failed {
+                    existing.reaction = ToastReaction::None;
+                }
                 existing.message_at = Some(incoming.created_at);
                 existing.sender_id = incoming.sender_id.clone();
                 existing.sender_name = incoming.sender_name.clone();
@@ -411,6 +431,7 @@ impl ToastStack {
             answering: Some(Answering {
                 newer_posts: is_channel,
             }),
+            reaction: ToastReaction::None,
             hovered: false,
             queued,
             dismissed: false,
@@ -463,6 +484,7 @@ impl ToastStack {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: ToastReaction::None,
             hovered: false,
             time: String::new(),
             queued,
@@ -506,6 +528,7 @@ impl ToastStack {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: ToastReaction::None,
             hovered: false,
             time: String::new(),
             queued,
@@ -550,6 +573,7 @@ impl ToastStack {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: ToastReaction::None,
             hovered: false,
             time: String::new(),
             queued,
@@ -572,6 +596,7 @@ impl ToastStack {
         let queued = self.toasts.len() >= MAX_VISIBLE;
         self.add(ToastModel {
             answering: None,
+            reaction: ToastReaction::None,
             message_at: None,
             id: self.next_id,
             conversation_id: incoming.conversation_id.clone(),
@@ -634,6 +659,7 @@ impl ToastStack {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: ToastReaction::None,
             hovered: false,
             time: String::new(),
             queued,
