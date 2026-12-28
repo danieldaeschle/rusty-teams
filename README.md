@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/SPQQp3DCH)
 
-[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Planned](https://github.com/danieldaeschle/rusty-teams/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+accepted%22) · [Discord](https://discord.gg/SPQQp3DCH)
+[Website](https://rusty-teams.app/) · [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Planned](https://github.com/danieldaeschle/rusty-teams/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+accepted%22) · [Discord](https://discord.gg/SPQQp3DCH)
 
 <a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
