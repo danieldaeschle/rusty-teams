@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: "Đánh dấu tất cả là đã đọc"
   collapse_all: "Thu gọn tất cả các mục"
   hidden_teams: "Nhóm đã ẩn"
+  shared_channel: "Kênh dùng chung"
   see_all_channels: "Xem tất cả kênh"
   see_fewer_channels: "Xem ít kênh hơn"
   loading_older: "Đang tải các cuộc trò chuyện cũ hơn"

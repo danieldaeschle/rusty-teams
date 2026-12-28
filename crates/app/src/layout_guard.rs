@@ -2025,6 +2025,8 @@ pub(crate) mod frames {
             ("demo-channel-1-1", "General", Some(("t1", "t1r1"))),
             ("demo-channel-1-2", "Incidents", None),
             ("demo-channel-1-2", "Incidents", Some(("i1", "i1r1"))),
+            // Shared with another organization, so it carries both marks.
+            ("demo-channel-shared", "Partner projects", None),
         ];
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;

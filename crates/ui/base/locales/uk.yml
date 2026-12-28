@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: Позначити все як прочитане
   collapse_all: Згорнути всі розділи
   hidden_teams: Приховані команди
+  shared_channel: "Спільний канал"
   see_all_channels: Показати всі канали
   see_fewer_channels: Показати менше каналів
   loading_older: Завантаження старіших чатів

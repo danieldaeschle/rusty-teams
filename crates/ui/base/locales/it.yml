@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: Segna tutto come letto
   collapse_all: Comprimi tutte le sezioni
   hidden_teams: Team nascosti
+  shared_channel: "Canale condiviso"
   see_all_channels: Visualizza tutti i canali
   see_fewer_channels: Visualizza meno canali
   loading_older: Caricamento delle chat meno recenti

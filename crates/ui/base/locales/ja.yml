@@ -1495,6 +1495,7 @@ sidebar:
   mark_all_read: すべて既読にする
   collapse_all: すべてのセクションを折りたたむ
   hidden_teams: 非表示のチーム
+  shared_channel: "共有チャネル"
   see_all_channels: すべてのチャネルを表示
   see_fewer_channels: 表示するチャネルを減らす
   loading_older: 以前のチャットを読み込んでいます

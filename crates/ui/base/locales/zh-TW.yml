@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: 全部標示為已讀
   collapse_all: 摺疊所有區段
   hidden_teams: 隱藏的團隊
+  shared_channel: "共用頻道"
   see_all_channels: 查看所有頻道
   see_fewer_channels: 顯示較少頻道
   loading_older: 正在載入較舊的聊天

@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: "모두 읽음으로 표시"
   collapse_all: "모든 섹션 축소"
   hidden_teams: "숨겨진 팀"
+  shared_channel: "공유 채널"
   see_all_channels: "모든 채널 보기"
   see_fewer_channels: "채널 간단히 보기"
   loading_older: "이전 채팅 로드 중"

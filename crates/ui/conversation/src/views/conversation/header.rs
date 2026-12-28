@@ -469,6 +469,7 @@ impl ConversationView {
             && matches!(current.selection, Selection::Chat(_))
             && (!call_controls.is_empty() || stack.is_some());
         let gap = self.header_gap();
+        let shared_badges = self.shared_channel_badges(&current.selection, cx);
         let channel_more = self.channel_more_button(cx);
         let details_in_menu = channel_more.is_some() && self.channel_details_in_menu();
         let buttons = h_flex()
@@ -477,6 +478,10 @@ impl ConversationView {
             .gap(px(gap))
             .items_center()
             .child(record_width(&self.header_buttons_width()))
+            .when(!shared_badges.is_empty(), |buttons| {
+                // Close together, so the channel name keeps its room.
+                buttons.child(h_flex().children(shared_badges))
+            })
             .children(call_controls)
             .children(stack)
             .when(divided, |buttons| buttons.child(header_divider()))
@@ -560,6 +565,42 @@ impl ConversationView {
             .child(buttons)
             .children(fit.map(HeaderFit::content_end_marker))
     }
+    /// Teams' marks left of "Meet now" on a shared channel.
+    fn shared_channel_badges(
+        &self,
+        selection: &Selection,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Selection::Channel(channel_id) = selection else {
+            return Vec::new();
+        };
+        let app = self.app.read(cx);
+        let shared = app.channel_team(channel_id).is_some_and(|team| {
+            team.channels.iter().any(|channel| {
+                &channel.id == channel_id
+                    && (channel.membership_type.as_deref())
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("shared"))
+            })
+        });
+        if !shared {
+            return Vec::new();
+        }
+        let badge = |id: &'static str, name: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .p(px(1.))
+                .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+                .child(symbol(name, 18., theme::text_muted()))
+                .into_any_element()
+        };
+        vec![badge(
+            "shared-channel",
+            "shared_channel",
+            "sidebar.shared_channel",
+        )]
+    }
+
     /// Only the arrow in a narrow header, so the title keeps its room.
     fn back_to_channel_button(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = tr("conversation.header.back_to_channel");

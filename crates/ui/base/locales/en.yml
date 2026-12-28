@@ -1708,6 +1708,7 @@ sidebar:
   mark_all_read: Mark all as read
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
+  shared_channel: "Shared channel"
   see_all_channels: See all channels
   see_fewer_channels: See fewer channels
   loading_older: Loading older chats
