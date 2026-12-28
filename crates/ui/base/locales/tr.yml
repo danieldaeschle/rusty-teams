@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
   layout: "Kanal düzeni"
+  layout_loading: "Kanal düzeni Teams üzerinden kontrol ediliyor…"
+  layout_unavailable: "Ekip, standart kanal türü veya düzenleme izinleri doğrulanamadı. Kanalı Teams üzerinden kontrol edip tekrar deneyin."
   layout_shared: "Düzen kanaldaki herkes için değişir."
   layout_failed: "Teams değişikliği doğrulayamadı. Kanalı yenileyin."
   channel_name: Kanal adı

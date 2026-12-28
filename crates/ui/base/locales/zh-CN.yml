@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
   layout: "频道布局"
+  layout_loading: "正在通过 Teams 检查频道布局…"
+  layout_unavailable: "无法验证团队、标准频道类型或编辑权限。请在 Teams 中检查频道后重试。"
   layout_shared: "这会更改频道中所有人的布局。"
   layout_failed: "Teams 无法确认更改。请刷新频道。"
   channel_name: "频道名称"

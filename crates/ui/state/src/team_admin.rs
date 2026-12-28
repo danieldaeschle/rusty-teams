@@ -152,6 +152,23 @@ impl AppState {
         cx.background_spawn(async move { receiver.await.ok().and_then(Result::ok) })
     }
 
+    pub fn can_request_channel_layout(&self, id: &str) -> bool {
+        !self.mode.read_only
+            && (self.mode.demo || self.engine.is_some())
+            && self.channel_admin(id).can_edit
+            && !self.channel_is_private(id)
+    }
+
+    pub fn refresh_channel_layout(&self, id: &str, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(engine) = self.engine.clone() else {
+            return Task::ready(false);
+        };
+        let id = id.to_owned();
+        let receiver =
+            crate::runtime::spawn(async move { engine.refresh_channel_layout(&id).await });
+        cx.background_spawn(async move { matches!(receiver.await, Ok(Ok(()))) })
+    }
+
     pub fn editable_channel_layout(&self, id: &str) -> Option<bool> {
         if self.mode.read_only
             || (!self.mode.demo && self.engine.is_none())

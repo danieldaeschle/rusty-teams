@@ -93,6 +93,20 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    /// Repair missing directory or layout data before opening the editor.
+    /// No server writes until the user explicitly saves.
+    pub async fn refresh_channel_layout(&self, id: &str) -> Result<()> {
+        if self
+            .store
+            .channel(id)?
+            .is_none_or(|c| c.membership_type.as_deref().is_none_or(|s| s.is_empty()))
+        {
+            self.refresh_teams(true).await;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        self.refresh_team_layout(self.folder_source()?, true).await
+    }
+
     pub async fn set_channel_layout(&self, channel_id: &str, threaded: bool) -> Result<()> {
         let _write = self.layout_writes.begin();
         let _guard = self.folder_write_lock.lock().await;

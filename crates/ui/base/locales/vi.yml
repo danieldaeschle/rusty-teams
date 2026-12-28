@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "Đã tạo nhóm %{team}. Nhóm sẽ sớm xuất hiện trong danh sách."
 channel_dialog:
   layout: "Bố cục kênh"
+  layout_loading: "Đang kiểm tra bố cục kênh trong Teams…"
+  layout_unavailable: "Không thể xác minh nhóm, loại kênh tiêu chuẩn hoặc quyền chỉnh sửa. Hãy kiểm tra kênh trong Teams và thử lại."
   layout_shared: "Bố cục sẽ thay đổi cho mọi người trong kênh."
   layout_failed: "Teams chưa xác nhận thay đổi. Hãy làm mới kênh."
   channel_name: "Tên kênh"

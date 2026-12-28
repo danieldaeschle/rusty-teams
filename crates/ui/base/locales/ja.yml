@@ -2558,6 +2558,8 @@ card:
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
   layout: "チャネルのレイアウト"
+  layout_loading: "Teams でチャネルのレイアウトを確認しています…"
+  layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
   layout_shared: "チャネルの全員のレイアウトが変わります。"
   layout_failed: "Teams で変更を確認できませんでした。チャネルを更新してください。"
   channel_name: "チャネル名"

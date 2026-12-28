@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "已建立團隊 %{team}。它很快就會顯示在清單中。"
 channel_dialog:
   layout: "頻道版面配置"
+  layout_loading: "正在透過 Teams 檢查頻道版面配置…"
+  layout_unavailable: "無法驗證團隊、標準頻道類型或編輯權限。請在 Teams 中檢查頻道後再試一次。"
   layout_shared: "這會變更頻道中所有人的版面配置。"
   layout_failed: "Teams 無法確認變更。請重新整理頻道。"
   channel_name: "頻道名稱"

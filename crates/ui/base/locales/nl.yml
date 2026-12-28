@@ -1092,5 +1092,7 @@ errors:
 
 channel_dialog:
   layout: "Kanaalindeling"
+  layout_loading: "Kanaalindeling controleren in Teams…"
+  layout_unavailable: "Het team, het standaardkanaaltype of de bewerkingsrechten konden niet worden bevestigd. Controleer het kanaal in Teams en probeer het opnieuw."
   layout_shared: "De indeling verandert voor iedereen in dit kanaal."
   layout_failed: "Teams kon de wijziging niet bevestigen. Vernieuw het kanaal."

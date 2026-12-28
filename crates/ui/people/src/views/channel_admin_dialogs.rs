@@ -143,14 +143,51 @@ pub(super) fn open_layout_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(current) = state.read(cx).editable_channel_layout(id) else {
+    if !state.read(cx).can_request_channel_layout(id) {
         return;
-    };
+    }
     let name = state.read(cx).channel_name(id).unwrap_or_default();
     let id = id.to_owned();
-    let draft = cx.new(|_| current);
+    let cached = state.read(cx).editable_channel_layout(&id);
+    let draft = cx.new(|_| cached.map(|v| Ok((v, v))));
+    if cached.is_none() {
+        let loading = state.update(cx, |app, cx| app.refresh_channel_layout(&id, cx));
+        let (weak, app, channel) = (draft.downgrade(), state.clone(), id.clone());
+        window
+            .spawn(cx, async move |cx| {
+                let refreshed = loading.await;
+                let _ = cx.update(|window, cx| {
+                    if let Some(draft) = weak.upgrade() {
+                        let value = app
+                            .read(cx)
+                            .editable_channel_layout(&channel)
+                            .filter(|_| refreshed);
+                        draft.update(cx, |d, _| *d = Some(value.map(|v| (v, v)).ok_or(())));
+                        window.refresh();
+                    }
+                });
+            })
+            .detach();
+    }
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-        let selected = *draft.read(cx);
+        let Some(Ok((current, selected))) = *draft.read(cx) else {
+            let key = if draft.read(cx).is_none() {
+                "channel_dialog.layout_loading"
+            } else {
+                "channel_dialog.layout_unavailable"
+            };
+            return dialog
+                .title(tr("channel_dialog.layout"))
+                .w(px(DIALOG_WIDTH))
+                .child(v_flex().gap_3().child(name.clone()).child(tr(key)))
+                .footer(
+                    DialogFooter::new().child(
+                        Button::new("layout-close")
+                            .label(tr("common.close"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                );
+        };
         let save_state = state.clone();
         let save_id = id.clone();
         let mut choices = gpui_kit::component::h_flex().gap_2();
@@ -165,7 +202,7 @@ pub(super) fn open_layout_dialog(
                     .label(tr(label))
                     .when(selected == value, |button| button.primary())
                     .on_click(move |_, window, cx| {
-                        draft.update(cx, |v, _| *v = value);
+                        draft.update(cx, |v, _| *v = Some(Ok((current, value))));
                         window.refresh();
                     }),
             );

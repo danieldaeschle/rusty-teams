@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "تم إنشاء فريق %{team}. سيظهر في القائمة قريبًا."
 channel_dialog:
   layout: "تخطيط القناة"
+  layout_loading: "جارٍ التحقق من تخطيط القناة في Teams…"
+  layout_unavailable: "تعذر التحقق من الفريق أو نوع القناة القياسية أو أذونات التعديل. تحقق من القناة في Teams ثم حاول مرة أخرى."
   layout_shared: "سيتغير التخطيط لجميع أعضاء القناة."
   layout_failed: "تعذر على Teams تأكيد التغيير. حدّث القناة."
   channel_name: "اسم القناة"

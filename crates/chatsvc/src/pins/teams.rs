@@ -296,7 +296,12 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                 .iter()
                 .filter(|channel| flag(channel, "isDeleted") != Some(true))
                 .filter_map(|channel| {
-                    let general = flag(channel, "isGeneral").unwrap_or(false);
+                    // Teams also identifies General by the team's own thread ID.
+                    let general = flag(channel, "isGeneral").unwrap_or_else(|| {
+                        team["id"]
+                            .as_str()
+                            .is_some_and(|id| !id.is_empty() && channel["id"] == id)
+                    });
                     let shown = if general {
                         general_shown
                     } else {
@@ -315,6 +320,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                         substrate_group_id: channel
                             .get("substrateGroupId")
                             .and_then(Value::as_str)
+                            .filter(|id| !id.trim().is_empty())
                             .map(str::to_owned),
                         external_members: channel
                             .get("membershipSummary")
@@ -427,6 +433,19 @@ mod tests {
             .map(|channel| channel.external_members)
             .collect();
         assert_eq!(marked, [true, false, false]);
+    }
+
+    #[test]
+    fn channel_layout_uses_team_thread_when_general_flag_is_omitted() {
+        let body = json!({"teams":[{"id":"thread", "channels":[
+            {"id":"thread"}, {"id":"other","displayName":"General","substrateGroupId":""},
+            {"id":"private","substrateGroupId":"group"}
+        ]}]});
+        let channels = &parse_team_layout(&body).unwrap()[0].channels;
+        assert!(channels[0].general);
+        assert!(!channels[1].general);
+        assert!(channels[1].substrate_group_id.is_none());
+        assert_eq!(channels[2].substrate_group_id.as_deref(), Some("group"));
     }
 
     #[test]

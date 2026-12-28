@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "The %{team} team has been created. It shows up in the list soon."
 channel_dialog:
   layout: "Channel layout"
+  layout_loading: "Checking the channel layout with Teams…"
+  layout_unavailable: "Rusty Teams couldn’t verify the team, standard channel type or edit permissions. Check the channel in Teams and try again."
   layout_shared: "This changes the layout for everyone in this channel."
   layout_failed: "Teams couldn’t confirm the layout change. Refresh the channel before trying again."
   channel_name: "Channel name"

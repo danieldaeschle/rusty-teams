@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "Das Team %{team} wurde erstellt. Es erscheint in Kürze in der Liste."
 channel_dialog:
   layout: "Kanallayout"
+  layout_loading: "Kanallayout wird in Teams geprüft…"
+  layout_unavailable: "Team, Standardkanaltyp oder Bearbeitungsrechte konnten nicht bestätigt werden. Prüfe den Kanal in Teams und versuche es erneut."
   layout_shared: "Dies ändert das Layout für alle im Kanal."
   layout_failed: "Teams konnte die Änderung nicht bestätigen. Aktualisiere den Kanal."
   channel_name: "Kanalname"

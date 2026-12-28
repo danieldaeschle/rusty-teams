@@ -37,7 +37,7 @@ pub fn channel_menu(
             MenuEntry::Item(item) => item,
         };
         if item == ChannelMenuItem::EditChannel
-            && state.read(cx).editable_channel_layout(channel_id).is_some()
+            && state.read(cx).can_request_channel_layout(channel_id)
         {
             let (app, id) = (state.clone(), channel_id.to_owned());
             popup = popup.item(

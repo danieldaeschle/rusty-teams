@@ -1107,5 +1107,7 @@ errors:
 
 channel_dialog:
   layout: "Diseño del canal"
+  layout_loading: "Comprobando el diseño del canal en Teams…"
+  layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
   layout_shared: "El diseño cambiará para todos los miembros del canal."
   layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."

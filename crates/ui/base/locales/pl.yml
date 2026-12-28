@@ -2918,6 +2918,8 @@ team_dialog:
   created_soon: "Zespół %{team} został utworzony. Wkrótce pojawi się na liście."
 channel_dialog:
   layout: "Układ kanału"
+  layout_loading: "Sprawdzanie układu kanału w Teams…"
+  layout_unavailable: "Nie udało się potwierdzić zespołu, standardowego typu kanału lub uprawnień do edycji. Sprawdź kanał w Teams i spróbuj ponownie."
   layout_shared: "Układ zmieni się dla wszystkich osób na kanale."
   layout_failed: "Teams nie potwierdził zmiany. Odśwież kanał."
   channel_name: "Nazwa kanału"
