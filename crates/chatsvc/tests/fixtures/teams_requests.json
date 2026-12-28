@@ -145,6 +145,25 @@
       "path": "v1/threads/{conversation}/members/{person}",
       "body": null
     },
+    "create a team": {
+      "source": "web worker inner~4 `createTeam` (`beta/teams/create`), body in chunk 537011 (`displayNamePrefix`), `accessType` as numbers from `convertTeamAccessType`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/create",
+      "body": {
+        "displayName": "<string>",
+        "displayNamePrefix?": "<string>",
+        "displayNameSuffix?": "<string>",
+        "description": "<string>",
+        "alias?": "<string>",
+        "accessType": "<number>",
+        "isTenantWide": "<boolean>",
+        "sensitivityLabelId?": "<string>",
+        "classification?": "<string>",
+        "validationRequired": "<boolean>",
+        "topicThreadTopic?": "<string>"
+      }
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",

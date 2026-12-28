@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Jesteś niedostępny(-a)"
     rooms_series_hint: "Dostępność dotyczy pierwszego spotkania. Sala może odrzucić serię bez daty zakończenia."
     rooms_not_booked: "Utworzono spotkanie, ale nie zapisano go w żadnym kalendarzu Outlook, więc sale mogą nie być zarezerwowane. %{url}"
+    options_not_set: "Nie udało się ustawić wszystkich opcji spotkania. Otwórz spotkanie, aby je sprawdzić."
     optional_people: "Uczestnicy opcjonalni"
     add_optional: "Dodaj uczestnika opcjonalnego"
     reminder: "Przypomnienie"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Kto może pominąć poczekalnię"
     chat: "Czat spotkania"
     choice:
+      default: "Domyślny"
       everyone: "Wszyscy"
       in_meeting_only: "Tylko podczas spotkania"
       off: "Wyłączone"
@@ -1396,6 +1398,7 @@ calendar:
     my_calendars: Moje kalendarze
     outlook_groups: Grupy
     people_calendars: "Kalendarze osób"
+    other_calendars: "Inne kalendarze"
     show_this_only: "Pokaż tylko ten"
     hide_calendar: "Ukryj ten kalendarz"
     people_not_saved: "Zmiana nie została zapisana na Twoim koncie."
@@ -1728,6 +1731,7 @@ sidebar:
   delete_section_title: "Usunąć sekcję „%{name}”?"
   delete_section_detail: Czaty z tej sekcji wrócą do Czatów.
   new_channel: Nowy kanał
+  create_team: "Utwórz zespół"
   join_team: "Dołącz do zespołu"
   new_message: Nowa wiadomość
   new_items: Nowe elementy
@@ -2838,6 +2842,21 @@ card:
   more_actions: "Więcej akcji"
   not_supported: "Nieobsługiwane w tej aplikacji"
   add_app_unavailable: "Dodawanie aplikacji nie jest obsługiwane"
+team_dialog:
+  creating: "Tworzenie zespołu..."
+  title: "Utwórz zespół"
+  name: "Nazwa zespołu"
+  name_placeholder: "Nadaj zespołowi nazwę"
+  kind: "Jaki to będzie zespół?"
+  private: "Prywatny: dołączenie wymaga zgody"
+  public: "Publiczny: może dołączyć każdy w organizacji"
+  name_length: "Nazwa zespołu może mieć maksymalnie 256 znaków."
+  name_link: "W nazwie zespołu nie można używać linków"
+  failed: "Podczas tworzenia zespołu wystąpił problem. Spróbuj ponownie."
+  not_allowed: "Nie masz uprawnień do tworzenia zespołu"
+  name_refused: "Nie można utworzyć zespołu o wybranej nazwie. Spróbuj ponownie z inną nazwą."
+  limit_reached: "Zespół nie został utworzony, ponieważ osiągnięto już limit dozwolonych zespołów."
+  created_soon: "Zespół %{team} został utworzony. Wkrótce pojawi się na liście."
 channel_dialog:
   channel_name: "Nazwa kanału"
   choose_type: "Wybierz typ kanału"

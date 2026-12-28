@@ -3602,6 +3602,25 @@ pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) 
     }
 }
 
+/// Adds the team a user of the demo creates and returns its General channel.
+pub fn create_team(store: &Store, name: &str) -> String {
+    let team_id = format!("demo-created-team-{}", Utc::now().timestamp_micros());
+    let channel_id = format!("{team_id}-general");
+    let _ = store.upsert_teams(&[TeamRecord {
+        id: team_id.clone(),
+        name: name.to_owned(),
+    }]);
+    let _ = store.upsert_channels(&[ChannelRecord {
+        id: channel_id.clone(),
+        team_id,
+        name: "General".to_owned(),
+        membership_type: None,
+        last_message_at: None,
+        unread: false,
+    }]);
+    channel_id
+}
+
 pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
     [
         (

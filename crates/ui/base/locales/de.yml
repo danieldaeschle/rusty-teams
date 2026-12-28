@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
+    options_not_set: "Nicht alle Optionen der Besprechung konnten gesetzt werden. Öffnen Sie die Besprechung, um die Optionen zu prüfen."
     optional_people: "Optionale Teilnehmer"
     add_optional: "Optionalen Teilnehmer hinzufügen"
     reminder: "Erinnerung"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Wer den Warteraum umgehen kann"
     chat: "Besprechungschat"
     choice:
+      default: "Standard"
       everyone: "Alle"
       in_meeting_only: "Nur während der Besprechung"
       off: "Aus"
@@ -1396,6 +1398,7 @@ calendar:
     my_calendars: Meine Kalender
     outlook_groups: Gruppen
     people_calendars: "Kalender von Personen"
+    other_calendars: "Andere Kalender"
     show_this_only: "Nur diesen anzeigen"
     hide_calendar: "Diesen Kalender ausblenden"
     people_not_saved: "Die Änderung wurde nicht in Ihrem Konto gespeichert."
@@ -1728,6 +1731,7 @@ sidebar:
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
   new_channel: Neuer Kanal
+  create_team: "Team erstellen"
   join_team: "Team beitreten"
   new_message: Neue Nachricht
   new_items: Neue Elemente
@@ -2838,6 +2842,21 @@ card:
   more_actions: "Weitere Aktionen"
   not_supported: "In dieser App nicht unterstützt"
   add_app_unavailable: "Das Hinzufügen von Apps wird nicht unterstützt"
+team_dialog:
+  creating: "Das Team wird erstellt..."
+  title: "Team erstellen"
+  name: "Teamname"
+  name_placeholder: "Geben Sie Ihrem Team einen Namen"
+  kind: "Welche Art von Team soll es sein?"
+  private: "Privat: Personen benötigen eine Berechtigung zum Beitreten"
+  public: "Öffentlich: Alle in Ihrer Organisation können beitreten"
+  name_length: "Teamnamen können bis zu 256 Zeichen lang sein."
+  name_link: "Links sind im Teamnamen nicht erlaubt"
+  failed: "Beim Erstellen Ihres Teams ist ein Problem aufgetreten. Versuchen Sie es noch einmal."
+  not_allowed: "Sie haben keine Berechtigung, ein Team zu erstellen"
+  name_refused: "Das Team konnte mit diesem Namen nicht erstellt werden. Versuchen Sie es mit einem anderen Namen."
+  limit_reached: "Das Team wurde nicht erstellt, weil Sie die erlaubte Anzahl an Teams bereits erreicht haben."
+  created_soon: "Das Team %{team} wurde erstellt. Es erscheint in Kürze in der Liste."
 channel_dialog:
   channel_name: "Kanalname"
   choose_type: "Kanaltyp wählen"

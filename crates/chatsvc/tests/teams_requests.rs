@@ -15,7 +15,10 @@ use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
     WorkLocationKind,
 };
-use chatsvc::{Conversations, HistoryShare, Result, ScheduledDrafts, ThreadMembers};
+use chatsvc::{
+    Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts, TeamAdmin,
+    TeamPrivacy, ThreadMembers,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request, Scope};
@@ -343,4 +346,31 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
     let people = FollowedPeople::with_transport(&recorder, "emea");
     people.follow(PERSON, "tenant").await.unwrap();
     check("follow the status of somebody new", &recorder.write());
+}
+
+#[tokio::test]
+async fn a_team_is_created_as_teams_does() {
+    let recorder = Recorder::answering(json!({"value": {
+        "displayName": "Planning",
+        "skypeThreadId": "19:team@thread.tacv2",
+        "siteInfo": {"groupId": "group"},
+    }}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let outcome = admin
+        .create_team(&NewTeam {
+            name: "Planning",
+            description: "",
+            privacy: TeamPrivacy::Private,
+            check_name: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        CreateTeamOutcome::Created {
+            team_thread_id: "19:team@thread.tacv2".into(),
+            group_id: Some("group".into()),
+        }
+    );
+    check("create a team", &recorder.only());
 }
