@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Carregar pasta"
+  folder_upload_skipped: "%{count} item(ns) ignorado(s) (links simbólicos, arquivos vazios ou ilegíveis)."
   folder_color: "Cor da pasta"
   color_yellow: "Amarelo"
   color_red: "Vermelho"

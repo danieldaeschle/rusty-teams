@@ -366,6 +366,10 @@ pub trait Remote {
         Err(Error::Unsupported("creating a folder"))
     }
 
+    async fn create_folder_strict(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
+        Err(Error::Unsupported("creating a folder"))
+    }
+
     async fn find_folder_item(
         &self,
         _folder: &DriveFolder,
@@ -1551,6 +1555,10 @@ impl Remote for Graph {
 
     async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
         Ok(Graph::create_folder(self, parent, name).await?)
+    }
+
+    async fn create_folder_strict(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
+        Ok(Graph::create_folder_strict(self, parent, name).await?)
     }
 
     async fn find_folder_item(

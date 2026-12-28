@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Importer un dossier"
+  folder_upload_skipped: "%{count} élément(s) ignoré(s) (liens symboliques, fichiers vides ou illisibles)."
   folder_color: "Couleur du dossier"
   color_yellow: "Jaune"
   color_red: "Rouge"

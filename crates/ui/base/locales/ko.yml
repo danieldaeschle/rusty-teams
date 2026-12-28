@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "폴더 업로드"
+  folder_upload_skipped: "%{count}개 항목을 건너뛰었습니다(심볼릭 링크, 빈 파일 또는 읽을 수 없는 파일)."
   folder_color: "폴더 색"
   color_yellow: "노란색"
   color_red: "빨간색"

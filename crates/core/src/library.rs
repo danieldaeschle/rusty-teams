@@ -193,6 +193,14 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.create_folder(parent, name).await
     }
 
+    pub async fn create_library_folder_strict(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+    ) -> Result<DriveEntry> {
+        self.remote.create_folder_strict(parent, name).await
+    }
+
     pub async fn find_library_item(
         &self,
         folder: &DriveFolder,

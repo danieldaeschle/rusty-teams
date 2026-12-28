@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Nahrať priečinok"
+  folder_upload_skipped: "Preskočených položiek: %{count} (symbolické odkazy, prázdne alebo nečitateľné súbory)."
   folder_color: "Farba priečinka"
   color_yellow: "Žltá"
   color_red: "Červená"

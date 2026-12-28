@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "上傳資料夾"
+  folder_upload_skipped: "已略過 %{count} 個項目（符號連結、空檔案或無法讀取的檔案）。"
   folder_color: "資料夾色彩"
   color_yellow: "黃色"
   color_red: "紅色"

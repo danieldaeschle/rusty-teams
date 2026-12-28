@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "Не скрывать панель"
   unpin: "Открепить панель"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Загрузить папку"
+  folder_upload_skipped: "Пропущено элементов: %{count} (символические ссылки, пустые или нечитаемые файлы)."
   folder_color: "Цвет папки"
   color_yellow: "Жёлтый"
   color_red: "Красный"

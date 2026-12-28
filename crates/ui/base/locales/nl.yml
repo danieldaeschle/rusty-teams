@@ -994,8 +994,8 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Map uploaden"
+  folder_upload_skipped: "%{count} item(s) overgeslagen (symlinks, lege of onleesbare bestanden)."
   folder_color: "Mapkleur"
   color_yellow: "Geel"
   color_red: "Rood"

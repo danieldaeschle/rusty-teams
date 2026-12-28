@@ -508,6 +508,25 @@ impl Graph {
     }
 
     pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
+        self.create_folder_with_conflict(parent, name, "rename")
+            .await
+    }
+
+    /// Creates a folder and fails with 409 if an item with the same name already exists.
+    pub async fn create_folder_strict(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+    ) -> Result<DriveEntry> {
+        self.create_folder_with_conflict(parent, name, "fail").await
+    }
+
+    async fn create_folder_with_conflict(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        conflict_behavior: &str,
+    ) -> Result<DriveEntry> {
         let answer = self
             .session()
             .request(
@@ -517,7 +536,7 @@ impl Graph {
                 Some(json!({
                     "name": name,
                     "folder": {},
-                    "@microsoft.graph.conflictBehavior": "rename",
+                    "@microsoft.graph.conflictBehavior": conflict_behavior,
                 })),
             )
             .await?;

@@ -1005,8 +1005,8 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Subir carpeta"
+  folder_upload_skipped: "Se omitieron %{count} elemento(s) (enlaces simbólicos, archivos vacíos o ilegibles)."
   folder_color: "Color de carpeta"
   color_yellow: "Amarillo"
   color_red: "Rojo"

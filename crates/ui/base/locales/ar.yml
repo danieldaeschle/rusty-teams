@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "رفع مجلد"
+  folder_upload_skipped: "تم تخطي %{count} عنصر(عناصر) (روابط رمزية أو ملفات فارغة أو غير قابلة للقراءة)."
   folder_color: "لون المجلد"
   color_yellow: "أصفر"
   color_red: "أحمر"

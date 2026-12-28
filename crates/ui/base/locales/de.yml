@@ -3127,8 +3127,8 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
-  upload_folder: "Upload folder"
-  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
+  upload_folder: "Ordner hochladen"
+  folder_upload_skipped: "%{count} Element(e) übersprungen (symbolische Links, leere oder nicht lesbare Dateien)."
   folder_color: "Ordnerfarbe"
   color_yellow: "Gelb"
   color_red: "Rot"

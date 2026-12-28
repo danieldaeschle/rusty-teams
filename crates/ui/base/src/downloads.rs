@@ -819,6 +819,150 @@ impl BulkDestination {
     }
 }
 
+/// Opens a directory without following a trailing symlink.
+pub fn open_root_directory(path: &Path) -> Result<std::fs::File, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_dir() {
+            return Err("selected path is not a folder".into());
+        }
+        Ok(file)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("symbolic links cannot be uploaded as folders".into());
+        }
+        // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x0000_0007)
+            .custom_flags(0x0200_0000 | 0x0020_0000)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_dir() {
+            return Err("selected path is not a folder".into());
+        }
+        Ok(file)
+    }
+}
+
+/// Reads a regular file under `root` by traversing `rel_dir` + `file_name` without following symlinks.
+pub fn read_relative_file(
+    root: &std::fs::File,
+    root_path: &Path,
+    rel_dir: &[String],
+    file_name: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+
+    #[cfg(unix)]
+    let _ = root_path;
+
+    #[cfg(unix)]
+    let mut file = {
+        use std::ffi::CString;
+        use std::os::unix::io::{AsRawFd, FromRawFd};
+
+        fn openat_checked(
+            dir_fd: std::os::unix::io::RawFd,
+            segment: &str,
+            flags: libc::c_int,
+        ) -> Result<std::fs::File, String> {
+            if segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.contains('/')
+                || segment.contains('\0')
+            {
+                return Err("invalid path segment".into());
+            }
+            let c_name = CString::new(segment).map_err(|e| e.to_string())?;
+            let fd = unsafe { libc::openat(dir_fd, c_name.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+        }
+
+        let mut current: Option<std::fs::File> = None;
+        for segment in rel_dir {
+            let parent_fd = current.as_ref().map_or(root.as_raw_fd(), |f| f.as_raw_fd());
+            let next = openat_checked(
+                parent_fd,
+                segment,
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+            )?;
+            current = Some(next);
+        }
+        let parent_fd = current.as_ref().map_or(root.as_raw_fd(), |f| f.as_raw_fd());
+        openat_checked(parent_fd, file_name, libc::O_RDONLY | libc::O_NOFOLLOW)?
+    };
+
+    #[cfg(windows)]
+    let mut file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let expected_id = directory_handle_identity(root)
+            .ok_or_else(|| "cannot verify root folder identity".to_owned())?;
+        let reopened = open_root_directory(root_path)?;
+        let current_id = directory_handle_identity(&reopened)
+            .ok_or_else(|| "cannot verify root folder identity".to_owned())?;
+        if current_id != expected_id {
+            return Err("selected root folder changed".into());
+        }
+        let mut current = root_path.to_path_buf();
+        for segment in rel_dir {
+            if segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.contains('/')
+                || segment.contains('\\')
+                || segment.contains('\0')
+            {
+                return Err("invalid path segment".into());
+            }
+            current.push(segment);
+            let meta = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err("refused to traverse symlink".into());
+            }
+        }
+        current.push(file_name);
+        let meta = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("refused to read symlink or non-regular file".into());
+        }
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(0x0020_0000)
+            .open(&current)
+            .map_err(|e| e.to_string())?
+    };
+
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return Err("file is not a regular file or exceeds size limit".into());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::io::Read::by_ref(&mut file)
+        .take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > max_bytes || bytes.is_empty() {
+        return Err("file is empty or exceeds size limit".into());
+    }
+    Ok(bytes)
+}
+
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,

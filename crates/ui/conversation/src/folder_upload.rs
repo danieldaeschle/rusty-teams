@@ -1,5 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use app_base::downloads::{open_root_directory, read_relative_file};
 
 pub const MAX_UPLOAD_FILES: usize = 500;
 pub const MAX_UPLOAD_DEPTH: usize = 32;
@@ -10,14 +13,14 @@ pub struct FolderUploadFile {
     /// Relative directory segments under the uploaded root folder (`[]` for files directly in the root).
     pub rel_dir: Vec<String>,
     pub name: String,
-    pub path: PathBuf,
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct FolderUploadTree {
     pub root_name: String,
     pub canonical_root: PathBuf,
+    pub root_handle: Arc<fs::File>,
     /// Relative directory paths (excluding root itself), ordered parent-before-child.
     pub dirs: Vec<Vec<String>>,
     pub files: Vec<FolderUploadFile>,
@@ -33,7 +36,7 @@ fn valid_segment(name: &str) -> bool {
         && !name.contains('\0')
 }
 
-/// Walks `root` without following symlinks and verifies every entry resolves inside `canonical_root`.
+/// Walks `root` without following symlinks and opens a root-bound directory handle.
 pub fn collect_folder_upload(root: &Path) -> Result<FolderUploadTree, String> {
     let root_meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
     if root_meta.file_type().is_symlink() {
@@ -49,13 +52,14 @@ pub fn collect_folder_upload(root: &Path) -> Result<FolderUploadTree, String> {
         .ok_or_else(|| "invalid folder name".to_owned())?
         .to_owned();
     let canonical_root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let root_handle = Arc::new(open_root_directory(&canonical_root)?);
 
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     walk_dir(
         &canonical_root,
-        root,
+        &canonical_root,
         &[],
         0,
         &mut dirs,
@@ -66,6 +70,7 @@ pub fn collect_folder_upload(root: &Path) -> Result<FolderUploadTree, String> {
     Ok(FolderUploadTree {
         root_name,
         canonical_root,
+        root_handle,
         dirs,
         files,
         skipped,
@@ -96,22 +101,26 @@ fn walk_dir(
 
     for entry in entries {
         let entry_path = entry.path();
-        let display = entry.file_name().to_string_lossy().into_owned();
-        if !valid_segment(&display) {
-            skipped.push(display);
+        let raw_name = entry.file_name();
+        let Some(name) = raw_name.to_str() else {
+            skipped.push(raw_name.to_string_lossy().into_owned());
+            continue;
+        };
+        if !valid_segment(name) {
+            skipped.push(name.to_owned());
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&entry_path) else {
-            skipped.push(display);
+            skipped.push(name.to_owned());
             continue;
         };
         if meta.file_type().is_symlink() {
-            skipped.push(display);
+            skipped.push(name.to_owned());
             continue;
         }
         if meta.is_dir() {
             let mut next_rel = rel_dir.to_vec();
-            next_rel.push(display);
+            next_rel.push(name.to_owned());
             dirs.push(next_rel.clone());
             walk_dir(
                 canonical_root,
@@ -129,45 +138,44 @@ fn walk_dir(
                 ));
             }
             let Ok(canonical_file) = fs::canonicalize(&entry_path) else {
-                skipped.push(display);
+                skipped.push(name.to_owned());
                 continue;
             };
             if !canonical_file.starts_with(canonical_root) {
-                skipped.push(display);
+                skipped.push(name.to_owned());
                 continue;
             }
             let size = meta.len();
             if size == 0 || size > MAX_UPLOAD_FILE_BYTES {
-                skipped.push(display);
+                skipped.push(name.to_owned());
                 continue;
             }
             files.push(FolderUploadFile {
                 rel_dir: rel_dir.to_vec(),
-                name: display,
-                path: canonical_file,
+                name: name.to_owned(),
                 size,
             });
         } else {
-            skipped.push(display);
+            skipped.push(name.to_owned());
         }
     }
     Ok(())
 }
 
-/// Re-verifies that `path` is a regular non-symlink file inside `canonical_root` before reading.
-pub fn read_folder_upload_file(canonical_root: &Path, path: &Path) -> Result<Vec<u8>, String> {
-    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("refused to read non-regular or symlinked file".into());
-    }
-    let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
-    if !canonical.starts_with(canonical_root) {
-        return Err("refused to read file outside the selected folder".into());
-    }
-    if meta.len() == 0 || meta.len() > MAX_UPLOAD_FILE_BYTES {
-        return Err("file is empty or exceeds size limit".into());
-    }
-    fs::read(&canonical).map_err(|e| e.to_string())
+/// Reads a regular file strictly through the root-bound directory handle without following symlinks.
+pub fn read_folder_upload_file(
+    root_handle: &fs::File,
+    canonical_root: &Path,
+    rel_dir: &[String],
+    file_name: &str,
+) -> Result<Vec<u8>, String> {
+    read_relative_file(
+        root_handle,
+        canonical_root,
+        rel_dir,
+        file_name,
+        MAX_UPLOAD_FILE_BYTES,
+    )
 }
 
 #[cfg(test)]
@@ -199,7 +207,13 @@ mod tests {
         assert_eq!(tree.files[1].name, "top.txt");
         assert_eq!(tree.skipped, vec!["empty.txt".to_owned()]);
 
-        let bytes = read_folder_upload_file(&tree.canonical_root, &tree.files[0].path).unwrap();
+        let bytes = read_folder_upload_file(
+            &tree.root_handle,
+            &tree.canonical_root,
+            &tree.files[0].rel_dir,
+            &tree.files[0].name,
+        )
+        .unwrap();
         assert_eq!(bytes, b"world");
     }
 
@@ -229,6 +243,14 @@ mod tests {
             tree.skipped,
             vec!["link_dir".to_owned(), "link_file.txt".to_owned()]
         );
-        assert!(read_folder_upload_file(&tree.canonical_root, &outside).is_err());
+        assert!(
+            read_folder_upload_file(
+                &tree.root_handle,
+                &tree.canonical_root,
+                &[],
+                "link_file.txt"
+            )
+            .is_err()
+        );
     }
 }
