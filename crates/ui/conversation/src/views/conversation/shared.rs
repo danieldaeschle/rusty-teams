@@ -2919,6 +2919,7 @@ impl ConversationView {
                 continue;
             };
             let Some(parent) = targets.get(above).cloned() else {
+                missing += 1;
                 continue;
             };
             match Self::folder_in(this, engine.clone(), demo, &parent, name, cx).await {
@@ -2926,6 +2927,7 @@ impl ConversationView {
                     targets.insert(below, created);
                 }
                 Err(reason) => {
+                    missing += 1;
                     problem.get_or_insert(reason);
                 }
             }
@@ -3438,28 +3440,6 @@ fn access_sharepoint_url(raw: &str) -> Option<String> {
     Some(url.into())
 }
 
-#[cfg(test)]
-#[test]
-fn access_sharepoint_fallback_is_only_original_trusted_web_host() {
-    assert!(
-        access_sharepoint_url(
-            "https://tenant.sharepoint.com/sites/demo/Shared%20Documents/file.docx"
-        )
-        .is_some()
-    );
-    for bad in [
-        "http://tenant.sharepoint.com/x",
-        "https://tenant.sharepoint.com.evil.example/x",
-        "https://user@tenant.sharepoint.com/x",
-        "https://tenant.sharepoint.com:443/x",
-        "https://sharepoint.com/x",
-        "https://sub.tenant.sharepoint.com/x",
-        "https://tenant.sharepoint.com\\evil",
-    ] {
-        assert!(access_sharepoint_url(bad).is_none());
-    }
-}
-
 fn access_overview_error_key(error: AccessOverviewError) -> &'static str {
     match error {
         AccessOverviewError::Denied | AccessOverviewError::Unauthorized => {
@@ -3681,6 +3661,28 @@ mod tests {
 
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
+
+    #[test]
+    fn access_sharepoint_fallback_is_only_original_trusted_web_host() {
+        use super::access_sharepoint_url;
+        assert!(
+            access_sharepoint_url(
+                "https://tenant.sharepoint.com/sites/demo/Shared%20Documents/file.docx"
+            )
+            .is_some()
+        );
+        for bad in [
+            "http://tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com.evil.example/x",
+            "https://user@tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com:443/x",
+            "https://sharepoint.com/x",
+            "https://sub.tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com\\evil",
+        ] {
+            assert!(access_sharepoint_url(bad).is_none());
+        }
+    }
 
     #[test]
     fn shared_message_actions_reject_stale_hidden_and_replaced_rows() {

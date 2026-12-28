@@ -49,7 +49,9 @@ pub fn folder_tree(root: &Path) -> Result<FolderTree, String> {
     let parent = root
         .parent()
         .and_then(|parent| fs::canonicalize(parent).ok());
-    if parent.is_none() || canonical.parent() != parent.as_deref() {
+    let same_name = (canonical.file_name().and_then(|found| found.to_str()))
+        .is_some_and(|found| found.to_lowercase() == name.to_lowercase());
+    if parent.is_none() || canonical.parent() != parent.as_deref() || !same_name {
         return Err(unreadable());
     }
     let mut tree = FolderTree {
@@ -90,6 +92,7 @@ fn list(
             folders.push(name.to_owned());
             tree.folders.push(folders.clone());
             if list(root, &entry.path(), &folders, tree).is_err() {
+                tree.folders.pop();
                 tree.left_out += 1;
             }
         } else if metadata.is_file() && (1..=MAX_FILE_BYTES).contains(&metadata.len()) {
@@ -184,6 +187,18 @@ mod tests {
         let tree = folder_tree(&root).unwrap();
         assert_eq!((tree.files.len(), tree.left_out), (1, 2));
         assert_eq!(tree.files[0].source.read().unwrap(), b"mine");
+
+        use std::os::unix::fs::PermissionsExt as _;
+        let locked = root.join("Locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let as_root = fs::read_dir(&locked).is_ok();
+        let tree_with_locked = folder_tree(&root).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        if !as_root {
+            assert_eq!(tree_with_locked.folders, [vec!["Sub"]]);
+            assert_eq!(tree_with_locked.left_out, 3);
+        }
 
         fs::remove_dir_all(root.join("Sub")).unwrap();
         symlink(&outside, root.join("Sub")).unwrap();
