@@ -100,7 +100,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 |---|---|---|---|---|---|
 | `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
 | `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read` | R | yes, `/teams/{groupId}/tags` when permitted |
-| `/containers/{channelId}/posts?modality=conversational&teamId={teamThreadId}&...` | GET | `crates/chatsvc/src/pins/channel_feed.rs` | Threads channel feed: which replies were also sent to the channel | R | no - Graph has no flag for it |
+| `/containers/{channelId}/posts?modality=conversational&teamId={teamThreadId}&...` | GET | `crates/chatsvc/src/pins/channel_feed.rs` | Threads channel feed: replies also sent to the channel, follow and unread state of each thread | R | no - Graph has no flag for the shared replies |
 | `/teams/users/me/conversationFolders?...` | GET | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pinned chats and folder tree | R | no |
 | `/teams/users/me/conversationFolders?...` | POST | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pin, unpin, reorder, create and move folder | W | no |
 | `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, sort, delete folder | W | no |
