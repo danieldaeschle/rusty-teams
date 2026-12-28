@@ -1346,7 +1346,7 @@ impl ConversationView {
                 if !self.draft_active && self.conversation_id().as_deref() == Some(old_id.as_str())
                 {
                     if self.pinned {
-                        super::chat_pop_out::rekey_window(old_id, new_id, cx);
+                        super::chat_pop_out::rekey_window(&self.app, old_id, new_id, cx);
                     }
                     self.open(Selection::Chat(new_id.clone()), window, cx);
                 }
