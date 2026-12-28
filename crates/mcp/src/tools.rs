@@ -3067,8 +3067,18 @@ fn read_local_file(
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(UNREADABLE);
     }
-    let opened = std::fs::File::open(path).map_err(|_| UNREADABLE)?;
+    let opened = open_without_waiting(path).map_err(|_| UNREADABLE)?;
     read_opened(opened, limit, can_send_name)
+}
+
+/// A pipe that takes the file's place after the check opens at once too, and `read_opened` turns it
+/// down.
+fn open_without_waiting(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    options.open(path)
 }
 
 /// The review card names the file by the path the open file has, links followed, so nothing
@@ -3572,6 +3582,18 @@ mod tests {
                 .unwrap();
             assert!(made.status.success());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_the_file_is_turned_down_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let pipe = root.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let opened = super::open_without_waiting(&pipe).unwrap();
+        let read = super::read_opened(opened, 100, super::is_file_name);
+        assert_eq!(read.err(), Some(super::UNREADABLE));
     }
 
     /// Otherwise a program could change where the path leads after the file was opened.

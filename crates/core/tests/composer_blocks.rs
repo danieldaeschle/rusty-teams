@@ -1771,6 +1771,11 @@ fn merged_cells_leave_the_other_cells_in_their_columns() {
             vec![vec!["a", "b", "c", "d"], vec!["", "e", "", "f"]],
         ),
         (
+            "<tbody><tr><td rowspan=0>a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr></tbody>\
+             <tbody><tr><td>e</td><td>f</td></tr></tbody>",
+            vec![vec!["a", "b"], vec!["", "c"], vec!["", "d"], vec!["e", "f"]],
+        ),
+        (
             "<tr><td colspan=0 rowspan=x>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr>",
             vec![vec!["a", "b"], vec!["c", "d"]],
         ),

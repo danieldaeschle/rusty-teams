@@ -80,9 +80,24 @@ impl<R: Remote> SyncEngine<R> {
         followed: bool,
     ) -> Result<Option<String>> {
         let my_user_id = self.my_user_id().await?;
-        self.remote
+        let annotation = self
+            .remote
             .set_post_followed(&my_user_id, channel_id, root_id, followed)
-            .await
+            .await?;
+        // The feed may never list an older thread again.
+        let state = if followed {
+            PostFollowState::ExplicitFollow
+        } else {
+            PostFollowState::ExplicitUnfollow
+        };
+        // Teams has the change already: a cache that cannot be written does not undo it.
+        if let Err(error) = self
+            .store
+            .set_thread_follow(channel_id, root_id, state.code())
+        {
+            log::warn!("follow state of a thread not stored: {error}");
+        }
+        Ok(annotation)
     }
 
     pub async fn post_follow_states(

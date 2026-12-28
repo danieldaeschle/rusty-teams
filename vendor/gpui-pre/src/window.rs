@@ -1236,6 +1236,10 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// True for a cached ancestor redraw outside a full window refresh.
+    pub(crate) refreshing_by_view: bool,
+    /// Cached paint ranges refer to the immediately preceding frame.
+    pub(crate) frame_number: u64,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2143,6 +2147,8 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            refreshing_by_view: false,
+            frame_number: 0,
             activation_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3366,6 +3372,7 @@ impl Window {
         }
         if !cx.mode.skip_drawing() {
             let build_start = std::time::Instant::now();
+            self.frame_number += 1;
             self.draw_roots(cx);
             FRAME_BUILD_TIME.set(build_start.elapsed());
             #[cfg(feature = "profiler")]

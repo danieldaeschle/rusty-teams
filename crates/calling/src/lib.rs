@@ -33,7 +33,7 @@ pub mod engine;
 pub mod error;
 pub mod framing;
 pub mod gpu_compositor;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod gpu_effects;
 pub mod health;
 pub mod hold;

@@ -169,6 +169,33 @@ impl AudioSetup {
         }
     }
 
+    /// The setup of a call that began without a microphone, now that there is one. The speaker
+    /// goes on as it is. `None` while WebRTC sees no microphone.
+    pub fn with_new_microphone(&self, mic: MicSettings) -> Option<Self> {
+        if !self.listen_only || !self.platform_acquired || self.factory.recording_devices() <= 0 {
+            return None;
+        }
+        // `stop` of the setup before gives its own hold on the devices back.
+        if !self.factory.acquire_platform_adm() {
+            return None;
+        }
+        Some(AudioSetup {
+            factory: self.factory.clone(),
+            track: (self.factory).create_device_audio_track_with_options(
+                "microphone",
+                false,
+                false,
+            ),
+            listen_only: false,
+            microphone_pending: true,
+            platform_acquired: true,
+            adm_state: self.adm_state.clone(),
+            feeder: None,
+            hook: HookCall::new(mic),
+            device_track_failed: AtomicBool::new(false),
+        })
+    }
+
     /// The only place that switches the microphone track on or off. The capture hook has this
     /// call's mic settings before the first frame goes out, and a silent call lets go of it.
     pub fn set_track_enabled(&self, enabled: bool) {

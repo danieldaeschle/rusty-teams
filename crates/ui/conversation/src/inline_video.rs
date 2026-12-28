@@ -85,6 +85,12 @@ pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut 
     true
 }
 
+/// Whether a player is open, in any window.
+pub fn is_playing(cx: &App) -> bool {
+    cx.try_global::<InlineVideo>()
+        .is_some_and(|state| state.playing.is_some())
+}
+
 pub fn stop(cx: &mut App) {
     if !cx.has_global::<InlineVideo>() {
         return;

@@ -638,6 +638,30 @@ impl<R: Remote> SyncEngine<R> {
         Ok(self.store.chat(chat_id)?.is_some())
     }
 
+    /// Chats by their ids, for the name of a hidden one. They are not stored: that would put them
+    /// back into the list on the left. A chat that Teams does not give out is left out.
+    pub async fn chats_outside_the_list(&self, chat_ids: Vec<String>) -> Vec<ChatRecord> {
+        use futures_util::{StreamExt, stream};
+        let Ok(me) = self.my_user_id().await else {
+            return Vec::new();
+        };
+        let chats: Vec<_> = stream::iter(chat_ids)
+            .map(|id| async move {
+                self.remote
+                    .chat(&id)
+                    .await
+                    .ok()
+                    .filter(|chat| chat.id == id)
+            })
+            .buffered(3)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+        self.resolve_bot_partners(&chats, &me).await;
+        let records = chats.iter().map(|chat| self.partner_chat_record(chat, &me));
+        records.collect()
+    }
+
     pub fn has_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().has_more()
     }

@@ -14,6 +14,7 @@ mod external_people;
 mod folders;
 mod image_files;
 mod images;
+mod keyring_entry;
 mod keyring_lock;
 mod meeting_proposals;
 mod messages;
@@ -32,6 +33,7 @@ mod store;
 mod sync_state;
 mod teams;
 mod text;
+mod thread_state;
 mod time;
 
 pub use calendar_accounts::{
@@ -46,6 +48,7 @@ pub use discarded_uploads::DiscardedUpload;
 pub use draft_sync::DraftSync;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
+pub use keyring_entry::{KeyringEntry, KeyringError, keyring_entry};
 pub use keyring_lock::{keyring_lock, try_keyring_lock};
 pub use messages::MessageChanges;
 pub use meta::read_meta;
@@ -64,3 +67,4 @@ pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};
 pub use text::plain_text;
+pub use thread_state::ThreadStateRecord;

@@ -171,6 +171,10 @@ pub struct Message {
     pub mentions: Vec<Mention>,
     #[serde(default)]
     pub replies: Vec<Message>,
+    /// A reply that was sent to the chat as well as to its thread. Graph does not say it; the
+    /// chat service does.
+    #[serde(default)]
+    pub shared_in_main: bool,
 }
 
 impl Message {

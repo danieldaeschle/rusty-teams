@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: My calendars
     outlook_groups: Groups
     people_calendars: "People's calendars"
+    other_calendars: "Other calendars"
     show_this_only: "Show this only"
     hide_calendar: "Hide this calendar"
     people_not_saved: "The change was not saved to your account."
@@ -2013,6 +2014,7 @@ conversation:
     threads: "Threads"
     new: "New Thread"
     send_to: "Send to: thread only"
+    send_to_both: "Send to: thread and chat"
     close: "Close thread"
   header:
     back_to_channel: Back to channel

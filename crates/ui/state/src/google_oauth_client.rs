@@ -95,7 +95,7 @@ async fn load_secret(teams_account: &Account) -> Result<String, GoogleClientSave
     let name = teams_account.scoped(ACCOUNT).into_owned();
     spawn_blocking(move || {
         let entry =
-            keyring::Entry::new(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
+            store::keyring_entry(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
         entry
             .get_password()
             .map_err(|_| GoogleClientSaveError::Failed)
@@ -108,7 +108,7 @@ async fn store_secret(teams_account: &Account, secret: &str) -> Result<(), Googl
     let secret = secret.to_owned();
     spawn_blocking(move || {
         let entry =
-            keyring::Entry::new(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
+            store::keyring_entry(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
         entry
             .set_password(&secret)
             .map_err(|_| GoogleClientSaveError::Failed)
@@ -120,10 +120,10 @@ async fn delete_secret(teams_account: &Account) -> Result<(), GoogleClientSaveEr
     let name = teams_account.scoped(ACCOUNT).into_owned();
     spawn_blocking(move || {
         let entry =
-            keyring::Entry::new(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
+            store::keyring_entry(SERVICE, &name).map_err(|_| GoogleClientSaveError::Failed)?;
         match entry.delete_credential() {
             Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(store::KeyringError::NoEntry) => Ok(()),
             Err(_) => Err(GoogleClientSaveError::Failed),
         }
     })

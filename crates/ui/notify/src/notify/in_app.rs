@@ -24,7 +24,16 @@ pub struct InAppNotifications {
 
 impl InAppNotifications {
     pub fn new(center: Entity<NotificationCenter>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&center, |_, _, cx| cx.notify());
+        let mut drawn = false;
+        let subscription = cx.observe(&center, move |_, center, cx| {
+            let draws = center.read(cx).draws_in_app();
+            // Cards in windows of their own must not redraw the whole main window. Once more
+            // after the last one here, to take them off.
+            if draws || drawn {
+                cx.notify();
+            }
+            drawn = draws;
+        });
         InAppNotifications {
             center,
             toasts: HashMap::new(),

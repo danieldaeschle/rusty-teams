@@ -68,9 +68,10 @@ mod scheduled;
 mod send;
 mod shared;
 mod thread_pane;
+mod transcript;
 mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
-pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_TAG};
+pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG};
 mod unsent;
 
 pub use unsent::any_unsent_message;
@@ -100,7 +101,7 @@ use super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::text_viewer::open_text_viewer;
-use super::thread_post::{render_thread_post, with_thread_footer};
+use super::thread_post::{render_thread_post, replied_in, with_thread_footer};
 use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::active_locale::ActiveLocale;
@@ -395,6 +396,12 @@ pub struct ConversationView {
     context_serial: u64,
     timeline_bounds: TimelineBounds,
     post_message_bounds: PostMessageBounds,
+    transcript: Entity<transcript::Transcript>,
+    /// Whether the cached rows need to be redrawn.
+    transcript_changed: bool,
+    transcript_look: Option<transcript::TranscriptLook>,
+    /// Names shown in the typing indicator on the previous frame.
+    typing_shown: Vec<Face>,
     typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
@@ -509,8 +516,8 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
             .messages(&plan.conversation_id, None, plan.limit)
             .unwrap_or_default(),
     };
-    let shared_replies = if plan.channel_kind == ChannelKind::Threads && plan.thread_root.is_none()
-    {
+    let shows_shared = plan.is_chat || plan.channel_kind == ChannelKind::Threads;
+    let shared_replies = if shows_shared && plan.thread_root.is_none() {
         store
             .shared_reply_ids(&plan.conversation_id)
             .unwrap_or_default()
@@ -546,14 +553,15 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
     let (rows, has_older) = match &plan.mode {
         ViewMode::Flat => match plan.window {
             Some((_, _, has_older_window, has_newer_window)) => {
-                let mut rows = chat_rows(records, context, has_older_window);
+                let mut rows =
+                    chat_rows(records, &loaded.shared_replies, context, has_older_window);
                 if has_newer_window {
                     rows.push(Row::LoadNewer);
                 }
                 (rows, has_older_window)
             }
             None => {
-                let mut rows = chat_rows(records, context, has_older);
+                let mut rows = chat_rows(records, &loaded.shared_replies, context, has_older);
                 if !has_older && let Some(start) = plan.start.clone() {
                     rows.insert(0, Row::Start(start));
                 }
@@ -1112,6 +1120,9 @@ impl ConversationView {
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
         let last_message_density = app.read(cx).account_chat_settings().message_density;
+        subscriptions.extend(Self::watch_transcript(&app, &recent, cx));
+        let post_message_bounds = PostMessageBounds::default();
+        let transcript = cx.new(|_| transcript::Transcript::new(post_message_bounds.clone()));
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -1159,7 +1170,11 @@ impl ConversationView {
             context_menu: None,
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
-            post_message_bounds: PostMessageBounds::default(),
+            post_message_bounds,
+            transcript,
+            transcript_changed: true,
+            transcript_look: None,
+            typing_shown: Vec::new(),
             typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
@@ -1302,6 +1317,8 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Some state changes emit an event without notifying the view.
+        self.transcript_changed |= !matches!(event, AppEvent::Typing);
         match event {
             AppEvent::Selection if self.pinned => {}
             AppEvent::ChannelPicked(channel_id) => {
@@ -1447,7 +1464,12 @@ impl ConversationView {
                 }
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
-            AppEvent::Typing => cx.notify(),
+            // Ignore repeated typing events and activity in other chats.
+            AppEvent::Typing => {
+                if self.typing_faces(cx) != self.typing_shown {
+                    cx.notify();
+                }
+            }
             // The opening build reads the scheduled messages when it lands.
             AppEvent::Scheduled if self.is_opening() => {}
             AppEvent::Scheduled => self.rebuild_in_background(cx),
@@ -1531,20 +1553,24 @@ impl ConversationView {
         }
     }
 
-    fn render_typing_line(&self, cx: &App) -> Option<AnyElement> {
-        if self.in_feed() {
-            return None;
-        }
-        let app = self.app.read(cx);
-        let faces = self
-            .current
+    fn typing_faces(&self, cx: &App) -> Vec<Face> {
+        self.current
             .as_ref()
-            .filter(|_| !self.draft_active)
-            .map(|current| app.typing.faces(current.selection.conversation_id()))
-            .unwrap_or_default();
+            .filter(|_| !self.draft_active && !self.in_feed())
+            .map(|current| {
+                let typing = &self.app.read(cx).typing;
+                typing.faces(current.selection.conversation_id())
+            })
+            .unwrap_or_default()
+    }
+
+    fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
+        self.typing_shown = self.typing_faces(cx);
+        let faces = &self.typing_shown;
         if faces.is_empty() {
             return None;
         }
+        let app = self.app.read(cx);
         let tooltip_text = typing_tooltip(
             &faces
                 .iter()
@@ -1558,7 +1584,7 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &faces, faces.len(), |face, user_id| {
+            _ => member_stack(&app.directory, faces, faces.len(), |face, user_id| {
                 opens_profile_on_avatar(face, &self.app, user_id)
             })
             .into_any_element(),
@@ -2013,11 +2039,7 @@ impl ConversationView {
         let pinned = pin_conversation_id
             .as_deref()
             .is_some_and(|conversation_id| state.is_pinned(conversation_id, key));
-        let has_threads = !self.in_pane
-            && chat_id.as_deref().is_some_and(|chat_id| {
-                let mut chats = state.sidebar.chats.iter();
-                chats.any(|chat| chat.id == chat_id && chat.threaded == Some(true))
-            });
+        let has_threads = !self.in_pane && self.chat_has_threads(cx);
         // A reply that stands in the chat, because its message is not loaded, starts none.
         let starts_thread = has_threads
             && message.reply_root.is_none()
@@ -2250,6 +2272,7 @@ impl Render for ConversationView {
             }));
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
+            self.hide_transcript(cx);
             clear_typing_place(&self.typing_measure, &self.typing_pulse, window);
             return root
                 .items_center()
@@ -2318,6 +2341,25 @@ impl Render for ConversationView {
                     .ok();
             }) as QuoteJump
         });
+        let room_below = floating_bar_space
+            + if typing_line.is_some() {
+                TYPING_ROOM
+            } else if in_feed {
+                0.
+            } else {
+                COMPOSER_TOP_GAP
+            };
+        let look = transcript::TranscriptLook {
+            scroller: self.scroller.entity_id(),
+            room_below,
+            top_inset: timeline_top_inset,
+            comfy,
+            drafting,
+            detached,
+            newest_on_top,
+            playing: crate::inline_video::is_playing(cx),
+            today: chrono::Local::now().date_naive(),
+        };
         let scroller = MessageScroller::new(
             "messages",
             self.scroller.clone(),
@@ -2327,7 +2369,12 @@ impl Render for ConversationView {
                     let rows = rows.borrow();
                     let row = match rows.get(index) {
                         Some(Row::Message(message)) => {
-                            let actions = env.message_actions(message, window, cx);
+                            let mut actions = env.message_actions(message, window, cx);
+                            actions.under_author = message.replied_in.as_deref().map(|replied| {
+                                let open = env
+                                    .open_thread_at(replied.root_id.clone(), message.key.clone());
+                                replied_in(replied, index, Some(open)).into_any_element()
+                            });
                             if !message.series.has_prev
                                 && message.call.is_none()
                                 && actions.bot.is_none()
@@ -2465,14 +2512,7 @@ impl Render for ConversationView {
                 view.update(cx, |this, cx| this.leave_detached(cx)).ok();
             })
         })
-        .with_list_style(StyleRefinement::default().pb(px(floating_bar_space
-            + if typing_line.is_some() {
-                TYPING_ROOM
-            } else if in_feed {
-                0.
-            } else {
-                COMPOSER_TOP_GAP
-            })))
+        .with_list_style(StyleRefinement::default().pb(px(room_below)))
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
@@ -2558,30 +2598,41 @@ impl Render for ConversationView {
             (None, new_post)
         };
         self.watch_feed_scroll(cx);
-        self.mark_activity_after_paint(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
-        let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
+        let alternate = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
-            draft.render_empty(&self.app.read(cx).directory, &group_name)
+            Some(draft.render_empty(&self.app.read(cx).directory, &group_name))
         } else if self.shared_active() {
-            self.render_shared(cx)
+            Some(self.render_shared(cx))
         } else if self.recap_active() {
-            self.render_recap(cx)
+            Some(self.render_recap(cx))
         } else if let Some(start) = self.notes_space() {
-            notes_space::render_notes_space(&self.app.read(cx).directory, &start)
+            Some(notes_space::render_notes_space(
+                &self.app.read(cx).directory,
+                &start,
+            ))
         } else if empty_channel {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme::text_label())
-                .text_color(theme::text_muted())
-                .child(tr("conversation.no_posts"))
-                .into_any_element()
+            Some(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(tr("conversation.no_posts"))
+                    .into_any_element(),
+            )
         } else {
-            scroller.into_any_element()
+            None
+        };
+        let body = if let Some(body) = alternate {
+            self.hide_transcript(cx);
+            body
+        } else {
+            self.mark_activity_after_paint(cx);
+            self.place_transcript(scroller, look, cx)
         };
         let channel_details = self.render_channel_details(cx);
         let thread_pane = self.render_thread_pane(window, cx);
@@ -2677,7 +2728,7 @@ impl Render for ConversationView {
                                     })
                                     .flatten(),
                             )
-                            .children(self.render_pane_send_to())
+                            .children(self.render_pane_send_to(cx))
                             .child(self.composer.clone()),
                         comfy,
                     )),
@@ -3242,6 +3293,42 @@ mod tests {
                     .iter()
                     .any(|row| row.key() == "older-100")
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_to_an_older_reply_that_stands_in_the_chat_lands_on_the_reply(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        cx.update(|cx| {
+            let store = view.read(cx).app.read(cx).store.clone();
+            let records = store.messages(&chat_id, None, 1000).unwrap();
+            let mut reply = records
+                .into_iter()
+                .find(|record| record.message_id == "older-100")
+                .unwrap();
+            reply.message_id = "shared-reply".into();
+            reply.reply_to_id = Some("older-120".into());
+            reply.created_at += chrono::Duration::seconds(5);
+            reply.shared_in_main = true;
+            store.upsert_messages(&[reply]).unwrap();
+            view.update(cx, |view, cx| {
+                let shows = |view: &ConversationView, key: &str| {
+                    view.rows.borrow().iter().any(|row| row.key() == key)
+                };
+                assert!(
+                    !shows(view, "shared-reply"),
+                    "further up than what is loaded"
+                );
+                view.jump_to_message(&chat_id, "shared-reply", cx);
+                assert!(shows(view, "shared-reply"));
+                assert_eq!(view.highlighted_key(), Some("shared-reply"));
+                let top = view.scroller.read(cx).top_item();
+                let rows = view.rows.borrow();
+                let row = rows.iter().position(|row| row.key() == "shared-reply");
+                assert!(row.unwrap().abs_diff(top) < 12, "scrolled to it");
+            });
         });
     }
 
