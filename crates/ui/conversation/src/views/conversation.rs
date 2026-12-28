@@ -1869,6 +1869,10 @@ impl ConversationView {
         if key.starts_with(PENDING_KEY_PREFIX) || key.starts_with(SCHEDULED_KEY_PREFIX) {
             return (Vec::new(), None);
         }
+        // Agents read and write the home org's chats only.
+        if self.app.read(cx).orgs.active_guest().is_some() {
+            return (Vec::new(), None);
+        }
         let settings = runs.read(cx).settings();
         let entries = settings
             .actions_with_agent()

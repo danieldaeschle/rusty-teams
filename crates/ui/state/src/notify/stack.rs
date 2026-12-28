@@ -200,7 +200,8 @@ pub struct ToastModel {
     pub timer: ToastTimer,
     pub reply: ReplyState,
     pub reply_text: String,
-    /// Set from opening the reply field of a channel post until it is closed.
+    /// Set from opening the reply field of a channel post until it is closed. Stays when newer
+    /// posts came meanwhile: the card still shows the old one, and its reply can be opened again.
     pub answering: Option<Answering>,
     pub hovered: bool,
     pub time: String,
@@ -241,7 +242,7 @@ impl ToastModel {
     pub fn close_reply(&mut self) {
         self.reply = ReplyState::Closed;
         self.reply_text.clear();
-        self.answering = None;
+        self.answering.take_if(|answering| !answering.newer_posts);
         self.hovered = false;
     }
 
@@ -961,6 +962,24 @@ mod tests {
         stack.get_mut(answered).unwrap().close_reply();
         assert_eq!(stack.push(&channel_post("fourth"), now).id, newer.id);
         assert_eq!(stack.get(newer.id).unwrap().message_id, "fourth");
+
+        let toast = stack.get_mut(answered).unwrap();
+        toast.open_reply(now);
+        assert!(toast.answering.as_ref().unwrap().newer_posts);
+    }
+
+    #[test]
+    fn a_closed_reply_without_newer_posts_lets_the_card_take_the_next_one() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let id = stack.push(&channel_post("first"), now).id;
+        let toast = stack.get_mut(id).unwrap();
+        toast.open_reply(now);
+        toast.close_reply();
+        assert!(stack.push(&channel_post("second"), now).bundled);
+        let toast = stack.get_mut(id).unwrap();
+        toast.open_reply(now);
+        assert!(!toast.answering.as_ref().unwrap().newer_posts);
     }
 
     #[test]
