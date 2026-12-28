@@ -818,7 +818,7 @@ fn merged_cells(rows: &[(bool, PlacedRow<'_>)]) -> Vec<MergedCell> {
                 .take_while(|next| free(row, column + next))
                 .count()
                 + 1;
-            let wanted = span_attribute(*cell, "rowspan");
+            let wanted = covered_rows(*cell);
             let below = (1..wanted.min(rows.len())).take_while(|next| {
                 (column..column + columns).all(|column| free(row + next, column))
             });
@@ -919,8 +919,16 @@ impl MergedCells {
             self.0.resize(end, 0);
         }
         if let Some(columns) = self.0.get_mut(column..end) {
-            columns.fill(span_attribute(cell, "rowspan"));
+            columns.fill(covered_rows(cell));
         }
+    }
+}
+
+/// `rowspan="0"` covers all rows that are left in the part of the table.
+fn covered_rows(cell: ElementRef<'_>) -> usize {
+    match cell.value().attr("rowspan").map(str::trim) {
+        Some("0") => usize::MAX,
+        _ => span_attribute(cell, "rowspan"),
     }
 }
 
