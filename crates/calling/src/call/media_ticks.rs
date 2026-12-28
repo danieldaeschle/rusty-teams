@@ -240,6 +240,9 @@ pub(super) async fn on_stats(
         let quality = s
             .quality_tracker
             .observe(std::time::Instant::now(), &sample);
+        s.voice_bitrate
+            .observe(std::time::Instant::now(), &snapshot.health);
+        s.voice_bitrate.apply(&s.current.peer, timeline);
         if !s.local_video.camera_on() {
             s.bitrate_governor.reset();
             s.last_bitrate_cap_error = None;
@@ -867,6 +870,8 @@ async fn send_restart_offer(
         return Ok(());
     }
     s.current.gathered.restart(&s.current.peer);
+    // The new route has to show first that it carries more.
+    s.voice_bitrate = Default::default();
     let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         s.local_video.share_mid(),

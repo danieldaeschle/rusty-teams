@@ -881,6 +881,10 @@ pub fn channel_read_until(channel_id: &str) -> Option<DateTime<Utc>> {
     (channel_id == PINNED_CHANNEL).then(|| at(0, 11, 0))
 }
 
+pub fn chat_read_until(chat_id: &str) -> Option<DateTime<Utc>> {
+    (chat_id == UNREAD_CHAT).then(|| at(0, 8, 0))
+}
+
 pub fn first_unread(conversation_id: &str) -> Option<String> {
     (conversation_id == UNREAD_CHAT).then(|| "u3".to_owned())
 }
@@ -2809,6 +2813,12 @@ fn unread_messages() -> Vec<MessageRecord> {
             me,
             at(1, 17, 26),
             "<p>I sent the list this morning.</p>",
+        ),
+        (
+            "u2-r3",
+            mara,
+            at(0, 12, 20),
+            "<p>IT has the list. They start with the first ten today.</p>",
         ),
     ]
     .map(|(id, sender, time, html)| {

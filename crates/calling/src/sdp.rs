@@ -929,6 +929,8 @@ fn transport_attributes(teams_line: &Media, session: &Session) -> Vec<Attribute>
         .collect()
 }
 
+/// What the voice gets on any connection. `voice_bitrate` raises it on a good one.
+pub(crate) const VOICE_BITRATE: u64 = 48_000;
 const OPUS_SEND_QUALITY: [(&str, &str); 3] = [
     ("maxaveragebitrate", "48000"),
     ("maxplaybackrate", "48000"),
@@ -942,7 +944,7 @@ const OPUS_RECEIVE_FULLBAND: [(&str, &str); 2] = [
 
 /// libwebrtc sizes its Opus encoder from these remote fmtp parameters; without them it picks its own
 /// bitrate and sends no in-band FEC. Teams answers Opus with `usedtx=1` at most.
-fn with_opus_send_quality(fmtp: &str) -> String {
+pub(crate) fn with_opus_send_quality(fmtp: &str) -> String {
     with_fmtp_parameters(fmtp, &OPUS_SEND_QUALITY)
 }
 
