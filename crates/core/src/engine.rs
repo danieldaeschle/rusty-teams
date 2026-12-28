@@ -163,6 +163,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Threads channels whose feed was read since the app started: the first sync of the others
     /// reads it even when no reply came, and so does the one after a read that failed.
     pub(crate) feed_read: Mutex<HashSet<String>>,
+    /// When the `rcmetadata` list of a channel was last read, since the app started.
+    pub(crate) rc_read_at: Mutex<HashMap<String, std::time::Instant>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -249,6 +251,7 @@ impl<R: Remote> SyncEngine<R> {
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
             feed_read: Mutex::new(HashSet::new()),
+            rc_read_at: Mutex::new(HashMap::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),

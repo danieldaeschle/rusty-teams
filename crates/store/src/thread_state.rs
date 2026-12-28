@@ -40,6 +40,10 @@ impl Store {
                 let stored = known.iter().find(|stored| stored.root_id == state.root_id);
                 ThreadStateRecord {
                     follow: state.follow.or(stored.and_then(|stored| stored.follow)),
+                    // The newest reply seen only grows: a list entry without `ch` keeps it.
+                    seen_reply_id: state
+                        .seen_reply_id
+                        .or(stored.and_then(|stored| stored.seen_reply_id)),
                     ..state.clone()
                 }
             })
@@ -277,5 +281,24 @@ mod tests {
         assert_eq!(store.thread_state_since("19:b").unwrap(), 10);
         store.set_thread_state_since("19:a", 6000).unwrap();
         assert_eq!(store.thread_state_since("19:a").unwrap(), 6000);
+    }
+
+    #[test]
+    fn the_newest_reply_seen_is_kept_when_an_update_has_none() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_thread_states("19:a", &[state("1", Some(2), Some(40))])
+            .unwrap();
+        let without = ThreadStateRecord {
+            seen_reply_id: None,
+            ..state("1", None, None)
+        };
+        assert!(store.upsert_thread_states("19:a", &[without]).unwrap());
+        let row = store.thread_state("19:a", "1").unwrap().unwrap();
+        assert_eq!(
+            (row.seen_reply_id, row.follow, row.unread_after),
+            (Some(50), Some(2), None),
+            "the reply high-water mark and the follow state stay, a read thread has no bookmark"
+        );
     }
 }

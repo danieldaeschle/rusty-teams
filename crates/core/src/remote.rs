@@ -745,6 +745,12 @@ pub trait Remote {
         Err(Error::Unsupported("the channel feed"))
     }
 
+    /// The follow and read state of the threads or posts of a channel that changed at or after
+    /// `since_ms` (`0`: all of them), as the Teams web client reads it.
+    async fn rc_list(&self, _channel_id: &str, _since_ms: i64) -> Result<chatsvc::RcList> {
+        Err(Error::Unsupported("the reply chain metadata list"))
+    }
+
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
         Err(Error::Unsupported("link previews"))
     }
@@ -2085,6 +2091,12 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ChannelFeed> {
         Ok(Pins::new(self.session())
             .channel_feed(team_thread_id, channel_id)
+            .await?)
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        Ok(Messages::new(self.session())
+            .rc_list(channel_id, since_ms)
             .await?)
     }
 
