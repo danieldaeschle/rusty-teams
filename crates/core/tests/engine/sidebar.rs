@@ -1224,8 +1224,14 @@ async fn first_unread_is_the_first_message_from_others_after_the_read_time() {
         Some("m0003")
     );
     assert!(engine.first_unread_message_id("unknown").is_none());
+    assert_eq!(
+        engine.chat_read_until(CHAT),
+        Some(base() + Duration::minutes(2))
+    );
+    assert!(engine.chat_read_until("unknown").is_none());
     engine.mark_read(CHAT).await.unwrap();
     assert!(engine.first_unread_message_id(CHAT).is_none());
+    assert!(engine.chat_read_until(CHAT) >= Some(base() + Duration::minutes(5)));
 }
 #[tokio::test]
 async fn a_read_chat_has_no_first_unread_message() {

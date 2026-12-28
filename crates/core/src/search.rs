@@ -44,6 +44,17 @@ impl<R: Remote> SyncEngine<R> {
             .is_some_and(|read_until| read_until >= sent_at)
     }
 
+    /// Until when a chat was read. `None`: the chat is not known.
+    pub fn chat_read_until(&self, chat_id: &str) -> Option<DateTime<Utc>> {
+        let chat = self.store.chat(chat_id).ok().flatten()?;
+        let my_user_id = self.store.meta(META_USER_ID).ok().flatten();
+        let last_is_mine = my_user_id.is_some() && chat.last_message_sender_id == my_user_id;
+        // Sending a message reads a chat too, and the stored read time does not say so.
+        let sent_at = chat.last_message_at.filter(|_| last_is_mine);
+        let never = DateTime::UNIX_EPOCH;
+        Some(chat.last_read_at.max(sent_at).unwrap_or(never))
+    }
+
     pub fn first_unread_message_id(&self, conversation_id: &str) -> Option<String> {
         let chat = self
             .store

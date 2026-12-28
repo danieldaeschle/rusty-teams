@@ -445,12 +445,22 @@ pub struct ThreadSummary {
     pub count_label: String,
     /// "Last reply 12:12"; none while there is no reply.
     pub last_reply_label: Option<String>,
+    /// Somebody else replied since I last read the chat.
+    pub is_new: bool,
+    /// The latest reply of somebody else that stands only in the thread and that I did not answer.
+    unanswered_at: Option<DateTime<Utc>>,
     /// When and what I wrote in my latest stored replies. A reply still sending is the same one
     /// once its stored copy has arrived, and then counts once.
     own_replies: Vec<(DateTime<Utc>, String)>,
 }
 
 impl ThreadSummary {
+    /// For a thread of a chat, which is out of sight there: nothing else says that it has a new
+    /// reply. In a channel "New" is for the post itself ([`PostRow::mark_new_after`]).
+    pub fn mark_new_after(&mut self, read_until: DateTime<Utc>) {
+        self.is_new = self.unanswered_at.is_some_and(|at| at > read_until);
+    }
+
     /// A reply still on its way counts like a stored one, so the footer does not wait for it. Not
     /// when its stored copy is already in: the send ends a moment after the copy arrives.
     fn add_local_reply(&mut self, reply: &MessageRow) {
@@ -1271,7 +1281,11 @@ pub fn chat_rows(
             continue;
         };
         if let Some(replies) = threads.remove(message.key.as_str()) {
-            let summary = thread_summary(replies, context);
+            let unanswered_at = unanswered_at(&replies, shared, context);
+            let summary = ThreadSummary {
+                unanswered_at,
+                ..thread_summary(replies, context)
+            };
             message.thread = (summary.reply_count > 0).then(|| Box::new(summary));
         }
         message.replied_in = message
@@ -1425,6 +1439,33 @@ fn thread_summary_row(
     }
 }
 
+/// A reply of mine says that I saw the ones before it, and a shared one is read in the chat.
+fn unanswered_at(
+    replies: &[&MessageRecord],
+    shared: &HashSet<String>,
+    context: &RowContext,
+) -> Option<DateTime<Utc>> {
+    let mine = |reply: &&&MessageRecord| {
+        reply.sender_id.is_some() && reply.sender_id.as_deref() == context.my_user_id.as_deref()
+    };
+    let answered_at = replies
+        .iter()
+        .filter(mine)
+        .map(|reply| reply.created_at)
+        .max();
+    replies
+        .iter()
+        .filter(|reply| {
+            !mine(reply)
+                && !reply.deleted
+                && reply.call_event_json.is_none()
+                && !shared.contains(&reply.message_id)
+        })
+        .map(|reply| reply.created_at)
+        .max()
+        .filter(|at| answered_at.is_none_or(|answered_at| *at > answered_at))
+}
+
 fn thread_summary(mut replies: Vec<&MessageRecord>, context: &RowContext) -> ThreadSummary {
     // A call notice is not something a person wrote: it counts for nothing in the footer.
     replies.retain(|reply| reply.call_event_json.is_none());
@@ -1463,6 +1504,8 @@ fn thread_summary(mut replies: Vec<&MessageRecord>, context: &RowContext) -> Thr
         .collect();
     ThreadSummary {
         own_replies,
+        is_new: false,
+        unanswered_at: None,
         reply_count,
         repliers,
         last_reply_at,
@@ -2801,6 +2844,50 @@ mod tests {
         ];
         let rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::OldestFirst);
         assert_eq!(keys(&rows), vec![LOAD_OLDER_KEY, "r2", "r3", "r1"]);
+    }
+
+    #[test]
+    fn a_thread_of_a_chat_is_new_after_a_reply_of_somebody_else_that_i_did_not_see() {
+        let root = || record("a", None, 8, 6);
+        let theirs = |id: &str, hour| reply_by(id, "a", "Ada", hour);
+        let mine = |hour| {
+            let mut reply = reply_by("mine", "a", "Me", hour);
+            reply.sender_id = Some("me".into());
+            reply
+        };
+        let read_until = record("read", None, 10, 6).created_at;
+        let is_new = |replies: Vec<MessageRecord>, shared: &HashSet<String>| {
+            let records: Vec<_> = std::iter::once(root()).chain(replies).collect();
+            let context = RowContext {
+                my_user_id: Some("me".into()),
+                ..context()
+            };
+            let mut rows = chat_rows(&records, shared, &context, false);
+            let Row::Message(message) = &mut rows[0] else {
+                panic!("the first message");
+            };
+            let thread = message.thread.as_mut().expect("a thread");
+            assert!(!thread.is_new, "nothing is new without a read time");
+            thread.mark_new_after(read_until);
+            thread.is_new
+        };
+        let none = HashSet::new();
+        assert!(is_new(vec![theirs("x1", 11)], &none));
+        assert!(!is_new(vec![theirs("x1", 10)], &none), "read already");
+        assert!(!is_new(vec![mine(11)], &none), "my own reply");
+        assert!(
+            !is_new(vec![theirs("x1", 11), mine(12)], &none),
+            "I answered it"
+        );
+        assert!(is_new(vec![mine(11), theirs("x1", 12)], &none));
+        let shared = HashSet::from(["x1".to_owned()]);
+        assert!(
+            !is_new(vec![theirs("x1", 11)], &shared),
+            "it stands in the chat"
+        );
+        let mut deleted = theirs("x1", 11);
+        deleted.deleted = true;
+        assert!(!is_new(vec![deleted], &none), "nothing left to read");
     }
 
     #[test]
