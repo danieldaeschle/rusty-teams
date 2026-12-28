@@ -3060,15 +3060,9 @@ fn split_extension(entry: &DriveEntry) -> (&str, &str) {
 
 fn build_internet_shortcut(url: &str, name: &str) -> Result<(String, Vec<u8>), &'static str> {
     let url = url.trim();
-    let valid_scheme = url.starts_with("https://") || url.starts_with("http://");
-    let host_part = url
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or_default();
-    if !valid_scheme
-        || host_part.is_empty()
-        || url.chars().any(|ch| ch.is_control() || ch.is_whitespace())
-    {
+    let web_address = url::Url::parse(url)
+        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host());
+    if !web_address || url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return Err("shared_tab.new_link_invalid_url");
     }
     let trimmed = name.trim();
@@ -4465,6 +4459,8 @@ mod tests {
         assert_eq!(name2, "Plan.URL");
         assert!(super::build_internet_shortcut("javascript:alert(1)", "Bad").is_err());
         assert!(super::build_internet_shortcut("https://example.com\nURL=evil", "Bad").is_err());
+        assert!(super::build_internet_shortcut("https://[", "Bad").is_err());
+        assert!(super::build_internet_shortcut("https://example.com:abc", "Bad").is_err());
         assert!(super::build_internet_shortcut("https://example.com", "bad/name").is_err());
     }
 }

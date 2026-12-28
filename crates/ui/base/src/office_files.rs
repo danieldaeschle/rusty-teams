@@ -139,7 +139,9 @@ mod tests {
     fn every_part_a_blank_file_refers_to_is_in_it() {
         for kind in [OfficeFile::Word, OfficeFile::Excel, OfficeFile::PowerPoint] {
             let mut archive = zip::ZipArchive::new(Cursor::new(kind.blank())).unwrap();
-            let names: HashSet<String> = archive.file_names().map(str::to_owned).collect();
+            let names: HashSet<String> = (0..archive.len())
+                .map(|index| archive.by_index(index).unwrap().name().to_owned())
+                .collect();
             let mut types = String::new();
             (archive.by_name("[Content_Types].xml").unwrap())
                 .read_to_string(&mut types)
