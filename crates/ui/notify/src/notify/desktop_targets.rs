@@ -10,6 +10,8 @@ const CAPACITY: usize = 200;
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopTarget {
     pub pending: Option<Box<super::rules::Incoming>>,
+    /// The message, for the card that keeps a reply which could not be sent.
+    pub message: Option<Box<super::rules::Incoming>>,
     pub conversation_id: String,
     pub message_id: String,
     pub org: Option<Org>,
@@ -18,6 +20,8 @@ pub struct DesktopTarget {
     pub mention: bool,
     pub seen_unread: bool,
     pub proposal_id: Option<String>,
+    /// A draft or a finished run of an agent: its chat is one of the home org.
+    pub from_agent: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +120,7 @@ mod tests {
     fn target(conversation_id: &str) -> DesktopTarget {
         DesktopTarget {
             pending: None,
+            message: None,
             mention: false,
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
@@ -124,6 +129,7 @@ mod tests {
             is_channel: false,
             seen_unread: false,
             proposal_id: None,
+            from_agent: false,
         }
     }
 

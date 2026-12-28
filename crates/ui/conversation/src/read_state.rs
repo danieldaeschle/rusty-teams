@@ -63,6 +63,23 @@ pub fn late_divider<'a>(
     first_missed
 }
 
+/// The message the "New" line stands above. The first unread one can be a reply that shows only in
+/// its thread (`hidden_at`); the line then goes to the next one from somebody else that the chat
+/// shows. Not to one that came after the chat was opened, which never gets the line.
+pub fn shown_unread<'a>(
+    mut shown: impl Iterator<Item = (&'a str, DateTime<Utc>, bool)>,
+    unread_id: &'a str,
+    hidden_at: Option<DateTime<Utc>>,
+    opened_at: DateTime<Utc>,
+) -> &'a str {
+    let Some(hidden_at) = hidden_at else {
+        return unread_id;
+    };
+    shown
+        .find(|(_, created_at, own)| !own && *created_at > hidden_at && *created_at <= opened_at)
+        .map_or(unread_id, |(message_id, ..)| message_id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpTarget {
     LastRead(usize),
@@ -86,6 +103,22 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn the_new_line_stands_above_the_next_message_when_the_first_unread_is_in_a_thread() {
+        let opened_at = Utc::now();
+        let at = |minutes| opened_at + chrono::Duration::minutes(minutes);
+        let shown = [
+            ("read", at(-30), false),
+            ("mine", at(-9), true),
+            ("next", at(-8), false),
+            ("live", at(1), false),
+        ];
+        let line = |hidden_at| shown_unread(shown.into_iter(), "first", hidden_at, opened_at);
+        assert_eq!(line(None), "first", "the chat shows it");
+        assert_eq!(line(Some(at(-10))), "next");
+        assert_eq!(line(Some(at(-5))), "first", "only the thread has news");
+    }
 
     #[test]
     fn the_late_divider_marks_the_first_missed_message_after_the_users_own() {

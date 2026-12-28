@@ -513,15 +513,16 @@ fn filter_mentions(
     text: &str,
 ) -> Vec<teams_core::MentionInput> {
     let mut placed: Vec<(usize, &teams_core::MentionInput)> = Vec::new();
-    for (index, mention) in mentions.iter().enumerate() {
-        let same = |other: &&teams_core::MentionInput| other.text == mention.text;
-        let earlier = mentions[..index].iter().filter(same).count();
-        let at = mcp::mentioned_at(text, &mention.text);
-        placed.extend(at.get(earlier).map(|at| (*at, mention)));
+    // The longest name first: "@Ann Lee" is not also a mention of Ann.
+    let mut by_length: Vec<&teams_core::MentionInput> = mentions.iter().collect();
+    by_length.sort_by_key(|mention| std::cmp::Reverse(mention.text.len()));
+    for mention in by_length {
+        let free = mcp::mentioned_at(text, &mention.text)
+            .into_iter()
+            .find(|at| placed.iter().all(|(taken, _)| taken != at));
+        placed.extend(free.map(|at| (at, mention)));
     }
-    // "@Ann Lee" is not also a mention of Ann.
-    placed.sort_by_key(|(at, mention)| (*at, std::cmp::Reverse(mention.text.len())));
-    placed.dedup_by_key(|(at, _)| *at);
+    placed.sort_by_key(|(at, _)| *at);
     placed.into_iter().map(|(_, it)| it.clone()).collect()
 }
 
@@ -642,6 +643,7 @@ fn send_batch(
                 files: Vec::new(),
                 link_preview: None,
                 importance: Default::default(),
+                share_in_main: false,
             };
             let msg_delivery = Delivery {
                 id: new_outbox_id(),
@@ -939,6 +941,7 @@ fn direct_edit(
         files: Vec::new(),
         link_preview: None,
         importance: Default::default(),
+        share_in_main: false,
     }
     .html();
     (html, mentions)
@@ -1038,6 +1041,20 @@ mod tests {
         assert!(short < medium);
         assert!(medium < long);
         assert_eq!(long, std::time::Duration::from_millis(4500));
+    }
+
+    #[test]
+    fn a_short_name_is_found_behind_a_longer_one_that_starts_like_it() {
+        let ann = teams_core::MentionInput::user("u1", "Ann");
+        let ann_lee = teams_core::MentionInput::user("u2", "Ann Lee");
+        let mentions = [ann, ann_lee];
+        let names = |text: &str| -> Vec<String> {
+            let found = super::filter_mentions(&mentions, text);
+            found.into_iter().map(|mention| mention.text).collect()
+        };
+        assert_eq!(names("@Ann Lee and @Ann"), ["Ann Lee", "Ann"]);
+        assert_eq!(names("@Ann and @Ann Lee"), ["Ann", "Ann Lee"]);
+        assert_eq!(names("@Ann Lee only"), ["Ann Lee"]);
     }
 
     #[test]

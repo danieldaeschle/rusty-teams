@@ -23,6 +23,9 @@ pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
 pub const PERSONAL_SESSION_WITHDRAWN: &str =
     "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
+/// Page function: `[key, entry]` of everything in localStorage, with the sealed entries opened.
+pub static TOKEN_CACHE_SCRIPT: LazyLock<String> =
+    LazyLock::new(|| include_str!("../assets/token_cache.js").replace("__UNSEAL__", UNSEAL_SCRIPT));
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
 pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {
@@ -1217,6 +1220,49 @@ mod tests {
     use super::*;
     use crate::test_tab::{ScriptedTab, page_result};
     use crate::transport::{BoxFuture, Diagnosis, OpenedTab};
+
+    #[test]
+    fn a_page_of_another_account_gives_no_token() {
+        let token_for = |expected: &str, account: serde_json::Value| {
+            let payload = json!({
+                "requests": [{"method": "GET", "url": "https://chat.example/", "headers": {}}],
+                "resource": "https://chat.example", "scope": ".default", "marginMs": 1000,
+                "concurrency": 1, "maxBytes": 1, "expectedUser": expected,
+            });
+            let script = format!(
+                r#"{page}
+                const entries = [
+                  ['token', {{credentialType: 'AccessToken', tokenType: 'Bearer', secret: 't',
+                    homeAccountId: 'ada.home', realm: 'home', expiresOn: String(Date.now() / 1000 + 3600),
+                    target: 'https://chat.example/.default'}}],
+                  ['account', {account}],
+                ];
+                global.location = {{hostname: 'teams.example', origin: 'https://teams.example'}};
+                global.fetch = async () => ({{ok: true, status: 200, headers: new Map(), text: async () => 'null'}});
+                sealedPage(entries).then(() => ({fetch})({payload}))
+                  .then((value) => process.stdout.write(JSON.stringify(value)));"#,
+                page = include_str!("../tests/sealed_page.js"),
+                fetch = *FETCH_SCRIPT,
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs fetch.js");
+            let answer = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(
+                !answer.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            answer
+        };
+        let home = json!({"homeAccountId": "ada.home", "localAccountId": "ada", "realm": "home"});
+        let guest =
+            json!({"homeAccountId": "ada.home", "localAccountId": "ada-guest", "realm": "other"});
+        assert!(token_for("Ada", home.clone()).contains("\"status\":200"));
+        assert!(token_for("ada-guest", guest).contains("\"status\":200"));
+        assert!(token_for("grace", home).contains("other_account"));
+    }
 
     #[test]
     fn the_fetch_script_uses_the_shared_sign_in_check() {

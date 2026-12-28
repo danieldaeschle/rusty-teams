@@ -38,6 +38,7 @@ const COMPACT_BELOW_WIDTH: f32 = 1100.;
 const COMPACT_BELOW_HEIGHT: f32 = 720.;
 const NAV_WIDTH: f32 = 280.;
 const PADDING: f32 = 24.;
+const MAX_WIDTH: f32 = NAV_WIDTH + CONTENT_MAX_WIDTH + 2. * PADDING;
 const SEARCH_HEIGHT: f32 = 32.;
 
 pub enum SettingsDialogEvent {
@@ -47,14 +48,17 @@ pub enum SettingsDialogEvent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DialogMetrics {
     pub inset: f32,
+    pub width: f32,
     pub nav_width: f32,
     pub padding: f32,
 }
 
 pub fn metrics(window_width: f32, window_height: f32) -> DialogMetrics {
     let compact = window_width < COMPACT_BELOW_WIDTH || window_height < COMPACT_BELOW_HEIGHT;
+    let inset = if compact { 24. } else { 48. };
     DialogMetrics {
-        inset: if compact { 24. } else { 48. },
+        inset,
+        width: (window_width - 2. * inset).min(MAX_WIDTH),
         nav_width: NAV_WIDTH,
         padding: PADDING,
     }
@@ -465,8 +469,8 @@ impl Render for SettingsDialog {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .absolute()
                     .top(px(metrics.inset))
-                    .left(px(metrics.inset))
-                    .right(px(metrics.inset))
+                    .left((viewport.width - px(metrics.width)) / 2.)
+                    .w(px(metrics.width))
                     .bottom(px(metrics.inset))
                     .overflow_hidden()
                     .rounded(px(PANEL_RADIUS))
@@ -496,6 +500,8 @@ mod tests {
     fn small_windows_get_the_compact_inset() {
         assert_eq!(metrics(1280., 800.).inset, 48.);
         assert_eq!(metrics(960., 640.).inset, 24.);
+        assert_eq!(metrics(960., 640.).width, 912.);
+        assert_eq!(metrics(2560., 1440.).width, 1072.);
         assert_eq!(metrics(1280., 640.).inset, 24.);
     }
 

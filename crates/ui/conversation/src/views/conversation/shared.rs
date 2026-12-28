@@ -27,6 +27,7 @@ use crate::channel_files::{
     file_card, library_file, library_name_matches, shared_items, sorted_entries,
     visible_library_indices,
 };
+use crate::documents::open_preferred_in_app;
 use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
@@ -984,7 +985,9 @@ impl ConversationView {
                         self.shared.listed_at,
                         Instant::now(),
                     ));
-                    if !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx) {
+                    if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                        && !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx)
+                    {
                         self.activate_file(&conversation_id, LIBRARY_KEY, card, source, cx);
                     }
                 }
@@ -1037,6 +1040,14 @@ impl ConversationView {
                     self.open_transfer_dialog(TransferKind::Copy, vec![entry], window, cx);
                 }
             }
+            SharedCommand::FolderColor(index, generation, color) => {
+                if self.library_mutation_allowed(cx)
+                    && let Some(entry) = self.shared.mutable_entry(index, generation)
+                    && entry.folder_color != Some(color)
+                {
+                    self.change_library_item(entry, LibraryChange::Color(color), cx);
+                }
+            }
             SharedCommand::Delete(index, generation) => {
                 if self.library_mutation_allowed(cx)
                     && let Some(entry) = self.shared.mutable_entry(index, generation)
@@ -1087,13 +1098,15 @@ impl ConversationView {
                 };
                 match item.content {
                     SharedContent::File(card) => {
-                        if !self.preview_file(
-                            card.clone(),
-                            DownloadSource::Share,
-                            &item.message_id,
-                            window,
-                            cx,
-                        ) {
+                        if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                            && !self.preview_file(
+                                card.clone(),
+                                DownloadSource::Share,
+                                &item.message_id,
+                                window,
+                                cx,
+                            )
+                        {
                             self.activate_file(
                                 &conversation_id,
                                 &item.message_id,
@@ -1781,7 +1794,7 @@ impl ConversationView {
                 cx.notify();
             } else {
                 self.shared.clear_edit();
-                self.change_library_item(entry, Some(name), cx);
+                self.change_library_item(entry, LibraryChange::Rename(name), cx);
             }
             return;
         }
@@ -2216,7 +2229,7 @@ impl ConversationView {
     fn change_library_item(
         &mut self,
         entry: DriveEntry,
-        name: Option<String>,
+        change: LibraryChange,
         cx: &mut Context<Self>,
     ) {
         let folder = self.shared.path.as_ref().map(|path| path.current().clone());
@@ -2231,11 +2244,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            let succeeded = match name {
-                Some(name) => self
-                    .demo_library
-                    .rename_item(&folder.item_id, &entry.id, &name),
-                None => self.demo_library.delete_item(&folder.item_id, &entry.id),
+            let (library, parent) = (&mut self.demo_library, &folder.item_id);
+            let succeeded = match change {
+                LibraryChange::Rename(name) => library.rename_item(parent, &entry.id, &name),
+                LibraryChange::Delete => library.delete_item(parent, &entry.id),
+                LibraryChange::Color(color) => library.set_folder_color(parent, &entry.id, color),
             };
             if !succeeded {
                 self.notice = Some(tr("shared_tab.change_failed"));
@@ -2256,9 +2269,16 @@ impl ConversationView {
         let changed_folder = entry.is_folder().then(|| entry.folder());
         let target = folder.clone();
         let receiver = runtime::spawn(async move {
-            engine
-                .change_library_item(&target, &entry, name.as_deref())
-                .await
+            let name = match &change {
+                LibraryChange::Rename(name) => Some(name.as_str()),
+                LibraryChange::Delete => None,
+                LibraryChange::Color(color) => {
+                    return engine
+                        .set_library_folder_color(&target, &entry, *color)
+                        .await;
+                }
+            };
+            engine.change_library_item(&target, &entry, name).await
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -2305,7 +2325,10 @@ impl ConversationView {
             .as_ref()
             .is_some_and(|path| path.current() == folder);
         if still_open {
+            // The name the user is typing for another new folder stays.
+            let names_folder = self.shared.new_folder_open && self.shared.rename_entry.is_none();
             self.load_library(cx);
+            self.shared.new_folder_open = names_folder;
         } else {
             cx.notify();
         }
@@ -2706,7 +2729,7 @@ fn confirm_delete(
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
                 view.update(cx, |view, cx| {
-                    view.change_library_item(entry.clone(), None, cx)
+                    view.change_library_item(entry.clone(), LibraryChange::Delete, cx)
                 });
             });
         alert
@@ -2837,6 +2860,12 @@ fn is_item_changed_error(error: &teams_core::Error) -> bool {
 
 pub(super) fn library_mutation_error(error: &teams_core::Error) -> String {
     tr(library_mutation_error_key(error))
+}
+
+enum LibraryChange {
+    Rename(String),
+    Delete,
+    Color(u8),
 }
 
 fn library_mutation_error_key(error: &teams_core::Error) -> &'static str {
@@ -3514,6 +3543,12 @@ mod tests {
             window.render_frame(cx);
             assert!(view.read(cx).shared.new_folder_open);
             assert!(view.read(cx).shared.search.is_some());
+            view.update(cx, |view, cx| {
+                // An upload that ends meanwhile reads the folder again.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.finish_change(&folder, Ok(()), "", cx);
+                assert!(view.shared.new_folder_open);
+            });
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);

@@ -367,6 +367,8 @@ pub struct Composer {
     rewrite: rewrite::RewritePanel,
     attach_menu: attach_menu::AttachMenu,
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
+    /// The reply in a thread goes to the chat as well. Like in Teams, for one message.
+    share_in_main: bool,
     delivery_menu: bool,
     plus_menu: bool,
     /// The menus that were open when the mouse button went down.
@@ -542,6 +544,7 @@ impl Composer {
             rewrite: rewrite::RewritePanel::default(),
             attach_menu: attach_menu::AttachMenu::default(),
             cloud_picker: None,
+            share_in_main: false,
             delivery_menu: false,
             plus_menu: false,
             menus_at_press: menu_press::OpenMenus::default(),
@@ -1437,7 +1440,7 @@ impl Composer {
             self.table_menu = None;
             self.format_popup = None;
             self.format_overflow = false;
-            self.reset_importance();
+            self.reset_delivery();
             let kept_draft = self.kept_target_draft.take().as_deref() == Some(conversation_id);
             if !carry {
                 self.load_stored_draft(window, cx);
@@ -1644,6 +1647,7 @@ impl Composer {
             },
             importance: self.sendable_importance(cx),
             banner: self.announcement_banner(cx),
+            share_in_main: self.shares_in_main(),
         }
     }
 
@@ -1802,7 +1806,7 @@ impl Composer {
         self.editing = None;
         self.link.reset();
         self.close_popup();
-        self.reset_importance();
+        self.reset_delivery();
         self.close_announcement(window, cx);
         if was_editing {
             self.restore_draft_before_edit(window, cx);
@@ -1878,6 +1882,7 @@ impl Composer {
         self.link.restore(outgoing.link_preview.clone());
         if outgoing.edit.is_none() {
             self.importance = outgoing.importance;
+            self.share_in_main = outgoing.share_in_main;
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 self.restored_subject = Some(outgoing.subject.clone());
@@ -1947,6 +1952,11 @@ impl Composer {
 
     pub fn is_empty(&self, cx: &App) -> bool {
         self.draft.is_blank() && !self.has_attachments(cx)
+    }
+
+    /// The first word an IME is still composing: the draft gets it only once it is committed.
+    pub fn has_uncommitted_start(&self, cx: &App) -> bool {
+        self.draft.is_blank() && !self.input.read(cx).value().trim().is_empty()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {

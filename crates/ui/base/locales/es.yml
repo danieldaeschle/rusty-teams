@@ -895,6 +895,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -1003,6 +1005,23 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  folder_color: "Color de carpeta"
+  color_yellow: "Amarillo"
+  color_red: "Rojo"
+  color_orange: "Naranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Morado"
+  color_pink: "Rosa"
+  color_gray: "Gris"
+  color_light_red: "Rojo claro"
+  color_light_orange: "Naranja claro"
+  color_light_green: "Verde claro"
+  color_light_teal: "Turquesa claro"
+  color_light_blue: "Azul claro"
+  color_light_purple: "Morado claro"
+  color_light_pink: "Rosa claro"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
@@ -1049,6 +1068,7 @@ proposal:
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+  not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
 members:
   participants: "Participantes"
   participants_count: "Participantes (%{count})"

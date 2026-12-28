@@ -32,6 +32,7 @@ common:
   copy: コピー
   copied: コピーしました
   open_link: リンクを開く
+  open_in_this_app: "このアプリで開く"
   copy_link: リンクをコピー
   preview: "プレビュー"
   stop_preview: "プレビューを停止"
@@ -41,6 +42,7 @@ notice:
   generic_detail: "問題が発生しました: %{detail}"
   refused_org_no_sign_in: "%{name} はまだ Rusty Teams で表示できないサインインを求めているため、ホーム組織を開いています"
   refused_org: "%{name} へのサインインが完了しなかったため、ホーム組織を開いています。再試行するには、もう一度 %{name} に切り替えてください。"
+  personal_status_unavailable: "個人用 Teams Free ではまだ使えません: 状態は変更されませんでした"
   personal_reaction_unavailable: "個人用 Teams Free ではまだ使えません: リアクションは送信されませんでした"
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
@@ -67,6 +69,7 @@ settings:
   files:
     office: "Word、PowerPoint、Excel ファイルを常に開く場所"
     office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    this_app: "このアプリ"
     desktop_app: "デスクトップ アプリ"
     browser: "ブラウザー"
   search:
@@ -642,6 +645,7 @@ calls:
     delete_read_only: 読み取り専用モードでは会議を削除できません。
     no_meeting_chat: この会議チャットは利用できません
     invite_failed: このユーザーを追加できませんでした
+    merge_failed: "通話を統合できませんでした。もう一度お試しください。"
     no_peer: この通話は拡張できません
     missed: 不在着信
     not_found: その会議が見つかりませんでした
@@ -733,6 +737,46 @@ calls:
     call_back: "折り返し電話"
     open_chat: "チャットを開く"
     remove_speed_dial: "短縮ダイヤルから削除"
+  breakout:
+    action_failed: "操作できませんでした。"
+    add: "ルームを追加"
+    announce: "アナウンスを作成"
+    assign_few: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_manually: "会議室にユーザーを手動で割り当てる"
+    assign_many: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_one: "%{count} 人を会議室に自動的に割り当てる"
+    assign_range: "%{min} - %{max} 人のユーザーを自動的に会議室に割り当てる"
+    choose_own: "ユーザーが自分の会議室を選択できるようにする"
+    choose_room: "会議室の選択"
+    close: "閉じる"
+    close_all: "会議室の終了"
+    create: "ルームの作成"
+    creating: "ルームを作成しています..."
+    default_name: "会議室 %{number}"
+    delete: "削除"
+    delete_question: "\"%{name}\" を削除しますか?"
+    empty: "この会議室は空です"
+    how_many: "ルームはいくつ必要ですか?"
+    intro: "ルームを表示して、希望どおりにすぐにここで設定できます。"
+    is_closed: "終了"
+    is_open: "オープン"
+    let_return: "ユーザーがメインの会議に戻ることができるようにする"
+    load_failed: "現在、ブレークアウト ルームの情報を読み込むことができません"
+    loading: "ブレークアウト ルーム情報を読み込んでいます"
+    move_people: "会議室にユーザーを自動的に移動する"
+    open: "開く"
+    open_all: "会議室を開く"
+    remove_all: "会議室を削除"
+    remove_detail: "これにより、既存のすべての会議室が削除されます。"
+    remove_question: "会議室を削除しますか?"
+    rename: "名前の変更"
+    settings: "会議室の設定"
+    shuffle: "シャッフル"
+    time_limit: "時間制限を設定"
+    time_limit_detail: "期間が経過すると、全員がメイン会議に戻ります。"
+    title: "ブレークアウト ルーム"
+    tool: "ルーム"
+    unassigned: "未割り当て"
   chrome:
     video_call: ビデオ通話
     audio_call: 音声通話
@@ -1089,6 +1133,8 @@ calls:
     spotlight_all: "全員に対してスポットライトを設定"
     stop_spotlight: "スポットライトを終了"
     transfer_menu: "転送..."
+    merge_calls: "通話を統合"
+    merging_calls: "通話を統合中..."
     turn_on_incoming_video: "受信ビデオをオンにする"
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
@@ -1492,6 +1538,8 @@ sidebar:
   mark_all_read: すべて既読にする
   collapse_all: すべてのセクションを折りたたむ
   hidden_teams: 非表示のチーム
+  shared_channel: "共有チャネル"
+  shared_with_other_orgs: "このチャネルは他の組織のメンバーと共有されています"
   see_all_channels: すべてのチャネルを表示
   see_fewer_channels: 表示するチャネルを減らす
   loading_older: 以前のチャットを読み込んでいます
@@ -2539,6 +2587,7 @@ chat_menu:
 chat_pop_out:
   new_window: "新しいウィンドウで開く"
   new_window_thread: "会話を新しいウィンドウで開く"
+  not_sent: "先に、このウィンドウのファイル、音声メッセージ、編集、または返信を送信するか削除してください。"
   pop_in: "メイン ウィンドウに戻す"
   pop_out: "チャットをポップアウト"
 emoji_popup:
@@ -2701,6 +2750,23 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  folder_color: "フォルダーの色"
+  color_yellow: "黄"
+  color_red: "赤"
+  color_orange: "オレンジ"
+  color_green: "緑"
+  color_teal: "青緑"
+  color_blue: "青"
+  color_purple: "紫"
+  color_pink: "ピンク"
+  color_gray: "灰色"
+  color_light_red: "薄い赤"
+  color_light_orange: "薄いオレンジ"
+  color_light_green: "薄い緑"
+  color_light_teal: "薄い青緑"
+  color_light_blue: "水色"
+  color_light_purple: "薄い紫"
+  color_light_pink: "薄いピンク"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
   folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"

@@ -330,6 +330,16 @@ impl<'a> NativeChats<'a> {
         }
     }
 
+    /// One request for all of them, and none for people looked up before.
+    pub async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        self.learn_profiles(user_ids).await;
+        user_ids
+            .iter()
+            .filter_map(|user_id| Some((user_id.clone(), profile_name(user_id)?)))
+            .filter(|(_, name)| !name.trim().is_empty())
+            .collect()
+    }
+
     async fn learn_profiles(&self, user_ids: &[String]) {
         let scope = self.session.tenant();
         let mut taken = Taken {

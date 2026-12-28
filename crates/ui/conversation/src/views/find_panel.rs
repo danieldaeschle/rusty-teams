@@ -21,7 +21,7 @@ use crate::find_in_chat::{
     DateRange, FindFilters, FindHit, Sender, date_label, empty_hint, find_in_channel, find_in_chat,
     from_label, from_local, from_record, from_server, group_by_month, has_attachment_label,
     load_error, loading, mentions_label, merge, no_results_channel, no_results_chat,
-    no_results_with_filters, same_user, step_index,
+    no_results_with_filters, same_user, sender_of, step_index,
 };
 use crate::format;
 use crate::runtime;
@@ -709,8 +709,8 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
         .iter()
         .rev()
     {
-        if let (Some(user_id), Some(name)) = (&record.sender_id, &record.sender_name) {
-            push(user_id, name);
+        if let (Some(user_id), Some(name)) = (sender_of(record), &record.sender_name) {
+            push(&user_id, name);
         }
     }
     senders.sort_by_cached_key(|sender| store::name_sort_key(&sender.name));

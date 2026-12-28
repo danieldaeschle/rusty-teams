@@ -14,6 +14,7 @@ use super::image_viewer::{
 };
 use super::shortcuts::ToggleCallFullscreen;
 use super::widgets::symbol;
+use super::window_drag::moves_window;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 use crate::image_view_gallery::VideoClipRequest;
@@ -269,6 +270,7 @@ impl VideoViewer {
             .child(
                 h_flex()
                     .flex_none()
+                    .occlude()
                     .gap(px(2.))
                     .items_center()
                     .child(control_button(
@@ -543,7 +545,7 @@ impl Render for VideoViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stage = self.stage_size(window);
         let picture = self.picture(stage, cx);
-        let header = self.header(window, cx);
+        let header = moves_window(self.header(window, cx), window, cx);
         let footer = self.footer(window, cx);
         div()
             .id("video-viewer")

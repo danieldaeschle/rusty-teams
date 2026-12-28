@@ -33,6 +33,7 @@ common:
   copied: Copiado
   open_in: "Abrir em"
   open_in_app: "Abrir no aplicativo da área de trabalho"
+  open_in_this_app: "Abrir neste aplicativo"
   open_in_browser: "Abrir no navegador"
   open_link: "Abrir link"
   copy_link: "Copiar link"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Algo deu errado: %{detail}"
   refused_org_no_sign_in: "%{name} solicita um login que o Rusty Teams ainda não consegue exibir aqui, então sua organização inicial está aberta"
   refused_org: "O login em %{name} não foi concluído, então sua organização inicial está aberta. Mude para %{name} novamente para tentar de novo."
+  personal_status_unavailable: "Ainda não disponível no Teams Free pessoal: status não alterado"
   personal_reaction_unavailable: "Ainda não disponível no Teams Free pessoal: reação não enviada"
   personal_delete_unavailable: "Ainda não disponível no Teams Free pessoal: mensagem não excluída"
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Sempre abrir arquivos do Word, PowerPoint e Excel em"
     office_detail: "Vale para este dispositivo. Pelo menu do arquivo ainda é possível abri-lo em outro lugar."
+    this_app: "Este aplicativo"
     desktop_app: "Aplicativo da área de trabalho"
     browser: "Navegador"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: Reuniões não podem ser excluídas no modo somente leitura.
     no_meeting_chat: O chat desta reunião não está disponível
     invite_failed: Não foi possível adicionar essa pessoa
+    merge_failed: "Não foi possível mesclar as chamadas. Tente novamente."
     no_peer: Esta chamada não pode ser estendida
     missed: Chamada perdida
     not_found: Não foi possível encontrar essa reunião
@@ -843,6 +847,46 @@ calls:
     list_view: "Exibição em lista"
     minimize_preview: "Minimizar visualização"
     expand_preview: "Expandir visualização"
+  breakout:
+    action_failed: "Não foi possível concluir."
+    add: "Adicionar sala"
+    announce: "Fazer um comunicado"
+    assign_few: "Atribuir %{count} pessoas automaticamente a cada sala"
+    assign_manually: "Atribuir pessoas a salas manualmente"
+    assign_many: "Atribuir %{count} pessoas automaticamente a cada sala"
+    assign_one: "Atribuir %{count} pessoa automaticamente a cada sala"
+    assign_range: "Atribuir automaticamente %{min} a %{max} pessoas a cada sala"
+    choose_own: "Permitir que as pessoas escolham suas próprias salas"
+    choose_room: "Selecionar uma sala"
+    close: "Fechar"
+    close_all: "Fechar Salas"
+    create: "Criar salas"
+    creating: "Estamos criando suas salas..."
+    default_name: "Sala %{number}"
+    delete: "Excluir"
+    delete_question: "Excluir \"%{name}\""
+    empty: "Esta sala está vazia"
+    how_many: "Quantas salas você precisa?"
+    intro: "Veja suas salas e configure-as da maneira desejada, tudo aqui."
+    is_closed: "Fechada"
+    is_open: "Aberta"
+    let_return: "Permitir que as pessoas voltem para a reunião principal"
+    load_failed: "Não podemos carregar informações sobre salas para sessão de grupo neste momento"
+    loading: "Informações da sala para sessão de grupo sendo carregadas"
+    move_people: "Mover automaticamente as pessoas para salas abertas"
+    open: "Abrir"
+    open_all: "Abrir Salas"
+    remove_all: "Remover salas"
+    remove_detail: "Isso excluirá todas as salas existentes."
+    remove_question: "Remover salas?"
+    rename: "Renomear"
+    settings: "Configurações das salas"
+    shuffle: "Ordem aleatória"
+    time_limit: "Definir um limite de tempo"
+    time_limit_detail: "Moveremos todos de volta para a reunião principal quando o tempo expirar."
+    title: "Salas para sessão de grupo"
+    tool: "Salas"
+    unassigned: "Não atribuído"
   chrome:
     video_call: Chamada de vídeo
     audio_call: Chamada de áudio
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: "Destacar para todos"
     stop_spotlight: "Parar destaque"
     transfer_menu: "Transferir..."
+    merge_calls: "Mesclar chamadas"
+    merging_calls: "Mesclando chamadas..."
     turn_on_incoming_video: "Ativar vídeo de entrada"
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: Meus calendários
     outlook_groups: Grupos
     people_calendars: "Calendários das pessoas"
+    other_calendars: "Outros calendários"
     show_this_only: "Mostrar somente este"
     hide_calendar: "Ocultar este calendário"
     people_not_saved: "A alteração não foi salva na sua conta."
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: Marcar tudo como lido
   collapse_all: Recolher todas as seções
   hidden_teams: Equipes ocultas
+  shared_channel: "Canal compartilhado"
+  shared_with_other_orgs: "Este canal é compartilhado com membros de outras organizações"
   see_all_channels: Ver todos os canais
   see_fewer_channels: Ver menos canais
   loading_older: Carregando conversas mais antigas
@@ -2013,6 +2062,7 @@ conversation:
     threads: "Threads"
     new: "Novo thread"
     send_to: "Enviar para: somente o thread"
+    send_to_both: "Enviar para: thread e chat"
     close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Abrir em nova janela"
   new_window_thread: "Abrir conversa em nova janela"
+  not_sent: "Primeiro envie ou remova o arquivo, a mensagem de voz, a edição ou a resposta nesta janela."
   pop_in: "Voltar para a janela principal"
   pop_out: "Abrir chat em nova janela"
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: "Manter a barra visível"
   unpin: "Desafixar a barra"
 shared_tab:
+  folder_color: "Cor da pasta"
+  color_yellow: "Amarelo"
+  color_red: "Vermelho"
+  color_orange: "Laranja"
+  color_green: "Verde"
+  color_teal: "Turquesa"
+  color_blue: "Azul"
+  color_purple: "Roxo"
+  color_pink: "Rosa"
+  color_gray: "Cinza"
+  color_light_red: "Vermelho-claro"
+  color_light_orange: "Laranja-claro"
+  color_light_green: "Verde-claro"
+  color_light_teal: "Turquesa-claro"
+  color_light_blue: "Azul-claro"
+  color_light_purple: "Roxo-claro"
+  color_light_pink: "Rosa-claro"
   folder_archive_download: "Baixar pasta (ZIP)"
   folder_archive_destination: "Escolha uma pasta para o ZIP (%{count} arquivos, %{size})"
   folder_archive_busy: "Um arquivo de pasta já está sendo preparado ou baixado."

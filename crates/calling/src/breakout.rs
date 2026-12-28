@@ -113,6 +113,14 @@ pub fn room_assignment(body: &Value) -> Option<RoomAssignment> {
     })
 }
 
+/// The threads of all open rooms, sent to the people who manage them.
+pub fn open_rooms(body: &Value) -> Option<Vec<String>> {
+    let rooms = find_key(body, "mainMeetingProperties")?["allBreakoutRooms"].as_array()?;
+    let open = rooms.iter().filter(|room| room["isOpen"] == true);
+    let targets = open.filter_map(|room| target_from_join_url(room["meetingJoinUrl"].as_str()?));
+    Some(targets.map(|target| target.thread_id).collect())
+}
+
 pub fn main_meeting_target(conversation_update: &Value) -> Option<MeetingTarget> {
     let properties = find_key(conversation_update, "breakoutRoomProperties")?;
     target_from_join_url(properties["mainMeetingJoinUrl"].as_str()?)
@@ -240,6 +248,14 @@ mod tests {
         );
         assert!(room_assignment(&json!({"breakoutDetails": {"mainMeetingProperties": {"assignedBreakoutRooms": []}}})).is_none());
         assert!(room_assignment(&json!({"other": 1})).is_none());
+    }
+
+    #[test]
+    fn the_open_rooms_are_told_to_their_organizer() {
+        let thread = "19:meeting_Room1abc@thread.v2".to_owned();
+        assert_eq!(open_rooms(&room_update(true, 1)), Some(vec![thread]));
+        assert_eq!(open_rooms(&room_update(false, 1)), Some(Vec::new()));
+        assert_eq!(open_rooms(&json!({"other": 1})), None);
     }
 
     #[test]

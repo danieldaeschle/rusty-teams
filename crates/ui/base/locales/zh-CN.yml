@@ -35,6 +35,7 @@ common:
   copy_link: 复制链接
   open_in: "打开方式"
   open_in_app: "在桌面应用中打开"
+  open_in_this_app: "在此应用中打开"
   open_in_browser: "在浏览器中打开"
   preview: "试听"
   stop_preview: "停止试听"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "出了点问题：%{detail}"
   refused_org_no_sign_in: "%{name} 要求登录，但 Rusty Teams 暂时无法在此显示登录页面，已为你打开主组织。"
   refused_org: "未能登录 %{name}，已为你打开主组织。请再次切换到 %{name} 重试。"
+  personal_status_unavailable: "Teams 免费版个人帐户暂不支持此操作，状态未更改。"
   personal_reaction_unavailable: "Teams 免费版个人帐户暂不支持此操作，未发送表情回应。"
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "始终在以下位置打开 Word、PowerPoint 和 Excel 文件"
     office_detail: "适用于此设备。仍可从文件的菜单中在其他位置打开。"
+    this_app: "此应用"
     desktop_app: "桌面应用"
     browser: "浏览器"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: 只读模式下无法删除会议。
     no_meeting_chat: 此会议聊天不可用
     invite_failed: 无法添加此人
+    merge_failed: "无法合并通话。请重试。"
     no_peer: 无法向此通话添加其他人
     missed: 未接来电
     not_found: 找不到该会议
@@ -843,6 +847,46 @@ calls:
     list_view: "列表视图"
     minimize_preview: "缩小预览"
     expand_preview: "展开预览"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "添加会议室"
+    announce: "宣布"
+    assign_few: "自动向每个会议室分配 %{count} 人"
+    assign_manually: "手动将人员分配到分组讨论室"
+    assign_many: "自动向每个会议室分配 %{count} 人"
+    assign_one: "自动向每个会议室分配 %{count} 人"
+    assign_range: "自动向每个会议室分配 %{min} - %{max} 人"
+    choose_own: "允许用户选择自己的讨论室"
+    choose_room: "选择聊天室"
+    close: "关闭"
+    close_all: "关闭会议室"
+    create: "创建会议室"
+    creating: "正在创建会议室..."
+    default_name: "会议室 %{number}"
+    delete: "删除"
+    delete_question: "是否删除 %{name}?"
+    empty: "此会议室为空"
+    how_many: "你需要多少分组讨论室?"
+    intro: "查看你的会议室并在此按你的需要设置。"
+    is_closed: "已关闭"
+    is_open: "已打开"
+    let_return: "让人员返回主会议"
+    load_failed: "当前无法加载分组讨论室信息"
+    loading: "正在加载的分组讨论室信息"
+    move_people: "自动将人员移动到讨论室"
+    open: "打开"
+    open_all: "打开会议室"
+    remove_all: "删除会议室"
+    remove_detail: "这将删除全部现有会议室。"
+    remove_question: "删除会议室?"
+    rename: "重命名"
+    settings: "会议室设置"
+    shuffle: "随机排列"
+    time_limit: "设置时间限制"
+    time_limit_detail: "我们将在时间过期时将所有人移回主会议室。"
+    title: "分组讨论室"
+    tool: "会议室"
+    unassigned: "未分配"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: "为所有人聚焦"
     stop_spotlight: "停止聚焦"
     transfer_menu: "转接…"
+    merge_calls: "合并通话"
+    merging_calls: "正在合并通话..."
     turn_on_incoming_video: "开始接收视频"
     unpin: "取消固定"
     whiteboard: "白板"
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: 我的日历
     outlook_groups: 组
     people_calendars: "人员日历"
+    other_calendars: "其他日历"
     show_this_only: "仅显示此日历"
     hide_calendar: "隐藏此日历"
     people_not_saved: "更改未保存到你的帐户。"
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: 全部标记为已读
   collapse_all: 折叠所有分区
   hidden_teams: 隐藏的团队
+  shared_channel: "共享频道"
+  shared_with_other_orgs: "此频道与其他组织中的成员共享"
   see_all_channels: 查看所有频道
   see_fewer_channels: 查看更少频道
   loading_older: 正在加载更早的聊天
@@ -2013,6 +2062,7 @@ conversation:
     threads: "会话"
     new: "新会话"
     send_to: "发送到：仅会话"
+    send_to_both: "发送到：会话和聊天"
     close: "关闭会话"
   header:
     back_to_channel: 返回频道
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
+  not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  folder_color: "文件夹颜色"
+  color_yellow: "黄色"
+  color_red: "红色"
+  color_orange: "橙色"
+  color_green: "绿色"
+  color_teal: "青绿色"
+  color_blue: "蓝色"
+  color_purple: "紫色"
+  color_pink: "粉色"
+  color_gray: "灰色"
+  color_light_red: "浅红色"
+  color_light_orange: "浅橙色"
+  color_light_green: "浅绿色"
+  color_light_teal: "浅青绿色"
+  color_light_blue: "浅蓝色"
+  color_light_purple: "浅紫色"
+  color_light_pink: "浅粉色"
   folder_archive_download: "下载文件夹 (ZIP)"
   folder_archive_destination: "选择 ZIP 保存文件夹（%{count} 个文件，%{size}）"
   folder_archive_busy: "正在准备或下载另一个文件夹归档。"

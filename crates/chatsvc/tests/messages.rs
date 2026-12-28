@@ -240,6 +240,18 @@ async fn an_edit_keeps_the_mentions_that_are_still_in_the_text() {
 }
 
 #[tokio::test]
+async fn an_edited_reply_stays_in_the_chat_it_was_shared_to() {
+    let mut mock = Mock::new(&[200, 200]);
+    mock.message = serde_json::json!({"properties": {"isSharedInMain": true}});
+    messages(&mock)
+        .edit_message(&ConversationRef::chat("19:a"), "m1", "x")
+        .await
+        .unwrap();
+    let body = mock.requests()[1].body.clone().unwrap();
+    assert_eq!(body["properties"]["isSharedInMain"], true);
+}
+
+#[tokio::test]
 async fn a_message_that_cannot_be_read_is_not_edited() {
     let mock = Mock::new(&[500]);
     let edited = messages(&mock)

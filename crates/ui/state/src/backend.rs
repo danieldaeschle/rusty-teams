@@ -176,6 +176,14 @@ pub enum BackendEvent {
     RetryWithoutOsSso,
     /// The personal Teams Free session, once connected, so the outbox can send through it.
     PersonalSession(Session),
+    /// What a personal account tells others about the user's presence.
+    PersonalActivity(PersonalActivity),
+}
+
+#[derive(Clone)]
+pub struct PersonalActivity {
+    pub activity: watch::Receiver<bool>,
+    pub presence: presence_link::Unregister,
 }
 
 impl BackendEvent {
@@ -212,6 +220,7 @@ impl BackendEvent {
             BackendEvent::SwitchToPersonal { .. } => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
+            BackendEvent::PersonalActivity(_) => "PersonalActivity".into(),
         }
     }
 }
@@ -467,7 +476,7 @@ pub fn live_state_for(kind: StatusKind) -> LiveState {
     }
 }
 
-fn link_signal_for(kind: StatusKind) -> Option<LinkSignal> {
+pub(crate) fn link_signal_for(kind: StatusKind) -> Option<LinkSignal> {
     match kind {
         StatusKind::Connected => Some(LinkSignal::Connected),
         StatusKind::Disconnected => Some(LinkSignal::Disconnected),
@@ -537,6 +546,10 @@ async fn supervise(
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
+        let _ = events.send(BackendEvent::PersonalActivity(PersonalActivity {
+            activity,
+            presence,
+        }));
         crate::personal_sync::supervise_personal(store, transport, events, personal_account).await;
         return;
     }

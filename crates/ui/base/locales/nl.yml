@@ -884,6 +884,8 @@ sidebar:
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
   hidden_teams: Verborgen teams
+  shared_channel: "Gedeeld kanaal"
+  shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
   see_all_channels: Alle kanalen zien
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden
@@ -992,6 +994,23 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  folder_color: "Mapkleur"
+  color_yellow: "Geel"
+  color_red: "Rood"
+  color_orange: "Oranje"
+  color_green: "Groen"
+  color_teal: "Turquoise"
+  color_blue: "Blauw"
+  color_purple: "Paars"
+  color_pink: "Roze"
+  color_gray: "Grijs"
+  color_light_red: "Lichtrood"
+  color_light_orange: "Lichtoranje"
+  color_light_green: "Lichtgroen"
+  color_light_teal: "Lichtturquoise"
+  color_light_blue: "Lichtblauw"
+  color_light_purple: "Lichtpaars"
+  color_light_pink: "Lichtroze"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
   folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
@@ -1034,6 +1053,7 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+  not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
   participants: "Deelnemers"
   participants_count: "Deelnemers (%{count})"

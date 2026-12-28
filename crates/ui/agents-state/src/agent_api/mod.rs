@@ -553,6 +553,27 @@ pub fn owns_store(store: &Arc<Store>, cx: &App) -> bool {
     handle(cx).is_some_and(|api| Arc::ptr_eq(&api.read(cx).store, store))
 }
 
+/// Opens the message of a draft or an agent run in the home org while `app` shows a guest org. `false` when `app` is
+/// the home org itself, or does not know it.
+pub fn open_in_home_org(
+    app: &Entity<AppState>,
+    conversation_id: &str,
+    message_id: &str,
+    cx: &mut App,
+) -> bool {
+    let state = app.read(cx);
+    if owns_store(&state.store, cx) {
+        return false;
+    }
+    let Some(home) = state.orgs.list.iter().find(|org| !org.guest).cloned() else {
+        return false;
+    };
+    app.update(cx, |state, cx| {
+        state.switch_org_to_message(&home, conversation_id.into(), message_id.into(), cx)
+    });
+    true
+}
+
 pub fn take_for_edit(proposal: &Proposal, cx: &mut App) -> bool {
     handle(cx).is_some_and(|api| {
         api.update(cx, |api, cx| {

@@ -661,6 +661,7 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
     let channel = |channel_id: &str, general: bool, hidden: bool| ChannelLayoutRecord {
         substrate_group_id: None,
         threaded: false,
+        external_members: false,
         channel_id: channel_id.into(),
         general,
         hidden,
@@ -747,6 +748,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: true,
@@ -820,6 +822,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -874,6 +877,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -1166,6 +1170,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
             channel_id: "alpha-general".into(),
             general: true,
             hidden: false,

@@ -35,6 +35,7 @@ common:
   copy_link: Copy link
   open_in: "Open in"
   open_in_app: "Open in Desktop App"
+  open_in_this_app: "Open in This App"
   open_in_browser: "Open in Browser"
   preview: "Preview"
   stop_preview: "Stop preview"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Something went wrong: %{detail}"
   refused_org_no_sign_in: "%{name} asks for a sign-in that Rusty Teams cannot show here yet, so your home organization is open"
   refused_org: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
+  personal_status_unavailable: "Not available on personal Teams Free yet: status not changed"
   personal_reaction_unavailable: "Not available on personal Teams Free yet: reaction not sent"
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Always open Word, PowerPoint, and Excel files in"
     office_detail: "Counts for this device. A file can still be opened elsewhere from its menu."
+    this_app: "This app"
     desktop_app: "Desktop app"
     browser: "Browser"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: Meetings cannot be deleted in read-only mode.
     no_meeting_chat: This meeting chat is not available
     invite_failed: Could not add that person
+    merge_failed: "Couldn't merge calls. Try again."
     no_peer: This call cannot be extended
     missed: Call missed
     not_found: Could not find that meeting
@@ -843,6 +847,46 @@ calls:
     list_view: "List view"
     minimize_preview: "Minimize preview"
     expand_preview: "Expand preview"
+  breakout:
+    action_failed: "That did not work."
+    add: "Add room"
+    announce: "Make an announcement"
+    assign_few: "Automatically assign %{count} people to each room"
+    assign_manually: "Manually assign people to rooms"
+    assign_many: "Automatically assign %{count} people to each room"
+    assign_one: "Automatically assign %{count} person to each room"
+    assign_range: "Automatically assign %{min} - %{max} people to each room"
+    choose_own: "Let people choose their own rooms"
+    choose_room: "Select a room"
+    close: "Close"
+    close_all: "Close Rooms"
+    create: "Create rooms"
+    creating: "We are creating your rooms..."
+    default_name: "Room %{number}"
+    delete: "Delete"
+    delete_question: "Delete %{name}?"
+    empty: "This room is empty"
+    how_many: "How many rooms do you need?"
+    intro: "See your rooms and set them up the way you want, all right here."
+    is_closed: "Closed"
+    is_open: "Open"
+    let_return: "Let people return to the main meeting"
+    load_failed: "We can't load breakout rooms info right now"
+    loading: "Breakout room information being loaded"
+    move_people: "Automatically move people to rooms"
+    open: "Open"
+    open_all: "Open Rooms"
+    remove_all: "Remove rooms"
+    remove_detail: "This will delete all existing rooms."
+    remove_question: "Remove rooms?"
+    rename: "Rename"
+    settings: "Rooms settings"
+    shuffle: "Shuffle"
+    time_limit: "Set a time limit"
+    time_limit_detail: "We'll move everyone back to the main meeting when the time expires."
+    title: "Breakout rooms"
+    tool: "Rooms"
+    unassigned: "Unassigned"
   chrome:
     video_call: Video call
     audio_call: Audio call
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: "Spotlight for everyone"
     stop_spotlight: "Stop spotlight"
     transfer_menu: "Transfer..."
+    merge_calls: "Merge calls"
+    merging_calls: "Merging calls..."
     turn_on_incoming_video: "Turn on incoming video"
     unpin: "Unpin"
     whiteboard: "Whiteboard"
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: My calendars
     outlook_groups: Groups
     people_calendars: "People's calendars"
+    other_calendars: "Other calendars"
     show_this_only: "Show this only"
     hide_calendar: "Hide this calendar"
     people_not_saved: "The change was not saved to your account."
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: Mark all as read
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
+  shared_channel: "Shared channel"
+  shared_with_other_orgs: "This channel is shared with members in other orgs"
   see_all_channels: See all channels
   see_fewer_channels: See fewer channels
   loading_older: Loading older chats
@@ -2013,6 +2062,7 @@ conversation:
     threads: "Threads"
     new: "New Thread"
     send_to: "Send to: thread only"
+    send_to_both: "Send to: thread and chat"
     close: "Close thread"
   header:
     back_to_channel: Back to channel
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Open in new window"
   new_window_thread: "Open conversation in new window"
+  not_sent: "First send or remove the file, voice message, edit or reply in this window."
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  folder_color: "Folder color"
+  color_yellow: "Yellow"
+  color_red: "Red"
+  color_orange: "Orange"
+  color_green: "Green"
+  color_teal: "Teal"
+  color_blue: "Blue"
+  color_purple: "Purple"
+  color_pink: "Pink"
+  color_gray: "Gray"
+  color_light_red: "Light red"
+  color_light_orange: "Light orange"
+  color_light_green: "Light green"
+  color_light_teal: "Light teal"
+  color_light_blue: "Light blue"
+  color_light_purple: "Light purple"
+  color_light_pink: "Light pink"
   folder_archive_download: "Download folder (ZIP)"
   folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
   folder_archive_busy: "Another folder is being downloaded."

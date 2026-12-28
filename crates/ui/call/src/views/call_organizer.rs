@@ -555,7 +555,28 @@ fn more_menu(
         crate::call::CallKind::Direct => one_to_one_items(popup, window, cx, app, model),
         _ => record_items(popup, window, cx, app, model),
     };
+    let popup = merge_item(popup, app, cx);
     incoming_video_item(popup, app, model)
+}
+
+fn merge_item(popup: PopupMenu, app: &Entity<AppState>, cx: &App) -> PopupMenu {
+    let state = app.read(cx);
+    let merging = state.merging_calls();
+    let ready = state.can_merge_calls();
+    if !merging && !ready {
+        return popup;
+    }
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(if merging {
+            tr("calls.organizer.merging_calls")
+        } else {
+            tr("calls.organizer.merge_calls")
+        })
+        .icon(IconName::Users)
+        .disabled(!ready)
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.merge_calls(cx))),
+    )
 }
 
 fn incoming_video_item(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {

@@ -35,6 +35,7 @@ common:
   copy_link: Bağlantıyı kopyala
   open_in: "Şurada aç"
   open_in_app: "Masaüstü uygulamasında aç"
+  open_in_this_app: "Bu uygulamada aç"
   open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
   stop_preview: "Önizlemeyi durdur"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Bir sorun oluştu: %{detail}"
   refused_org_no_sign_in: "%{name}, Rusty Teams'in burada henüz gösteremediği bir oturum açma istiyor; bu yüzden ana kuruluşunuz açık"
   refused_org: "%{name} için oturum açma tamamlanmadı; bu yüzden ana kuruluşunuz açık. Yeniden denemek için tekrar %{name} kuruluşuna geçin."
+  personal_status_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: durum değiştirilmedi"
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Word, PowerPoint ve Excel dosyalarını her zaman şurada aç"
     office_detail: "Bu cihaz için geçerlidir. Dosyanın menüsünden başka yerde de açılabilir."
+    this_app: "Bu uygulama"
     desktop_app: "Masaüstü uygulaması"
     browser: "Tarayıcı"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: Salt okunur modda toplantılar silinemez.
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
+    merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
     no_peer: Bu arama genişletilemez
     missed: Cevapsız arama
     not_found: Bu toplantı bulunamadı
@@ -843,6 +847,46 @@ calls:
     list_view: "Liste görünümü"
     minimize_preview: "Önizlemeyi küçült"
     expand_preview: "Önizlemeyi genişlet"
+  breakout:
+    action_failed: "İşlem yapılamadı."
+    add: "Oda ekle"
+    announce: "Duyuru yap"
+    assign_few: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_manually: "Kişileri odalara el ile atama"
+    assign_many: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_one: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_range: "Her odaya otomatik olarak %{min} - %{max} kişi atama"
+    choose_own: "Kişilerin kendi odalarını seçmelerine izin verin"
+    choose_room: "Oda seçin"
+    close: "Kapat"
+    close_all: "Odaları Kapat"
+    create: "Oda oluştur"
+    creating: "Odalarınız oluşturuluyor..."
+    default_name: "%{number}. Oda"
+    delete: "Sil"
+    delete_question: "\"%{name}\" silinsin mi?"
+    empty: "Bu oda boş"
+    how_many: "Size kaç oda gerekiyor?"
+    intro: "Odalarınızı görün ve bunları istediğiniz şekilde ayarlayın; tamamını buradan gerçekleştirin."
+    is_closed: "Kapalı"
+    is_open: "Açık"
+    let_return: "Kişilerin ana toplantıya dönmesine izin verin"
+    load_failed: "Tartışma odaları bilgilerini şu anda yükleyemiyoruz"
+    loading: "Tartışma odası bilgileri yükleniyor"
+    move_people: "Kişileri otomatik olarak odalara taşı"
+    open: "Aç"
+    open_all: "Odaları Aç"
+    remove_all: "Odaları kaldır"
+    remove_detail: "Bu işlem mevcut tüm odaları siler."
+    remove_question: "Odalar kaldırılsın mı?"
+    rename: "Yeniden adlandır"
+    settings: "Oda ayarları"
+    shuffle: "Karıştır"
+    time_limit: "Zaman sınırı ayarla"
+    time_limit_detail: "Süre dolduğunda herkes ana toplantıya geri taşınır."
+    title: "Tartışma odaları"
+    tool: "Odalar"
+    unassigned: "Atanmamış"
   chrome:
     video_call: Görüntülü arama
     audio_call: Sesli arama
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
     transfer_menu: Aktar...
+    merge_calls: "Aramaları birleştir"
+    merging_calls: "Aramalar birleştiriliyor..."
     turn_on_incoming_video: Gelen görüntüyü aç
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
     people_calendars: "Kişilerin takvimleri"
+    other_calendars: "Diğer takvimler"
     show_this_only: "Yalnızca bunu göster"
     hide_calendar: "Bu takvimi gizle"
     people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: Tümünü okundu olarak işaretle
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
+  shared_channel: "Paylaşılan kanal"
+  shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
   see_all_channels: Tüm kanalları gör
   see_fewer_channels: Daha az kanal gör
   loading_older: Eski sohbetler yükleniyor
@@ -2013,6 +2062,7 @@ conversation:
     threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
+    send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
+  not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  folder_color: "Klasör rengi"
+  color_yellow: "Sarı"
+  color_red: "Kırmızı"
+  color_orange: "Turuncu"
+  color_green: "Yeşil"
+  color_teal: "Turkuaz"
+  color_blue: "Mavi"
+  color_purple: "Mor"
+  color_pink: "Pembe"
+  color_gray: "Gri"
+  color_light_red: "Açık kırmızı"
+  color_light_orange: "Açık turuncu"
+  color_light_green: "Açık yeşil"
+  color_light_teal: "Açık turkuaz"
+  color_light_blue: "Açık mavi"
+  color_light_purple: "Açık mor"
+  color_light_pink: "Açık pembe"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."

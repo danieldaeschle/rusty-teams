@@ -35,6 +35,7 @@ common:
   copy_link: Kopiuj link
   open_in: "Otwórz w"
   open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_this_app: "Otwórz w tej aplikacji"
   open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   stop_preview: "Zatrzymaj podgląd"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Coś poszło nie tak: %{detail}"
   refused_org_no_sign_in: "%{name} wymaga logowania, którego Rusty Teams nie umie jeszcze tu pokazać, więc otwarto Twoją organizację macierzystą"
   refused_org: "Logowanie do %{name} nie zostało dokończone, więc otwarto Twoją organizację macierzystą. Przełącz się ponownie na %{name}, aby spróbować jeszcze raz."
+  personal_status_unavailable: "Jeszcze niedostępne w osobistym Teams Free: status nie został zmieniony"
   personal_reaction_unavailable: "Jeszcze niedostępne w osobistym Teams Free: reakcja nie została wysłana"
   personal_delete_unavailable: "Jeszcze niedostępne w osobistym Teams Free: wiadomość nie została usunięta"
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Zawsze otwieraj pliki Word, PowerPoint i Excel w"
     office_detail: "Dotyczy tego urządzenia. Z menu pliku nadal można otworzyć go gdzie indziej."
+    this_app: "Ta aplikacja"
     desktop_app: "Aplikacja klasyczna"
     browser: "Przeglądarka"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: Spotkań nie można usuwać w trybie tylko do odczytu.
     no_meeting_chat: Ten czat spotkania nie jest dostępny
     invite_failed: Nie udało się dodać tej osoby
+    merge_failed: "Nie udało się połączyć rozmów. Spróbuj ponownie."
     no_peer: Tego połączenia nie można rozszerzyć
     missed: Nieodebrane połączenie
     not_found: Nie znaleziono tego spotkania
@@ -843,6 +847,46 @@ calls:
     list_view: "Widok listy"
     minimize_preview: "Zmniejsz podgląd"
     expand_preview: "Powiększ podgląd"
+  breakout:
+    action_failed: "Nie udało się."
+    add: "Dodaj pokój"
+    announce: "Utwórz ogłoszenie"
+    assign_few: "Automatycznie przypisz %{count} osoby do każdego pokoju"
+    assign_manually: "Ręcznie przypisz osoby do pokojów"
+    assign_many: "Automatycznie przypisz %{count} osób do każdego pokoju"
+    assign_one: "Automatycznie przypisz %{count} osobę do każdego pokoju"
+    assign_range: "Automatycznie przypisz od %{min} do %{max} osób do każdego pokoju"
+    choose_own: "Zezwalaj użytkownikom na wybieranie własnych pokojów"
+    choose_room: "Wybierz pokój"
+    close: "Zamknij"
+    close_all: "Zamknij pokoje"
+    create: "Utwórz pokoje"
+    creating: "Tworzymy Twoje pokoje..."
+    default_name: "Pokój %{number}"
+    delete: "Usuń"
+    delete_question: "Usunąć pokój %{name}?"
+    empty: "Ten pokój jest pusty"
+    how_many: "Ile pokojów potrzebujesz?"
+    intro: "Wyświetlaj pokoje i konfiguruj je w pożądany sposób - to wszystko dostępne w tym miejscu."
+    is_closed: "Zamknięty"
+    is_open: "Otwarty"
+    let_return: "Zezwalaj innym osobom na powrót do spotkania głównego"
+    load_failed: "Nie można teraz załadować informacji o osobnych pokojach"
+    loading: "Trwa ładowanie informacji o osobnym pokoju"
+    move_people: "Automatycznie przenieś osoby do pokojów"
+    open: "Otwórz"
+    open_all: "Otwórz pokoje"
+    remove_all: "Usuń pokoje"
+    remove_detail: "Spowoduje to usunięcie wszystkich istniejących pokoi."
+    remove_question: "Usunąć pokoje?"
+    rename: "Zmień nazwę"
+    settings: "Ustawienia pokoi"
+    shuffle: "Losowo"
+    time_limit: "Ustaw limit czasu"
+    time_limit_detail: "Gdy upłynie określony czas, przeniesiemy wszystkich z powrotem do spotkania głównego."
+    title: "Osobne pokoje"
+    tool: "Pokoje"
+    unassigned: "Nieprzypisany"
   chrome:
     video_call: Połączenie wideo
     audio_call: Połączenie audio
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: "Wyróżnij dla wszystkich"
     stop_spotlight: "Zakończ wyróżnianie"
     transfer_menu: "Przekaż..."
+    merge_calls: "Połącz rozmowy"
+    merging_calls: "Łączenie rozmów..."
     turn_on_incoming_video: "Włącz przychodzące wideo"
     unpin: "Odepnij"
     whiteboard: "Tablica"
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: Moje kalendarze
     outlook_groups: Grupy
     people_calendars: "Kalendarze osób"
+    other_calendars: "Inne kalendarze"
     show_this_only: "Pokaż tylko ten"
     hide_calendar: "Ukryj ten kalendarz"
     people_not_saved: "Zmiana nie została zapisana na Twoim koncie."
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: Oznacz wszystkie jako przeczytane
   collapse_all: Zwiń wszystkie sekcje
   hidden_teams: Ukryte zespoły
+  shared_channel: "Kanał udostępniony"
+  shared_with_other_orgs: "Ten kanał jest udostępniony członkom z innych organizacji"
   see_all_channels: Pokaż wszystkie kanały
   see_fewer_channels: Pokaż mniej kanałów
   loading_older: Wczytywanie starszych czatów
@@ -2013,6 +2062,7 @@ conversation:
     threads: "Wątki"
     new: "Nowy wątek"
     send_to: "Wyślij do: tylko wątek"
+    send_to_both: "Wyślij do: wątek i czat"
     close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Otwórz w nowym oknie"
   new_window_thread: "Otwórz konwersację w nowym oknie"
+  not_sent: "Najpierw wyślij lub usuń plik, wiadomość głosową, edycję lub odpowiedź w tym oknie."
   pop_in: "Przywróć do głównego okna"
   pop_out: "Otwórz czat w osobnym oknie"
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  folder_color: "Kolor folderu"
+  color_yellow: "Żółty"
+  color_red: "Czerwony"
+  color_orange: "Pomarańczowy"
+  color_green: "Zielony"
+  color_teal: "Turkusowy"
+  color_blue: "Niebieski"
+  color_purple: "Fioletowy"
+  color_pink: "Różowy"
+  color_gray: "Szary"
+  color_light_red: "Jasnoczerwony"
+  color_light_orange: "Jasnopomarańczowy"
+  color_light_green: "Jasnozielony"
+  color_light_teal: "Jasnoturkusowy"
+  color_light_blue: "Jasnoniebieski"
+  color_light_purple: "Jasnofioletowy"
+  color_light_pink: "Jasnoróżowy"
   folder_archive_download: "Pobierz folder (ZIP)"
   folder_archive_destination: "Wybierz folder dla ZIP (%{count} plików, %{size})"
   folder_archive_busy: "Archiwum folderu jest już przygotowywane lub pobierane."

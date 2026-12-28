@@ -35,6 +35,7 @@ common:
   copy_link: Копіювати посилання
   open_in: "Відкрити в"
   open_in_app: "Відкрити в класичній програмі"
+  open_in_this_app: "Відкрити в цій програмі"
   open_in_browser: "Відкрити у браузері"
   preview: "Попередній перегляд"
   stop_preview: "Зупинити перегляд"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Щось пішло не так: %{detail}"
   refused_org_no_sign_in: "%{name} вимагає входу, який Rusty Teams поки не може тут показати, тому відкрито вашу домашню організацію"
   refused_org: "Вхід до %{name} не завершено, тому відкрито вашу домашню організацію. Перейдіть до %{name} ще раз, щоб повторити спробу."
+  personal_status_unavailable: "Поки недоступно в особистому Teams Free: статус не змінено"
   personal_reaction_unavailable: "Поки недоступно в особистому Teams Free: реакцію не надіслано"
   personal_delete_unavailable: "Поки недоступно в особистому Teams Free: повідомлення не видалено"
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Завжди відкривати файли Word, PowerPoint і Excel у"
     office_detail: "Діє для цього пристрою. З меню файлу його можна відкрити й деінде."
+    this_app: "Ця програма"
     desktop_app: "Класична програма"
     browser: "Браузер"
   search:
@@ -736,6 +739,7 @@ calls:
     delete_read_only: У режимі лише читання наради не можна видаляти.
     no_meeting_chat: Чат цієї наради недоступний
     invite_failed: Не вдалося додати цю людину
+    merge_failed: "Не вдалося об'єднати виклики. Спробуйте ще раз."
     no_peer: Цей виклик не можна розширити
     missed: Пропущений виклик
     not_found: Не вдалося знайти цю нараду
@@ -843,6 +847,46 @@ calls:
     list_view: "Подання списком"
     minimize_preview: "Зменшити попередній перегляд"
     expand_preview: "Розгорнути попередній перегляд"
+  breakout:
+    action_failed: "Не вдалося виконати."
+    add: "Додати кімнату"
+    announce: "Введіть оголошення"
+    assign_few: "Автоматично призначити %{count} користувачі до кожної кімнати"
+    assign_manually: "Уручну призначити користувачів до кімнат"
+    assign_many: "Автоматично призначити %{count} користувача до кожної кімнати"
+    assign_one: "Автоматично призначити %{count} користувача до кожної кімнати"
+    assign_range: "Автоматично призначити користувачів (%{min}-%{max}) до кожної кімнати"
+    choose_own: "Дозволити користувачам вибирати власні кімнати"
+    choose_room: "Виберіть кімнату"
+    close: "Закрити"
+    close_all: "Закрити кімнати"
+    create: "Створити кімнати"
+    creating: "Створення ваших кімнат…"
+    default_name: "Кімната %{number}"
+    delete: "Видалити"
+    delete_question: "Видалити кімнату \"%{name}\"?"
+    empty: "Ця кімната порожня"
+    how_many: "Скільки кімнат вам потрібно?"
+    intro: "Переглядайте свої кімнати та налаштовуйте їх за власними вподобаннями прямо тут."
+    is_closed: "Закрита"
+    is_open: "Відкрита"
+    let_return: "Дозволити користувачам повертатися до основної наради"
+    load_failed: "Зараз не вдалося завантажити відомості про окремі кімнати"
+    loading: "Інформація про окрему кімнату завантажуються"
+    move_people: "Автоматично переміщати користувачів до кімнат"
+    open: "Відкрити"
+    open_all: "Відкрити кімнати"
+    remove_all: "Вилучити кімнати"
+    remove_detail: "Буде видалено всі наявні кімнати."
+    remove_question: "Вилучити кімнати?"
+    rename: "Перейменувати"
+    settings: "Настройки кімнат"
+    shuffle: "Перемішати"
+    time_limit: "Указати обмеження часу"
+    time_limit_detail: "Ми повернемо всіх користувачів до основної наради, коли спливе час."
+    title: "Окремі кімнати"
+    tool: "Кімнати"
+    unassigned: "Не призначено"
   chrome:
     video_call: Відеовиклик
     audio_call: Аудіовиклик
@@ -1259,6 +1303,8 @@ calls:
     spotlight_all: "Виділити для всіх"
     stop_spotlight: "Зняти виділення"
     transfer_menu: "Переадресувати..."
+    merge_calls: "Об'єднати виклики"
+    merging_calls: "Об'єднання викликів..."
     turn_on_incoming_video: "Увімкнути вхідне відео"
     unpin: "Відкріпити"
     whiteboard: "Дошка"
@@ -1398,6 +1444,7 @@ calendar:
     my_calendars: Мої календарі
     outlook_groups: Групи
     people_calendars: "Календарі людей"
+    other_calendars: "Інші календарі"
     show_this_only: "Показати лише цей"
     hide_calendar: "Приховати цей календар"
     people_not_saved: "Зміну не збережено у вашому обліковому записі."
@@ -1704,6 +1751,8 @@ sidebar:
   mark_all_read: Позначити все як прочитане
   collapse_all: Згорнути всі розділи
   hidden_teams: Приховані команди
+  shared_channel: "Спільний канал"
+  shared_with_other_orgs: "Цей канал відкрито для учасників з інших організацій"
   see_all_channels: Показати всі канали
   see_fewer_channels: Показати менше каналів
   loading_older: Завантаження старіших чатів
@@ -2013,6 +2062,7 @@ conversation:
     threads: "Гілки"
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
+    send_to_both: "Надіслати до: гілка та чат"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу
@@ -2902,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Відкрити в новому вікні"
   new_window_thread: "Відкрити розмову в новому вікні"
+  not_sent: "Спочатку надішліть або вилучіть файл, голосове повідомлення, правку чи відповідь у цьому вікні."
   pop_in: "Повернути в головне вікно"
   pop_out: "Відкрити чат в окремому вікні"
 emoji_popup:
@@ -3076,6 +3127,23 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  folder_color: "Колір папки"
+  color_yellow: "Жовтий"
+  color_red: "Червоний"
+  color_orange: "Помаранчевий"
+  color_green: "Зелений"
+  color_teal: "Бірюзовий"
+  color_blue: "Синій"
+  color_purple: "Фіолетовий"
+  color_pink: "Рожевий"
+  color_gray: "Сірий"
+  color_light_red: "Світло-червоний"
+  color_light_orange: "Світло-помаранчевий"
+  color_light_green: "Світло-зелений"
+  color_light_teal: "Світло-бірюзовий"
+  color_light_blue: "Світло-синій"
+  color_light_purple: "Світло-фіолетовий"
+  color_light_pink: "Світло-рожевий"
   folder_archive_download: "Завантажити папку (ZIP)"
   folder_archive_destination: "Виберіть папку для ZIP (%{count} файлів, %{size})"
   folder_archive_busy: "Архів папки вже готується або завантажується."

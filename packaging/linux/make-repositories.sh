@@ -28,11 +28,11 @@
 # the trust root (see the ADR).
 #
 # --rpm-base-url URL leaves the .rpm files out of the output and points the metadata at
-# URL/<arch>/ instead: dnf and zypper follow an absolute location. apt and pacman cannot
+# URL/<filename> instead: dnf and zypper follow an absolute location. apt and pacman cannot
 # do that (Packages Filename is relative to the archive root, the pacman database names
 # files beside it), so .deb and Arch packages are always copied into the output. The
-# signed locations are URL/<arch>/<filename>; whoever serves them must map that layout
-# to the real package files (GitHub release assets are flat under the tag, see the ADR).
+# file names carry the architecture, so the flat assets of one GitHub release
+# (.../releases/download/TAG) fit as they are. All packages of a run share this one URL.
 # Retention in metadata-only mode: the output holds no .rpm files to seed the next run
 # from, so a run keeps exactly the versions its input lists; pass every version that
 # should stay selectable.
@@ -41,7 +41,7 @@
 # (pacman) for Arch. Re-running over the same output keeps the same package set and
 # metadata content; the Release Date (from SOURCE_DATE_EPOCH when set), gzip headers
 # (gzip -n) and signatures may still differ byte for byte.
-# See docs/decisions/0113-linux-package-repositories.md.
+# See docs/decisions/0122-linux-package-repositories.md.
 set -euo pipefail
 umask 022
 
@@ -165,7 +165,7 @@ if [[ ${#rpms[@]} -gt 0 ]]; then
     arch="$(basename "$stage")"
     args=(--quiet --checksum sha256 --outputdir "$OUTPUT/rpm/$arch")
     # xml:base makes dnf/zypper fetch the packages from the external location.
-    [[ -z "$RPM_BASE_URL" ]] || args+=(--baseurl "$RPM_BASE_URL/$arch")
+    [[ -z "$RPM_BASE_URL" ]] || args+=(--baseurl "$RPM_BASE_URL")
     createrepo_c "${args[@]}" "$stage"
     gpg --batch --yes --pinentry-mode loopback --local-user "$KEY" \
       --detach-sign --armor -o "$OUTPUT/rpm/$arch/repodata/repomd.xml.asc" \

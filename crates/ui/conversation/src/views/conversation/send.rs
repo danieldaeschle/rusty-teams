@@ -809,6 +809,7 @@ impl ConversationView {
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         };
         self.show_main_composer(cx);
         self.composer
@@ -847,6 +848,7 @@ impl ConversationView {
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         })
     }
 

@@ -26,8 +26,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, FolderDownloadOperation, Graph,
-    LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget, OutgoingMention, Photo,
-    Presence, QuickSite, Recipient, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
+    UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -76,8 +77,23 @@ pub trait Remote {
     async fn channel_roster(&self, _channel_id: &str) -> Result<Vec<Member>> {
         Err(Error::Unsupported("channel roster"))
     }
+    /// The names the directory knows, by user id.
+    async fn user_names(&self, _user_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
     async fn joined_teams(&self) -> Result<Vec<Team>>;
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>>;
+    /// As [`Self::joined_teams`], with the teams the user only has shared channels of.
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Vec::new())
+    }
+    /// Channels of other teams that are shared with each of the teams.
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        Ok(team_ids.iter().map(|_| Ok(Vec::new())).collect())
+    }
     /// The newest page of a chat, or with `older_link` the page behind a `next_link` of it.
     async fn chat_messages(
         &self,
@@ -288,6 +304,15 @@ pub trait Remote {
         _name: Option<&str>,
     ) -> Result<()> {
         Err(Error::Unsupported("changing a library item"))
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        _parent: &DriveFolder,
+        _entry: &DriveEntry,
+        _color: u8,
+    ) -> Result<()> {
+        Err(Error::Unsupported("changing the color of a folder"))
     }
 
     async fn move_library_item(
@@ -929,6 +954,10 @@ impl Remote for Graph {
         NativeChats::new(self.session()).members(chat_id).await
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        NativeChats::new(self.session()).user_names(user_ids).await
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         NativeChats::new(self.session())
             .channel_members(channel_id)
@@ -941,6 +970,21 @@ impl Remote for Graph {
 
     async fn channels_for_teams(&self, team_ids: &[String]) -> Result<Vec<Result<Vec<Channel>>>> {
         let listings = Graph::channels_for_teams(self, team_ids).await?;
+        Ok(listings
+            .into_iter()
+            .map(|listing| listing.map_err(Into::into))
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(Graph::associated_teams(self).await?)
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<IncomingChannel>>>> {
+        let listings = Graph::incoming_channels_for_teams(self, team_ids).await?;
         Ok(listings
             .into_iter()
             .map(|listing| listing.map_err(Into::into))
@@ -1445,6 +1489,15 @@ impl Remote for Graph {
         name: Option<&str>,
     ) -> Result<()> {
         Ok(Graph::change_library_item(self, parent, entry, name).await?)
+    }
+
+    async fn set_library_folder_color(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        color: u8,
+    ) -> Result<()> {
+        Ok(Graph::set_library_folder_color(self, parent, entry, color).await?)
     }
 
     async fn move_library_item(

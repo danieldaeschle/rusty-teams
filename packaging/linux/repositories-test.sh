@@ -90,6 +90,8 @@ mkdir -p "$TMP/in-1.0" "$TMP/in-1.1"
 cp "$IN"/*1.0* "$TMP/in-1.0/"
 cp "$IN"/*1.1* "$TMP/in-1.1/"
 "$HERE/make-repositories.sh" --input "$TMP/in-1.0" --output "$TMP/repo" --key "$KEY"
+# An Arch database lists one version per package: its upgrade check starts from this copy.
+cp -R "$TMP/repo" "$TMP/repo-1.0"
 
 # A repository signed with the wrong key, for every refusal check below.
 GNUPGHOME="$TMP/gnupg-wrong" "$HERE/make-repositories.sh" --input "$IN" \
@@ -135,7 +137,7 @@ EOF
     || fail "apt refused for an unexpected reason: $(cat "$TMP/apt-wrong.log")"
   # An absolute URL in Filename is not followed: apt treats it as a path under the
   # archive root. This is the evidence behind the ADR hosting constraint.
-  cp -r "$TMP/repo/apt" "$TMP/apt-absolute"
+  cp -R "$TMP/repo/apt" "$TMP/apt-absolute"
   pkgs="$TMP/apt-absolute/dists/stable/main/binary-amd64/Packages"
   sed -i 's|^Filename: .*|Filename: https://example.invalid/rusty-teams.deb|' "$pkgs"
   gzip -9 -n -c "$pkgs" >"$pkgs.gz"
@@ -183,7 +185,7 @@ if [[ $HAVE_RPM = 1 ]]; then
   [[ ! -e "$TMP/repo-ext/rpm/x86_64/rusty-teams-1.1-linux-x86_64.rpm" ]] \
     || fail "metadata-only rpm output still contains the package"
   primary="$(ls "$TMP/repo-ext/rpm/x86_64/repodata/"*primary.xml.gz)"
-  zgrep -q 'xml:base="https://example.invalid/releases/x86_64"' "$primary" \
+  zgrep -q 'xml:base="https://example.invalid/releases"' "$primary" \
     || fail "primary.xml has no xml:base for the external packages"
   if zgrep -q 'href="rusty-teams-1.0-linux-x86_64.rpm"' "$primary"; then
     fail "metadata-only primary.xml lists 1.0, which its input did not"
@@ -201,7 +203,7 @@ if [[ $HAVE_ARCH = 1 ]]; then
   note "arch: database signature and entries"
   db="$TMP/repo/arch/x86_64/rusty-teams.db.tar.gz"
   gpg --batch --verify "$db.sig" "$db" 2>/dev/null || fail "Arch database signature bad"
-  tar -tzf "$db" | grep -q 'rusty-teams-1.1-1/desc' || fail "Arch database lacks 1.1"
+  grep -q "rusty-teams-1.1-1/desc" <<<"$(tar -tzf "$db")" || fail "Arch database lacks 1.1"
   [[ -f "$TMP/repo/arch/x86_64/rusty-teams-1.0-1-x86_64.pkg.tar.zst" ]] \
     || fail "Arch directory lost the retained 1.0 package"
   # pacman fetches rusty-teams.db[.sig]: real copies, not symlinks.
@@ -224,6 +226,12 @@ if [[ $CONTAINERS = 1 ]]; then
   ENGINE="$(command -v docker || command -v podman || true)"
   [[ -n "$ENGINE" ]] || fail "--containers needs docker or podman"
   for image in debian:13 ubuntu:24.04 fedora:43 opensuse/tumbleweed archlinux:latest; do
+    case "$image" in
+      debian:* | ubuntu:*) have=$HAVE_DEB ;;
+      archlinux:*) have=$HAVE_ARCH ;;
+      *) have=$HAVE_RPM ;;
+    esac
+    [[ $have = 1 ]] || { note "skip container $image (no fixtures for its format)"; continue; }
     note "container $image"
     case "$image" in
       debian:* | ubuntu:*)
@@ -283,15 +291,16 @@ if [[ $CONTAINERS = 1 ]]; then
       archlinux:*)
         # shellcheck disable=SC2016 # expansions run in the container shell, not here
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" -v "$TMP/repo-wrong:/repo-wrong:ro" \
-          -v "$TMP/rusty-teams.pub.asc:/rusty-teams.pub.asc:ro" "$image" sh -ec '
+          -v "$TMP/repo-1.0:/repo-1.0:ro" -v "$TMP/rusty-teams.pub.asc:/rusty-teams.pub.asc:ro" "$image" sh -ec '
           pacman-key --init >/dev/null
           pacman-key --add /rusty-teams.pub.asc
           pacman-key --lsign-key "$(gpg --with-colons --show-keys /rusty-teams.pub.asc | awk -F: "/^fpr/{print \$10; exit}")"
           # Packages are unsigned; the signed database is the trust root.
-          printf "[rusty-teams]\nSigLevel = PackageOptional DatabaseRequired\nServer = file:///repo/arch/x86_64\n" >> /etc/pacman.conf
+          printf "[rusty-teams]\nSigLevel = PackageOptional DatabaseRequired\nServer = file:///repo-1.0/arch/x86_64\n" >> /etc/pacman.conf
           pacman -Sy --noconfirm >/dev/null
-          pacman -S --noconfirm "rusty-teams=1.0-1" >/dev/null
+          pacman -S --noconfirm rusty-teams >/dev/null
           test "$(teams)" = 1.0
+          sed -i "s|file:///repo-1.0/|file:///repo/|" /etc/pacman.conf
           pacman -Syu --noconfirm >/dev/null
           test "$(teams)" = 1.1
           sed -i "s|file:///repo/|file:///repo-wrong/|" /etc/pacman.conf

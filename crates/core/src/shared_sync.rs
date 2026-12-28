@@ -24,7 +24,7 @@ impl<R: Remote> SyncEngine<R> {
         {
             return;
         }
-        let Ok(Some(team_thread_id)) = self.store.team_thread_id(team_id) else {
+        let Ok(team_thread_id) = self.post_thread_id(team_id) else {
             return;
         };
         let feed = match self.remote.channel_feed(&team_thread_id, channel_id).await {
