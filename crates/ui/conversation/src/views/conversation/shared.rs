@@ -4640,13 +4640,20 @@ mod tests {
                 };
                 let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
                 let generation = view.shared.generation;
-                // Opening a picker immediately owns the dialog. A retained
-                // Access command must not replace it even before the next frame.
-                assert!(window.has_active_dialog(cx));
+                // The picker is deferred; opening Access first must suppress
+                // that pending picker before the next frame.
                 view.open_access_overview(index, generation, window, cx);
-                assert!(!view.access_overview_active(cx));
+                assert!(view.access_overview_active(cx));
                 (root, folder, file)
             })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            view.update(cx, |view, cx| {
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+            });
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
