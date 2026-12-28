@@ -631,24 +631,19 @@ pub fn post_time_label_in(
 ) -> String {
     let local = offset.into().at(time);
     let clock = clock_label_in(style, &local);
-    match past_day_label_in(style, local.date_naive(), today, WeekdayWidth::Short) {
+    match past_day_label_in(style, local.date_naive(), today) {
         Some(day) => format!("{day} {clock}"),
         None => clock,
     }
 }
 
-/// The day above a group of messages, as Teams writes it: "Yesterday", "Tuesday", "12/21".
+/// The day beside the time of a past message: "Yesterday", "Tue", "12/21".
 /// Nothing for today.
 pub fn group_day_label(day: NaiveDate, today: NaiveDate) -> Option<String> {
-    past_day_label_in(current_date_style(), day, today, WeekdayWidth::Full)
+    past_day_label_in(current_date_style(), day, today)
 }
 
-fn past_day_label_in(
-    style: Option<DateStyle>,
-    day: NaiveDate,
-    today: NaiveDate,
-    weekday: WeekdayWidth,
-) -> Option<String> {
+fn past_day_label_in(style: Option<DateStyle>, day: NaiveDate, today: NaiveDate) -> Option<String> {
     let days_ago = (today - day).num_days();
     if days_ago <= 0 {
         return None;
@@ -657,7 +652,7 @@ fn past_day_label_in(
         return Some(crate::ui_locale::tr("regional.yesterday"));
     }
     if days_ago <= WEEKDAY_WINDOW_DAYS {
-        return Some(weekday_name(day.weekday(), weekday));
+        return Some(weekday_name(day.weekday(), WeekdayWidth::Short));
     }
     let pattern = if day.year() == today.year() {
         style.map_or("%b %-d", |style| style.day_month)
@@ -1120,13 +1115,13 @@ mod tests {
     fn a_group_names_its_day_unless_it_is_today() {
         let label = |days_ago| {
             let day = today() - chrono::Duration::days(days_ago);
-            past_day_label_in(Some(date_style("de-DE")), day, today(), WeekdayWidth::Full)
+            past_day_label_in(Some(date_style("de-DE")), day, today())
         };
         assert_eq!(label(0), None);
         assert_eq!(label(1).as_deref(), Some("Yesterday"));
         let weekday = weekday_name(
             (today() - chrono::Duration::days(3)).weekday(),
-            WeekdayWidth::Full,
+            WeekdayWidth::Short,
         );
         assert_eq!(label(3), Some(weekday));
         let older = today() - chrono::Duration::days(20);

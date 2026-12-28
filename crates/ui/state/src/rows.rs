@@ -219,7 +219,7 @@ pub struct MessageRow {
     pub series: Series,
     pub time: String,
     pub day_header: Option<String>,
-    /// The day above the group this message starts. None today, and right below the line of the day.
+    /// The day beside the time, when this message starts a group. None today, and right below the line of the day.
     pub group_day: Option<String>,
     pub blocks: Vec<Block>,
     pub mentions_me: bool,
