@@ -234,10 +234,10 @@ impl TabControl {
     }
 
     /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer. The page script limits its own requests, so it answers
-    /// in time; one that never does must not keep the page from its next sign-in for ever. The clone keeps the connection open for that answer. When the connection is lost
-    /// all the same, a write that went out can go on unseen, so the lease stays for as long as its
-    /// requests can run.
+    /// ends with the script's answer. The page script limits its own requests, so it answers in
+    /// time; one that never does must not keep the page from its next sign-in for ever. The clone
+    /// keeps the connection open for that answer. When the connection is lost all the same, a
+    /// write that went out can go on unseen, so the lease stays for as long as its requests can run.
     fn hold_until_settled(
         &self,
         answer: oneshot::Receiver<Result<Value>>,

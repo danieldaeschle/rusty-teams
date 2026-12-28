@@ -8,8 +8,7 @@
 //!   new token. The web app renews no token that is still good, so an earlier reload is no use.
 //! - The message socket lives in the page, and so would one for calls. After each change to the
 //!   light page this checks that they are back, which takes a working sign-in. If not, the full
-//!   page returns, and after
-//!   `MAX_PARK_FAILURES` the tab stays on the full page until the next start.
+//!   page returns, and after `MAX_PARK_FAILURES` the tab stays on it until the next start.
 //! - No navigation without a network: it would trade a working page for an error page.
 //!
 //! The light page only saves memory: whatever goes wrong here ends on the full page, which is how
@@ -109,7 +108,7 @@ const SOCKETS_EXPRESSION: &str = r#"(() => {
 struct Tokens {
     /// For the sign-in of chats, calls and presence.
     sign_in: Option<i64>,
-    /// For names and pictures.
+    /// For names, pictures and setting the own status.
     people: Option<i64>,
     refresh: bool,
 }
@@ -147,7 +146,7 @@ enum Step {
     Renew,
 }
 
-/// `with_people` tells whether the full page had a token for names and pictures.
+/// `with_people` tells whether the full page had the `people` token.
 fn step(parked: bool, tokens: &Tokens, with_people: bool, quiet: bool, in_call: bool) -> Step {
     if in_call {
         return Step::Stay;
@@ -246,7 +245,7 @@ impl Settling {
 /// What the loop remembers between two polls.
 #[derive(Debug, Default)]
 struct Watch {
-    /// Whether the full page had a token for names and pictures, so the light one needs it too.
+    /// Whether the full page had the `people` token, so the light one needs it too.
     /// `None` until a full page was seen: the app can start on a tab that is already light.
     with_people: Option<bool>,
     /// The light page was checked since it loaded.
