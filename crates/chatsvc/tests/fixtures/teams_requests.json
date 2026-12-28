@@ -439,6 +439,52 @@
       "method": "DELETE",
       "path": "v1/me/endpoints/{endpoint}",
       "body": null
+    },
+    "set the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      }
+    },
+    "reset the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": null
+    },
+    "register this device for a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "availability": "Available",
+        "activity": "Available",
+        "activityReporting": "Transport",
+        "deviceType": "Web"
+      }
+    },
+    "follow the own personal status": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "POST",
+      "path": "v1/pubsub/subscriptions/{endpoint}",
+      "body": {
+        "trouterUri": "<string>",
+        "shouldPurgePreviousSubscriptions": true,
+        "subscriptionsToAdd": [
+          {
+            "mri": "<string>",
+            "source": "ups"
+          }
+        ],
+        "subscriptionsToRemove": "<array>"
+      }
     }
   }
 }

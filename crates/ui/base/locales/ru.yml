@@ -44,6 +44,7 @@ notice:
   generic_detail: "Что-то пошло не так: %{detail}"
   refused_org_no_sign_in: "%{name} запрашивает вход, который Rusty Teams пока не может здесь отобразить, поэтому открыта ваша домашняя организация"
   refused_org: "Вход в %{name} не завершился, поэтому открыта ваша домашняя организация. Переключитесь на %{name} еще раз, чтобы повторить попытку."
+  personal_status_unavailable: "Пока недоступно в личной версии Teams Free: статус не изменён"
   personal_reaction_unavailable: "Пока недоступно в личной версии Teams Free: реакция не отправлена"
   personal_delete_unavailable: "Пока недоступно в личной версии Teams Free: сообщение не удалено"
   personal_reply_unavailable: "Пока недоступно в личной версии Teams Free: можно отправлять только обычные сообщения чата"

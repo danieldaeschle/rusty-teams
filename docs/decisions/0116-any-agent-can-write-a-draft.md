@@ -4,7 +4,7 @@ date: 2026-12-28
 superseded-by:
 ---
 
-# ADR 0114: Any configured agent can write under "Write with"
+# ADR 0116: Any configured agent can write under "Write with"
 
 ## Context
 
