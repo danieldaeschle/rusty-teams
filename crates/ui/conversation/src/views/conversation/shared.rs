@@ -2993,53 +2993,65 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            let outcome = match conflict.source.read(&conflict.file_name) {
-                Err(reason) => Err(reason),
-                Ok(bytes) => {
-                    let size = bytes.len() as u64;
-                    if replace {
-                        if self.demo_library.replace_file(
-                            &conflict.folder.item_id,
-                            &conflict.existing.id,
-                            conflict.existing.e_tag.as_deref(),
-                            size,
-                        ) {
-                            Ok(())
-                        } else if let Some(fresh) = self
-                            .demo_library
-                            .find_item(&conflict.folder.item_id, &conflict.file_name)
-                        {
-                            self.app.update(cx, |state, cx| {
-                                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
-                            });
-                            self.queue_upload_conflict(
-                                PendingUploadConflict {
-                                    existing: fresh,
-                                    ..conflict
-                                },
-                                window,
-                                cx,
-                            );
-                            return;
-                        } else {
-                            Err(tr("shared_tab.item_changed"))
+            let source = conflict.source.clone();
+            let read_name = conflict.file_name.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let bytes_res = cx
+                    .background_executor()
+                    .spawn(async move { source.read(&read_name) })
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    let outcome = match bytes_res {
+                        Err(reason) => Err(reason),
+                        Ok(bytes) => {
+                            let size = bytes.len() as u64;
+                            if replace {
+                                if this.demo_library.replace_file(
+                                    &conflict.folder.item_id,
+                                    &conflict.existing.id,
+                                    conflict.existing.e_tag.as_deref(),
+                                    size,
+                                ) {
+                                    Ok(())
+                                } else if let Some(fresh) = this
+                                    .demo_library
+                                    .find_item(&conflict.folder.item_id, &conflict.file_name)
+                                {
+                                    this.app.update(cx, |state, cx| {
+                                        state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+                                    });
+                                    this.queue_upload_conflict(
+                                        PendingUploadConflict {
+                                            existing: fresh,
+                                            ..conflict
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                    return;
+                                } else {
+                                    Err(tr("shared_tab.item_changed"))
+                                }
+                            } else {
+                                this.demo_library.add_file_copy(
+                                    &conflict.folder.item_id,
+                                    &conflict.file_name,
+                                    size,
+                                );
+                                Ok(())
+                            }
                         }
-                    } else {
-                        self.demo_library.add_file_copy(
-                            &conflict.folder.item_id,
-                            &conflict.file_name,
-                            size,
-                        );
-                        Ok(())
-                    }
-                }
-            };
-            let failure = tr_with(
-                "conversation.shared.not_uploaded",
-                &[("name", &conflict.file_name)],
-            );
-            self.finish_change(&conflict.folder, outcome, &failure, cx);
-            self.open_next_upload_conflict(window, cx);
+                    };
+                    let failure = tr_with(
+                        "conversation.shared.not_uploaded",
+                        &[("name", &conflict.file_name)],
+                    );
+                    this.finish_change(&conflict.folder, outcome, &failure, cx);
+                    this.open_next_upload_conflict(window, cx);
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         let Some(engine) = engine else {
