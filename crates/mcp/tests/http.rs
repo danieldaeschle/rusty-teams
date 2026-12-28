@@ -4341,6 +4341,38 @@ async fn the_command_lists_saved_and_pinned_messages_of_allowed_conversations() 
 }
 
 #[tokio::test]
+async fn a_shared_channel_is_listed_for_each_of_its_teams() {
+    let harness = Harness::start(false).await;
+    harness
+        .store
+        .upsert_teams(&[TeamRecord {
+            id: "team-2".to_owned(),
+            name: "Operations".to_owned(),
+        }])
+        .unwrap();
+    harness
+        .store
+        .set_channel_shares("team-2", &[CHANNEL.to_owned()])
+        .unwrap();
+    harness.hub.set_policy(AgentPolicy {
+        enabled: true,
+        channels: Access::All,
+        ..AgentPolicy::default()
+    });
+    for (asked, expected) in [
+        (json!({"team": "team-1"}), 1),
+        (json!({"team": "team-2"}), 1),
+        (json!({"team": "team-3"}), 0),
+        (json!({}), 1),
+    ] {
+        let (_, list) = command(&harness, "conversation/list", asked.clone()).await;
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), expected, "{asked}: {list}");
+        assert!(items.iter().all(|item| item["id"] == CHANNEL), "{list}");
+    }
+}
+
+#[tokio::test]
 async fn the_command_sees_only_allowed_conversations() {
     let harness = Harness::start(false).await;
     let (_, list) = command(&harness, "conversation/list", json!({})).await;
