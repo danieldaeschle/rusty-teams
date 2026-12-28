@@ -21,12 +21,31 @@ pub enum PostFollowState {
 }
 
 impl PostFollowState {
-    fn from_code(code: u64) -> Option<Self> {
+    pub fn from_code(code: u64) -> Option<Self> {
         match u8::try_from(code).ok()? {
             EXPLICIT_FOLLOW => Some(PostFollowState::ExplicitFollow),
             IMPLICIT_FOLLOW => Some(PostFollowState::ImplicitFollow),
             EXPLICIT_UNFOLLOW => Some(PostFollowState::ExplicitUnfollow),
             _ => None,
+        }
+    }
+
+    /// The word the channel feed uses (`rcMetadata.followState`). `none` and unknown words say nothing.
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "explicitFollow" => Some(PostFollowState::ExplicitFollow),
+            "implicitFollow" => Some(PostFollowState::ImplicitFollow),
+            "explicitUnfollow" => Some(PostFollowState::ExplicitUnfollow),
+            _ => None,
+        }
+    }
+
+    /// The code `getrcmetadata` and the store use.
+    pub fn code(self) -> i64 {
+        match self {
+            PostFollowState::ExplicitFollow => EXPLICIT_FOLLOW.into(),
+            PostFollowState::ImplicitFollow => IMPLICIT_FOLLOW.into(),
+            PostFollowState::ExplicitUnfollow => EXPLICIT_UNFOLLOW.into(),
         }
     }
 
@@ -145,6 +164,23 @@ impl<T: MessageTransport> Messages<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn code_and_word_name_the_same_states() {
+        for (word, state) in [
+            ("explicitFollow", super::PostFollowState::ExplicitFollow),
+            ("implicitFollow", super::PostFollowState::ImplicitFollow),
+            ("explicitUnfollow", super::PostFollowState::ExplicitUnfollow),
+        ] {
+            assert_eq!(super::PostFollowState::from_word(word), Some(state));
+            assert_eq!(
+                super::PostFollowState::from_code(u64::try_from(state.code()).unwrap()),
+                Some(state)
+            );
+        }
+        assert_eq!(super::PostFollowState::from_word("none"), None);
+        assert_eq!(super::PostFollowState::from_code(0), None);
+    }
+
     use std::sync::Mutex;
 
     use session::ApiResponse;

@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: Мої календарі
     outlook_groups: Групи
     people_calendars: "Календарі людей"
+    other_calendars: "Інші календарі"
     show_this_only: "Показати лише цей"
     hide_calendar: "Приховати цей календар"
     people_not_saved: "Зміну не збережено у вашому обліковому записі."
@@ -2013,6 +2014,7 @@ conversation:
     threads: "Гілки"
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
+    send_to_both: "Надіслати до: гілка та чат"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу

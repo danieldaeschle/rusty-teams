@@ -536,7 +536,7 @@ fn linux_factory_reports_reused_on_subsequent_open() {
     assert_eq!(second.open_info().adapter_name, first.adapter_name());
     assert!(second.open_info().reused);
 
-    let via_factory = LinuxGpuCompositorFactory
+    let via_factory = WgpuCompositorFactory
         .open()
         .expect("factory open reuses shared GPU context");
     assert!(via_factory.open_info().reused);

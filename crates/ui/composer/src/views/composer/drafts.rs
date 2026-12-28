@@ -398,7 +398,7 @@ impl Composer {
                 self.mention_inputs.clear();
                 self.link.reset();
                 self.replies.clear();
-                self.reset_importance();
+                self.reset_delivery();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);

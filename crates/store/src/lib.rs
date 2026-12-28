@@ -33,6 +33,7 @@ mod store;
 mod sync_state;
 mod teams;
 mod text;
+mod thread_state;
 mod time;
 
 pub use calendar_accounts::{
@@ -66,3 +67,4 @@ pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};
 pub use text::plain_text;
+pub use thread_state::ThreadStateRecord;

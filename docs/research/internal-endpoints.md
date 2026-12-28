@@ -100,7 +100,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 |---|---|---|---|---|---|
 | `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
 | `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read` | R | yes, `/teams/{groupId}/tags` when permitted |
-| `/containers/{channelId}/posts?modality=conversational&teamId={teamThreadId}&...` | GET | `crates/chatsvc/src/pins/channel_feed.rs` | Threads channel feed: which replies were also sent to the channel | R | no - Graph has no flag for it |
+| `/containers/{channelId}/posts?modality=conversational&teamId={teamThreadId}&...` | GET | `crates/chatsvc/src/pins/channel_feed.rs` | Threads channel feed: replies also sent to the channel, follow and unread state of each thread | R | no - Graph has no flag for the shared replies |
 | `/teams/users/me/conversationFolders?...` | GET | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pinned chats and folder tree | R | no |
 | `/teams/users/me/conversationFolders?...` | POST | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pin, unpin, reorder, create and move folder | W | no |
 | `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, sort, delete folder | W | no |
@@ -168,7 +168,7 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `?action=GetCalendarFoldersV2&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | People's calendars: names, addresses, colours, order | R | no - `/me/calendarGroups` lists the group without its people |
+| `?action=GetCalendarFoldersV2&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | People's calendars, own groups and people in "Other calendars": names, addresses, colours, order | R | no - `/me/calendarGroups` lists the groups without their people |
 | `?action=GetUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | which calendars are ticked (`OWA.ViewStateConfiguration`, `SelectedCalendarsDesktop`) | R | no |
 | `?action=UpdateUserConfiguration&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | tick or untick; replaces the whole list | W | no |
 | `?action=CreateCalendar&app=Calendar` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Add from directory (`newCalendarName`, `parentGroupGuid`, `emailAddress`) | W | no |

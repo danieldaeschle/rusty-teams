@@ -1398,6 +1398,7 @@ calendar:
     my_calendars: "Lịch của tôi"
     outlook_groups: "Nhóm"
     people_calendars: "Lịch của mọi người"
+    other_calendars: "Lịch khác"
     show_this_only: "Chỉ hiển thị lịch này"
     hide_calendar: "Ẩn lịch này"
     people_not_saved: "Thay đổi chưa được lưu vào tài khoản của bạn."
@@ -2013,6 +2014,7 @@ conversation:
     threads: "Chuỗi"
     new: "Chuỗi mới"
     send_to: "Gửi đến: chỉ chuỗi"
+    send_to_both: "Gửi đến: chuỗi và trò chuyện"
     close: "Đóng chuỗi"
   header:
     back_to_channel: "Quay lại kênh"

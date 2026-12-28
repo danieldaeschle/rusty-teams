@@ -284,6 +284,10 @@ impl Composer {
     }
 
     pub(super) fn clear_formatting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Emoji get their picture back when their code format is cleared.
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_emoji_pictures(window, cx)
+        });
         let selection = self.selection(cx);
         if selection.is_empty() && !self.cell_has_focus(window, cx) {
             self.draft.clear_formatting(selection.clone());

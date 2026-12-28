@@ -2305,7 +2305,10 @@ impl ConversationView {
             .as_ref()
             .is_some_and(|path| path.current() == folder);
         if still_open {
+            // The name the user is typing for another new folder stays.
+            let names_folder = self.shared.new_folder_open && self.shared.rename_entry.is_none();
             self.load_library(cx);
+            self.shared.new_folder_open = names_folder;
         } else {
             cx.notify();
         }
@@ -3514,6 +3517,12 @@ mod tests {
             window.render_frame(cx);
             assert!(view.read(cx).shared.new_folder_open);
             assert!(view.read(cx).shared.search.is_some());
+            view.update(cx, |view, cx| {
+                // An upload that ends meanwhile reads the folder again.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.finish_change(&folder, Ok(()), "", cx);
+                assert!(view.shared.new_folder_open);
+            });
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);

@@ -276,6 +276,7 @@ pub(super) fn open_peer(
 ) -> Result<PeerSession> {
     let mut configuration = RtcConfiguration::default();
     configuration.ice_servers = vec![grant.ice_server(relay_host)];
+    configuration.unbound_ports = crate::relay::binding_is_blocked();
     let peer = factory
         .create_peer_connection(configuration)
         .map_err(|error| Error::Webrtc(error.to_string()))?;

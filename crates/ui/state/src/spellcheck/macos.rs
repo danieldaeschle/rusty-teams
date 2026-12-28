@@ -198,7 +198,7 @@ pub fn double_space_period(text: &str, cursor: usize) -> Option<(Range<usize>, &
         return None;
     }
     let (_, chunk) = chunk_before(text, end);
-    if is_excluded_chunk(chunk) {
+    if is_excluded_chunk(chunk) || chunk.starts_with('-') {
         return None;
     }
     Some((cursor - 2..cursor, ". "))
@@ -573,6 +573,7 @@ mod tests {
         assert_eq!(double_space_period("hello.  ", 8), None);
         assert_eq!(double_space_period("https://a.b  ", 13), None);
         assert_eq!(double_space_period("`code  ", 7), None);
+        assert_eq!(double_space_period("--help  ", 8), None);
         assert_eq!(double_space_period("  ", 2), None);
         assert_eq!(double_space_period("hello  world", 7), None);
     }

@@ -3197,8 +3197,8 @@ impl AppState {
         } else {
             self.typing.clear(&event.conversation_id, &event.user_id);
         }
+        // No notify: that would draw every view again, and those that show it follow the event.
         cx.emit(AppEvent::Typing);
-        cx.notify();
     }
 
     fn clear_typists_who_sent(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
@@ -3221,7 +3221,6 @@ impl AppState {
         }
         if changed {
             cx.emit(AppEvent::Typing);
-            cx.notify();
         }
     }
 
@@ -3244,7 +3243,6 @@ impl AppState {
                 let alive = this.update(cx, |state, cx| {
                     if state.typing.expire(Instant::now()) {
                         cx.emit(AppEvent::Typing);
-                        cx.notify();
                     }
                 });
                 if alive.is_err() {

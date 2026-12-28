@@ -1,11 +1,12 @@
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use libwebrtc::peer_connection_factory::IceServer;
 use serde::Deserialize;
 use session::{IC3, Request, Scope, Session};
-use tokio::net::{TcpStream, lookup_host};
+use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::task::JoinSet;
 
 use crate::error::{Error, Result};
@@ -24,6 +25,8 @@ pub const RELAY_CANDIDATES: &[&str] = &[
     "gateway-eu.az.relay.teams.cloud.microsoft",
     "gateway-us.az.relay.teams.cloud.microsoft",
 ];
+/// `1` adds unbound connections without the check.
+const UNBOUND_ENV: &str = "TEAMS_UNBOUND_CONNECTIONS";
 const RELAY_PROBE_PORT: u16 = 443;
 const RELAY_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const RELAY_PROBE_GRACE: Duration = Duration::from_millis(80);
@@ -126,6 +129,35 @@ fn parse_relay_grant(body: serde_json::Value) -> Result<RelayGrant> {
 
 const MAX_REFRESH_MARGIN: Duration = Duration::from_secs(3600);
 
+static BINDING_BLOCKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this computer refuses connections that are bound to the network card, as WebRTC makes
+/// them, while others pass. Security software does that (#1683).
+pub fn binding_is_blocked() -> bool {
+    BINDING_BLOCKED.load(Ordering::Relaxed)
+        || std::env::var(UNBOUND_ENV).is_ok_and(|value| value == "1")
+}
+
+/// `None` when the host cannot be reached at all, which says nothing about binding.
+async fn probe_binding(host: &str, port: u16, limit: Duration) -> Option<bool> {
+    let connected = tokio::time::timeout(limit, TcpStream::connect((host, port)));
+    let connected = connected.await.ok()?.ok()?;
+    let (own, remote) = (connected.local_addr().ok()?, connected.peer_addr().ok()?);
+    Some(!connects_from(own.ip(), remote, limit).await)
+}
+
+async fn connects_from(own: IpAddr, remote: SocketAddr, limit: Duration) -> bool {
+    let connect = async {
+        let socket = match own {
+            IpAddr::V4(_) => TcpSocket::new_v4()?,
+            IpAddr::V6(_) => TcpSocket::new_v6()?,
+        };
+        socket.bind(SocketAddr::new(own, 0))?;
+        socket.connect(remote).await
+    };
+    matches!(tokio::time::timeout(limit, connect).await, Ok(Ok(_)))
+}
+
 /// How [`RelayCache::resolve_host`] chose the relay host for a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelaySource {
@@ -196,7 +228,14 @@ impl RelayCache {
     /// otherwise probes [`RELAY_CANDIDATES`] in parallel and caches the lowest-latency host.
     pub async fn resolve_host(&self, configured: &str) -> RelaySelection {
         let env_value = std::env::var(RELAY_HOST_ENV).ok();
-        self.resolve_host_with(
+        // A host that is still known was measured together with the binding.
+        let known = self
+            .selected_host
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|(_, _, probed_at)| probed_at.elapsed() < RELAY_HOST_CACHE_TTL);
+        let selection = self.resolve_host_with(
             configured,
             env_value.as_deref(),
             RELAY_CANDIDATES,
@@ -204,8 +243,18 @@ impl RelayCache {
             RELAY_PROBE_TIMEOUT,
             RELAY_PROBE_GRACE,
             RELAY_HOST_CACHE_TTL,
-        )
-        .await
+        );
+        let binding = async {
+            if known {
+                return;
+            }
+            let limit = RELAY_PROBE_TIMEOUT;
+            let blocked = probe_binding(DEFAULT_RELAY_HOST, RELAY_PROBE_PORT, limit).await;
+            if let Some(blocked) = blocked {
+                BINDING_BLOCKED.store(blocked, Ordering::Relaxed);
+            }
+        };
+        tokio::join!(selection, binding).0
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -360,6 +409,69 @@ mod tests {
         assert!(still_fresh(600, Duration::from_secs(200)));
         assert!(!still_fresh(600, Duration::from_secs(300)));
         assert!(!still_fresh(0, Duration::ZERO));
+    }
+
+    #[tokio::test]
+    async fn binding_counts_as_blocked_only_when_a_free_connection_passes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let remote = listener.local_addr().unwrap();
+        let limit = Duration::from_secs(2);
+        assert_eq!(
+            probe_binding("127.0.0.1", remote.port(), limit).await,
+            Some(false)
+        );
+        // An address this computer does not have: the bind is refused.
+        let foreign = "192.0.2.1".parse().unwrap();
+        assert!(!connects_from(foreign, remote, limit).await);
+        drop(listener);
+        assert_eq!(probe_binding("127.0.0.1", remote.port(), limit).await, None);
+    }
+
+    /// Who connects to a relay on this computer, as WebRTC does it.
+    #[cfg(target_os = "linux")]
+    async fn relay_callers(unbound_ports: bool) -> Vec<IpAddr> {
+        use libwebrtc::peer_connection::OfferOptions;
+        use libwebrtc::peer_connection_factory::RtcConfiguration;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut configuration = RtcConfiguration::default();
+        configuration.ice_servers = vec![IceServer {
+            urls: vec![format!("turn:127.0.0.1:{port}?transport=tcp")],
+            username: "user".into(),
+            password: "password".into(),
+        }];
+        configuration.unbound_ports = unbound_ports;
+        let factory = crate::devices::shared_factory();
+        let peer = factory.create_peer_connection(configuration).unwrap();
+        let options = OfferOptions {
+            offer_to_receive_audio: true,
+            ..Default::default()
+        };
+        let offer = peer.create_offer(options).await.unwrap();
+        peer.set_local_description(offer).await.unwrap();
+        let mut callers = Vec::new();
+        let accept = async {
+            while let Ok((_, caller)) = listener.accept().await {
+                callers.push(caller.ip());
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), accept).await;
+        peer.close();
+        callers
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn unbound_ports_reach_a_relay_beside_the_bound_ones() {
+        let loopback = |ip: &IpAddr| ip.is_loopback();
+        let bound = relay_callers(false).await;
+        if bound.is_empty() || bound.iter().any(loopback) {
+            eprintln!("skipped: no network card");
+            return;
+        }
+        let both = relay_callers(true).await;
+        assert!(both.iter().any(loopback), "unbound: {both:?}");
+        assert!(!both.iter().all(loopback), "still bound too: {both:?}");
     }
 
     #[test]

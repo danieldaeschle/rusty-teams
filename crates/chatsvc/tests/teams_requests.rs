@@ -137,7 +137,7 @@ async fn messages_are_written_as_teams_does() {
     let posted = || Recorder::answering(json!({"OriginalArrivalTime": 42}));
     let properties = json!({
         "importance": "", "subject": "Plan", "mentions": "[]", "cards": "[]", "links": "[]",
-        "files": "[]", "qtdMsgs": "[]",
+        "files": "[]", "qtdMsgs": "[]", "isSharedInMain": true,
     });
     let request = sent!(posted(), |messages| messages.post_message(
         &chat,

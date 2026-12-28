@@ -28,6 +28,7 @@
 #include "livekit/media_stream.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_transceiver.h"
+#include "p2p/base/port_allocator.h"
 #include "rtc_base/logging.h"
 
 namespace livekit_ffi {
@@ -56,6 +57,12 @@ webrtc::PeerConnectionInterface::RTCConfiguration to_native_rtc_configuration(
           config.ice_transport_type);
 
   rtc_config.enable_sctp_snap = config.enable_sctp_snap;
+
+  if (config.unbound_ports) {
+    rtc_config.set_port_allocator_flags(
+        rtc_config.port_allocator_flags() |
+        webrtc::PORTALLOCATOR_ENABLE_ANY_ADDRESS_PORTS);
+  }
 
   return rtc_config;
 }
