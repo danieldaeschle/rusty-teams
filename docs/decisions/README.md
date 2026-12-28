@@ -124,6 +124,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0113](0113-camera-background-on-the-gpu-on-windows.md) | The camera background is composed on the GPU on Windows too |
 | [0114](0114-macos-stereo-recording-buffer.md) | macOS recording tells the converter the true size of its buffer |
 | [0115](0115-keep-sleepy-graphics-cards-awake.md) | On Windows the app keeps a graphics card awake that wakes up slowly |
+| [0117](0117-noise-suppression-on-incoming-voices.md) | A setting removes background noise from the voices you hear |
 | [0118](0118-more-bits-for-the-voice-on-a-good-connection.md) | The voice gets 64 kbit/s while the connection is good, 48 otherwise |
 | [0119](0119-documents-in-the-main-window.md) | Office files and PDFs open in SharePoint's page inside the main window |
 | [0120](0120-the-day-stands-beside-the-time.md) | The day of a past message stands beside its time in the bubble |

@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "Il pulsante di disattivazione audio di una cuffia USB disattiva il microfono nella chiamata. Disattiva l'opzione se chiamata e cuffia non coincidono"
     noise_suppression: Eliminazione del rumore
     noise_suppression_detail: Rimuove il rumore di fondo dal microfono
+    incoming_noise: "Eliminazione del rumore dalle voci in arrivo"
+    incoming_noise_detail: "Rimuove il rumore di fondo dalle voci che senti. La musica e l'audio del computer condiviso ne risentono"
     off_in_music_mode: Non disponibile con la modalità musica attiva
     auto_framing: Inquadratura automatica
     camera_in_use: La fotocamera è in uso nella chiamata
@@ -3135,6 +3137,23 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  folder_color: "Colore della cartella"
+  color_yellow: "Giallo"
+  color_red: "Rosso"
+  color_orange: "Arancione"
+  color_green: "Verde"
+  color_teal: "Turchese"
+  color_blue: "Blu"
+  color_purple: "Viola"
+  color_pink: "Rosa"
+  color_gray: "Grigio"
+  color_light_red: "Rosso chiaro"
+  color_light_orange: "Arancione chiaro"
+  color_light_green: "Verde chiaro"
+  color_light_teal: "Turchese chiaro"
+  color_light_blue: "Azzurro"
+  color_light_purple: "Viola chiaro"
+  color_light_pink: "Rosa chiaro"
   folder_archive_download: "Scarica cartella (ZIP)"
   folder_archive_destination: "Scegli una cartella per lo ZIP (%{count} file, %{size})"
   folder_archive_busy: "È già in preparazione o in download un archivio di cartella."

@@ -169,6 +169,15 @@ impl DemoLibrary {
         true
     }
 
+    pub fn set_folder_color(&mut self, parent_id: &str, item_id: &str, color: u8) -> bool {
+        let entry = (self.children.get_mut(parent_id))
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.id == item_id));
+        entry.is_some_and(|entry| {
+            entry.folder_color = Some(color);
+            true
+        })
+    }
+
     pub fn delete_item(&mut self, parent_id: &str, item_id: &str) -> bool {
         let Some(entries) = self.children.get_mut(parent_id) else {
             return false;

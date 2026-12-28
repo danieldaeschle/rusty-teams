@@ -12,6 +12,7 @@ doctest = false
 base64.workspace = true
 chrono.workspace = true
 percent-encoding.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
