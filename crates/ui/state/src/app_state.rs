@@ -154,7 +154,10 @@ pub enum AppEvent {
         draft_key: String,
         text: String,
     },
-    Outbox(String),
+    Outbox {
+        conversation_id: String,
+        posted: Option<crate::outbox::ResentMessage>,
+    },
     Scheduled,
     Pins(String),
     Saved,
