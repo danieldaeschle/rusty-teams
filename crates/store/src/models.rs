@@ -381,11 +381,13 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
-    /// Every channel once, under the first team that lists it: a shared channel is listed under
-    /// several.
+    /// Every channel once: a shared channel is listed under several teams, and counts under the
+    /// first one that is not hidden.
     pub fn channels_once(&self) -> impl Iterator<Item = (&SidebarTeam, &ChannelRecord)> {
         let mut seen = HashSet::new();
-        (self.teams.iter())
+        let shown = self.teams.iter().filter(|team| !team.hidden);
+        let hidden = self.teams.iter().filter(|team| team.hidden);
+        (shown.chain(hidden))
             .flat_map(|team| team.channels.iter().map(move |channel| (team, channel)))
             .filter(move |(_, channel)| seen.insert(channel.id.as_str()))
     }

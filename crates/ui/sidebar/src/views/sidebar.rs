@@ -1068,17 +1068,7 @@ impl SidebarView {
         let Some(Selection::Channel(channel_id)) = state.selection.clone() else {
             return;
         };
-        let team_id = state
-            .sidebar
-            .teams
-            .iter()
-            .find(|entry| {
-                entry
-                    .channels
-                    .iter()
-                    .any(|channel| channel.id == channel_id)
-            })
-            .map(|entry| entry.team.id.clone());
+        let team_id = (state.channel_team(&channel_id)).map(|entry| entry.team.id.clone());
         if let Some(team_id) = team_id
             && self.collapsed_teams.remove(&team_id)
         {
