@@ -66,7 +66,7 @@ fn model_windows(mut sound: Vec<f32>) -> Vec<Vec<f32>> {
     while sound.len() < MODEL_SAMPLES {
         sound.extend_from_within(..);
     }
-    let count = (sound.len() / MODEL_RATE).saturating_sub(9).max(1);
+    let count = (sound.len() - MODEL_SAMPLES) / MODEL_RATE + 1;
     (0..count)
         .map(|index| sound[index * MODEL_RATE..][..MODEL_SAMPLES].to_vec())
         .collect()
@@ -160,6 +160,9 @@ mod tests {
         let long: Vec<f32> = (0..MODEL_RATE * 12).map(|index| index as f32).collect();
         let starts: Vec<f32> = model_windows(long).iter().map(|window| window[0]).collect();
         assert_eq!(starts, [0.0, 16_000.0, 32_000.0]);
+
+        let with_half_a_second = vec![0.0; MODEL_RATE * 21 / 2];
+        assert_eq!(model_windows(with_half_a_second).len(), 2);
     }
 
     /// Computed with the polynomials of `dnsmos_local.py`.
