@@ -112,6 +112,7 @@ impl Outgoing {
             link_preview: None,
             importance: MessageImportance::default(),
             banner: None,
+            share_in_main: false,
         }
     }
 
