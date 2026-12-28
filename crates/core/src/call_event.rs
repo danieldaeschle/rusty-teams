@@ -1,12 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::MessageRecord;
+use store::{MessageRecord, UNRESOLVED_NAME_PREFIX};
 
 const STARTED_TYPE: &str = "#microsoft.graph.callStartedEventMessageDetail";
 const ENDED_TYPE: &str = "#microsoft.graph.callEndedEventMessageDetail";
 const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
-const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
 const RECORDING_SUFFIX: &str = "-Meeting Recording";
 const GRAPH_SHARES: &str = "https://graph.microsoft.com/v1.0/shares/";
 const THUMBNAIL_PATH: &str = "/driveItem/thumbnails/0/large/content";

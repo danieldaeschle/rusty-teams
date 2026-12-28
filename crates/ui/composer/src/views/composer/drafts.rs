@@ -6,6 +6,7 @@ use gpui_kit::*;
 use store::{AttachmentImage, DraftRecord, Store};
 use teams_core::Draft;
 
+use super::super::attachment_tray::AttachmentTray;
 use super::schedule::{ScheduledContent, scheduled_content};
 use super::{Composer, Outgoing};
 use crate::app_state::selection_for_or_store;
@@ -180,6 +181,7 @@ impl Composer {
     /// stays.
     pub(super) fn leave_place(&mut self, carry: bool, cx: &App) {
         self.leave_voice();
+        self.end_edit_tray(false, cx);
         let Some(place) = self.place().filter(|place| self.is_known(place, cx)) else {
             return;
         };
@@ -196,9 +198,11 @@ impl Composer {
         selection_for_or_store(&state.sidebar, &state.store, id).is_some()
     }
 
-    /// Whether files wait in a chat that is not open here.
+    /// Whether files wait in a chat that is not open here, or behind an edit.
     pub fn has_files_elsewhere(&self, cx: &App) -> bool {
-        self.tray.places().any(|place| self.is_known(place, cx))
+        let behind_edit = self.tray_before_edit.as_ref();
+        behind_edit.is_some_and(AttachmentTray::has_chips)
+            || (behind_edit.unwrap_or(&self.tray).places()).any(|place| self.is_known(place, cx))
     }
 
     fn draft_key(&self) -> Option<String> {
@@ -371,9 +375,9 @@ impl Composer {
         }
         if old_id != new_id {
             self.move_waiting_voice(old_id, new_id);
-            self.tray.move_put_away(old_id, new_id.to_owned());
+            self.draft_tray().move_put_away(old_id, new_id.to_owned());
             if self.is_in(new_id, None) {
-                self.tray.take_back(new_id);
+                self.draft_tray().take_back(new_id);
             }
         }
         if old_id == new_id || self.conversation_id.as_deref() != Some(old_id) {
@@ -399,7 +403,7 @@ impl Composer {
             || had_pending_save
         {
             self.conversation_id = Some(new_id.to_owned());
-            self.tray.take_back(new_id);
+            self.draft_tray().take_back(new_id);
             if has_storable_draft || had_pending_save {
                 self.save_draft_now(cx);
             }
@@ -444,6 +448,34 @@ impl Composer {
         if stored != content_without_card(self.storable_draft(cx)) {
             self.load_stored_draft(window, cx);
         }
+    }
+
+    /// Incorporates a failed notification reply saved to `draft_key` so a pending composer save
+    /// cannot overwrite it.
+    pub fn absorb_unsent_reply(
+        &mut self,
+        draft_key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_key().as_deref() != Some(draft_key) {
+            return;
+        }
+        if self.draft_save.is_none() && self.composed_text.is_none() && !self.tray.has_chips() {
+            self.reload_stored_draft(window, cx);
+            return;
+        }
+        self.on_change(window, cx);
+        let end = self.draft.text().len();
+        let addition = if end == 0 {
+            text.to_owned()
+        } else {
+            format!("\n{text}")
+        };
+        self.replace_text(end..end, &addition, end, window, cx);
+        self.save_draft_now(cx);
+        cx.notify();
     }
 
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

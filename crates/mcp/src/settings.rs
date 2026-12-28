@@ -26,7 +26,7 @@ pub fn load(store: &Store) -> AgentPolicy {
         return AgentPolicy::default();
     };
     let policy = parse(&text);
-    save(store, &policy);
+    let _ = save(store, &policy);
     policy
 }
 
@@ -52,8 +52,8 @@ pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalSer
     )
 }
 
-pub fn save(store: &Store, policy: &AgentPolicy) {
-    let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
+pub fn save(store: &Store, policy: &AgentPolicy) -> store::Result<()> {
+    store.set_meta(SETTINGS_KEY, &serialize(policy))
 }
 
 pub fn load_or_create_token(store: &Store) -> store::Result<String> {
@@ -109,6 +109,14 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("channels", serialize_access(&policy.channels)),
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
+        (
+            "send_local_attachments",
+            policy.send_local_attachments.to_string(),
+        ),
+        (
+            "attachment_folders",
+            serde_json::to_string(&policy.attachment_folders).unwrap_or_default(),
+        ),
         ("calendar", policy.calendar.to_string()),
         ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
@@ -144,6 +152,10 @@ fn parse(text: &str) -> AgentPolicy {
             "channels" => policy.channels = parse_access(value),
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
+            "send_local_attachments" => policy.send_local_attachments = flag,
+            "attachment_folders" => {
+                policy.attachment_folders = serde_json::from_str(value).unwrap_or_default()
+            }
             "calendar" => policy.calendar = flag,
             "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
@@ -182,6 +194,8 @@ mod tests {
             channels: Access::All,
             write: true,
             review: false,
+            send_local_attachments: true,
+            attachment_folders: BTreeSet::from(["/home/me/Reports, 2026".to_owned()]),
             calendar: true,
             calendar_details: true,
             transcripts: true,
@@ -236,7 +250,7 @@ mod tests {
             write: true,
             ..AgentPolicy::default()
         };
-        save(&store, &policy);
+        save(&store, &policy).unwrap();
         assert_eq!(load(&store), policy);
     }
 
@@ -274,7 +288,7 @@ mod tests {
             enabled: true,
             ..AgentPolicy::default()
         };
-        save(&store, &policy);
+        save(&store, &policy).unwrap();
         store.set_meta(TOKEN_KEY, "").unwrap();
         assert!(local_server(&path).unwrap().is_none());
         let token = load_or_create_token(&store).unwrap();

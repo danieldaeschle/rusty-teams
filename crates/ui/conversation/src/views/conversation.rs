@@ -1449,6 +1449,13 @@ impl ConversationView {
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
             AppEvent::Calendar(CalendarRequest::WeekStart) => self.rebuild_in_background(cx),
             AppEvent::StoredDrafts => self.take_over_draft(window, cx),
+            AppEvent::UnsentReplySaved { draft_key, text } => {
+                let draft_key = draft_key.clone();
+                let text = text.clone();
+                self.composer.update(cx, |composer, cx| {
+                    composer.absorb_unsent_reply(&draft_key, &text, window, cx);
+                });
+            }
             AppEvent::LocalPreviews if self.covered => self.take_over_draft(window, cx),
             // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
             AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
@@ -1507,7 +1514,9 @@ impl ConversationView {
             // The opening build reads the scheduled messages when it lands.
             AppEvent::Scheduled if self.is_opening() => {}
             AppEvent::Scheduled => self.rebuild_in_background(cx),
-            AppEvent::Outbox(conversation_id) => {
+            AppEvent::Outbox {
+                conversation_id, ..
+            } => {
                 let is_current = self
                     .current
                     .as_ref()

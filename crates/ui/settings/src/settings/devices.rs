@@ -361,6 +361,7 @@ impl DevicesView {
             ringer_row.into_any_element(),
             self.auto_gain_row(mic, cx).into_any_element(),
             self.noise_suppression_row(mic, cx).into_any_element(),
+            self.incoming_noise_row(cx).into_any_element(),
             toggle_row(
                 "music-mode-row",
                 tr("calls.chrome.music_mode"),
@@ -410,6 +411,19 @@ impl DevicesView {
             on,
         )
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_headset_buttons(!on, cx)))
+    }
+
+    fn incoming_noise_row(&self, cx: &App) -> Stateful<Div> {
+        let app = self.app.clone();
+        let on = app.read(cx).incoming_noise;
+        toggle_row(
+            "settings-incoming-noise",
+            tr("settings.devices.incoming_noise"),
+            tr("settings.devices.incoming_noise_detail"),
+            theme::text_muted(),
+            on,
+        )
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_incoming_noise(!on, cx)))
     }
 
     fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {

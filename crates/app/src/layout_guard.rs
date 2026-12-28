@@ -1932,9 +1932,13 @@ pub(crate) mod frames {
             visual.simulate_click(adjust.center(), Default::default());
             let menu = ends_inside(&mut visual, ADJUST_MENU_TAG, locale);
             assert!(menu.bottom() <= adjust.top(), "{locale}");
-            visual.simulate_keystrokes("escape");
-            collect(&mut visual, None);
-            assert!(visual.debug_bounds(REWRITE_CLOSE_TAG).is_none(), "{locale}");
+            for open in [true, false] {
+                visual.simulate_keystrokes("escape");
+                collect(&mut visual, None);
+                assert!(visual.debug_bounds(ADJUST_MENU_TAG).is_none(), "{locale}");
+                let row = visual.debug_bounds(REWRITE_CLOSE_TAG);
+                assert_eq!(row.is_some(), open, "{locale}");
+            }
         }
     }
 

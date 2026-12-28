@@ -770,7 +770,8 @@ mod keys {
             let composer = typist.composer.clone();
             typist.act(|window, cx| {
                 composer.update(cx, |composer, cx| {
-                    composer.replace_with_answer(answer, window, cx)
+                    composer.ask_about_the_draft(cx);
+                    composer.answer_arrives(answer, window, cx)
                 })
             });
             let outgoing = typist.outgoing();
@@ -784,19 +785,90 @@ mod keys {
             assert_eq!(targets, expected, "{answer}");
         }
 
-        // Emptied while the answer was on its way.
+        // Changed while the answer was on its way: what was typed stays, as in Teams.
         load(&mut typist, &draft);
         let composer = typist.composer.clone();
+        typist
+            .act(|window, cx| composer.update(cx, |composer, cx| composer.ask_about_the_draft(cx)));
+        typist.type_text(" More");
+        let typed = typist.value();
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_answer("@Bo, please check.", cx);
-                composer
-                    .input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                composer.replace_with_rewrite(window, cx);
+                composer.answer_arrives("@Bo, please check.", window, cx)
             })
         });
-        assert_eq!(typist.outgoing().mentions.len(), 1);
+        assert_eq!(typist.value(), typed);
+    }
+
+    #[gpui_kit::test]
+    fn the_answer_takes_the_place_of_the_draft_and_can_be_undone(cx: &mut TestAppContext) {
+        use super::super::rewrite::{
+            REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG, REWRITE_REDO_TAG, REWRITE_UNDO_TAG,
+        };
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            let draft = teams_core::Draft::from_markdown("the first text");
+            composer.load_draft(draft, "the first text".into(), window, cx);
+            composer.open_rewrite(window, cx);
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        assert!(
+            visual.debug_bounds(REWRITE_BUTTON_TAG).is_none(),
+            "the row hides the other buttons"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.ask_about_the_draft(cx);
+            composer.answer_arrives("The better text.", window, cx);
+        });
+        visual.run_until_parked();
+        let text = |visual: &mut gpui_kit::VisualTestContext| {
+            composer.read_with(visual, |composer, cx| {
+                composer.input.read(cx).value().to_string()
+            })
+        };
+        assert_eq!(text(&mut visual), "The better text.");
+        for (tag, expected) in [
+            (REWRITE_UNDO_TAG, "the first text"),
+            (REWRITE_REDO_TAG, "The better text."),
+        ] {
+            let button = visual.debug_bounds(tag).expect(tag);
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+            assert_eq!(text(&mut visual), expected);
+        }
+        let subject = composer.update_in(&mut visual, |_, window, cx| {
+            cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx))
+        });
+        for post in [Some(subject), None] {
+            composer.update(&mut visual, |composer, cx| {
+                composer.set_post_layout(post, cx)
+            });
+            visual.run_until_parked();
+            assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        }
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.submit_current(window, cx)
+        });
+        visual.run_until_parked();
+        assert_eq!(text(&mut visual), "");
+        assert!(
+            visual.debug_bounds(REWRITE_PANEL_TAG).is_none(),
+            "a sent text does not come back with undo"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            use gpui_kit::Focusable as _;
+            assert!(composer.input.focus_handle(cx).is_focused(window));
+        });
     }
 
     #[gpui_kit::test]
@@ -5290,6 +5362,36 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_file_added_to_an_edit_does_not_join_the_waiting_ones(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["chat", "other"], cx);
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("a sent message", window, cx);
+                let mut sent = composer.unsent(cx).unwrap();
+                sent.edit = Some(super::super::EditPreview {
+                    message_id: "1".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.set_text("", window, cx);
+                attach(composer, "draft.pdf", cx);
+                composer.begin_edit(sent, window, cx);
+                attach(composer, "edit.pdf", cx);
+                assert_eq!(attached(composer), ["edit.pdf"]);
+                assert!(composer.has_files_elsewhere(cx));
+                composer.leave_conversation("other", None, cx);
+                composer.set_conversation("other", window, cx);
+                composer.set_conversation("chat", window, cx);
+                assert_eq!(attached(composer), ["draft.pdf"]);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_file_scheduled_while_another_chat_is_open_does_not_come_back(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
@@ -5446,13 +5548,17 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
+    fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
+        cx: &mut TestAppContext,
+    ) {
         use super::super::{EditPreview, Outgoing};
 
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let added = directory.path().join("added.txt");
+        std::fs::write(&added, b"new").unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_conversation("demo-chat", window, cx);
@@ -5491,13 +5597,31 @@ two https://c.d"
         .unwrap();
         cx.update(|cx| {
             let composer = composer.read(cx);
-            assert_eq!(composer.tray.items().len(), 1);
+            assert!(composer.tray.items().is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
         });
         cx.update_window(handle, |_, window, cx| {
-            composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.add_paths(vec![added.clone()], window, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_importance(store::MessageImportance::High, window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                let names: Vec<_> = outgoing.files.iter().map(|file| &file.name).collect();
+                assert_eq!(names, ["added.txt"]);
+                assert_eq!(outgoing.importance, store::MessageImportance::High);
+                composer.cancel_edit(window, cx);
+                assert_eq!(composer.importance, store::MessageImportance::Normal);
+            });
         })
         .unwrap();
         cx.update(|cx| {
@@ -6191,7 +6315,7 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
+    fn an_image_only_paste_into_a_scheduled_message_pastes_its_text(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 
         let mut typist = typist(cx);
@@ -6208,7 +6332,7 @@ two https://c.d"
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "keep this".into(),
-                        scheduled: None,
+                        scheduled: Some(chrono::Utc::now()),
                         post: false,
                     }),
                     images: Vec::new(),
@@ -6233,7 +6357,7 @@ two https://c.d"
         assert_eq!(
             typist.value(),
             "logo",
-            "pasting an image-only HTML snippet while editing (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
+            "pasting an image-only HTML snippet while editing a scheduled message (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
             typist.value()
         );
     }
@@ -6398,10 +6522,16 @@ two https://c.d"
                 }];
             });
             composer.set_format_bar(true, cx);
-            composer.rewrite.open = true;
         });
-        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG, ADJUST_CHIP_TAG];
-        for tag in other_menus.into_iter().chain(FORMAT_MENUS) {
+        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG];
+        // The Copilot row hides the other buttons, so its menu comes last.
+        let tags = other_menus.into_iter().chain(FORMAT_MENUS);
+        for tag in tags.chain([ADJUST_CHIP_TAG]) {
+            if tag == ADJUST_CHIP_TAG {
+                composer.update_in(&mut visual, |composer, window, cx| {
+                    composer.open_rewrite(window, cx)
+                });
+            }
             for _ in 0..2 {
                 let opened = click_menu_button(&composer, &mut visual, tag);
                 assert_ne!(opened, OpenMenus::default(), "{tag} opens");

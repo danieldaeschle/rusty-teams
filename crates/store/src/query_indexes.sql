@@ -6,6 +6,12 @@ CREATE INDEX IF NOT EXISTS messages_by_call_event
     ON messages (conversation_id, created_at DESC)
     WHERE call_event_json IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS messages_by_unnamed_sender
+    ON messages (conversation_id, sender_id)
+    WHERE sender_id IS NOT NULL AND sender_application_id IS NULL
+        AND call_event_json IS NULL
+        AND (sender_name IS NULL OR sender_name = '' OR substr(sender_name, 1, 6) = 'orgid:');
+
 CREATE INDEX IF NOT EXISTS chats_by_last_message_id
     ON chats (last_message_at DESC, id);
 

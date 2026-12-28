@@ -38,6 +38,7 @@
 #include "livekit/adm_proxy.h"
 #include "livekit/audio_track.h"
 #include "livekit/noise_hook.h"
+#include "livekit/playout_hook.h"
 #include "livekit/peer_connection.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_parameters.h"
@@ -197,6 +198,7 @@ PeerConnectionFactory::PeerConnectionFactory(
   audio_processing_builder->SetCapturePostProcessing(
       livekit_ffi::create_capture_post_processor());
   dependencies.audio_processing_builder = std::move(audio_processing_builder);
+  dependencies.audio_mixer = livekit_ffi::create_hooked_mixer();
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =

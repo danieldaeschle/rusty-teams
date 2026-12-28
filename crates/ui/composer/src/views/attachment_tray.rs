@@ -374,7 +374,19 @@ impl AttachmentTray {
         kept.any(|item| item.id == id)
     }
 
-    fn holds(&self, id: u64) -> bool {
+    /// An empty tray whose ids go on after those of `other`.
+    pub fn after(other: &Self) -> Self {
+        Self {
+            next_id: other.next_id,
+            ..Self::default()
+        }
+    }
+
+    pub fn resume_after(&mut self, other: &Self) {
+        self.next_id = self.next_id.max(other.next_id);
+    }
+
+    pub fn holds(&self, id: u64) -> bool {
         self.items.iter().any(|item| item.id == id) || self.is_put_away(id)
     }
 

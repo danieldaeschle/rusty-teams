@@ -365,7 +365,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let can_send = self.can_send(cx);
-        let can_attach = self.editing.is_none();
+        let can_attach = self.can_add_attachments(cx);
         let send = div()
             .id("composer-send")
             .debug_selector(|| COMPOSER_SEND_TAG.into())
@@ -455,6 +455,8 @@ impl Render for Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
+        let rewrite_row = self.render_rewrite_panel(cx);
+        let rewriting = rewrite_row.is_some() && !post_layout;
         let table_remove = (!format_open && self.in_table(window, cx))
             .then(|| self.compact_table_remove_button(cx));
         let actions = h_flex()
@@ -489,7 +491,9 @@ impl Render for Composer {
         let stacked = !post_layout && (right_footer || narrow);
         let extra_input_width = self.extra_input_width.clone();
         let mut send = Some(send);
-        let (row_actions, stacked_actions, post_footer) = if post_layout {
+        let (row_actions, stacked_actions, post_footer) = if rewriting {
+            (None, None, None)
+        } else if post_layout {
             (
                 None,
                 None,
@@ -500,7 +504,7 @@ impl Render for Composer {
         } else {
             (Some(actions.ml(px(COMPOSER_BUTTON_INSET))), None, None)
         };
-        if !stacked || !right_footer {
+        if rewriting || !stacked || !right_footer {
             extra_input_width.set(px(0.));
         }
         let post_header = self.render_post_header(cx);
@@ -1002,7 +1006,10 @@ impl Render for Composer {
                     cx.stop_propagation();
                     return;
                 }
-                if this.close_rewrite() {
+                if this.rewrite.open {
+                    if !std::mem::take(&mut this.rewrite.adjust_menu) {
+                        this.leave_rewrite(window, cx);
+                    }
                     cx.notify();
                     cx.stop_propagation();
                     return;
@@ -1052,7 +1059,6 @@ impl Render for Composer {
                     .children(self.render_plus_menu(cx))
                     .children(self.render_attach_menu(cx))
                     .children(self.cloud_picker.as_ref().map(|(picker, _)| picker.clone()))
-                    .children(self.render_rewrite_panel(cx))
                     .child(
                         v_flex()
                             .debug_selector(|| COMPOSER_BOX_TAG.into())
@@ -1129,10 +1135,21 @@ impl Render for Composer {
                                             .child(input),
                                     )
                                     .children(row_actions)
-                                    .when_some(send.filter(|_| !post_layout), |row, send| {
-                                        row.child(send_divider()).child(send)
-                                    }),
+                                    .when_some(
+                                        send.take_if(|_| !post_layout && !rewriting),
+                                        |row, send| row.child(send_divider()).child(send),
+                                    ),
                             )
+                            .children(rewrite_row.map(|row| {
+                                h_flex()
+                                    .w_full()
+                                    .items_end()
+                                    .gap(px(COMPOSER_BUTTON_INSET))
+                                    .px(px(COMPOSER_BUTTON_INSET))
+                                    .pb(px(COMPOSER_BUTTON_INSET))
+                                    .child(row)
+                                    .children(send.filter(|_| !post_layout))
+                            }))
                             .children(stacked_actions.map(|(actions, send)| {
                                 h_flex()
                                     .debug_selector(|| COMPOSER_STACKED_ACTIONS_TAG.into())

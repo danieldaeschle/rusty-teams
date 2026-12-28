@@ -22,6 +22,22 @@ pub(crate) struct ChatsvcSent {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    pub(crate) async fn upload_images(
+        &self,
+        conversation_id: &str,
+        images: &[HostedImage],
+    ) -> Result<Vec<AmsImage>> {
+        let mut uploaded = Vec::new();
+        for image in images {
+            uploaded.push(
+                self.remote
+                    .upload_ams_image(conversation_id, &image.bytes, &image_file_name(image))
+                    .await?,
+            );
+        }
+        Ok(uploaded)
+    }
+
     /// Posts like Teams web: mention spans, AMS images and the `files` property; `quote` puts a reply quote first.
     pub(crate) async fn send_via_chatsvc(
         &self,
@@ -49,14 +65,7 @@ impl<R: Remote> SyncEngine<R> {
             .me()
             .ok_or(Error::Unsupported("sending before sign-in"))?;
         let conversation_id = conversation.conversation_id();
-        let mut uploaded = Vec::new();
-        for image in &extras.images {
-            uploaded.push(
-                self.remote
-                    .upload_ams_image(&conversation_id, &image.bytes, &image_file_name(image))
-                    .await?,
-            );
-        }
+        let uploaded = self.upload_images(&conversation_id, &extras.images).await?;
         let body = with_ams_images(html, &uploaded);
         let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
         let content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
