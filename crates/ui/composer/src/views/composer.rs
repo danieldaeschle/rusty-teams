@@ -121,6 +121,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 enum UploadEvent {
+    /// Asked before the chat gets access: somebody from outside can have joined meanwhile.
+    MayShare(tokio::sync::oneshot::Sender<bool>),
     Progress(u8),
     Uploaded(UploadedFile),
     Finished(UploadResult),

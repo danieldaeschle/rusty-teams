@@ -616,6 +616,7 @@ impl Composer {
             return;
         };
         let id = job.id;
+        let chat = conversation_id.clone();
         let (event_sender, mut event_receiver) =
             tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
@@ -652,6 +653,11 @@ impl Composer {
                 let Some(reference) = uploaded.reference() else {
                     return UploadResult::Failed;
                 };
+                let (answer, may_share) = tokio::sync::oneshot::channel();
+                let _ = event_sender.send(UploadEvent::MayShare(answer));
+                if may_share.await != Ok(true) {
+                    return UploadResult::ShareFailed(uploaded);
+                }
                 let end = match engine.share_attachment(&conversation_id, &uploaded).await {
                     Ok(link) => super::super::attachment_tray::ShareEnd::Linked(link),
                     Err(error) => {
@@ -678,6 +684,11 @@ impl Composer {
             while let Some(event) = event_receiver.recv().await {
                 let updated = this.update(cx, |this, cx| {
                     let orphan = match event {
+                        UploadEvent::MayShare(answer) => {
+                            let outsider = this.app.read(cx).chat_has_external_member(&chat);
+                            let _ = answer.send(!outsider);
+                            None
+                        }
                         UploadEvent::Progress(percent) => {
                             this.tray_of(id).set_progress(id, percent);
                             None
