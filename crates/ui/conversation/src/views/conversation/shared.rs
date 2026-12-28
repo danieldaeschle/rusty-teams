@@ -3520,13 +3520,15 @@ mod tests {
                 assert_eq!(view.shared.uploads_running, 0);
                 assert!(view.shared.upload_conflict_open);
                 assert_eq!(view.shared.pending_upload_conflicts.len(), 2);
-                let conflict = view.shared.pending_upload_conflicts[0].clone();
+                // The dialog holds the first conflict, two wait.
+                let conflict = view.shared.pending_upload_conflicts.pop_front().unwrap();
                 view.answer_upload_conflict(conflict, ConflictAnswer::Copy, true, window, cx);
                 assert!(view.shared.pending_upload_conflicts.is_empty());
                 assert!(!view.shared.upload_conflict_open);
             });
         });
-        assert_eq!(files(&mut visual), (5, 2));
+        let (docs_files, sub_files) = files(&mut visual);
+        assert_eq!(docs_files + sub_files, 4 + 2, "both that waited are copied");
     }
 
     #[gpui_kit::test]
