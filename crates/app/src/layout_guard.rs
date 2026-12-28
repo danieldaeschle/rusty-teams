@@ -4461,7 +4461,8 @@ pub(crate) mod frames {
                 origin: point(px(0.), px(0.)),
                 size: size(px(width), px(height)),
             };
-            let inset = metrics(width, height).inset;
+            let metrics = metrics(width, height);
+            let (inset, side) = (metrics.inset, (width - metrics.width) / 2.);
             let label_sizes = NAV_LABEL_SIZES.contains(&(width, height));
             for &section in sections {
                 visual
@@ -4496,8 +4497,11 @@ pub(crate) mod frames {
                     height - f32::from(dialog.bottom()),
                 ];
                 assert!(
-                    edges.iter().all(|edge| (edge - inset).abs() <= TOLERANCE),
-                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {inset}"
+                    edges
+                        .iter()
+                        .zip([side, inset, side, inset])
+                        .all(|(edge, expected)| (edge - expected).abs() <= TOLERANCE),
+                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {side} and {inset}"
                 );
             }
         }
