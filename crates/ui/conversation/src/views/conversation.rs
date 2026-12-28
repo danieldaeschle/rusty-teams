@@ -106,7 +106,9 @@ use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds}
 use super::widgets::{icon, symbol};
 use crate::active_locale::ActiveLocale;
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
+use crate::app_state::{
+    AppEvent, AppState, CalendarRequest, Selection, WebViewProfile, selection_title,
+};
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -657,6 +659,7 @@ impl ConversationView {
         message_key: &str,
         files: &[FileCard],
         view: WeakEntity<Self>,
+        video: Option<WebViewProfile>,
     ) -> FileActions {
         let conversation_id = self.conversation_id().unwrap_or_default();
         let (key, cards) = (message_key.to_owned(), files.to_vec());
@@ -685,6 +688,7 @@ impl ConversationView {
                     })
                     .unwrap_or(false)
             }),
+            video,
         }
     }
 

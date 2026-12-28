@@ -14,7 +14,7 @@ use store::account::Account;
 use tokio::sync::mpsc;
 
 use crate::Arguments;
-use crate::app_state::{AppState, Mode};
+use crate::app_state::{AppState, Mode, WebViewProfile};
 use crate::backend::{self, BackendEvent};
 
 #[cfg(windows)]
@@ -46,6 +46,7 @@ pub struct AccountSession {
     browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    web_pages: Option<WebViewProfile>,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -133,12 +134,12 @@ impl AccountSession {
             demo_downloads: true,
         };
         #[cfg(windows)]
-        if arguments.demo {
-            app_viewers::web_embed::configure(
-                std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
-                true,
-            );
-        }
+        let web_pages = arguments.demo.then(|| WebViewProfile {
+            user_data_folder: std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
+            os_sso: true,
+        });
+        #[cfg(not(windows))]
+        let web_pages = None;
         let mut orgs = if arguments.demo || context == TeamsContext::Personal {
             Orgs::default()
         } else {
@@ -185,6 +186,7 @@ impl AccountSession {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages,
             events: None,
         }
     }
@@ -276,7 +278,10 @@ impl AccountSession {
                 Some(directory) => directory.join(webview_folder),
                 None => data_path(&self.account, webview_folder),
             };
-            app_viewers::web_embed::configure(user_data_folder.clone(), self.os_sso);
+            self.web_pages = Some(WebViewProfile {
+                user_data_folder: user_data_folder.clone(),
+                os_sso: self.os_sso,
+            });
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
@@ -338,6 +343,7 @@ impl AccountSession {
             browser: self.browser.clone(),
             #[cfg(windows)]
             task_dialog_host: self.task_dialog_host.clone(),
+            web_pages: self.web_pages.clone(),
         }
     }
 
@@ -361,6 +367,7 @@ impl AccountSession {
                 .map(crate::webview_sign_in::WebViewSignIn::control);
             state.task_dialog_host = self.task_dialog_host;
         }
+        state.web_pages = self.web_pages;
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]

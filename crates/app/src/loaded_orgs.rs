@@ -12,7 +12,9 @@ use store::Store;
 use store::account::Account;
 
 use crate::account_session::{self, SessionEvents};
-use crate::app_state::{AppEvent, AppHandle, AppState, Mode, selection_for_or_store};
+use crate::app_state::{
+    AppEvent, AppHandle, AppState, Mode, WebViewProfile, selection_for_or_store,
+};
 use crate::backend::OpenOrg;
 use crate::org_actions::OrgRequest;
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -28,6 +30,7 @@ pub struct GuestSetup {
     pub browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    pub web_pages: Option<WebViewProfile>,
 }
 
 impl GuestSetup {
@@ -89,6 +92,7 @@ impl GuestSetup {
                     .map(crate::webview_sign_in::WebViewSignIn::control);
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
+            state.web_pages = self.web_pages.clone();
             state
         }))
     }
@@ -736,6 +740,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -820,6 +825,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -885,6 +891,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -958,6 +965,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -1045,6 +1053,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();

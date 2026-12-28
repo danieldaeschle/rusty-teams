@@ -194,7 +194,9 @@ fn open_in_window(
     if !state.read(cx).shown {
         return None;
     }
-    let (embed, events) = webview::shared_host()?.open(EmbedSpec {
+    let profile = state.read(cx).web_pages.clone()?;
+    let host = webview::embed_host(&profile.user_data_folder, profile.os_sso);
+    let (embed, events) = host.open(EmbedSpec {
         parent: owner,
         url: sdk::host_page_url(),
         background: theme::background_hex(),
