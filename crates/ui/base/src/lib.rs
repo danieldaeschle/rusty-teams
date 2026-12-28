@@ -8,6 +8,7 @@ pub mod downloads;
 pub mod format;
 pub mod frame_log;
 pub mod fuzzy;
+pub mod graphics_wake;
 pub mod image_clipboard;
 pub mod image_view_math;
 pub mod inline_image;

@@ -87,6 +87,7 @@ pub fn path() -> Option<PathBuf> {
 /// that draws everything slowly does not fill the log.
 pub fn note_frame(build: Duration, show: Duration) {
     static SLOW: Mutex<SlowFrames> = Mutex::new(SlowFrames::new());
+    crate::graphics_wake::note_show(show);
     if build + show < SLOW_FRAME {
         return;
     }
