@@ -583,7 +583,10 @@ fn replay_clip(
     let (min_latency, accelerated) = effective_latency_and_accelerated(source, latency_ms, stride);
     let mut inner = source.load();
     let warm_up_t0 = Instant::now();
-    inner.infer(copy_of(&frames[0])).expect("first mask");
+    if let Err(error) = inner.infer(copy_of(&frames[0])) {
+        eprintln!("warm-up of {} on {clip_name}: {error}", source.name());
+        errors.fetch_add(1, Ordering::Relaxed);
+    }
     let log = Arc::new(Mutex::new(MaskLog {
         warm_up: warm_up_t0.elapsed(),
         ..MaskLog::default()
@@ -702,6 +705,8 @@ fn replay_clip(
         );
     }
 
+    // Waits for the mask that is still being computed, so it counts too.
+    drop(masks);
     let report = accumulator.finish(errors.load(Ordering::Relaxed));
     let log = std::mem::take(&mut *log.lock().expect("mask log"));
     (report, log)
