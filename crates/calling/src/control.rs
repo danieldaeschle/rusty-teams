@@ -106,6 +106,12 @@ pub enum CallCommand {
         callees: Vec<Callee>,
         group_thread: Option<String>,
     },
+    /// Takes a person out of another call and into this one.
+    Merge {
+        callee: Callee,
+        replaces: Replacement,
+        group_thread: Option<String>,
+    },
     LoadMeetingOptions,
     SaveMeetingOptions(Vec<OptionWrite>),
     SetCaptions(bool),
@@ -223,6 +229,9 @@ pub enum CallUpdate {
     },
     ReplacementLink(Replacement),
     TransferResult {
+        succeeded: bool,
+    },
+    MergeResult {
         succeeded: bool,
     },
     Capability(MeetingCapability),

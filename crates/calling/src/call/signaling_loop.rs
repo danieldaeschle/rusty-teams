@@ -1779,9 +1779,19 @@ pub(super) async fn on_callback(
                 }
             }
         }
+        Ok(CallEvent::AddParticipantSuccess(_)) if s.merge_pending && !s.bot_pending => {
+            s.merge_pending = false;
+            timeline.record("merge calls", "done");
+            control.send(CallUpdate::MergeResult { succeeded: true });
+        }
         Ok(CallEvent::AddParticipantFailure(body)) => {
             let bot_add = s.bot_pending;
             s.bot_pending = false;
+            if !bot_add && std::mem::take(&mut s.merge_pending) {
+                timeline.record("merge calls failed", outcome_summary(&body));
+                control.send(CallUpdate::MergeResult { succeeded: false });
+                return Ok(DriveStep::Next);
+            }
             if !bot_add
                 && s.callee_gate
                     .callees_failed(failed_participant_count(&body))

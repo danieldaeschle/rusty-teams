@@ -739,6 +739,7 @@ calls:
     delete_read_only: Собрания нельзя удалять в режиме только для чтения.
     no_meeting_chat: Этот чат собрания недоступен
     invite_failed: Не удалось добавить этого человека
+    merge_failed: "Не удалось объединить звонки. Повторите попытку."
     no_peer: К этому звонку нельзя добавить участников
     missed: Пропущенный звонок
     not_found: Не удалось найти это собрание
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Закрепить для всех"
     stop_spotlight: "Отменить закрепление"
     transfer_menu: "Перевести..."
+    merge_calls: "Объединить звонки"
+    merging_calls: "Объединение звонков..."
     turn_on_incoming_video: "Включить входящее видео"
     unpin: "Открепить"
     whiteboard: "Whiteboard"

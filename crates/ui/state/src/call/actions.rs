@@ -1060,10 +1060,12 @@ impl AppState {
                 return;
             }
             CallUpdate::ReplacementLink(replacement) => {
-                if let Some(consult) = call.consult.as_mut() {
-                    consult.replacement = Some(replacement);
-                    cx.notify();
-                }
+                call.replacement = Some(replacement);
+                cx.notify();
+                return;
+            }
+            CallUpdate::MergeResult { succeeded } => {
+                self.settle_merge(succeeded, cx);
                 return;
             }
             CallUpdate::MeetingOptionsSaved(result) => {

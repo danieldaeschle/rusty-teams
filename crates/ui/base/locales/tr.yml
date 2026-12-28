@@ -739,6 +739,7 @@ calls:
     delete_read_only: Salt okunur modda toplantılar silinemez.
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
+    merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
     no_peer: Bu arama genişletilemez
     missed: Cevapsız arama
     not_found: Bu toplantı bulunamadı
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
     transfer_menu: Aktar...
+    merge_calls: "Aramaları birleştir"
+    merging_calls: "Aramalar birleştiriliyor..."
     turn_on_incoming_video: Gelen görüntüyü aç
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta

@@ -288,6 +288,14 @@ impl Composer {
         saved
     }
 
+    /// Saves what was typed since the last save. An unchanged draft keeps its time: a newer one
+    /// would look like a change to the other views of the chat and to the sync with Teams.
+    pub fn save_typed_draft(&mut self, cx: &mut Context<Self>) {
+        if self.has_unsaved_draft() || self.composed_text.is_some() {
+            self.save_draft_now(cx);
+        }
+    }
+
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
@@ -356,6 +364,13 @@ impl Composer {
             return !self.is_empty(cx);
         }
         self.has_unsaved_draft() || self.tray.has_chips()
+    }
+
+    /// Shows the draft that another view stored, unless something was changed here since.
+    pub fn take_newer_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.holds_older_draft(cx) {
+            self.reload_stored_draft(window, cx);
+        }
     }
 
     /// Reloads the stored draft for the current conversation if an external writer changed it.

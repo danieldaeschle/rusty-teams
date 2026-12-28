@@ -739,6 +739,7 @@ calls:
     delete_read_only: Le riunioni non possono essere eliminate in modalità di sola lettura.
     no_meeting_chat: Questa chat della riunione non è disponibile
     invite_failed: Impossibile aggiungere questa persona
+    merge_failed: "Impossibile unire le chiamate. Riprova."
     no_peer: Questa chiamata non può essere estesa
     missed: Chiamata persa
     not_found: Impossibile trovare questa riunione
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: Metti in evidenza per tutti
     stop_spotlight: Interrompi messa in evidenza
     transfer_menu: Trasferisci...
+    merge_calls: "Unisci chiamate"
+    merging_calls: "Unione delle chiamate..."
     turn_on_incoming_video: Attiva video in arrivo
     unpin: Non fissare più
     whiteboard: Lavagna

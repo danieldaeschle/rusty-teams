@@ -645,6 +645,7 @@ calls:
     delete_read_only: 読み取り専用モードでは会議を削除できません。
     no_meeting_chat: この会議チャットは利用できません
     invite_failed: このユーザーを追加できませんでした
+    merge_failed: "通話を統合できませんでした。もう一度お試しください。"
     no_peer: この通話は拡張できません
     missed: 不在着信
     not_found: その会議が見つかりませんでした
@@ -1092,6 +1093,8 @@ calls:
     spotlight_all: "全員に対してスポットライトを設定"
     stop_spotlight: "スポットライトを終了"
     transfer_menu: "転送..."
+    merge_calls: "通話を統合"
+    merging_calls: "通話を統合中..."
     turn_on_incoming_video: "受信ビデオをオンにする"
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
