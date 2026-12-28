@@ -152,6 +152,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
+            tr("settings.devices.incoming_noise"),
             tr("calls.chrome.music_mode"),
             tr("calls.prejoin.camera"),
             tr("calls.prejoin.background"),
@@ -579,6 +580,7 @@ mod tests {
             SettingsSection::Devices => &[
                 "settings.devices.auto_gain",
                 "settings.devices.noise_suppression",
+                "settings.devices.incoming_noise",
                 "calls.chrome.music_mode",
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,

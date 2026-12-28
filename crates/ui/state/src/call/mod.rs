@@ -7,6 +7,7 @@ pub mod end_actions;
 pub mod features;
 pub mod headset_buttons;
 pub mod history;
+pub mod incoming_noise;
 pub mod join;
 pub mod launcher;
 pub mod list;

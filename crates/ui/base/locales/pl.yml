@@ -100,6 +100,8 @@ settings:
     headset_buttons_detail: "Przycisk wyciszenia zestawu słuchawkowego USB wycisza połączenie. Wyłącz, jeśli stan połączenia i zestawu się różni"
     noise_suppression: "Tłumienie szumów"
     noise_suppression_detail: "Usuwa szum tła z mikrofonu"
+    incoming_noise: "Tłumienie szumów u innych osób"
+    incoming_noise_detail: "Usuwa szum tła z głosów, które słyszysz. Muzyka i udostępniany dźwięk komputera brzmią z nim gorzej"
     off_in_music_mode: "Wyłączone, gdy tryb muzyki jest włączony"
     auto_framing: "Automatyczne kadrowanie"
     camera_in_use: "Kamera jest używana przez połączenie"

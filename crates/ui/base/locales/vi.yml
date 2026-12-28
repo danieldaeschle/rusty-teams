@@ -100,6 +100,8 @@ settings:
     headset_buttons_detail: "Nút tắt tiếng của tai nghe USB sẽ tắt tiếng cuộc gọi. Hãy tắt nếu cuộc gọi và tai nghe không khớp nhau"
     noise_suppression: "Khử tiếng ồn"
     noise_suppression_detail: "Loại bỏ tiếng ồn xung quanh khỏi micrô của bạn"
+    incoming_noise: "Khử tiếng ồn cho người khác"
+    incoming_noise_detail: "Loại bỏ tạp âm nền khỏi giọng nói bạn nghe. Nhạc và âm thanh máy tính được chia sẻ sẽ kém hơn"
     off_in_music_mode: "Tắt khi chế độ âm nhạc đang bật"
     auto_framing: "Tự động căn khung hình"
     camera_in_use: "Cuộc gọi đang dùng camera"
