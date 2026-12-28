@@ -1062,7 +1062,9 @@ impl McpView {
                 column
                     .child(caption(tr("settings.mcp.recent_sends")))
                     .children(recent.into_iter().map(|(writer, paths)| {
-                        note_box(v_flex().child(writer).children(paths), 0.)
+                        // The number of a connection tells the user nothing.
+                        let session = (!writer.starts_with("connection:")).then_some(writer);
+                        note_box(v_flex().children(session).children(paths), 0.)
                     }))
             })
     }
