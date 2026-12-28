@@ -95,8 +95,8 @@ pub enum TaskResponse {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskContinue {
     pub title: Option<String>,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
+    pub width: Option<DialogLength>,
+    pub height: Option<DialogLength>,
     pub content: TaskContent,
 }
 
@@ -399,9 +399,52 @@ fn parse_task(task: &Value) -> InvokeResponse {
     }
 }
 
-fn dimension(value: Option<&Value>) -> Option<u32> {
-    let pixels = value?.as_u64()?;
-    u32::try_from(pixels).ok().filter(|pixels| *pixels > 0)
+/// A dialog's width or height as the app asked: pixels, or a share of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogLength {
+    Pixels(u32),
+    Small,
+    Medium,
+    Large,
+}
+
+impl DialogLength {
+    /// Teams: small, medium and large take 20, 50 and 60 percent of the window's width.
+    pub fn width_in(self, window: f32) -> f32 {
+        self.resolve(window, [0.2, 0.5, 0.6])
+    }
+
+    /// Teams: small, medium and large take 20, 50 and 66 percent of the window's height.
+    pub fn height_in(self, window: f32) -> f32 {
+        self.resolve(window, [0.2, 0.5, 0.66])
+    }
+
+    fn resolve(self, window: f32, shares: [f32; 3]) -> f32 {
+        match self {
+            DialogLength::Pixels(pixels) => pixels as f32,
+            DialogLength::Small => (window * shares[0]).round(),
+            DialogLength::Medium => (window * shares[1]).round(),
+            DialogLength::Large => (window * shares[2]).round(),
+        }
+    }
+}
+
+fn dimension(value: Option<&Value>) -> Option<DialogLength> {
+    match value? {
+        Value::String(size) => match size.to_ascii_lowercase().as_str() {
+            "small" => Some(DialogLength::Small),
+            "medium" => Some(DialogLength::Medium),
+            "large" => Some(DialogLength::Large),
+            _ => None,
+        },
+        value => {
+            let pixels = value.as_u64()?;
+            u32::try_from(pixels)
+                .ok()
+                .filter(|pixels| *pixels > 0)
+                .map(DialogLength::Pixels)
+        }
+    }
 }
 
 fn card_content(card: &Value) -> Value {
@@ -819,8 +862,8 @@ mod tests {
             response,
             InvokeResponse::Task(TaskResponse::Continue(TaskContinue {
                 title: Some("Settings".into()),
-                width: Some(620),
-                height: Some(380),
+                width: Some(DialogLength::Pixels(620)),
+                height: Some(DialogLength::Pixels(380)),
                 content: TaskContent::Url {
                     url: "https://bot.example/task".into(),
                     fallback_url: Some("https://bot.example/fallback".into()),
@@ -845,6 +888,31 @@ mod tests {
             TaskContent::Card(json!({"type": "AdaptiveCard"}))
         );
         assert_eq!(task.width, None);
+    }
+
+    #[test]
+    fn a_task_may_ask_for_a_preset_size() {
+        let response = parse_invoke_response(&json!({
+            "task": {"type": "continue", "value": {
+                "width": "medium", "height": "Large", "url": "https://bot.example/task"
+            }}
+        }));
+        let InvokeResponse::Task(TaskResponse::Continue(task)) = response else {
+            panic!("expected a continue task");
+        };
+        assert_eq!(task.width, Some(DialogLength::Medium));
+        assert_eq!(task.height, Some(DialogLength::Large));
+    }
+
+    #[test]
+    fn preset_sizes_take_the_teams_share_of_the_window() {
+        assert_eq!(DialogLength::Small.width_in(1000.), 200.);
+        assert_eq!(DialogLength::Medium.width_in(1000.), 500.);
+        assert_eq!(DialogLength::Large.width_in(1000.), 600.);
+        assert_eq!(DialogLength::Small.height_in(1000.), 200.);
+        assert_eq!(DialogLength::Medium.height_in(1000.), 500.);
+        assert_eq!(DialogLength::Large.height_in(1000.), 660.);
+        assert_eq!(DialogLength::Pixels(420).width_in(1000.), 420.);
     }
 
     #[test]

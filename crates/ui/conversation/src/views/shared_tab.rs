@@ -23,7 +23,7 @@ use teams_core::{
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
-use app_base::office_files::OfficeFile;
+use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
@@ -74,6 +74,7 @@ pub enum SharedCommand {
     OpenInBrowser(usize, u64),
     Download(usize, u64),
     DownloadFolder(usize, u64),
+    VersionHistory(usize, u64),
     AccessOverview(usize, u64),
     CloseAccessOverview,
     AccessTab(AccessTab),
@@ -450,11 +451,17 @@ fn library_row_menu(
     } else if folder.is_some() {
         popup
     } else {
-        popup.item(item(
-            tr("text_viewer.download"),
-            IconName::Download,
-            SharedCommand::Download(index, generation),
-        ))
+        popup
+            .item(item(
+                tr("text_viewer.download"),
+                IconName::Download,
+                SharedCommand::Download(index, generation),
+            ))
+            .item(item(
+                tr("shared_tab.version_history"),
+                IconName::Clock,
+                SharedCommand::VersionHistory(index, generation),
+            ))
     };
     let popup = popup.item(item(
         tr("common.copy_link"),

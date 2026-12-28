@@ -1218,6 +1218,22 @@ impl Remote for Handle {
         })
     }
 
+    async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<teams_core::DriveItemVersion> {
+        self.record(format!("resolve version {drive_id}/{item_id} {version_id}"));
+        Ok(teams_core::DriveItemVersion {
+            id: version_id.into(),
+            modified_at: None,
+            modified_by: None,
+            size: Some(2 * graph::DOWNLOAD_CHUNK_BYTES + 3),
+            download_url: Some("https://dl.example/version".into()),
+        })
+    }
+
     async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {
         self.record(format!("resolve item {drive_id}/{item_id}"));
         Ok(SharedFile {

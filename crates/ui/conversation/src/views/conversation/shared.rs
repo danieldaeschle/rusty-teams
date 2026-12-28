@@ -8,13 +8,14 @@ use std::sync::{
 };
 use std::time::Instant;
 
-use app_base::office_files::OfficeFile;
+use crate::office_files::OfficeFile;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
@@ -23,8 +24,8 @@ use store::ChannelTabRecord;
 use teams_core::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
     AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, DriveEntry, DriveFolder,
-    LibraryAccessOverview, PermissionChange, PermissionMutationProof, PermissionMutationRefusal,
-    PermissionMutationResult,
+    DriveItemVersion, LibraryAccessOverview, PermissionChange, PermissionMutationProof,
+    PermissionMutationRefusal, PermissionMutationResult,
 };
 
 use super::ConversationView;
@@ -34,7 +35,7 @@ use crate::app_state::Selection;
 use crate::backend::Engine;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
-    file_card, library_file, library_name_matches, shared_items, sorted_entries,
+    file_card, library_file, library_name_matches, library_version, shared_items, sorted_entries,
     visible_library_indices,
 };
 use crate::documents::open_preferred_in_app;
@@ -839,6 +840,33 @@ impl ConversationView {
         self.activate_file(conversation_id, LIBRARY_KEY, file_card(entry), source, cx);
     }
 
+    fn download_library_version(
+        &mut self,
+        entry: &DriveEntry,
+        earlier: Option<&DriveItemVersion>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.access_overview_active(cx) {
+            return;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(version) = earlier else {
+            self.download_library_entry(&conversation_id, entry, cx);
+            return;
+        };
+        let (card, file) = library_version(entry, version);
+        let key = format!("{LIBRARY_KEY}/{}", version.id);
+        self.activate_file(
+            &conversation_id,
+            &key,
+            card,
+            DownloadSource::Library(file),
+            cx,
+        );
+    }
+
     fn current_library_generation(&self, generation: u64) -> bool {
         self.shared.scope == SharedScope::Library
             && self.shared_active()
@@ -1210,6 +1238,9 @@ impl ConversationView {
                 if let Some(entry) = self.library_entry(index, generation) {
                     self.download_library_entry(&conversation_id, &entry, cx);
                 }
+            }
+            SharedCommand::VersionHistory(index, generation) => {
+                self.open_version_history(index, generation, window, cx);
             }
             SharedCommand::DownloadFolder(index, generation) => {
                 self.download_folder_archive(index, generation, cx);
@@ -4025,6 +4056,413 @@ fn open_new_link_dialog(
     first_input.update(cx, |input, cx| input.focus(window, cx));
 }
 
+impl ConversationView {
+    fn open_version_history(
+        &mut self,
+        index: usize,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.access_overview_active(cx) || window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        if entry.is_folder() {
+            return;
+        }
+        let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
+            return;
+        };
+        let can_restore = self.library_mutation_allowed(cx) && entry.can_modify_in(&folder);
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+
+        let view = cx.entity();
+        if demo {
+            let versions = self.demo_library.item_versions(&folder.item_id, &entry.id);
+            let dialog = cx.new(|_| VersionHistoryDialog {
+                view,
+                folder,
+                entry: entry.clone(),
+                can_restore,
+                loading: false,
+                versions: Ok(versions),
+            });
+            open_version_history_dialog(dialog, entry, window, cx);
+            return;
+        }
+
+        let Some(engine) = engine else {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("conversation.notice.not_connected"), None, cx)
+            });
+            return;
+        };
+
+        let dialog = cx.new(|_| VersionHistoryDialog {
+            view,
+            folder,
+            entry: entry.clone(),
+            can_restore,
+            loading: true,
+            versions: Ok(Vec::new()),
+        });
+        open_version_history_dialog(dialog.clone(), entry.clone(), window, cx);
+
+        let receiver = runtime::spawn(async move { engine.library_item_versions(&entry).await });
+        cx.spawn(async move |_, cx| {
+            let outcome = match receiver.await {
+                Ok(Ok(versions)) => Ok(versions),
+                Ok(Err(error)) => Err(short_error(&error)),
+                Err(_) => Err(tr("shared_tab.change_failed")),
+            };
+            dialog.update(cx, |dialog, cx| {
+                dialog.loading = false;
+                dialog.versions = outcome;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn restore_library_version(
+        &mut self,
+        folder: DriveFolder,
+        entry: DriveEntry,
+        version_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.library_mutation_allowed(cx) || !entry.can_modify_in(&folder) {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("shared_tab.item_changed"), None, cx)
+            });
+            return;
+        }
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        if demo {
+            if self
+                .demo_library
+                .restore_item_version(&folder.item_id, &entry.id, &version_id)
+            {
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        tr_with("shared_tab.version_restored", &[("id", &version_id)]),
+                        None,
+                        cx,
+                    )
+                });
+            } else {
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(tr("shared_tab.change_failed"), None, cx)
+                });
+            }
+            self.load_library(cx);
+            return;
+        }
+
+        let Some(engine) = engine else {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("conversation.notice.not_connected"), None, cx)
+            });
+            return;
+        };
+
+        self.shared.invalidate_library_generation();
+        let operation = self.shared.generation;
+        self.shared.mutation_running = Some(operation);
+        cx.notify();
+
+        let target = folder.clone();
+        let restore_id = version_id.clone();
+        let receiver = runtime::spawn(async move {
+            engine
+                .restore_library_item_version(&target, &entry, &restore_id)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = match receiver.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(library_mutation_error(&error)),
+                Err(_) => Err(tr("shared_tab.change_unconfirmed")),
+            };
+            this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(()) => this.app.update(cx, |state, cx| {
+                        state.raise_notice(
+                            tr_with("shared_tab.version_restored", &[("id", &version_id)]),
+                            None,
+                            cx,
+                        )
+                    }),
+                    Err(reason) => this
+                        .app
+                        .update(cx, |state, cx| state.raise_notice(reason, None, cx)),
+                }
+                if this.shared.finish_mutation(operation, &folder, None)
+                    && this.channel_id().is_some()
+                {
+                    this.load_library(cx);
+                } else {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+struct VersionHistoryDialog {
+    view: Entity<ConversationView>,
+    folder: DriveFolder,
+    entry: DriveEntry,
+    can_restore: bool,
+    loading: bool,
+    versions: Result<Vec<DriveItemVersion>, String>,
+}
+
+impl Render for VersionHistoryDialog {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        if self.loading {
+            return div()
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .child(tr("shared_tab.version_history_loading"))
+                .into_any_element();
+        }
+        let versions = match &self.versions {
+            Ok(versions) => versions,
+            Err(error) => {
+                return div()
+                    .text_size(theme::text_small())
+                    .text_color(theme::red_soft())
+                    .child(error.clone())
+                    .into_any_element();
+            }
+        };
+        if versions.is_empty() {
+            return div()
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .child(tr("shared_tab.version_history_empty"))
+                .into_any_element();
+        }
+
+        let mut list = v_flex()
+            .max_h(px(320.))
+            .overflow_y_scrollbar()
+            .gap_2()
+            .rounded_md()
+            .bg(theme::surface())
+            .p_2();
+
+        for (index, version) in versions.iter().enumerate() {
+            let is_current = index == 0;
+            let mut title = tr_with("shared_tab.version_label", &[("id", &version.id)]);
+            if is_current {
+                title = format!("{title} - {}", tr("shared_tab.version_current"));
+            }
+
+            let mut meta_parts = Vec::new();
+            if let Some(modified) = version.modified_at {
+                meta_parts.push(app_base::format::quote_time_label(modified));
+            }
+            if let Some(actor) = version.modified_by.as_deref()
+                && !actor.is_empty()
+            {
+                meta_parts.push(actor.to_owned());
+            }
+            if let Some(size) = version.size {
+                meta_parts.push(app_base::format::file_size_label(size));
+            }
+            let meta = meta_parts.join(" · ");
+
+            let mut actions = h_flex().gap_1().flex_shrink_0();
+            // The newest version is the file itself, and Graph gives its content only there.
+            let (view, entry) = (self.view.clone(), self.entry.clone());
+            let earlier = (!is_current).then(|| version.clone());
+            actions = actions.child(
+                Button::new(("version-download", index))
+                    .ghost()
+                    .label(tr("shared_tab.version_download"))
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.download_library_version(&entry, earlier.as_ref(), cx)
+                        });
+                    }),
+            );
+            if !is_current && self.can_restore {
+                let (view, folder, entry, version_id) = (
+                    self.view.clone(),
+                    self.folder.clone(),
+                    self.entry.clone(),
+                    version.id.clone(),
+                );
+                actions = actions.child(
+                    Button::new(("version-restore", index))
+                        .ghost()
+                        .label(tr("shared_tab.version_restore"))
+                        .on_click(move |_, window, cx| {
+                            confirm_restore_version(
+                                view.clone(),
+                                folder.clone(),
+                                entry.clone(),
+                                version_id.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                );
+            }
+
+            let mut info = v_flex().min_w_0().flex_1().gap_0p5().child(
+                div()
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::text())
+                    .child(title),
+            );
+            if !meta.is_empty() {
+                info = info.child(
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(meta),
+                );
+            }
+
+            let row = h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .p_2()
+                .rounded_sm()
+                .child(info)
+                .child(actions);
+            list = list.child(row);
+        }
+
+        list.into_any_element()
+    }
+}
+
+fn open_version_history_dialog(
+    dialog_entity: Entity<VersionHistoryDialog>,
+    entry: DriveEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr_with("shared_tab.version_history_title", &[("name", &entry.name)]);
+    let web_url = entry.web_url.clone();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let view = dialog_entity.read(cx).view.clone();
+        let mut footer = DialogFooter::new();
+        if !web_url.is_empty() {
+            let sharepoint_url = web_url.clone();
+            let open_view = view.clone();
+            footer = footer.child(
+                Button::new("version-history-sharepoint")
+                    .ghost()
+                    .label(tr("shared_tab.open_sharepoint"))
+                    .on_click(move |_, _, cx| {
+                        if !open_view.read(cx).access_overview_active(cx) {
+                            app_base::open_link::open_url(cx, &sharepoint_url);
+                        }
+                    }),
+            );
+        }
+        let close_view = view.clone();
+        let okay_view = view.clone();
+        footer = footer.child(
+            Button::new("version-history-close")
+                .label(tr("common.close"))
+                .on_click(move |_, window, cx| {
+                    if !close_view.read(cx).access_overview_active(cx) {
+                        window.close_dialog(cx);
+                    }
+                }),
+        );
+
+        dialog
+            .title(title.clone())
+            .width(px(520.))
+            .child(dialog_entity.clone())
+            .footer(footer)
+            .on_ok(move |_, window, cx| {
+                if okay_view.read(cx).access_overview_active(cx) {
+                    return false;
+                }
+                window.close_dialog(cx);
+                true
+            })
+            .on_cancel(move |_, _, cx| !view.read(cx).access_overview_active(cx))
+    });
+}
+
+fn confirm_restore_version(
+    view: Entity<ConversationView>,
+    folder: DriveFolder,
+    entry: DriveEntry,
+    version_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if view.read(cx).access_overview_active(cx) {
+        return;
+    }
+    let title = tr_with(
+        "shared_tab.version_restore_title",
+        &[("id", &version_id), ("name", &entry.name)],
+    );
+    let body = tr("shared_tab.version_restore_body");
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, folder, entry, version_id) = (
+            view.clone(),
+            folder.clone(),
+            entry.clone(),
+            version_id.clone(),
+        );
+        let cancel_view = view.clone();
+        let escape_view = view.clone();
+        let cancel = Button::new("version-cancel-restore")
+            .label(tr("common.cancel"))
+            .on_click(move |_, window, cx| {
+                if !cancel_view.read(cx).access_overview_active(cx) {
+                    window.close_dialog(cx);
+                }
+            });
+        let confirm = Button::new("version-confirm-restore")
+            .label(tr("shared_tab.version_restore"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                if view.read(cx).access_overview_active(cx) {
+                    return;
+                }
+                window.close_dialog(cx);
+                window.close_dialog(cx);
+                view.update(cx, |view, cx| {
+                    view.restore_library_version(
+                        folder.clone(),
+                        entry.clone(),
+                        version_id.clone(),
+                        cx,
+                    )
+                });
+            });
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+            .on_ok(|_, _, _| false)
+            .on_cancel(move |_, _, cx| !escape_view.read(cx).access_overview_active(cx))
+    });
+}
+
 fn confirm_delete(
     view: Entity<ConversationView>,
     entry: DriveEntry,
@@ -5140,6 +5578,15 @@ mod tests {
                 view.run_shared(SharedCommand::ToggleNewFolder, window, cx);
                 assert!(!view.shared.new_folder_open);
                 window.close_dialog(cx);
+                view.run_shared(
+                    SharedCommand::VersionHistory(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(window.has_active_dialog(cx));
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                window.close_dialog(cx);
                 view.open_name_input(None, window, cx);
                 let input = view.new_folder_input.clone().unwrap();
                 input.update(cx, |input, cx| {
@@ -5156,6 +5603,12 @@ mod tests {
                 let folder = view.shared.path.as_ref().unwrap().current().clone();
                 view.run_shared(SharedCommand::NewDocument(OfficeFile::Word), window, cx);
                 view.run_shared(SharedCommand::NewLink, window, cx);
+                view.run_shared(
+                    SharedCommand::VersionHistory(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                view.open_version_history(index, view.shared.generation, window, cx);
                 assert!(!window.has_active_dialog(cx));
                 assert!(
                     view.demo_library

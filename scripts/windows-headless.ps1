@@ -7,6 +7,7 @@
 #   scroll <handle> <x> <y> <steps>  down, a negative number scrolls up
 #   text <handle> <text>
 #   key <handle> <name>            enter, escape, tab, up, down, left, right, back, delete, home, end
+#   pick <handle> <file>           fills in the name in a file dialog and confirms it
 #   stop <pid>                     only a process started here
 param([Parameter(Mandatory)][string]$Command, [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
 $ErrorActionPreference = 'Stop'
@@ -46,6 +47,7 @@ public static class Headless {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int length);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendDlgItemMessageW(IntPtr dialog, int item, uint message, IntPtr first, string text);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateProcessW(string program, StringBuilder line, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInfo process);
@@ -132,6 +134,15 @@ public static class Headless {
         });
     }
 
+    public static bool Pick(long handle, string path) {
+        return OnDesktop(desktop => {
+            IntPtr dialog = new IntPtr(handle);
+            const int NameField = 0x47C;
+            SendDlgItemMessageW(dialog, NameField, 0x0C, IntPtr.Zero, path);
+            return PostMessageW(dialog, 0x111, new IntPtr(1), IntPtr.Zero);
+        });
+    }
+
     public static bool Post(long handle, uint message, long first, long second) {
         return OnDesktop(desktop => PostMessageW(new IntPtr(handle), message, new IntPtr(first), new IntPtr(second)));
     }
@@ -165,6 +176,7 @@ switch ($Command) {
         $code = $codes[$Rest[1]]; if (-not $code) { throw "unknown key $($Rest[1])" }
         [void][Headless]::Post([long]$Rest[0], 0x100, $code, 1); [void][Headless]::Post([long]$Rest[0], 0x101, $code, 0xC0000001L)
     }
+    'pick' { [void][Headless]::Pick([long]$Rest[0], $Rest[1]) }
     'stop' { if ([Headless]::Windows([int]$Rest[0]).Count -eq 0) { throw 'no window of this process on the test desktop' }; Stop-Process -Id ([int]$Rest[0]) }
     default { throw "unknown command $Command" }
 }

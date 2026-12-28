@@ -29,7 +29,6 @@ pub mod linux_mic_mute;
 mod locale_catalogs;
 pub mod month_grid;
 pub mod native_dumps;
-pub mod office_files;
 pub mod open_link;
 pub mod orgs;
 pub mod os_version;

@@ -297,6 +297,8 @@ impl LoadedOrgs {
             previous.update(cx, |state, cx| {
                 state.set_shown(false, cx);
                 state.close_document(cx);
+                // The dialog's page is drawn over the window, so it may not outlive its org there.
+                state.close_url_dialog(cx);
                 cx.notify();
             });
             target.update(cx, |state, cx| {

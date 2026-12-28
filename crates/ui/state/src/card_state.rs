@@ -30,8 +30,8 @@ pub struct TaskDialogState {
     pub title: String,
     pub card: AdaptiveCard,
     pub scope: CardScope,
-    pub width: u32,
-    pub height: u32,
+    pub width: chatsvc::DialogLength,
+    pub height: chatsvc::DialogLength,
     /// The app and bot that opened the dialog; its actions go to them.
     pub recipient: Option<(teams_core::ChatApp, String)>,
 }

@@ -31,7 +31,7 @@ const MEDIA_ORIGINS: [&str; 3] = [
     "https://teams.live.com/",
 ];
 const BASE_DPI: u32 = 96;
-const VIRTUAL_KEY_ESCAPE: u32 = 0x1B;
+pub(crate) const VIRTUAL_KEY_ESCAPE: u32 = 0x1B;
 const PAGE_HEADERS: windows::core::PCWSTR = w!(
     "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: frame-src https:; object-src 'none'; base-uri 'none'"
 );
@@ -317,7 +317,7 @@ fn attach(
     }
     match page.mode {
         DialogMode::Hosted => {
-            serve_host_page(&webview, environment, &page)?;
+            serve_page(&webview, environment, &page.url, &page.html)?;
             let page_url = page.url.clone();
             forward_messages(&webview, id, move |source| source == page_url)?;
             block_app_launch(&webview)?;
@@ -344,12 +344,14 @@ fn attach(
     Ok(())
 }
 
-fn serve_host_page(
+/// Answers the request for `url` with `html`, so an app dialog's host page needs no server.
+pub(crate) fn serve_page(
     webview: &ICoreWebView2,
     environment: &ICoreWebView2Environment,
-    page: &HostPage,
+    url: &str,
+    html: &str,
 ) -> windows::core::Result<()> {
-    let filter = HSTRING::from(page.url.as_str());
+    let filter = HSTRING::from(url);
     unsafe {
         match webview.cast::<ICoreWebView2_22>() {
             Ok(webview) => webview.AddWebResourceRequestedFilterWithRequestSourceKinds(
@@ -364,7 +366,7 @@ fn serve_host_page(
         }
     }
     let environment = environment.clone();
-    let (url, html) = (page.url.clone(), page.html.clone());
+    let (url, html) = (url.to_owned(), html.to_owned());
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else {
             return Ok(());

@@ -808,7 +808,7 @@ impl ConversationView {
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
-            importance: Default::default(),
+            importance: record.importance,
             share_in_main: false,
         };
         self.show_main_composer(cx);
@@ -876,6 +876,7 @@ impl ConversationView {
             self.begin_edit(&key, window, cx);
         }
     }
+
     pub(super) fn send_edit(
         &mut self,
         outgoing: Outgoing,
@@ -913,13 +914,22 @@ impl ConversationView {
             .as_ref()
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
+        let mut added = outgoing.extras();
+        added.importance = (original.as_ref())
+            .filter(|record| proposal_id.is_none() && record.importance != outgoing.importance)
+            .map(|_| outgoing.importance.graph_value());
         let text_html = outgoing.html();
         if (proposal_id.is_none() || mode.demo)
             && let Some(mut record) = original.clone()
         {
-            record.body_html = preserved.wrap_body_html(&text_html);
+            // A new picture shows once Teams has it.
+            record.body_html = preserved.wrap_body_html(&without_new_images(&text_html));
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
+            if proposal_id.is_none() {
+                record.importance = outgoing.importance;
+                teams_core::add_files(&mut record, &added.files);
+            }
             let _ = store.upsert_messages(std::slice::from_ref(&record));
             if record.subject.is_none() {
                 let _ = store.clear_message_subject(&conversation_id, &record.message_id);
@@ -965,12 +975,13 @@ impl ConversationView {
                         .map_err(|error| short_error(&error));
                 }
                 engine
-                    .edit_post_html(
+                    .edit_post_with(
                         &conversation_id,
                         &edit.message_id,
                         &text_html,
                         &mentions,
                         subject.as_deref(),
+                        &added,
                     )
                     .await
                     .map_err(|error| short_error(&error))
@@ -1133,6 +1144,17 @@ fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String
         Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
         None => stored,
     }
+}
+
+fn without_new_images(html: &str) -> String {
+    let mut rest = html;
+    let mut kept = String::with_capacity(html.len());
+    while let Some((before, after)) = rest.split_once("<img src=\"../hostedContents/") {
+        kept.push_str(before);
+        rest = after.split_once('>').map_or("", |(_, after)| after);
+    }
+    kept.push_str(rest);
+    kept
 }
 
 fn personal_edit_html(

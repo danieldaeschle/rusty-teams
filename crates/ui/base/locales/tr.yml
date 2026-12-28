@@ -2358,15 +2358,16 @@ composer:
     adjust_confident: Kendinden emin
     adjust_enthusiastic: Coşkulu
     adjust_longer: Daha uzun
+    adjust_length: "Uzunluk"
     adjust_professional: Profesyonel
+    adjust_tone: "Üslup"
+    ai_generated: "Yapay zekâ üretti"
     button: Copilot ile yaz
-    custom: Özelleştirilmiş
-    custom_placeholder: Nasıl ayarlanacağını anlatın, ör. daha samimi görünsün
+    custom_placeholder: "Neyin değişmesi gerektiğini yazın"
     disclaimer: Yapay zekâ tarafından oluşturulan içerik yanlış olabilir
     empty: Önce bir ileti yazın, ardından %{name} yeniden yazsın.
     failed: "%{name} bunu yeniden yazamadı:"
-    proofread: "Yazımı denetle"
-    replace: Değiştir
+    proofread: "Yazım ve dil bilgisini düzelt"
     rewrite: Yeniden yaz
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.
     text_only: "%{name} yalnızca metni yeniden yazar. Önce resimleri ve tabloları iletiden çıkarın."
@@ -3278,6 +3279,17 @@ shared_tab:
   copied_count: "Kopyalandı: %{count}"
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
   transfer_items: "%{count} öğe"
+  version_history: "Sürüm geçmişi"
+  version_history_title: "Sürüm geçmişi: %{name}"
+  version_history_loading: "Sürümler yükleniyor..."
+  version_history_empty: "Önceki sürüm bulunamadı."
+  version_label: "Sürüm %{id}"
+  version_current: "Geçerli"
+  version_download: "İndir"
+  version_restore: "Geri yükle"
+  version_restore_title: "\"%{name}\" dosyasının %{id} sürümü geri yüklensin mi?"
+  version_restore_body: "Bu işlem, seçilen sürümün içeriğiyle yeni bir geçerli sürüm oluşturur."
+  version_restored: "%{id} sürümü geri yüklendi."
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"
