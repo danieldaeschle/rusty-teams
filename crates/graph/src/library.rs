@@ -519,18 +519,22 @@ impl Graph {
                 Method::Post,
                 &urls::folder_create(&parent.drive_id, &parent.item_id),
                 &Scope::graph(FILES_SCOPE),
-                Some(json!({
-                    "name": name,
-                    "folder": {},
-                    "@microsoft.graph.conflictBehavior":
-                        if rename_on_conflict { "rename" } else { "fail" },
-                })),
+                Some(new_folder(name, rename_on_conflict)),
             )
             .await?;
         let mut entry: DriveEntry = serde_json::from_value(answer.body)?;
         entry.fill_missing_drive_id(&parent.drive_id);
         Ok(entry)
     }
+}
+
+/// <https://learn.microsoft.com/graph/api/driveitem-post-children>
+fn new_folder(name: &str, rename_on_conflict: bool) -> serde_json::Value {
+    json!({
+        "name": name,
+        "folder": {},
+        "@microsoft.graph.conflictBehavior": if rename_on_conflict { "rename" } else { "fail" },
+    })
 }
 
 #[cfg(test)]
@@ -556,6 +560,20 @@ mod tests {
         }))
         .unwrap();
         (parent, entry)
+    }
+
+    #[test]
+    fn a_new_folder_never_replaces_one_of_the_same_name() {
+        for (rename, behavior) in [(true, "rename"), (false, "fail")] {
+            assert_eq!(
+                new_folder("Specs", rename),
+                json!({
+                    "name": "Specs",
+                    "folder": {},
+                    "@microsoft.graph.conflictBehavior": behavior
+                })
+            );
+        }
     }
 
     struct MutationTab(session::TabControl);

@@ -2557,6 +2557,7 @@ impl ConversationView {
                 continue;
             };
             let Some(parent) = targets.get(above).cloned() else {
+                missing += 1;
                 continue;
             };
             match Self::folder_in(this, engine.clone(), demo, &parent, name, cx).await {
@@ -2564,6 +2565,7 @@ impl ConversationView {
                     targets.insert(below, created);
                 }
                 Err(reason) => {
+                    missing += 1;
                     problem.get_or_insert(reason);
                 }
             }
