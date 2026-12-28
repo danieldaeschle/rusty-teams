@@ -834,7 +834,7 @@ fn bubble_meta(
                 theme::accent_text(),
             ))
         })
-        .child(row.time.clone())
+        .child(time_with_day(row))
         .when(own && row.delivery == Delivery::Sending, |meta| {
             meta.child(symbol("schedule", META_CHECK_SIZE, tint))
         })
@@ -946,7 +946,10 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
 }
 
 fn meta_room(row: &MessageRow, own: bool, saved: bool, reminder: bool) -> usize {
-    let mut width = 12. + row.time.chars().count() as f32 * 6.;
+    let time_width: f32 = (time_with_day(row).chars())
+        .map(|letter| if letter.is_ascii() { 6. } else { META_SIZE })
+        .sum();
+    let mut width = 12. + time_width;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
     }
@@ -1040,15 +1043,12 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
     row.author.clone()
 }
 
-fn group_day(row: &MessageRow) -> Option<Div> {
-    let day = row.group_day.clone().filter(|_| !row.series.has_prev)?;
-    Some(
-        div()
-            .flex_none()
-            .text_size(theme::text_small())
-            .text_color(theme::text_muted())
-            .child(day),
-    )
+/// The time inside the bubble. The first message of a group from a past day names its day too.
+fn time_with_day(row: &MessageRow) -> String {
+    match row.group_day.as_ref().filter(|_| !row.series.has_prev) {
+        Some(day) => format!("{day} {}", row.time),
+        None => row.time.clone(),
+    }
 }
 
 fn left_row(
@@ -1085,21 +1085,16 @@ fn left_row(
         .items_start();
     if first {
         column = column.child(
-            h_flex()
-                .gap(px(8.))
-                .items_baseline()
-                .pl(px(2.))
-                .child(
-                    opens_profile(
-                        div().id(ElementId::Name(format!("author-{index}").into())),
-                        profile_user,
-                    )
-                    .text_size(theme::text_small())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_soft())
-                    .child(author.clone()),
+            h_flex().gap(px(8.)).items_baseline().pl(px(2.)).child(
+                opens_profile(
+                    div().id(ElementId::Name(format!("author-{index}").into())),
+                    profile_user,
                 )
-                .children(group_day(row)),
+                .text_size(theme::text_small())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_soft())
+                .child(author.clone()),
+            ),
         );
     }
     column = column.children(under_author);
@@ -1159,7 +1154,6 @@ fn own_row(
     let reaction_proposal = extras.reaction_proposal.take();
     let under_author = extras.under_author.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
-    column = column.children(group_day(row));
     column = column.children(under_author);
     let (max_width, table_layouts) =
         bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
@@ -1409,7 +1403,7 @@ mod density_tests {
     }
 
     #[test]
-    fn compact_own_display_author_resolves_unknown_and_pending_to_me() {
+    fn a_row_names_its_author_and_its_day() {
         use super::display_author;
         use crate::data::{Directory, Person};
         use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
@@ -1461,6 +1455,12 @@ mod density_tests {
             translation: None,
             call: None,
         };
+
+        let mut past = base.clone();
+        past.group_day = Some("Wed".to_owned());
+        assert_eq!(super::time_with_day(&past), "Wed 09:00");
+        past.series.has_prev = true;
+        assert_eq!(super::time_with_day(&past), "09:00", "once per group");
         assert_eq!(display_author(&base, &directory), "Dana Demo");
 
         let sending = MessageRow {
