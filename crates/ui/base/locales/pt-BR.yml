@@ -959,6 +959,7 @@ calls:
     you_unavailable: "Você não está disponível"
     rooms_series_hint: "A disponibilidade é da primeira reunião. Uma sala pode recusar uma série sem data de término."
     rooms_not_booked: "Reunião criada, mas nenhum calendário do Outlook a salvou, então as salas podem não estar reservadas. %{url}"
+    options_not_set: "Não foi possível definir todas as opções da reunião. Abra a reunião para verificá-las."
     optional_people: "Participantes opcionais"
     add_optional: "Adicionar participante opcional"
     reminder: "Lembrete"
@@ -1203,6 +1204,7 @@ calls:
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat da reunião"
     choice:
+      default: "Padrão"
       everyone: "Todos"
       in_meeting_only: "Somente durante a reunião"
       off: "Desativado"
@@ -1728,6 +1730,7 @@ sidebar:
   delete_section_title: "Excluir seção \"%{name}\"?"
   delete_section_detail: Os chats nela voltarão para Chats.
   new_channel: Novo canal
+  create_team: "Criar equipe"
   join_team: "Ingressar em uma equipe"
   new_message: Nova mensagem
   new_items: Novos itens
@@ -2837,6 +2840,21 @@ card:
   more_actions: "Mais ações"
   not_supported: "Sem suporte neste aplicativo"
   add_app_unavailable: "Não há suporte para adicionar aplicativos"
+team_dialog:
+  creating: "Criando a equipe..."
+  title: "Criar uma equipe"
+  name: "Nome da equipe"
+  name_placeholder: "Dê um nome à sua equipe"
+  kind: "Que tipo de equipe será esta?"
+  private: "Privada: as pessoas precisam de permissão para entrar"
+  public: "Pública: qualquer pessoa da organização pode entrar"
+  name_length: "O nome da equipe pode ter até 256 caracteres."
+  name_link: "Links não são permitidos no nome da equipe"
+  failed: "Ocorreu um problema ao criar sua equipe. Tente novamente."
+  not_allowed: "Você não tem permissão para criar uma equipe"
+  name_refused: "Não foi possível criar a equipe com o nome escolhido. Tente novamente com outro nome."
+  limit_reached: "A equipe não foi criada porque você já atingiu o limite de equipes permitidas."
+  created_soon: "A equipe %{team} foi criada. Ela aparecerá na lista em breve."
 channel_dialog:
   channel_name: "Nome do canal"
   choose_type: "Escolher um tipo de canal"

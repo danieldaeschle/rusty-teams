@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use calling::OptionPicks;
 use chatsvc::{Attendee, CalDavEventDraft, CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
 use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
@@ -102,27 +103,57 @@ pub struct CreatedAcrossTargets {
     pub warning: Option<String>,
 }
 
+/// Sets the picked Teams options of a meeting that was just created, and says so when it could
+/// not. That is a warning and not an error: a second Send would create the meeting again.
+async fn options_warning(
+    launcher: &CallLauncher,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+    picks: &OptionPicks,
+) -> Option<String> {
+    if picks.is_empty() {
+        return None;
+    }
+    let error = launcher
+        .set_new_meeting_options(event_id, join_url, picks)
+        .await
+        .err()?;
+    crate::diagnostics::record(format!("meeting created without its options: {error}"));
+    Some(app_base::ui_locale::tr("calls.meeting.options_not_set"))
+}
+
+fn joined_notices(notices: impl IntoIterator<Item = String>) -> Option<String> {
+    notices
+        .into_iter()
+        .reduce(|all, notice| format!("{all} {notice}"))
+}
+
 pub async fn create_across_targets(
     launcher: Arc<CallLauncher>,
-    draft: MeetingDraft,
+    mut draft: MeetingDraft,
     mut accounts: CalendarAccounts,
     teams_account: Account,
     store: Arc<Store>,
 ) -> Result<CreatedAcrossTargets, String> {
+    let picks = std::mem::take(&mut draft.meeting_options);
+    let picks = if draft.options.teams_meeting {
+        picks
+    } else {
+        OptionPicks::default()
+    };
     if !needs_join_first(&accounts) {
-        return launcher
-            .create_meeting(draft)
-            .await
-            .map(|event| CreatedAcrossTargets {
-                event,
-                warning: None,
-            });
+        let event = launcher.create_meeting(draft).await?;
+        let join_url = event.join_url.as_deref();
+        let warning = options_warning(&launcher, Some(&event.id), join_url, &picks).await;
+        return Ok(CreatedAcrossTargets { event, warning });
     }
     let event = launcher.resolve_new_event(draft).await?;
     let join_url = match event.options.teams_meeting {
         true => Some(launcher.create_meet_now(&event.subject).await?),
         false => None,
     };
+    // Before the invitations, so that nobody finds the meeting with other options.
+    let options_notice = options_warning(&launcher, None, join_url.as_deref(), &picks).await;
     // What the notices call the event by: its link, or its title without one.
     let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
     let targets = create_targets(&accounts);
@@ -168,7 +199,10 @@ pub async fn create_across_targets(
     if !failed.is_empty() {
         crate::diagnostics::record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
-            return Err(nothing_saved_notice(join_url.as_deref(), &failed));
+            let not_saved = nothing_saved_notice(join_url.as_deref(), &failed);
+            return Err(
+                joined_notices([not_saved].into_iter().chain(options_notice)).unwrap_or_default(),
+            );
         }
     }
     let invitations = event.attendees.len() + event.optional_attendees.len() + event.rooms.len();
@@ -177,7 +211,11 @@ pub async fn create_across_targets(
     if invitations_warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
-    let warning = saved_warning(&failed, invitations_warning);
+    let warning = joined_notices(
+        saved_warning(&failed, invitations_warning)
+            .into_iter()
+            .chain(options_notice),
+    );
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
             id: if first_id.is_empty() {
@@ -344,6 +382,13 @@ mod tests {
             create_targets(&accounts)[0].provider,
             CalendarProvider::Outlook
         );
+    }
+
+    #[test]
+    fn notices_are_told_one_after_the_other() {
+        assert_eq!(joined_notices([]), None);
+        let both = joined_notices(["No rooms.".to_owned(), "No options.".to_owned()]);
+        assert_eq!(both.as_deref(), Some("No rooms. No options."));
     }
 
     #[test]

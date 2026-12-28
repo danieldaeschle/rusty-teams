@@ -610,6 +610,7 @@ calls:
     room_unavailable: "Niet beschikbaar"
     rooms_series_hint: "De beschikbaarheid geldt voor de eerste vergadering. Een ruimte kan een reeks zonder einddatum weigeren."
     rooms_not_booked: "Vergadering gemaakt, maar in geen enkele Outlook-agenda opgeslagen. De ruimten zijn daarom mogelijk niet gereserveerd. %{url}"
+    options_not_set: "Niet alle opties van de vergadering konden worden ingesteld. Open de vergadering om ze te controleren."
     err_repeat_until: "De reeks kan niet eindigen voor de eerste vergadering."
     recurring: "Terugkerend"
     repeat_every: "Interval"
