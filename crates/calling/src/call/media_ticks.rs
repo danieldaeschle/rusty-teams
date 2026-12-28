@@ -870,6 +870,8 @@ async fn send_restart_offer(
         return Ok(());
     }
     s.current.gathered.restart(&s.current.peer);
+    // The new route has to show first that it carries more.
+    s.voice_bitrate = Default::default();
     let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
