@@ -2014,6 +2014,7 @@ conversation:
     threads: "Цепочки"
     new: "Новая цепочка"
     send_to: "Отправить в: только цепочка"
+    send_to_both: "Отправить в: цепочка и чат"
     close: "Закрыть цепочку"
   header:
     back_to_channel: Назад к каналу

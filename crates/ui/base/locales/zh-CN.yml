@@ -2014,6 +2014,7 @@ conversation:
     threads: "会话"
     new: "新会话"
     send_to: "发送到：仅会话"
+    send_to_both: "发送到：会话和聊天"
     close: "关闭会话"
   header:
     back_to_channel: 返回频道

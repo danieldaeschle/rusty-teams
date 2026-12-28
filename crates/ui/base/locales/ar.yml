@@ -2014,6 +2014,7 @@ conversation:
     threads: "الخيوط"
     new: "خيط جديد"
     send_to: "إرسال إلى: الخيط فقط"
+    send_to_both: "إرسال إلى: الخيط والدردشة"
     close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة

@@ -62,6 +62,8 @@ struct Payload {
     importance: Option<String>,
     #[serde(default)]
     banner: Option<String>,
+    #[serde(default)]
+    share_in_main: bool,
 }
 
 pub struct StoredOutgoing {
@@ -126,6 +128,7 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         }),
         importance: outgoing.importance.stored().map(str::to_owned),
         banner: outgoing.banner.as_ref().map(AnnouncementBanner::content),
+        share_in_main: outgoing.share_in_main,
     })
     .ok()
 }
@@ -163,6 +166,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         preview,
         importance,
         banner,
+        share_in_main,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
     let images = objects
@@ -191,6 +195,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         }),
         importance: MessageImportance::from_stored(importance.as_deref()),
         banner: banner.as_deref().and_then(AnnouncementBanner::parse),
+        share_in_main,
     })
 }
 
@@ -254,6 +259,7 @@ mod tests {
                 title: "Ship it".to_owned(),
                 background: teams_core::BannerBackground::Color("rose".to_owned()),
             }),
+            share_in_main: false,
         }
     }
 
@@ -297,6 +303,26 @@ mod tests {
             decode(&plain.payload, &plain.images).unwrap().importance,
             MessageImportance::Normal
         );
+    }
+
+    #[test]
+    fn a_reply_to_thread_and_chat_stays_one_in_the_outbox() {
+        let shares = |outgoing: &Outgoing, drop_key: bool| {
+            let mut payload: serde_json::Value =
+                serde_json::from_str(&encode(outgoing).unwrap().payload).unwrap();
+            if drop_key {
+                payload.as_object_mut().unwrap().remove("share_in_main");
+            }
+            let decoded = decode(&payload.to_string(), &[]).unwrap();
+            decoded.extras().share_in_main
+        };
+        let both = Outgoing {
+            share_in_main: true,
+            ..outgoing()
+        };
+        assert!(shares(&both, false));
+        assert!(!shares(&outgoing(), false));
+        assert!(!shares(&both, true), "stored by an older version");
     }
 
     #[test]

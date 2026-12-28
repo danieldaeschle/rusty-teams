@@ -2014,6 +2014,7 @@ conversation:
     threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
+    send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön

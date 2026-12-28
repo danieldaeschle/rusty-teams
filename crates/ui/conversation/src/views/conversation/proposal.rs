@@ -873,6 +873,7 @@ mod tests {
                         title: title.into(),
                         background: BannerBackground::Color(String::new()),
                     }),
+                    share_in_main: false,
                 };
                 let composer = view.composer.clone();
                 composer.update(cx, |composer, cx| {

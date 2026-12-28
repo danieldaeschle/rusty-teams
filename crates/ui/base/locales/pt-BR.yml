@@ -2014,6 +2014,7 @@ conversation:
     threads: "Threads"
     new: "Novo thread"
     send_to: "Enviar para: somente o thread"
+    send_to_both: "Enviar para: thread e chat"
     close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"

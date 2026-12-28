@@ -2014,6 +2014,7 @@ conversation:
     threads: "Гілки"
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
+    send_to_both: "Надіслати до: гілка та чат"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу

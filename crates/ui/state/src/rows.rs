@@ -232,6 +232,8 @@ pub struct MessageRow {
     pub voice_notes: Vec<VoiceNote>,
     /// The replies below this message in a chat with threads.
     pub thread: Option<Box<ThreadSummary>>,
+    /// The thread of a reply that was sent to the chat as well.
+    pub replied_in: Option<Box<RepliedIn>>,
     pub link_preview: Option<LinkPreview>,
     pub meeting_link: Option<String>,
     pub adaptive_cards: Vec<AdaptiveCard>,
@@ -334,6 +336,7 @@ fn continues_series(previous: &MessageRow, next: &MessageRow) -> bool {
         && next.call.is_none()
         && next.day_header.is_none()
         && !next.new_marker
+        && next.replied_in.is_none()
         && sender_key(previous) == sender_key(next)
         && next.created_at - previous.created_at < Duration::minutes(SERIES_GAP_MINUTES)
         && next.created_at >= previous.created_at
@@ -986,6 +989,7 @@ fn event_row(
         files: Vec::new(),
         voice_notes: Vec::new(),
         thread: None,
+        replied_in: None,
         link_preview: None,
         meeting_link: None,
         adaptive_cards: Vec::new(),
@@ -1163,6 +1167,7 @@ fn message_row_with(
         files: files_from_attachments(&parsed_attachments),
         voice_notes: voice_notes(&parsed_attachments),
         thread: None,
+        replied_in: None,
         link_preview: link_preview_with_attachments(record, &parsed_attachments),
         meeting_link: (!record.deleted)
             .then(|| meeting_link_in_html(&record.body_html))
@@ -1222,8 +1227,14 @@ pub fn flat_rows(records: &[MessageRecord], context: &RowContext, has_older: boo
 }
 
 /// A chat: a reply in a thread is out of sight, and the message it answers carries a summary. A
-/// reply whose message is not loaded stays in the chat, so that nothing gets lost.
-pub fn chat_rows(records: &[MessageRecord], context: &RowContext, has_older: bool) -> Vec<Row> {
+/// reply whose message is not loaded stays in the chat, so that nothing gets lost. A reply that was
+/// sent to the chat as well (`shared`, by message id) stands in both places.
+pub fn chat_rows(
+    records: &[MessageRecord],
+    shared: &HashSet<String>,
+    context: &RowContext,
+    has_older: bool,
+) -> Vec<Row> {
     if records.iter().all(|record| record.reply_to_id.is_none()) {
         return flat_rows(records, context, has_older);
     }
@@ -1240,19 +1251,32 @@ pub fn chat_rows(records: &[MessageRecord], context: &RowContext, has_older: boo
             .as_deref()
             .filter(|root| roots.contains(root))
         {
-            Some(root_id) => threads.entry(root_id).or_default().push(record),
+            Some(root_id) => {
+                threads.entry(root_id).or_default().push(record);
+                if !record.deleted && shared.contains(&record.message_id) {
+                    shown.push(record.clone());
+                }
+            }
             None => shown.push(record.clone()),
         }
     }
     let mut rows = flat_rows(&shown, context, has_older);
     for row in &mut rows {
-        if let Row::Message(message) = row
-            && let Some(replies) = threads.remove(message.key.as_str())
-        {
+        let Row::Message(message) = row else {
+            continue;
+        };
+        if let Some(replies) = threads.remove(message.key.as_str()) {
             let summary = thread_summary(replies, context);
             message.thread = (summary.reply_count > 0).then(|| Box::new(summary));
         }
+        message.replied_in = message
+            .reply_root
+            .as_deref()
+            .filter(|_| shared.contains(&message.key))
+            .map(|root_id| Box::new(replied_in(root_id, records, context)));
     }
+    // The line "Replied in thread" stands under the name of the author, so it needs one.
+    assign_series(&mut rows);
     rows
 }
 
@@ -1483,6 +1507,17 @@ pub fn thread_list_rows(
     feed_rows(records, context, has_older, order, false, post_row)
 }
 
+fn replied_in(root_id: &str, records: &[MessageRecord], context: &RowContext) -> RepliedIn {
+    RepliedIn {
+        root_id: root_id.to_owned(),
+        preview: records
+            .iter()
+            .find(|root| root.message_id == root_id)
+            .map(|root| thread_preview(root, context))
+            .unwrap_or_default(),
+    }
+}
+
 /// A Threads channel: oldest at the top and the newest at the bottom, like a chat. A post keeps
 /// its replies out of sight and carries a summary of them instead. A reply that was sent to the
 /// channel as well (`shared`, by message id) is a post of its own too, where it was written; it
@@ -1523,14 +1558,7 @@ pub fn thread_channel_rows(
             &timeline,
         );
         if let Some(root_id) = &record.reply_to_id {
-            post.replied_in = Some(RepliedIn {
-                root_id: root_id.clone(),
-                preview: records
-                    .iter()
-                    .find(|root| &root.message_id == root_id)
-                    .map(|root| thread_preview(root, context))
-                    .unwrap_or_default(),
-            });
+            post.replied_in = Some(replied_in(root_id, records, context));
         }
         // After every post written before it; the "load older" row at the top has no time.
         let position = rows
@@ -1809,6 +1837,7 @@ mod tests {
             subject: None,
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 
@@ -2762,7 +2791,7 @@ mod tests {
             reply_by("x2", "a", "Bo", 11),
             reply_by("lost", "not-loaded", "Bo", 12),
         ];
-        let rows = chat_rows(&records, &context(), false);
+        let rows = chat_rows(&records, &HashSet::new(), &context(), false);
         assert_eq!(keys(&rows), ["a", "b", "lost"]);
         let threads: Vec<Option<usize>> = rows
             .iter()
@@ -2776,6 +2805,27 @@ mod tests {
             keys(&thread_rows(&records, "a", &context())),
             ["a", "x1", "x2"]
         );
+    }
+
+    #[test]
+    fn a_reply_sent_to_the_chat_too_stands_in_both_places() {
+        let records = vec![
+            record("a", None, 8, 6),
+            reply_by("x1", "a", "Ada", 9),
+            reply_by("x2", "a", "Ada", 10),
+            MessageRecord {
+                deleted: true,
+                ..reply_by("x3", "a", "Ada", 11)
+            },
+        ];
+        let shared = shared(&["x2", "x3"]);
+        let rows = chat_rows(&records, &shared, &context(), false);
+        assert_eq!(keys(&rows), ["a", "x2"]);
+        let messages: Vec<&MessageRow> = rows.iter().flat_map(Row::messages).collect();
+        assert_eq!(messages[0].thread.as_ref().unwrap().reply_count, 3);
+        assert!(messages[0].replied_in.is_none());
+        assert_eq!(messages[1].replied_in.as_ref().unwrap().root_id, "a");
+        assert!(!messages[1].series.has_prev, "it names its author");
     }
 
     #[test]
@@ -2874,6 +2924,7 @@ mod tests {
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         };
         let mut pending = crate::pending_rows::pending_row(
             "pending-1".into(),

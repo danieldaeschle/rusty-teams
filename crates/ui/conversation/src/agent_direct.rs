@@ -642,6 +642,7 @@ fn send_batch(
                 files: Vec::new(),
                 link_preview: None,
                 importance: Default::default(),
+                share_in_main: false,
             };
             let msg_delivery = Delivery {
                 id: new_outbox_id(),
@@ -939,6 +940,7 @@ fn direct_edit(
         files: Vec::new(),
         link_preview: None,
         importance: Default::default(),
+        share_in_main: false,
     }
     .html();
     (html, mentions)

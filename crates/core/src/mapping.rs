@@ -236,6 +236,7 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
             .importance
             .as_deref()
             .map_or(MessageImportance::Normal, MessageImportance::from_graph),
+        shared_in_main: message.shared_in_main && !deleted,
     })
 }
 
