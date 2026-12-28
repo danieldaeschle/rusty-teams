@@ -490,6 +490,10 @@ pub(super) async fn promote_escalation(
         }
         let old = std::mem::replace(&mut s.current, pending.session);
         s.voice_bitrate = Default::default();
+        s.out_level = Default::default();
+        s.in_level = Default::default();
+        s.tick_out_level = Default::default();
+        s.tick_in_level = Default::default();
         old.peer.close();
         s.restart_requested = false;
         s.restart_attempted = false;
@@ -1775,9 +1779,19 @@ pub(super) async fn on_callback(
                 }
             }
         }
+        Ok(CallEvent::AddParticipantSuccess(_)) if s.merge_pending && !s.bot_pending => {
+            s.merge_pending = false;
+            timeline.record("merge calls", "done");
+            control.send(CallUpdate::MergeResult { succeeded: true });
+        }
         Ok(CallEvent::AddParticipantFailure(body)) => {
             let bot_add = s.bot_pending;
             s.bot_pending = false;
+            if !bot_add && std::mem::take(&mut s.merge_pending) {
+                timeline.record("merge calls failed", outcome_summary(&body));
+                control.send(CallUpdate::MergeResult { succeeded: false });
+                return Ok(DriveStep::Next);
+            }
             if !bot_add
                 && s.callee_gate
                     .callees_failed(failed_participant_count(&body))
@@ -1808,6 +1822,9 @@ pub(super) async fn on_callback(
             apply_conversation_update(s, live, control, timeline, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
+            if let Some(open) = breakout::open_rooms(&body) {
+                control.send(CallUpdate::OpenBreakoutRooms(open));
+            }
             let moved = s
                 .room_watcher
                 .apply(breakout::room_assignment(&body))

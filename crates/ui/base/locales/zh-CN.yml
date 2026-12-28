@@ -739,6 +739,7 @@ calls:
     delete_read_only: 只读模式下无法删除会议。
     no_meeting_chat: 此会议聊天不可用
     invite_failed: 无法添加此人
+    merge_failed: "无法合并通话。请重试。"
     no_peer: 无法向此通话添加其他人
     missed: 未接来电
     not_found: 找不到该会议
@@ -846,6 +847,46 @@ calls:
     list_view: "列表视图"
     minimize_preview: "缩小预览"
     expand_preview: "展开预览"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "添加会议室"
+    announce: "宣布"
+    assign_few: "自动向每个会议室分配 %{count} 人"
+    assign_manually: "手动将人员分配到分组讨论室"
+    assign_many: "自动向每个会议室分配 %{count} 人"
+    assign_one: "自动向每个会议室分配 %{count} 人"
+    assign_range: "自动向每个会议室分配 %{min} - %{max} 人"
+    choose_own: "允许用户选择自己的讨论室"
+    choose_room: "选择聊天室"
+    close: "关闭"
+    close_all: "关闭会议室"
+    create: "创建会议室"
+    creating: "正在创建会议室..."
+    default_name: "会议室 %{number}"
+    delete: "删除"
+    delete_question: "是否删除 %{name}?"
+    empty: "此会议室为空"
+    how_many: "你需要多少分组讨论室?"
+    intro: "查看你的会议室并在此按你的需要设置。"
+    is_closed: "已关闭"
+    is_open: "已打开"
+    let_return: "让人员返回主会议"
+    load_failed: "当前无法加载分组讨论室信息"
+    loading: "正在加载的分组讨论室信息"
+    move_people: "自动将人员移动到讨论室"
+    open: "打开"
+    open_all: "打开会议室"
+    remove_all: "删除会议室"
+    remove_detail: "这将删除全部现有会议室。"
+    remove_question: "删除会议室?"
+    rename: "重命名"
+    settings: "会议室设置"
+    shuffle: "随机排列"
+    time_limit: "设置时间限制"
+    time_limit_detail: "我们将在时间过期时将所有人移回主会议室。"
+    title: "分组讨论室"
+    tool: "会议室"
+    unassigned: "未分配"
   chrome:
     video_call: 视频通话
     audio_call: 音频通话
@@ -1262,6 +1303,8 @@ calls:
     spotlight_all: "为所有人聚焦"
     stop_spotlight: "停止聚焦"
     transfer_menu: "转接…"
+    merge_calls: "合并通话"
+    merging_calls: "正在合并通话..."
     turn_on_incoming_video: "开始接收视频"
     unpin: "取消固定"
     whiteboard: "白板"
@@ -2909,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
+  not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"
 emoji_popup:

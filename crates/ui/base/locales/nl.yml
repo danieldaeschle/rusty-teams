@@ -1036,6 +1036,7 @@ attachments:
 chat_pop_out:
   new_window: "Openen in nieuw venster"
   new_window_thread: "Gesprek openen in nieuw venster"
+  not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
   participants: "Deelnemers"
   participants_count: "Deelnemers (%{count})"

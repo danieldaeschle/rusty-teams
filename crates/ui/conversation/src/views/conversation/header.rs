@@ -496,7 +496,7 @@ impl ConversationView {
             })
             .children(channel_more)
             .children(self.chat_more_button(overflow, cx))
-            .children(self.pop_in_button(current));
+            .children(self.pop_in_button(cx));
         header
             .relative()
             .gap(px(gap))
@@ -643,12 +643,10 @@ impl ConversationView {
                 }
             })
     }
-    pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
+    pub(super) fn pop_in_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.popped_out {
             return None;
         }
-        let app = self.app.clone();
-        let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
         Some(
             Button::new("chat-pop-in")
                 .icon(IconName::SquareArrowDownLeft)
@@ -656,12 +654,48 @@ impl ConversationView {
                 .size(px(POP_IN_BUTTON_SIZE))
                 .rounded(px(8.))
                 .tooltip(chat_pop_out::pop_in_tooltip())
-                .on_click(move |_, window, cx| {
-                    let (selection, thread_root) = (selection.clone(), thread_root.clone());
-                    chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx)
-                })
+                .on_click(cx.listener(|this, _, window, cx| this.return_to_main_window(window, cx)))
                 .into_any_element(),
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn says_not_sent(&self) -> bool {
+        self.return_refused.get()
+    }
+
+    /// Why the window did not go back, until nothing holds it any more.
+    pub(super) fn not_sent_bar(&self, cx: &App) -> Option<Div> {
+        if !self.return_refused.get() {
+            return None;
+        }
+        if !self.holds_unstored(cx) {
+            self.return_refused.set(false);
+            return None;
+        }
+        let bar = div()
+            .px(px(20.))
+            .py_1()
+            .text_xs()
+            .bg(theme::amber().opacity(0.15))
+            .text_color(theme::amber());
+        Some(bar.child(tr("chat_pop_out.not_sent")))
+    }
+
+    /// Back to the main window from a window of its own. It would take a file, an edit or a reply
+    /// under a post with it, so with one of these it stays and says so.
+    pub fn return_to_main_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
+        if !self.save_all_typed(cx) {
+            self.return_refused.set(true);
+            cx.notify();
+            return;
+        }
+        let app = self.app.clone();
+        chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx);
     }
 }
 

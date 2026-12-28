@@ -107,6 +107,8 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
             .filter(|url| !chatsvc::is_ams_object_url(url))
         {
             Some(url) => bot_avatar(
+                directory,
+                Some(&chatsvc::bot_mri(bot_id)),
                 &BotIdentity {
                     name: name.to_owned(),
                     icon_url: Some(url),

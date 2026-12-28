@@ -739,6 +739,7 @@ calls:
     delete_read_only: Le riunioni non possono essere eliminate in modalità di sola lettura.
     no_meeting_chat: Questa chat della riunione non è disponibile
     invite_failed: Impossibile aggiungere questa persona
+    merge_failed: "Impossibile unire le chiamate. Riprova."
     no_peer: Questa chiamata non può essere estesa
     missed: Chiamata persa
     not_found: Impossibile trovare questa riunione
@@ -846,6 +847,46 @@ calls:
     list_view: "Visualizzazione elenco"
     minimize_preview: "Riduci anteprima"
     expand_preview: "Espandi anteprima"
+  breakout:
+    action_failed: "Operazione non riuscita."
+    add: "Aggiungi gruppo di lavoro"
+    announce: "Fai un annuncio"
+    assign_few: "Assegna automaticamente %{count} persone a ogni sala"
+    assign_manually: "Assegna manualmente le persone alle sale"
+    assign_many: "Assegna automaticamente %{count} persone a ogni sala"
+    assign_one: "Assegna automaticamente %{count} persona a ogni sala"
+    assign_range: "Assegna automaticamente %{min} - %{max} persone a ogni sala"
+    choose_own: "Consenti ai partecipanti di scegliere le proprie stanze"
+    choose_room: "Seleziona una sala"
+    close: "Chiudi"
+    close_all: "Chiudi sale"
+    create: "Creare stanze"
+    creating: "Creazione delle stanze..."
+    default_name: "Stanza %{number}"
+    delete: "Elimina"
+    delete_question: "Elimina \"%{name}\""
+    empty: "Questa sala è vuota"
+    how_many: "Quante sale ti servono?"
+    intro: "Visualizza i tuoi gruppi di lavoro e impostali nel modo in cui preferisci, tutto qui."
+    is_closed: "Chiusa"
+    is_open: "Aperta"
+    let_return: "Consenti alle persone di tornare alla riunione principale"
+    load_failed: "Non è possibile caricare le informazioni sulle stanze di lavoro in questo momento"
+    loading: "È in corso il caricamento delle informazioni sulle stanze di lavoro"
+    move_people: "Sposta automaticamente le persone nelle stanze"
+    open: "Apri"
+    open_all: "Apri sale"
+    remove_all: "Rimuovi le chat room"
+    remove_detail: "Questa operazione eliminerà tutte le chat room esistenti."
+    remove_question: "Rimuovere le chat room?"
+    rename: "Rinomina"
+    settings: "Impostazioni delle stanze"
+    shuffle: "Riproduzione casuale"
+    time_limit: "Imposta un limite di tempo"
+    time_limit_detail: "Tutti i partecipanti torneranno alla riunione principale alla scadenza dell'orario."
+    title: "Stanze di lavoro"
+    tool: "Sale"
+    unassigned: "Non assegnati"
   chrome:
     video_call: Videochiamata
     audio_call: Chiamata audio
@@ -1262,6 +1303,8 @@ calls:
     spotlight_all: Metti in evidenza per tutti
     stop_spotlight: Interrompi messa in evidenza
     transfer_menu: Trasferisci...
+    merge_calls: "Unisci chiamate"
+    merging_calls: "Unione delle chiamate..."
     turn_on_incoming_video: Attiva video in arrivo
     unpin: Non fissare più
     whiteboard: Lavagna
@@ -2909,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Apri in una nuova finestra"
   new_window_thread: "Apri la conversazione in una nuova finestra"
+  not_sent: "Prima invia o rimuovi il file, il messaggio vocale, la modifica o la risposta in questa finestra."
   pop_in: Riporta nella finestra principale
   pop_out: Apri in una nuova finestra
 emoji_popup:

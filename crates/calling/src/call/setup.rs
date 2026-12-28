@@ -84,6 +84,8 @@ pub(super) struct DriveState {
     pub(super) video_receive_log: super::stats::VideoReceiveLog,
     pub(super) out_level: StreamLevels,
     pub(super) in_level: StreamLevels,
+    pub(super) tick_out_level: StreamLevels,
+    pub(super) tick_in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
     pub(super) echo_thread: Option<String>,
@@ -142,6 +144,7 @@ pub(super) struct DriveState {
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
     pub(super) sent_replacement: Option<Replacement>,
+    pub(super) merge_pending: bool,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
     pub(super) echo_add_pending: bool,
@@ -978,6 +981,8 @@ pub(super) async fn prepare(
     let mut health_sampler = HealthSampler::default();
     let out_level = StreamLevels::default();
     let in_level = StreamLevels::default();
+    let tick_out_level = StreamLevels::default();
+    let tick_in_level = StreamLevels::default();
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
@@ -1183,6 +1188,8 @@ pub(super) async fn prepare(
         video_receive_log: Default::default(),
         out_level,
         in_level,
+        tick_out_level,
+        tick_in_level,
         quality_tracker,
         second,
         echo_thread,
@@ -1234,6 +1241,7 @@ pub(super) async fn prepare(
         remote_direct_share,
         content_share: None,
         sent_replacement,
+        merge_pending: false,
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
@@ -1256,6 +1264,11 @@ pub(super) async fn prepare(
                 status.transcribing()
             ),
         );
+    }
+    if let Some(link) = drive_state.media_links.get("replacement") {
+        let replacement = Replacement::of_call(link.clone());
+        drive_state.sent_replacement = Some(replacement.clone());
+        control.send(CallUpdate::ReplacementLink(replacement));
     }
     Ok(drive_state)
 }

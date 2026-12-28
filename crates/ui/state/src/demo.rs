@@ -625,7 +625,7 @@ pub fn mention_candidates(
             app_id: app.app_id,
             name: app.name,
             description: app.short_description,
-            icon_url: app.small_image_url,
+            icon_url: app.icon_url,
         })
         .filter(|candidate| matches(candidate.display_name()));
     bot.into_iter()
@@ -2187,7 +2187,7 @@ fn bot_app() -> ChatApp {
         name: BOT_APP_NAME.to_owned(),
         short_description: Some("Finds and updates wiki pages from the chat.".to_owned()),
         bot_ids: vec![BOT_ID.to_owned()],
-        small_image_url: None,
+        icon_url: None,
         accent_color: None,
         web_application_resource: None,
         valid_domains: Vec::new(),

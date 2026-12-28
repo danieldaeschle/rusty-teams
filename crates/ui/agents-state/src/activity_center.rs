@@ -362,10 +362,10 @@ mod tests {
             assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
             center.update(cx, |center, cx| center.on_proposals(cx));
             assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
-            assert!(agent_api::open_in_home_org(&app, NOTES, cx));
+            assert!(agent_api::open_in_home_org(&app, NOTES, "", cx));
 
             app.update(cx, |state, _| state.store = home);
-            assert!(!agent_api::open_in_home_org(&app, NOTES, cx));
+            assert!(!agent_api::open_in_home_org(&app, NOTES, "", cx));
             center.update(cx, |center, cx| center.on_selection(cx));
             assert_eq!(agent_api::unseen_proposal_count(cx), unseen - 1);
         });

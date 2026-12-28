@@ -739,6 +739,7 @@ calls:
     delete_read_only: Les réunions ne peuvent pas être supprimées en mode lecture seule.
     no_meeting_chat: "La conversation de cette réunion n'est pas disponible"
     invite_failed: "Impossible d'ajouter cette personne"
+    merge_failed: "Impossible de fusionner les appels. Réessayez."
     no_peer: Cet appel ne peut pas être étendu
     missed: Appel manqué
     not_found: Impossible de trouver cette réunion
@@ -846,6 +847,46 @@ calls:
     list_view: "Affichage en liste"
     minimize_preview: "Réduire l'aperçu"
     expand_preview: "Agrandir l'aperçu"
+  breakout:
+    action_failed: "Cela n'a pas fonctionné."
+    add: "Ajouter une salle"
+    announce: "Publier une annonce"
+    assign_few: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_manually: "Affecter manuellement des personnes aux salles"
+    assign_many: "Affecter automatiquement %{count} personnes à chaque salle"
+    assign_one: "Affecter automatiquement %{count} personne à chaque salle"
+    assign_range: "Attribuer automatiquement %{min} - %{max} des personnes dans chaque pièce"
+    choose_own: "Autoriser les utilisateurs à choisir leurs propres salles"
+    choose_room: "Sélectionner une salle"
+    close: "Fermer"
+    close_all: "Fermer les salles"
+    create: "Créer des salles"
+    creating: "Nous créons vos salles..."
+    default_name: "Salle %{number}"
+    delete: "Supprimer"
+    delete_question: "Supprimer %{name} ?"
+    empty: "Cette salle est vide"
+    how_many: "De combien de salles avez-vous besoin ?"
+    intro: "Affichez vos salles et configurez-les comme vous le souhaitez, tout est là."
+    is_closed: "Fermée"
+    is_open: "Ouverte"
+    let_return: "Permettre aux utilisateurs de revenir à la réunion principale"
+    load_failed: "Nous ne pouvons pas charger les informations sur les salles pour petit groupe pour le moment"
+    loading: "Informations sur la salle de réunion en cours de chargement"
+    move_people: "Déplacer automatiquement les personnes vers les séances ouvertes"
+    open: "Ouvrir"
+    open_all: "Ouvrir les salles"
+    remove_all: "Supprimer les salles"
+    remove_detail: "Cette opération supprimera toutes les salles existantes."
+    remove_question: "Supprimer les salles ?"
+    rename: "Renommer"
+    settings: "Paramètres des salles"
+    shuffle: "Aléatoire"
+    time_limit: "Définir une limite de temps"
+    time_limit_detail: "Nous replacerons tout le monde à la réunion principale lorsque le temps sera écoulé."
+    title: "Salles pour petit groupe"
+    tool: "Salles"
+    unassigned: "Non affecté(e)"
   chrome:
     video_call: Appel vidéo
     audio_call: Appel audio
@@ -1262,6 +1303,8 @@ calls:
     spotlight_all: "Mettre en focus pour tous"
     stop_spotlight: "Arrêter le focus"
     transfer_menu: "Transférer..."
+    merge_calls: "Fusionner les appels"
+    merging_calls: "Fusion des appels..."
     turn_on_incoming_video: "Activer la vidéo entrante"
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
@@ -2909,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Ouvrir dans une nouvelle fenêtre"
   new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
+  not_sent: "Envoyez ou supprimez d'abord le fichier, le message vocal, la modification ou la réponse dans cette fenêtre."
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"
 emoji_popup:

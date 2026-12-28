@@ -434,6 +434,8 @@ pub struct ConversationView {
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
+    /// The user wanted to return this window to the main one while it held something unstored.
+    return_refused: Cell<bool>,
     /// The notice raised by a failed older-messages load, to clear it once a load works.
     older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
@@ -1046,6 +1048,15 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.save_draft_now(cx));
     }
 
+    /// Saves what was typed here and in the thread beside it, before the window closes.
+    pub(crate) fn save_typed_drafts(&mut self, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.save_typed_draft(cx));
+        if let Some(pane) = &self.thread_pane {
+            pane.view.update(cx, |view, cx| view.save_typed_drafts(cx));
+        }
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
@@ -1063,6 +1074,11 @@ impl ConversationView {
         let mut subscriptions = vec![
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
+            cx.observe(&composer, |this, _, cx| {
+                if this.return_refused.get() {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&draft, window, Self::on_draft_event),
             cx.subscribe_in(&subject, window, Self::on_subject_event),
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
@@ -1208,6 +1224,7 @@ impl ConversationView {
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
+            return_refused: Cell::new(false),
             older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),
@@ -1277,6 +1294,17 @@ impl ConversationView {
     fn on_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.mark_read(ReadTrigger::Activation, cx);
+        // The same chat can be open in another window, with the same draft.
+        if self.window_active {
+            self.composer
+                .update(cx, |composer, cx| composer.take_newer_draft(window, cx));
+        } else if !self
+            .composer
+            .update(cx, |composer, cx| composer.is_composing(window, cx))
+        {
+            self.composer
+                .update(cx, |composer, cx| composer.save_typed_draft(cx));
+        }
     }
 
     pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
@@ -1625,6 +1653,11 @@ impl ConversationView {
                 )
                 .into_any_element(),
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn composer(&self) -> &Entity<Composer> {
+        &self.composer
     }
 
     pub fn set_composer_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2557,6 +2590,7 @@ impl Render for ConversationView {
             .current
             .as_ref()
             .is_some_and(|current| current.sync.failed);
+        root = root.children(self.not_sent_bar(cx));
         if let Some(notice) = &self.notice {
             root = root.child(
                 h_flex()

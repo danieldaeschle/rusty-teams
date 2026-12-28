@@ -13,7 +13,7 @@ pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::C
         name: name.to_owned(),
         short_description: None,
         bot_ids: bot_ids.iter().map(|bot| (*bot).to_owned()).collect(),
-        small_image_url: None,
+        icon_url: None,
         accent_color: None,
         web_application_resource: None,
         valid_domains: Vec::new(),

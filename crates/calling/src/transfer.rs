@@ -17,7 +17,7 @@ impl Replacement {
         }
     }
 
-    fn details(&self) -> Value {
+    pub fn details(&self) -> Value {
         match &self.participant_id {
             Some(participant_id) => {
                 json!({"replaces": self.link, "replacementTargetParticipantId": participant_id})
