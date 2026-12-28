@@ -1207,7 +1207,7 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         if !decision.toast {
-            self.stack.note_newer_post(&incoming.conversation_id);
+            self.stack.note_newer_post(incoming);
             return;
         }
         let now = Instant::now();
