@@ -149,6 +149,11 @@ pub enum AppEvent {
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
     StoredDrafts,
+    /// A failed notification reply was saved to a draft; an open composer with pending edits absorbs it.
+    UnsentReplySaved {
+        draft_key: String,
+        text: String,
+    },
     Outbox(String),
     Scheduled,
     Pins(String),
@@ -1824,6 +1829,25 @@ impl AppState {
             .collect();
         if !missing.is_empty() {
             self.request_images_by(missing, data::fetch_public_image, cx);
+        }
+    }
+
+    /// Pictures of a calendar invite. Anyone can send one, so like a card's they come through the
+    /// Teams proxy: the sender's server must not learn who opened the event, nor name a host here.
+    pub fn request_invite_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let (account, public): (Vec<_>, Vec<_>) = images
+            .into_iter()
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .partition(|image| teams_core::is_account_image_url(&image.url));
+        if !account.is_empty() {
+            self.request_images(account, cx);
+        }
+        let public: Vec<_> = public
+            .into_iter()
+            .filter(|image| teams_core::is_remote_image_url(&image.url))
+            .collect();
+        if !public.is_empty() && self.loads_public_images() {
+            self.request_images_by(public, data::fetch_public_image, cx);
         }
     }
 

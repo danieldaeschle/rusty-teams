@@ -57,6 +57,8 @@ pub struct HostConfig {
     /// The account that the first page signs in, when one is known. Read at every start of the
     /// views: the sign-in may have ended in another account than the one named before.
     pub login_hint: LoginHint,
+    /// Whose chats the app's cache holds. No token of another account is used for it.
+    pub expected_user: Option<session::ExpectedUser>,
     pub window_title: String,
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
@@ -109,6 +111,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (window_sender, window_receiver) = mpsc::channel::<isize>();
     let failure_state = state_sender.clone();
     let os_sso = config.os_sso;
+    let expected_user = config.expected_user.clone();
     let runtime = config.runtime.clone();
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
@@ -130,6 +133,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
         waker,
         state,
         os_sso,
+        expected_user,
         runtime,
     ))
 }
