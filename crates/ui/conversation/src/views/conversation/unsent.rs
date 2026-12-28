@@ -36,15 +36,18 @@ impl ConversationView {
         unsent || self.has_unsent_reply(cx) || self.send_in_flight() || self.has_draft_pending()
     }
 
-    /// Saves what is typed here and in the thread beside it. False when a part of it has no place
-    /// in the stored drafts: a file, a voice clip, a reply under a post, or an edit, which comes
-    /// back to the composer when saving it fails.
+    /// Saves what is typed here and in the thread beside it. False when that fails, or when a
+    /// part of it has no place in the stored drafts: a file, a voice clip, a reply under a post,
+    /// or an edit, which comes back to the composer when saving it fails.
     pub(crate) fn save_all_typed(&mut self, cx: &mut Context<Self>) -> bool {
-        self.save_draft_now(cx);
+        let saved = self
+            .composer
+            .update(cx, |composer, cx| composer.save_draft_now(cx));
         let pane = self.thread_pane.as_ref().map(|pane| pane.view.clone());
         let pane_saved =
             pane.is_none_or(|pane| pane.update(cx, |pane, cx| pane.save_all_typed(cx)));
-        pane_saved
+        saved
+            && pane_saved
             && self.kept_panes.is_empty()
             && self.saving_edits.is_empty()
             && self.scheduled_in_flight.is_empty()
