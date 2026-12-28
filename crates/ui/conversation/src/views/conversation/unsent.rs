@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use super::ConversationView;
+use crate::views::composer::Composer;
 
 /// Every conversation of the app: the main one of each org, Saved, calls and pop-outs.
 #[derive(Default)]
@@ -33,7 +34,11 @@ impl ConversationView {
         } else {
             !composer.is_empty(cx)
         };
-        unsent || self.has_unsent_reply(cx) || self.send_in_flight() || self.has_draft_pending()
+        unsent
+            || composer.has_uncommitted_start(cx)
+            || self.has_unsent_reply(cx)
+            || self.send_in_flight()
+            || self.has_draft_pending()
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a
@@ -59,6 +64,7 @@ impl ConversationView {
             || self.has_unsent_reply(cx)
             || composer.has_voice_clip()
             || composer.has_content_without_draft(cx)
+            || composer.has_uncommitted_start(cx)
             || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
@@ -68,8 +74,10 @@ impl ConversationView {
 
     /// Replies under a channel post are kept only in memory, also after their editor closes.
     fn has_unsent_reply(&self, cx: &App) -> bool {
+        let unsent =
+            |composer: &Composer| !composer.is_empty(cx) || composer.has_uncommitted_start(cx);
         self.reply_composer()
-            .is_some_and(|composer| !composer.read(cx).is_empty(cx))
+            .is_some_and(|composer| unsent(composer.read(cx)))
             || !self.kept_replies.is_empty()
     }
 }

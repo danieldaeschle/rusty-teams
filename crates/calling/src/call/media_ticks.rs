@@ -272,14 +272,22 @@ pub(super) async fn on_stats(
             path: s.negotiator.path(),
         }));
     }
+    // Advance both 200 ms interval RMS trackers unconditionally so muting does
+    // not leave stale energy baselines that would spike on unmute.
+    let local_rms = s
+        .tick_out_level
+        .level(&snapshot.local_energy, snapshot.local_level);
+    let remote_rms = s
+        .tick_in_level
+        .level(&snapshot.inbound_energy, snapshot.audio_level);
     let local_level = if s.muted && s.software_audio.is_none() {
         0.0
     } else {
-        snapshot.local_level as f32
+        local_rms as f32
     };
     control.send(CallUpdate::Levels {
         local: local_level,
-        remote: snapshot.audio_level as f32,
+        remote: remote_rms as f32,
     });
     if snapshot.selected_pair.is_some() {
         report.selected_pair = snapshot.selected_pair.clone();

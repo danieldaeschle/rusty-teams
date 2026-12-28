@@ -1954,6 +1954,11 @@ impl Composer {
         self.draft.is_blank() && !self.has_attachments(cx)
     }
 
+    /// The first word an IME is still composing: the draft gets it only once it is committed.
+    pub fn has_uncommitted_start(&self, cx: &App) -> bool {
+        self.draft.is_blank() && !self.input.read(cx).value().trim().is_empty()
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |state, cx| state.focus(window, cx));
     }

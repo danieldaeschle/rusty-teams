@@ -490,6 +490,10 @@ pub(super) async fn promote_escalation(
         }
         let old = std::mem::replace(&mut s.current, pending.session);
         s.voice_bitrate = Default::default();
+        s.out_level = Default::default();
+        s.in_level = Default::default();
+        s.tick_out_level = Default::default();
+        s.tick_in_level = Default::default();
         old.peer.close();
         s.restart_requested = false;
         s.restart_attempted = false;
