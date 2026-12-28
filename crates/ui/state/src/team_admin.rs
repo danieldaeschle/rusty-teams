@@ -184,12 +184,15 @@ impl AppState {
                 );
             }
             Some(None) => {
-                if self
-                    .store
-                    .save_confirmed_channel_layout(id, threaded)
-                    .is_ok()
+                if let Ok(Some((team, _))) = self.store.editable_channel_layout(id)
+                    && self
+                        .store
+                        .save_confirmed_channel_layout(&team, id, threaded)
+                        .unwrap_or(false)
                 {
                     self.reload_sidebar(cx);
+                } else {
+                    self.raise_notice(failure, None, cx);
                 }
             }
             None => {}

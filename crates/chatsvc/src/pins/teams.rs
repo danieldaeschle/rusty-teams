@@ -113,7 +113,10 @@ impl<T: CsaTransport> Pins<T> {
 
 // The display fallback to Posts on missing modality is not a write acknowledgement.
 fn explicit_layout(body: &Value, team: &str, channel: &str) -> Option<bool> {
-    let found = body["teams"].as_array()?.iter().find(|t| t["id"] == team)?["channels"]
+    let found = body["teams"]
+        .as_array()?
+        .iter()
+        .find(|t| t["id"] == team && t["isDeleted"] != true)?["channels"]
         .as_array()?
         .iter()
         .find(|c| c["id"] == channel && c["isDeleted"] != true)?;

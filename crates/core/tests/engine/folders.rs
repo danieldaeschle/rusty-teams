@@ -1333,6 +1333,16 @@ async fn channel_layout_requires_rights_and_confirmation() {
             engine.set_channel_layout(SECRET, true).await.is_ok(),
             confirmed
         );
+        assert!(
+            !store
+                .save_confirmed_channel_layout("other", SECRET, !confirmed)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .save_confirmed_channel_layout(GENERAL, "missing", true)
+                .unwrap()
+        );
         assert_eq!(store.channel_threaded(SECRET).unwrap(), confirmed);
         assert_eq!(store.channel(SECRET).unwrap().unwrap().name, channel.name);
         assert_eq!(
