@@ -17,15 +17,19 @@ pub fn can_change_own_copy(event: &CalendarEvent) -> bool {
     can_forward(event)
 }
 
-/// Unknown `allow_time_proposals` hides it until the details are read. The form has one date, so
+/// Unknown `allow_time_proposals` hides it until the details are read. Its form has one date, so
 /// all-day meetings and those that cross midnight are left out, and so are meetings already over.
 pub fn can_propose_time(event: &CalendarEvent, zone: &impl TimeZone, now: DateTime<Utc>) -> bool {
-    let day = |moment: DateTime<Utc>| moment.with_timezone(zone).date_naive();
     can_change_own_copy(event)
         && event.allow_time_proposals == Some(true)
         && !event.all_day
         && event.end > now
-        && day(event.start) == day(event.end)
+        && on_one_day(event, zone)
+}
+
+fn on_one_day(event: &CalendarEvent, zone: &impl TimeZone) -> bool {
+    let day = |moment: DateTime<Utc>| moment.with_timezone(zone).date_naive();
+    day(event.start) == day(event.end)
 }
 
 pub fn proposed_time(
@@ -196,9 +200,11 @@ impl CalendarState {
     }
 
     /// Only the user's own calendars, and the meetings Edit is offered on: the move is an edit.
+    /// The grid moves a block within one day, so a meeting over midnight stays where it is.
     pub fn can_move_event(&self, event: &CalendarEvent) -> bool {
         !self.mode.read_only
-            && can_edit(event, &Local)
+            && can_edit(event)
+            && on_one_day(event, &Local)
             // A move still on its way would drop a second one without a word. The series counts
             // too: another week can have loaded other occurrences of it meanwhile.
             && ![Some(&event.object_id), event.series_master_id.as_ref()]
@@ -407,9 +413,17 @@ mod tests {
             response: ResponseType::Accepted,
             ..own_occurrence("theirs", 14)
         };
-        let (_app, calendar) = loaded(&[mine.clone(), theirs.clone()], Mode::default(), cx);
+        let days_long = CalendarEvent {
+            object_id: "days-long".into(),
+            end: mine.end + chrono::Duration::days(2),
+            ..mine.clone()
+        };
+        let events = [mine.clone(), theirs.clone(), days_long.clone()];
+        let (_app, calendar) = loaded(&events, Mode::default(), cx);
         calendar.read_with(cx, |state, _| {
             assert!(state.can_move_event(&mine));
+            assert!(crate::call::can_edit(&days_long));
+            assert!(!state.can_move_event(&days_long), "the grid has one day");
             assert!(!state.can_move_event(&theirs));
             // A colleague's calendar is not in the user's own list.
             assert!(!state.can_move_event(&own_occurrence("colleague", 14)));

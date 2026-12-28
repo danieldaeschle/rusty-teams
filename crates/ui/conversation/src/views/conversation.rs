@@ -1089,7 +1089,10 @@ impl ConversationView {
             }));
         }
         if let Some(api) = crate::agent_api::handle(cx) {
-            subscriptions.push(cx.observe(&api, |this, _, cx| this.sync_reaction_pills(cx)));
+            subscriptions.push(cx.observe(&api, |this, _, cx| {
+                this.sync_reaction_pills(cx);
+                cx.notify();
+            }));
         }
         if let Some(super::app_hooks::UserActive(active)) = cx.try_global() {
             let mut active = active.clone();

@@ -223,6 +223,8 @@ pub struct TextSelectionRegistration {
     self_scroll: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
+    /// The visible part of the scroll area around the participant, set when it registers.
+    scroll_viewport: Option<Bounds<Pixels>>,
 }
 
 impl TextSelectionRegistration {
@@ -238,6 +240,7 @@ impl TextSelectionRegistration {
             self_scroll: false,
             selection_edges: None,
             rendered: None,
+            scroll_viewport: None,
         }
     }
 
@@ -921,6 +924,7 @@ impl TextSelectionHandle {
         if let Some(scope) = current_text_selection_scope(window.window_handle().window_id(), cx) {
             registration.scope = scope;
         }
+        registration.scroll_viewport = window.scroll_viewport();
         let Some(state) = WindowSelectionState::existing(window, cx) else {
             return;
         };
@@ -2349,11 +2353,14 @@ impl WindowSelectionState {
             self.update_participant_auto_scroll(position, cx);
             return;
         }
-        // The content mask is the nearest clipping viewport established by a
-        // scrollable ancestor. It remains stable as the participant itself
-        // moves, so selection keeps scrolling the same related region even
-        // after the anchor text has moved out of view.
-        let visible_bounds = registration.hitbox.content_mask.bounds;
+        // The viewport of the scrollable ancestor remains stable as the
+        // participant itself moves, so selection keeps scrolling the same
+        // related region even after the anchor text has moved out of view.
+        // The content mask can be a box that only clips, as small as one line
+        // of text: every point in it would be at an edge.
+        let visible_bounds = registration
+            .scroll_viewport
+            .unwrap_or(registration.hitbox.content_mask.bounds);
         // Keeps the synthesized wheel event hit-testing inside the mask.
         const HIT_TEST_INSET: Pixels = px(1.);
         // A collapsed mask leaves an empty clamp range below — stop.
