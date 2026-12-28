@@ -825,8 +825,7 @@ impl EventPeek {
     }
 
     fn edit_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.state.read(cx).mode.read_only || !crate::call::can_edit(&self.event, &chrono::Local)
-        {
+        if self.state.read(cx).mode.read_only || !crate::call::can_edit(&self.event) {
             return None;
         }
         let state = self.state.clone();

@@ -16,6 +16,7 @@ use gpui_kit::*;
 use app_base::ui_locale::active_language;
 
 use super::new_meeting_dialog::DATE_FIELD_WIDTH;
+use super::scheduler::FormTimeFields;
 use super::widgets::date_field;
 use crate::format::{
     WeekdayWidth, clock_label, day_month_label, month_name, regional_first_day,
@@ -241,17 +242,23 @@ fn pattern_text(repeat: Repeat, date: NaiveDate) -> String {
 }
 
 /// "Occurs every Sunday from 12:30 PM to 1:00 PM effective Sun 12/20/2026 until Sun 6/13/2027".
-/// A whole day has no `times`.
+/// A whole day has no `times`. A meeting over midnight says after how many days it ends, "1:00 AM (+1)".
 fn summary(
     repeat: Repeat,
-    date: NaiveDate,
+    (date, end_date): (NaiveDate, NaiveDate),
     times: Option<(NaiveTime, NaiveTime)>,
     until: Option<NaiveDate>,
 ) -> String {
     let pattern = pattern_text(repeat, date);
     let first = weekday_date_year_label(date);
     let mut args = vec![("pattern", pattern.as_str()), ("date", first.as_str())];
-    let clocks = times.map(|(start, end)| (clock_label(&start), clock_label(&end)));
+    let clocks = times.map(|(start, end)| {
+        let end = match (end_date - date).num_days() {
+            nights @ 1.. => format!("{} (+{nights})", clock_label(&end)),
+            _ => clock_label(&end),
+        };
+        (clock_label(&start), end)
+    });
     if let Some((start, end)) = &clocks {
         args.extend([("start", start.as_str()), ("end", end.as_str())]);
     }
@@ -271,6 +278,7 @@ fn summary(
 pub struct SeriesField {
     date: Entity<DatePickerState>,
     start: Entity<TimeFieldState>,
+    end_date: Entity<DatePickerState>,
     end: Entity<TimeFieldState>,
     /// Empty for a series without an end.
     until: Entity<DatePickerState>,
@@ -280,13 +288,13 @@ pub struct SeriesField {
 }
 
 impl SeriesField {
-    pub fn new(
-        date: Entity<DatePickerState>,
-        start: Entity<TimeFieldState>,
-        end: Entity<TimeFieldState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(when: FormTimeFields, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let FormTimeFields {
+            date,
+            start,
+            end_date,
+            end,
+        } = when;
         let until = date_field(None, window, cx);
         let subscriptions = vec![
             // The Scheduler moves the date too, and tells it with a notify only.
@@ -294,12 +302,14 @@ impl SeriesField {
                 series.follow_date(window, cx)
             }),
             cx.observe(&until, |_, _, cx| cx.notify()),
+            cx.observe(&end_date, |_, _, cx| cx.notify()),
             cx.subscribe(&start, |_, _, _: &TimeFieldEvent, cx| cx.notify()),
             cx.subscribe(&end, |_, _, _: &TimeFieldEvent, cx| cx.notify()),
         ];
         SeriesField {
             date,
             start,
+            end_date,
             end,
             until,
             repeat: Repeat::Never,
@@ -575,7 +585,8 @@ impl Render for SeriesField {
             (time(&self.start), time(&self.end))
         });
         let until = self.until(cx);
-        let text = summary(self.repeat, date, times, until);
+        let end_date = self.end_date.read(cx).date().start().unwrap_or(date);
+        let text = summary(self.repeat, (date, end_date), times, until);
         let muted = |text: String| {
             div()
                 .text_size(px(LABEL_SIZE))
@@ -622,7 +633,7 @@ mod tests {
         AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
     };
 
-    use super::{SeriesField, Unit, as_label, series_day_selector, summary};
+    use super::{FormTimeFields, SeriesField, Unit, as_label, series_day_selector, summary};
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
@@ -634,10 +645,12 @@ mod tests {
         let time = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
         let (handle, field) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                let day = cx.new(|cx| {
-                    let mut picker = DatePickerState::new(window, cx);
-                    picker.set_date(date(2026, 12, 20), window, cx);
-                    picker
+                let [day, end_date] = [date(2026, 12, 20); 2].map(|date| {
+                    cx.new(|cx| {
+                        let mut picker = DatePickerState::new(window, cx);
+                        picker.set_date(date, window, cx);
+                        picker
+                    })
                 });
                 let mut time_field = |value| {
                     cx.new(|cx| {
@@ -647,8 +660,14 @@ mod tests {
                     })
                 };
                 let (start, end) = (time_field(time(12, 30)), time_field(time(13, 0)));
+                let when = FormTimeFields {
+                    date: day,
+                    start,
+                    end_date,
+                    end,
+                };
                 cx.new(|cx| {
-                    let mut field = SeriesField::new(day, start, end, window, cx);
+                    let mut field = SeriesField::new(when, window, cx);
                     field.set_recurring(true, window, cx);
                     field
                 })
@@ -766,7 +785,7 @@ mod tests {
         let sunday = date(2026, 12, 20);
         let time = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
         let times = Some((time(12, 30), time(13, 0)));
-        let text = |repeat, until| summary(repeat, sunday, times, until);
+        let text = |repeat, until| summary(repeat, (sunday, sunday), times, until);
         let weekly = |days: &[Weekday]| Repeat::weekly_on(days.iter().copied());
         assert_eq!(
             text(weekly(&[Weekday::Sun]), Some(date(2027, 6, 13))),
@@ -822,11 +841,16 @@ mod tests {
         assert_eq!(
             summary(
                 weekly(&[Weekday::Sun]),
-                sunday,
+                (sunday, sunday),
                 None,
                 Some(date(2027, 6, 13))
             ),
             "Occurs every Sunday effective Sun 12/20/2026 until Sun 6/13/2027"
+        );
+        let two_nights = (sunday, date(2026, 12, 22));
+        assert_eq!(
+            summary(weekly(&[Weekday::Sun]), two_nights, times, None),
+            "Occurs every Sunday from 12:30 PM to 1:00 PM (+2) effective Sun 12/20/2026"
         );
         crate::format::set_date_locale(None);
     }
