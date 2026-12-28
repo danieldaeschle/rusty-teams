@@ -177,7 +177,8 @@ impl PeopleCalendars {
 
     /// One colour per person, in list order. "Automatic" takes the colours nobody picked, so
     /// people stay apart where their calendars share a grid. It goes by address, so a person
-    /// keeps the colour when the list is sorted.
+    /// keeps the colour when the list is sorted. The teams of the org chart come last, and somebody
+    /// who is in the own list too has the colour from there.
     pub fn colors(&self) -> Vec<u32> {
         let people = &self.list.people;
         let picked: Vec<u32> = people.iter().filter_map(|person| person.color).collect();
@@ -191,13 +192,26 @@ impl PeopleCalendars {
         let mut automatic: Vec<usize> = (0..people.len())
             .filter(|&index| people[index].color.is_none())
             .collect();
-        automatic.sort_by(|&left, &right| people[left].email.cmp(&people[right].email));
+        let in_team = |index: usize| self.list.in_org_team(&people[index].group);
+        automatic.sort_by_key(|&index| (in_team(index), &people[index].email));
         let mut colors: Vec<u32> = people
             .iter()
             .map(|person| person.color.unwrap_or_default())
             .collect();
-        for (place, index) in automatic.into_iter().enumerate() {
-            colors[index] = free[place % free.len()];
+        let mut taken = 0;
+        for index in automatic {
+            let in_own_list = in_team(index)
+                .then(|| {
+                    (0..people.len()).find(|&other| {
+                        !in_team(other)
+                            && people[other]
+                                .email
+                                .eq_ignore_ascii_case(&people[index].email)
+                    })
+                })
+                .flatten();
+            colors[index] = in_own_list.map_or(free[taken % free.len()], |other| colors[other]);
+            taken += usize::from(in_own_list.is_none());
         }
         colors
     }
@@ -1264,6 +1278,18 @@ mod tests {
         before.sort_unstable();
         before.dedup();
         assert_eq!(before.len(), people.list.people.len());
+        // A team of the org chart changes no colour, and repeats the one of somebody known.
+        let own = people.colors();
+        let team = people
+            .list
+            .people
+            .iter()
+            .position(|person| person.group == DEMO_TEAM);
+        let team = team.unwrap();
+        people.list.people[team].email = people.list.people[2].email.clone();
+        let colors = people.colors();
+        assert_eq!(colors[..team], own[..team]);
+        assert_eq!(colors[team], colors[2]);
         // More people than colours.
         people.list.people = vec![people.list.people[0].clone(); 20];
         assert_eq!(people.colors().len(), 20);
