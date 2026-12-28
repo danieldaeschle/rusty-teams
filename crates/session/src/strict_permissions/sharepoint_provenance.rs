@@ -427,7 +427,7 @@ impl SinglePerson {
 
 use super::{
     AccessOverviewError, AccessPermission, AccessRole, ITEM_SELECT, MAX_PAGES, MAX_PERMISSIONS,
-    PERMISSION_SELECT, check, get_json, same_permissions_collection,
+    PERMISSION_SELECT, check, same_permissions_collection,
 };
 use crate::{Scope, Session, scope::GRAPH};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -755,26 +755,10 @@ struct ReadContext<'a> {
     graph_token: &'a str,
 }
 impl ReadContext<'_> {
-    async fn graph(&self, url: &str) -> R<Value> {
-        active(
-            self.session,
-            self.key,
-            self.cancelled,
-            self.deadline,
-            get_json(
-                self.client,
-                self.session,
-                self.key,
-                self.cancelled,
-                self.deadline,
-                url,
-                self.graph_token,
-            ),
-        )
-        .await
-    }
-    async fn spo(&self, url: &str, token: &str) -> R<Value> {
-        active(
+    /// A rejected credential is forgotten only for its exact lookup scope.
+    /// No refresh or request replay is performed here.
+    async fn scoped_get(&self, url: &str, scope: &Scope, token: &str, accept: &str) -> R<Value> {
+        let result = active(
             self.session,
             self.key,
             self.cancelled,
@@ -787,8 +771,35 @@ impl ReadContext<'_> {
                 self.deadline,
                 url,
                 token,
-                "application/json;odata=verbose",
+                accept,
             ),
+        )
+        .await;
+        if matches!(result, Err(AccessOverviewError::Unauthorized)) {
+            self.session.reject_strict_permission_token_if_current(
+                self.key,
+                self.cancelled,
+                scope,
+                token,
+            );
+        }
+        result
+    }
+    async fn graph(&self, url: &str) -> R<Value> {
+        self.scoped_get(
+            url,
+            &Scope::graph("Files.ReadWrite"),
+            self.graph_token,
+            "application/json",
+        )
+        .await
+    }
+    async fn spo(&self, plan: &ReadPlan, url: &str, token: &str) -> R<Value> {
+        self.scoped_get(
+            url,
+            &plan.existing_scope(),
+            token,
+            "application/json;odata=verbose",
         )
         .await
     }
@@ -812,28 +823,21 @@ impl ReadContext<'_> {
         {
             return Err(AccessOverviewError::Changed);
         }
-        let profile_token = self.token(&Scope::graph("User.ReadBasic.All")).await?;
+        let profile_scope = Scope::graph("User.ReadBasic.All");
+        let profile_token = self.token(&profile_scope).await?;
         if token_actor(&profile_token, TokenAudience::Graph("User.ReadBasic.All")).as_ref()
             != Some(&actor)
         {
             return Err(AccessOverviewError::Changed);
         }
-        let profile = active(
-            self.session,
-            self.key,
-            self.cancelled,
-            self.deadline,
-            get_json(
-                self.client,
-                self.session,
-                self.key,
-                self.cancelled,
-                self.deadline,
+        let profile = self
+            .scoped_get(
                 &format!("{GRAPH}/v1.0/me?$select=id"),
+                &profile_scope,
                 &profile_token,
-            ),
-        )
-        .await?;
+                "application/json",
+            )
+            .await?;
         if profile
             .get("id")
             .and_then(Value::as_str)
@@ -912,7 +916,7 @@ impl ReadContext<'_> {
         Ok(token)
     }
     async fn spo_caller(&self, plan: &ReadPlan, token: &str) -> R<SiteCaller> {
-        SiteCaller::from_response(&self.spo(&plan.current_user_get(), token).await?)
+        SiteCaller::from_response(&self.spo(plan, &plan.current_user_get(), token).await?)
             .ok_or(AccessOverviewError::Unsupported)
     }
     async fn evidence(&self, target: &Target, person_id: &str) -> R<Evidence> {
@@ -932,11 +936,13 @@ impl ReadContext<'_> {
         if spo_caller.is_target(&person) {
             return Err(AccessOverviewError::Unsupported);
         }
-        let mask = permission_mask(&plan, &self.spo(&plan.item_get(), &token).await?)
+        let mask = permission_mask(&plan, &self.spo(&plan, &plan.item_get(), &token).await?)
             .ok_or(AccessOverviewError::Denied)?;
         let binding = binding_id(
             &person,
-            &self.spo(&plan.assignment_get(&person), &token).await?,
+            &self
+                .spo(&plan, &plan.assignment_get(&person), &token)
+                .await?,
         )
         .ok_or(AccessOverviewError::Changed)?;
         let final_item = self.item(target).await?;
@@ -959,11 +965,13 @@ impl ReadContext<'_> {
         // Reobserve the exact site caller and ACL after the last Graph read;
         // an ACL-only change may leave the item eTag and Graph role intact.
         let last_caller = self.spo_caller(&plan, &token).await?;
-        let last_mask = permission_mask(&plan, &self.spo(&plan.item_get(), &token).await?)
+        let last_mask = permission_mask(&plan, &self.spo(&plan, &plan.item_get(), &token).await?)
             .ok_or(AccessOverviewError::Denied)?;
         let last_binding = binding_id(
             &person,
-            &self.spo(&plan.assignment_get(&person), &token).await?,
+            &self
+                .spo(&plan, &plan.assignment_get(&person), &token)
+                .await?,
         )
         .ok_or(AccessOverviewError::Changed)?;
         if last_caller != spo_caller
@@ -1029,7 +1037,7 @@ pub(super) async fn decorate(
     let Ok(spo_caller) = ctx.spo_caller(&plan, &token).await else {
         return;
     };
-    let Ok(spot) = ctx.spo(&plan.item_get(), &token).await else {
+    let Ok(spot) = ctx.spo(&plan, &plan.item_get(), &token).await else {
         return;
     };
     let Some(mask) = permission_mask(&plan, &spot) else {
@@ -1037,6 +1045,7 @@ pub(super) async fn decorate(
     };
     // Keep bounded work even for large ACLs. Unsupported rows remain read-only.
     let mut candidates = 0;
+    let mut rejected = false;
     for (index, row) in rows.iter_mut().enumerate() {
         let Some(person) = SinglePerson::from_complete_graph(values, index, &actor.user) else {
             continue;
@@ -1048,8 +1057,13 @@ pub(super) async fn decorate(
             break;
         }
         candidates += 1;
-        let Ok(raw) = ctx.spo(&plan.assignment_get(&person), &token).await else {
-            continue;
+        let raw = match ctx.spo(&plan, &plan.assignment_get(&person), &token).await {
+            Ok(raw) => raw,
+            Err(AccessOverviewError::Unauthorized) => {
+                rejected = true;
+                break;
+            }
+            Err(_) => continue,
         };
         let Some(binding) = binding_id(&person, &raw) else {
             continue;
@@ -1069,11 +1083,12 @@ pub(super) async fn decorate(
             },
         })));
     }
-    let valid = ctx.item(&target).await.is_ok_and(|fresh| {
-        tag(&fresh).as_ref() == Some(&expected_tag)
-            && fresh.get("sharepointIds") == metadata.get("sharepointIds")
-            && fresh.get("webUrl") == metadata.get("webUrl")
-    });
+    let valid = !rejected
+        && ctx.item(&target).await.is_ok_and(|fresh| {
+            tag(&fresh).as_ref() == Some(&expected_tag)
+                && fresh.get("sharepointIds") == metadata.get("sharepointIds")
+                && fresh.get("webUrl") == metadata.get("webUrl")
+        });
     if !valid {
         for row in rows {
             row.mutation = None
@@ -1134,7 +1149,16 @@ async fn dispatch_once(
         Err(_) => return Unconfirmed,
     };
     match response.status().as_u16() {
-        403 | 401 => Refused(Forbidden),
+        401 => {
+            ctx.session.reject_strict_permission_token_if_current(
+                ctx.key,
+                ctx.cancelled,
+                &Scope::graph("Files.ReadWrite"),
+                ctx.graph_token,
+            );
+            Refused(Forbidden)
+        }
+        403 => Refused(Forbidden),
         404 | 409 | 412 => Refused(Changed),
         204 if change == PermissionChange::Remove => Applied,
         200 if change != PermissionChange::Remove => Applied,
@@ -1253,7 +1277,7 @@ pub(crate) async fn mutate(
     if ctx.spo_caller(&plan, &token).await.as_ref() != Ok(&fresh.spo_caller) {
         return Unconfirmed;
     }
-    let Ok(spot) = ctx.spo(&plan.item_get(), &token).await else {
+    let Ok(spot) = ctx.spo(&plan, &plan.item_get(), &token).await else {
         return Unconfirmed;
     };
     if permission_mask(&plan, &spot).is_none() {
@@ -1266,7 +1290,8 @@ pub(crate) async fn mutate(
         PermissionChange::Remove => {
             found.is_none()
                 && matches!(
-                    ctx.spo(&plan.assignment_get(&fresh.person), &token).await,
+                    ctx.spo(&plan, &plan.assignment_get(&fresh.person), &token)
+                        .await,
                     Err(AccessOverviewError::Changed)
                 )
         }
@@ -1287,7 +1312,7 @@ pub(crate) async fn mutate(
             };
             person == expected
                 && ctx
-                    .spo(&plan.assignment_get(&person), &token)
+                    .spo(&plan, &plan.assignment_get(&person), &token)
                     .await
                     .is_ok_and(|raw| person.correlates(&raw))
         }
@@ -1630,6 +1655,11 @@ mod tests {
         };
         for (status, change, expected) in [
             (
+                "401 Unauthorized",
+                PermissionChange::Write,
+                PermissionMutationResult::Refused(PermissionMutationRefusal::Forbidden),
+            ),
+            (
                 "403 Forbidden",
                 PermissionChange::Write,
                 PermissionMutationResult::Refused(PermissionMutationRefusal::Forbidden),
@@ -1735,6 +1765,141 @@ mod tests {
             );
             assert_eq!(dispatch_once(&ctx, request, change).await, expected);
             server.await.unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn permission_scoped_401_defers_only_exact_lookup_without_replay() {
+        use crate::{SessionConfig, test_tab::ScriptedTab};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let token = |seconds: u64| {
+            format!(
+                "e30.{}.x",
+                URL_SAFE_NO_PAD.encode(json!({"exp":now+seconds}).to_string())
+            )
+        };
+        for (scope, other_scope, accept, status) in [
+            (
+                Scope::graph("User.ReadBasic.All"),
+                Scope::graph("Files.ReadWrite"),
+                "application/json",
+                "401 Unauthorized",
+            ),
+            (
+                Scope::new("https://contoso.sharepoint.com", ".default"),
+                Scope::new("https://other.sharepoint.com", ".default"),
+                "application/json;odata=verbose",
+                "401 Unauthorized",
+            ),
+            (
+                Scope::graph("Files.ReadWrite"),
+                Scope::graph("User.ReadBasic.All"),
+                "application/json",
+                "401 Unauthorized",
+            ),
+            (
+                Scope::graph("User.ReadBasic.All"),
+                Scope::graph("Files.ReadWrite"),
+                "application/json",
+                "403 Forbidden",
+            ),
+        ] {
+            let old = token(3600);
+            let other = token(5400);
+            let fresh = token(7200);
+            let tab = ScriptedTab::answering(vec![json!(old), json!(other), json!(fresh)]);
+            let session = Session::with_transport(
+                tab.clone(),
+                SessionConfig {
+                    native_http: true,
+                    ..SessionConfig::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(session.strict_permission_token(&scope).await.unwrap(), old);
+            assert_eq!(
+                session.strict_permission_token(&other_scope).await.unwrap(),
+                other
+            );
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/synthetic", listener.local_addr().unwrap());
+            let expected_token = old.clone();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buf = [0; 4096];
+                loop {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buf[..n]);
+                    if bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let req = String::from_utf8(bytes).unwrap();
+                assert!(req.starts_with("GET /synthetic "));
+                assert!(
+                    req.lines()
+                        .any(|line| line.strip_prefix("authorization: bearer ")
+                            == Some(expected_token.as_str())
+                            || line.strip_prefix("authorization: Bearer ")
+                                == Some(expected_token.as_str()))
+                );
+                let response =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(response.as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(150), listener.accept())
+                        .await
+                        .is_err()
+                );
+            });
+            let cancel = AtomicBool::new(false);
+            let client = crate::strict_content::client().unwrap();
+            let ctx = ReadContext {
+                session: &session,
+                key: session.cache_key(),
+                cancelled: &cancel,
+                deadline: super::super::deadline(),
+                client: &client,
+                graph_token: &old,
+            };
+            assert_eq!(
+                ctx.scoped_get(&url, &scope, &old, accept).await,
+                Err(if status.starts_with("401") {
+                    AccessOverviewError::Unauthorized
+                } else {
+                    AccessOverviewError::Denied
+                })
+            );
+            server.await.unwrap();
+            assert_eq!(tab.expressions().len(), 2);
+            assert_eq!(
+                session.strict_permission_token(&other_scope).await.unwrap(),
+                other
+            );
+            assert_eq!(tab.expressions().len(), 2);
+            if status.starts_with("401") {
+                assert_eq!(
+                    session.strict_permission_token(&scope).await.unwrap(),
+                    fresh
+                );
+                let calls = tab.expressions();
+                assert_eq!(calls.len(), 3);
+                assert!(calls[2].contains("\"forceRefresh\":true"));
+            } else {
+                assert_eq!(session.strict_permission_token(&scope).await.unwrap(), old);
+                assert_eq!(tab.expressions().len(), 2);
+            }
         }
     }
 }

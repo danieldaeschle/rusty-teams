@@ -444,6 +444,23 @@ impl Session {
         }
     }
 
+    /// Remember a rejected exact access credential for the next explicit
+    /// lookup; never acquire a token or replay a request here.
+    pub(crate) fn reject_strict_permission_token_if_current(
+        &self,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+        scope: &Scope,
+        token: &str,
+    ) {
+        if crate::strict_content::current(self, expected_key, cancelled)
+            && self.strict_permission_work()
+            && let Some(native) = &self.native
+        {
+            native.reject_access_overview_token(scope, token);
+        }
+    }
+
     /// One exact direct personal grant, with fresh Graph and SPO provenance,
     /// one documented Graph request and independent verification. Never replay.
     pub async fn mutate_library_permission(

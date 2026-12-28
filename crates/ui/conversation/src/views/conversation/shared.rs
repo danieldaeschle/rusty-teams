@@ -128,6 +128,44 @@ impl Drop for AccessPanel {
     }
 }
 
+// Settlement belongs to the original foreground session, not to the
+// transient file panel. No file or recipient information is retained here.
+struct AccessSettlement {
+    account: store::account::Account,
+    store: Weak<store::Store>,
+    engine: Weak<Engine>,
+    org_epoch: usize,
+    guard: teams_core::SessionEpochGuard,
+}
+
+impl AccessSettlement {
+    fn is_current(&self, state: &crate::app_state::AppState) -> bool {
+        state.shown
+            && !state.mode.demo
+            && state.org_visibility_epoch() == self.org_epoch
+            && state.account == self.account
+            && self.store.ptr_eq(&Arc::downgrade(&state.store))
+            && state
+                .engine
+                .as_ref()
+                .is_some_and(|engine| self.engine.ptr_eq(&Arc::downgrade(engine)))
+            && self.guard.is_current()
+    }
+
+    fn publish_if_unhandled(
+        &self,
+        handled: bool,
+        result: PermissionMutationResult,
+        change: PermissionChange,
+        state: &mut crate::app_state::AppState,
+        cx: &mut Context<crate::app_state::AppState>,
+    ) {
+        if !handled && self.is_current(state) {
+            state.raise_notice(tr(access_mutation_key(result, change)), None, cx);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct FolderArchiveContext {
     conversation: String,
@@ -1951,6 +1989,17 @@ impl ConversationView {
         let listed = panel.context.entry.clone();
         let flag = flag.clone();
         let worker_flag = flag.clone();
+        let settlement = {
+            let state = self.app.read(cx);
+            AccessSettlement {
+                account: state.account.clone(),
+                store: Arc::downgrade(&state.store),
+                engine: Arc::downgrade(&engine),
+                org_epoch: panel.context.org_epoch,
+                guard: guard.clone(),
+            }
+        };
+        let app = self.app.downgrade();
         panel.state = AccessPanelState::Changing;
         cx.notify();
         let receiver = runtime::spawn(async move {
@@ -1981,38 +2030,45 @@ impl ConversationView {
                 PermissionMutationResult::Unconfirmed,
                 Err(AccessOverviewError::Unavailable),
             ));
-            this.update(cx, |this, cx| {
-                let current = this.shared.access_overview.as_ref().is_some_and(|panel| {
-                    Arc::ptr_eq(&panel.cancelled, &flag)
-                        && panel.revision == next_revision
-                        && this.access_panel_current(panel, cx)
-                });
-                if !current {
-                    return;
-                }
-                let panel = this.shared.access_overview.as_mut().unwrap();
-                let applied = matches!(result, PermissionMutationResult::Applied);
-                panel.notice = Some(tr(match result {
-                    PermissionMutationResult::Applied => access_applied_key(change),
-                    PermissionMutationResult::Unconfirmed => {
-                        "shared_tab.access_mutation_unconfirmed"
+            let handled = this
+                .update(cx, |this, cx| {
+                    let current = this.shared.access_overview.as_ref().is_some_and(|panel| {
+                        Arc::ptr_eq(&panel.cancelled, &flag)
+                            && panel.revision == next_revision
+                            && this.access_panel_current(panel, cx)
+                    });
+                    if !current || !settlement.is_current(this.app.read(cx)) {
+                        return false;
                     }
-                    PermissionMutationResult::Refused(reason) => access_refusal_key(reason),
-                }));
-                panel.state = match refreshed {
-                    Ok(mut overview) => {
-                        if !applied {
-                            for permission in &mut overview.permissions {
-                                permission.mutation = None;
+                    let panel = this.shared.access_overview.as_mut().unwrap();
+                    let applied = matches!(result, PermissionMutationResult::Applied);
+                    panel.notice = Some(tr(access_mutation_key(result, change)));
+                    panel.state = match refreshed {
+                        Ok(mut overview) => {
+                            if !applied {
+                                for permission in &mut overview.permissions {
+                                    permission.mutation = None;
+                                }
                             }
+                            AccessPanelState::Ready(overview)
                         }
-                        AccessPanelState::Ready(overview)
-                    }
-                    Err(error) => AccessPanelState::Failed(tr(access_overview_error_key(error))),
-                };
-                cx.notify();
-            })
-            .ok();
+                        Err(error) => {
+                            AccessPanelState::Failed(tr(access_overview_error_key(error)))
+                        }
+                    };
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            // Navigation can cancel the panel or destroy its view entirely;
+            // it cannot turn an already dispatched write into a known refusal.
+            // Report the settled outcome only to its still-current owner.
+            if !handled {
+                app.update(cx, |state, cx| {
+                    settlement.publish_if_unhandled(handled, result, change, state, cx);
+                })
+                .ok();
+            }
         })
         .detach();
     }
@@ -4529,6 +4585,14 @@ fn access_requires_confirmation(change: PermissionChange, is_self: bool) -> bool
     change == PermissionChange::Remove || is_self
 }
 
+fn access_mutation_key(result: PermissionMutationResult, change: PermissionChange) -> &'static str {
+    match result {
+        PermissionMutationResult::Applied => access_applied_key(change),
+        PermissionMutationResult::Unconfirmed => "shared_tab.access_mutation_unconfirmed",
+        PermissionMutationResult::Refused(reason) => access_refusal_key(reason),
+    }
+}
+
 fn access_applied_key(change: PermissionChange) -> &'static str {
     if change == PermissionChange::Remove {
         "shared_tab.access_removed_grant"
@@ -5520,6 +5584,132 @@ mod tests {
         assert!(semaphore.clone().try_acquire_owned().is_err());
         drop(confirmed);
         assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
+    #[gpui_kit::test]
+    fn detached_access_settlement_notifies_only_original_foreground_owner(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccessSettlement, PermissionChange, PermissionMutationResult};
+        use crate::app_state::{AppState, Mode};
+        use gpui_kit::AppContext as _;
+        use std::sync::Arc;
+        use store::{Store, account::Account};
+
+        struct Offline;
+        impl session::Transport for Offline {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(
+                &self,
+                _: session::App,
+                _: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                panic!("settlement must not open a tab")
+            }
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                panic!("settlement must not reload a tab")
+            }
+            fn diagnose(
+                &self,
+                _: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                panic!("settlement must not access the browser")
+            }
+        }
+
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(session::Session::with_transport(
+                Arc::new(Offline),
+                Default::default(),
+            ))
+            .unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            let engine = Arc::new(teams_core::SyncEngine::new(
+                graph::Graph::new(session.clone()),
+                store.clone(),
+            ));
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(engine.clone());
+                state.shown = true;
+                state
+            });
+            app.update(cx, |state, cx| {
+                let settlement = AccessSettlement {
+                    account: state.account.clone(),
+                    store: Arc::downgrade(&store),
+                    engine: Arc::downgrade(&engine),
+                    org_epoch: state.org_visibility_epoch(),
+                    guard: session.epoch_guard(session.cache_key()).unwrap(),
+                };
+                let original_account = state.account.clone();
+                let publish = |handled,
+                               result,
+                               state: &mut AppState,
+                               cx: &mut gpui_kit::Context<AppState>| {
+                    settlement.publish_if_unhandled(
+                        handled,
+                        result,
+                        PermissionChange::Remove,
+                        state,
+                        cx,
+                    );
+                };
+                let unknown = PermissionMutationResult::Unconfirmed;
+                // Simulate the completion callback after the original panel
+                // disappears. The notice has no file, principal or action.
+                assert!(state.notice.is_none());
+                publish(true, unknown, state, cx);
+                assert!(state.notice.is_none());
+                for result in [
+                    unknown,
+                    PermissionMutationResult::Applied,
+                    PermissionMutationResult::Refused(super::PermissionMutationRefusal::Forbidden),
+                ] {
+                    publish(false, result, state, cx);
+                    let notice = state.notice.as_ref().unwrap();
+                    assert_eq!(
+                        notice.text,
+                        crate::i18n::tr(super::access_mutation_key(
+                            result,
+                            PermissionChange::Remove
+                        ))
+                    );
+                    assert!(notice.action.is_none());
+                    state.dismiss_notice(cx);
+                }
+                state.account = Account::named("other-settlement-test").unwrap();
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.account = original_account;
+                state.store = Arc::new(Store::open_in_memory().unwrap());
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.store = store.clone();
+                state.engine = None;
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.engine = Some(engine.clone());
+                state.set_shown(false, cx);
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.shown = true;
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                let new_epoch = AccessSettlement {
+                    org_epoch: state.org_visibility_epoch(),
+                    ..settlement
+                };
+                session.end_token_cooldowns();
+                new_epoch.publish_if_unhandled(false, unknown, PermissionChange::Remove, state, cx);
+                assert!(state.notice.is_none());
+            });
+        });
     }
 
     #[gpui_kit::test]
