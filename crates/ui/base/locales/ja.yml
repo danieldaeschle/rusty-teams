@@ -32,6 +32,7 @@ common:
   copy: コピー
   copied: コピーしました
   open_link: リンクを開く
+  open_in_this_app: "このアプリで開く"
   copy_link: リンクをコピー
   preview: "プレビュー"
   stop_preview: "プレビューを停止"
@@ -68,6 +69,7 @@ settings:
   files:
     office: "Word、PowerPoint、Excel ファイルを常に開く場所"
     office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    this_app: "このアプリ"
     desktop_app: "デスクトップ アプリ"
     browser: "ブラウザー"
   search:

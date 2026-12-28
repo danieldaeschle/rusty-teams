@@ -33,6 +33,7 @@ common:
   copied: Copiado
   open_in: "Abrir em"
   open_in_app: "Abrir no aplicativo da área de trabalho"
+  open_in_this_app: "Abrir neste aplicativo"
   open_in_browser: "Abrir no navegador"
   open_link: "Abrir link"
   copy_link: "Copiar link"
@@ -76,6 +77,7 @@ settings:
   files:
     office: "Sempre abrir arquivos do Word, PowerPoint e Excel em"
     office_detail: "Vale para este dispositivo. Pelo menu do arquivo ainda é possível abri-lo em outro lugar."
+    this_app: "Este aplicativo"
     desktop_app: "Aplicativo da área de trabalho"
     browser: "Navegador"
   search:
