@@ -5119,15 +5119,24 @@ async fn attachment_state(
     result["state"].as_str().unwrap().to_owned()
 }
 
+fn attachment_test_dir() -> tempfile::TempDir {
+    // A checkout may be under .worktrees, and Windows temp files may be under hidden AppData.
+    let mut parent = std::env::temp_dir();
+    if AgentPolicy::attachment_folder(&parent).is_none() {
+        parent = std::env::current_dir().unwrap();
+    }
+    tempfile::Builder::new()
+        .prefix("attachments")
+        .tempdir_in(parent)
+        .unwrap()
+}
+
 #[tokio::test]
 async fn every_attachment_needs_an_allowed_folder_and_an_unreviewed_writer() {
     let harness = Harness::start(true).await;
     let hub = &harness.hub;
     let client = harness.client().await;
-    let root = tempfile::Builder::new()
-        .prefix("reports")
-        .tempdir_in(std::env::current_dir().unwrap())
-        .unwrap();
+    let root = attachment_test_dir();
     let folder = root.path().join("daily");
     let sibling = root.path().join("daily-old");
     std::fs::create_dir_all(folder.join("charts")).unwrap();
@@ -5243,10 +5252,7 @@ async fn a_local_image_obeys_the_write_window_and_only_confirmed_sends_are_shown
     let harness = Harness::start(true).await;
     let hub = &harness.hub;
     let client = harness.client().await;
-    let root = tempfile::Builder::new()
-        .prefix("charts")
-        .tempdir_in(std::env::current_dir().unwrap())
-        .unwrap();
+    let root = attachment_test_dir();
     let chart = root.path().join("chart.png");
     std::fs::write(&chart, PIXEL_PNG).unwrap();
     let mut policy = hub.saved_policy();
