@@ -11,6 +11,7 @@ use crate::activity::server::feed_of;
 use crate::agent_api;
 use crate::app_state::{AppEvent, AppState, CalendarRequest};
 use crate::demo;
+use crate::ui_locale::ActiveLocale;
 
 const SEEN_KEY: &str = "activity_seen_ms";
 
@@ -25,6 +26,7 @@ pub struct ActivityCenter {
     tried_on_screen: HashSet<(String, i64)>,
     _subscription: Subscription,
     _proposal_observation: Option<Subscription>,
+    _language_observation: Subscription,
 }
 
 impl ActivityCenter {
@@ -57,6 +59,8 @@ impl ActivityCenter {
             tried_on_screen: HashSet::new(),
             _subscription: subscription,
             _proposal_observation: proposal_observation,
+            // The feed stores translated previews and titles.
+            _language_observation: cx.observe_global::<ActiveLocale>(Self::rebuild),
         };
         center.request_avatars(cx);
         center
@@ -171,17 +175,26 @@ impl ActivityCenter {
         let Some(conversation_id) = self.selected_conversation(cx) else {
             return;
         };
-        agent_api::mark_conversation_proposals_seen(&conversation_id, cx);
+        self.mark_proposals_seen(&conversation_id, cx);
         self.mark_read_where(|entry| entry.conversation_id == conversation_id, cx);
     }
 
     fn on_proposals(&mut self, cx: &mut Context<Self>) {
-        if let Some(conversation_id) = self.selected_conversation(cx)
+        // The home org keeps its selection while the window shows a guest org.
+        if self.app.read(cx).shown
+            && let Some(conversation_id) = self.selected_conversation(cx)
             && self.in_foreground(&conversation_id, cx)
         {
-            agent_api::mark_conversation_proposals_seen(&conversation_id, cx);
+            self.mark_proposals_seen(&conversation_id, cx);
         }
         cx.notify();
+    }
+
+    /// The notes have the same id in every org, but only the home org shows the drafts.
+    fn mark_proposals_seen(&self, conversation_id: &str, cx: &mut Context<Self>) {
+        if agent_api::owns_store(&self.app.read(cx).store, cx) {
+            agent_api::mark_conversation_proposals_seen(conversation_id, cx);
+        }
     }
 
     fn selected_conversation(&self, cx: &App) -> Option<String> {
@@ -235,8 +248,12 @@ mod tests {
     use store::Store;
     use teams_core::{ActivityItem, ActivitySnapshot};
 
+    use mcp::{AgentHub, NewProposal};
+
     use super::ActivityCenter;
+    use crate::agent_api;
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
+    use crate::ui_locale::{ActiveLocale, apply_locale, locale_test_lock};
 
     fn item(id: &str, activity_type: &str, conversation_id: &str) -> ActivityItem {
         ActivityItem {
@@ -248,6 +265,15 @@ mod tests {
             timestamp_ms: 1,
             version_ms: 1,
             ..Default::default()
+        }
+    }
+
+    fn org(id: &str, guest: bool) -> app_base::orgs::Org {
+        app_base::orgs::Org {
+            id: id.into(),
+            name: id.into(),
+            guest,
+            member: false,
         }
     }
 
@@ -277,6 +303,72 @@ mod tests {
             Empty
         });
         (center.unwrap(), cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_feed_follows_the_language_also_in_demo_mode(cx: &mut TestAppContext) {
+        let _guard = locale_test_lock();
+        let (center, cx) = center(cx);
+        cx.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.app.update(cx, |state, _| state.mode.demo = true);
+                center.snapshot.items[0].preview_template = "sentAFile".into();
+                center.snapshot.items[1].activity_subtype = "recapIsReady".into();
+            })
+        });
+        let mut shown_in = |language| {
+            cx.update(|_, cx| {
+                apply_locale(language);
+                cx.set_global(ActiveLocale::default());
+            });
+            cx.update(|_, cx| {
+                let feed = center.read(cx).feed();
+                let title = feed.get("reply").unwrap().title.clone();
+                (feed.get("mention").unwrap().preview.clone(), title.unwrap())
+            })
+        };
+        let (german_preview, german_title) = shown_in("de");
+        assert_eq!(german_preview, "Hat eine Datei gesendet");
+        let (english_preview, english_title) = shown_in("en");
+        assert_eq!(english_preview, "Sent a file");
+        assert_ne!(german_title, english_title);
+    }
+
+    #[gpui_kit::test]
+    fn the_notes_of_a_guest_org_leave_the_drafts_of_the_home_org_unseen(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        let (center, cx) = center(cx);
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(home.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: NOTES.into(),
+                text: "The report".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        cx.executor().allow_parking();
+        cx.update(|_, cx| agent_api::init(home.clone(), true, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            // The demo has unseen drafts in other chats too.
+            let unseen = agent_api::unseen_proposal_count(cx);
+            let app = center.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Chat(NOTES.into()));
+                state.orgs.list = vec![org("home", false), org("guest", true)];
+            });
+            center.update(cx, |center, cx| center.on_selection(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
+            center.update(cx, |center, cx| center.on_proposals(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
+            assert!(agent_api::open_in_home_org(&app, NOTES, "", cx));
+
+            app.update(cx, |state, _| state.store = home);
+            assert!(!agent_api::open_in_home_org(&app, NOTES, "", cx));
+            center.update(cx, |center, cx| center.on_selection(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen - 1);
+        });
     }
 
     fn unread_after_a_message(

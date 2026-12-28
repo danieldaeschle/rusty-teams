@@ -1,8 +1,8 @@
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc, Weekday};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, EventReminder, ShowAs, body_html_text};
+use super::{Calendar, EventReminder, Repeat, ShowAs, body_html_text};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
@@ -15,47 +15,6 @@ pub(super) const TIME_ZONE: &str = "UTC";
 const UNNAMED_TIME_ZONE: &str = "Customized Time Zone";
 const ONLINE_PROVIDER: &str = "teamsForBusiness";
 pub(super) const NOT_FOUND: u16 = 404;
-const WORK_WEEK: [Weekday; 5] = [
-    Weekday::Mon,
-    Weekday::Tue,
-    Weekday::Wed,
-    Weekday::Thu,
-    Weekday::Fri,
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Repeat {
-    #[default]
-    Never,
-    Daily,
-    Weekdays,
-    Weekly,
-    /// On the same day of each month.
-    Monthly,
-    Yearly,
-}
-
-impl Repeat {
-    pub const ALL: [Repeat; 6] = [
-        Repeat::Never,
-        Repeat::Daily,
-        Repeat::Weekdays,
-        Repeat::Weekly,
-        Repeat::Monthly,
-        Repeat::Yearly,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Repeat::Never => "Does not repeat",
-            Repeat::Daily => "Daily",
-            Repeat::Weekdays => "Weekdays",
-            Repeat::Weekly => "Weekly",
-            Repeat::Monthly => "Monthly",
-            Repeat::Yearly => "Yearly",
-        }
-    }
-}
 
 impl ShowAs {
     /// The choices of the Show as menu.
@@ -140,6 +99,27 @@ pub struct NewEvent {
 }
 
 impl NewEvent {
+    /// Days `date` is ahead of the date the user picked.
+    fn days_ahead(&self, date: NaiveDate) -> i64 {
+        (date - self.local_start.date()).num_days() + self.day_shift
+    }
+
+    /// The series as it is in a zone where the first meeting is on `start`.
+    pub(crate) fn repeat_from(&self, start: NaiveDate) -> Repeat {
+        self.repeat.shifted(self.days_ahead(start))
+    }
+
+    /// The series and its last day in UTC, for a calendar that gets the times in UTC.
+    pub fn repeat_in_utc(&self) -> (Repeat, Option<NaiveDate>) {
+        let start = self.start.date_naive();
+        (self.repeat_from(start), self.repeat_until_in_utc())
+    }
+
+    pub(crate) fn repeat_until_in_utc(&self) -> Option<NaiveDate> {
+        let shift = chrono::Duration::days(self.days_ahead(self.start.date_naive()));
+        self.options.repeat_until.map(|until| until + shift)
+    }
+
     /// The rooms and the typed place as one line, as Outlook shows them.
     pub fn location_line(&self) -> Option<String> {
         let names: Vec<&str> = self
@@ -176,33 +156,16 @@ impl Reply {
     }
 }
 
-fn shift_weekday(day: Weekday, days: i64) -> Weekday {
-    let index = (i64::from(day.num_days_from_monday()) + days).rem_euclid(7);
-    Weekday::try_from(index as u8).unwrap_or(day)
-}
-
-fn day_name(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Mon => "monday",
-        Weekday::Tue => "tuesday",
-        Weekday::Wed => "wednesday",
-        Weekday::Thu => "thursday",
-        Weekday::Fri => "friday",
-        Weekday::Sat => "saturday",
-        Weekday::Sun => "sunday",
-    }
-}
-
-/// The mailbox zone an all-day event is written in. `None` when the mailbox has none that Graph
-/// takes: the computer's zone is used then.
-pub fn all_day_zone(mailbox_zone: Option<&str>) -> Option<&str> {
+/// The mailbox zone an event is written in. `None` when the mailbox has none that Graph takes: an
+/// all-day event is in the computer's zone then, and any other one in UTC.
+pub fn graph_zone(mailbox_zone: Option<&str>) -> Option<&str> {
     mailbox_zone.filter(|name| *name != UNNAMED_TIME_ZONE)
 }
 
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
     if event.options.all_day {
         // Graph wants midnights. In a zone other than the mailbox's the day would be moved.
-        let time_zone = all_day_zone(event.time_zone_name.as_deref())
+        let time_zone = graph_zone(event.time_zone_name.as_deref())
             .map(str::to_owned)
             .or_else(|| iana_time_zone::get_timezone().ok())
             .unwrap_or_else(|| TIME_ZONE.to_owned());
@@ -211,7 +174,7 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
             "timeZone": time_zone,
         });
     }
-    match &event.time_zone_name {
+    match graph_zone(event.time_zone_name.as_deref()) {
         Some(time_zone_name)
             if event.repeat != Repeat::Never
                 || crate::ical::resolve_tzid(time_zone_name)
@@ -272,39 +235,25 @@ fn set_locations(body: &mut Value, event: &NewEvent) {
 }
 
 fn recurrence(event: &NewEvent) -> Option<Value> {
-    let start = event.local_start;
-    let (pattern_type, days): (&str, Vec<Weekday>) = match event.repeat {
-        Repeat::Never => return None,
-        Repeat::Daily => ("daily", Vec::new()),
-        Repeat::Weekdays => (
-            "weekly",
-            WORK_WEEK
-                .iter()
-                .map(|day| shift_weekday(*day, event.day_shift))
-                .collect(),
+    // Like the start in `graph_time`: without a zone name the times are in UTC.
+    let in_utc = graph_zone(event.time_zone_name.as_deref()).is_none() && !event.options.all_day;
+    let (start, until) = match in_utc {
+        true => (event.start.date_naive(), event.repeat_until_in_utc()),
+        false => (
+            event.local_start.date(),
+            // The user picked the day on their own calendar, like the first one.
+            event
+                .options
+                .repeat_until
+                .map(|until| until + chrono::Duration::days(event.day_shift)),
         ),
-        Repeat::Weekly => ("weekly", vec![start.weekday()]),
-        Repeat::Monthly => ("absoluteMonthly", Vec::new()),
-        Repeat::Yearly => ("absoluteYearly", Vec::new()),
     };
-    let mut pattern = json!({"type": pattern_type, "interval": 1});
-    if !days.is_empty() {
-        pattern["daysOfWeek"] = days.into_iter().map(day_name).collect();
-        pattern["firstDayOfWeek"] = json!("monday");
-    }
-    if matches!(event.repeat, Repeat::Monthly | Repeat::Yearly) {
-        pattern["dayOfMonth"] = json!(start.day());
-    }
-    if event.repeat == Repeat::Yearly {
-        pattern["month"] = json!(start.month());
-    }
+    let pattern = event.repeat_from(start).graph_pattern(start)?;
     let mut range = json!({
         "type": "noEnd",
         "startDate": start.format(GRAPH_DATE_FORMAT).to_string(),
     });
-    if let Some(until) = event.options.repeat_until {
-        // The user picked the day on their own calendar, like the first one.
-        let until = until + chrono::Duration::days(event.day_shift);
+    if let Some(until) = until {
         range["type"] = json!("endDate");
         range["endDate"] = json!(until.format(GRAPH_DATE_FORMAT).to_string());
     }
@@ -822,6 +771,29 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
     Some(patch)
 }
 
+/// Graph PATCH body for a series whose occurrence at `from` was dragged to `to`: the master keeps its
+/// date and takes `to`'s time of day in the series' own zone, so it keeps its wall-clock time across
+/// clock changes. None when the master cannot be read or `to` is another day in that zone, which the
+/// series pattern does not allow.
+pub fn series_move_body(master: &Value, from: DateTime<Utc>, to: DateTime<Utc>) -> Option<Value> {
+    let name = master.get("originalStartTimeZone")?.as_str()?;
+    let zone = crate::ical::resolve_tzid(name)?;
+    let mut read = super::CalendarEvent::default();
+    super::apply_event_schedule(&mut read, master);
+    let to = to.with_timezone(&zone).naive_local();
+    if read.end <= read.start || to.date() != from.with_timezone(&zone).date_naive() {
+        return None;
+    }
+    // On the clock, not elapsed: the master itself can cross a clock change.
+    let (start, end) = (
+        read.start.with_timezone(&zone).naive_local(),
+        read.end.with_timezone(&zone).naive_local(),
+    );
+    let new = start.date().and_time(to.time());
+    let time = |local: NaiveDateTime| json!({"dateTime": local.format(GRAPH_TIME_FORMAT).to_string(), "timeZone": name});
+    Some(json!({"start": time(new), "end": time(new + (end - start))}))
+}
+
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
     Some(CreatedEvent {
         id: body.get("id")?.as_str()?.to_owned(),
@@ -1186,10 +1158,10 @@ impl<T: CardTransport> Calendar<T> {
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Weekday};
 
     use super::*;
-    use crate::calendar::Calendar;
+    use crate::calendar::{Calendar, MonthDay};
 
     struct Scripted {
         answers: Mutex<Vec<(u16, Value)>>,
@@ -1500,8 +1472,16 @@ mod tests {
 
     #[test]
     fn summer_and_winter_series_keep_the_same_local_time() {
-        let summer = new_event_body(&zoned(Repeat::Weekly, local(2026, 7, 15, 9, 0), 2));
-        let winter = new_event_body(&zoned(Repeat::Weekly, local(2026, 12, 16, 9, 0), 1));
+        let summer = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 7, 15, 9, 0),
+            2,
+        ));
+        let winter = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 12, 16, 9, 0),
+            1,
+        ));
         assert_eq!(summer["start"]["dateTime"], "2026-07-15T09:00:00");
         assert_eq!(winter["start"]["dateTime"], "2026-12-16T09:00:00");
         for body in [&summer, &winter] {
@@ -1513,7 +1493,11 @@ mod tests {
 
     #[test]
     fn a_local_half_past_midnight_keeps_its_local_weekday_and_start_date() {
-        let body = new_event_body(&zoned(Repeat::Weekly, local(2026, 10, 14, 0, 30), 2));
+        let body = new_event_body(&zoned(
+            Repeat::weekly_on([Weekday::Wed]),
+            local(2026, 10, 14, 0, 30),
+            2,
+        ));
         assert_eq!(body["start"]["dateTime"], "2026-10-14T00:30:00");
         assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-14");
         assert_eq!(
@@ -1523,22 +1507,25 @@ mod tests {
     }
 
     #[test]
-    fn without_a_zone_name_times_stay_utc_but_the_date_is_local() {
-        let event = NewEvent {
-            start: Utc.with_ymd_and_hms(2026, 10, 13, 22, 30, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 13, 23, 0, 0).unwrap(),
-            local_start: local(2026, 10, 14, 0, 30),
-            local_end: local(2026, 10, 14, 1, 0),
-            ..event(Repeat::Weekly)
-        };
-        let body = new_event_body(&event);
-        assert_eq!(body["start"]["dateTime"], "2026-10-13T22:30:00");
-        assert_eq!(body["start"]["timeZone"], "UTC");
-        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-14");
-        assert_eq!(
-            body["recurrence"]["pattern"]["daysOfWeek"],
-            json!(["wednesday"])
-        );
+    fn without_a_zone_name_the_times_and_the_series_are_in_utc() {
+        for time_zone_name in [None, Some(UNNAMED_TIME_ZONE.to_owned())] {
+            let event = NewEvent {
+                time_zone_name,
+                start: Utc.with_ymd_and_hms(2026, 10, 13, 22, 30, 0).unwrap(),
+                end: Utc.with_ymd_and_hms(2026, 10, 13, 23, 0, 0).unwrap(),
+                local_start: local(2026, 10, 14, 0, 30),
+                local_end: local(2026, 10, 14, 1, 0),
+                ..event(Repeat::weekly_on([Weekday::Wed]))
+            };
+            let body = new_event_body(&event);
+            assert_eq!(body["start"]["dateTime"], "2026-10-13T22:30:00");
+            assert_eq!(body["start"]["timeZone"], "UTC");
+            assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-13");
+            assert_eq!(
+                body["recurrence"]["pattern"]["daysOfWeek"],
+                json!(["tuesday"])
+            );
+        }
     }
 
     #[test]
@@ -1582,24 +1569,71 @@ mod tests {
     }
 
     #[test]
+    fn a_series_move_takes_the_targets_time_on_the_masters_date() {
+        let master = json!({
+            "originalStartTimeZone": "W. Europe Standard Time",
+            "start": {"dateTime": "2026-07-15T08:00:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-15T08:30:00.0000000", "timeZone": "UTC"},
+        });
+        let at = |day, hour| Utc.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
+        // An occurrence moved on its own to 15:00, dragged to 16:00, in winter time.
+        let moved = series_move_body(&master, at(16, 14), at(16, 15)).unwrap();
+        let zone = "W. Europe Standard Time";
+        assert_eq!(
+            moved,
+            json!({
+                "start": {"dateTime": "2026-07-15T16:00:00", "timeZone": zone},
+                "end": {"dateTime": "2026-07-15T16:30:00", "timeZone": zone},
+            })
+        );
+        assert_eq!(series_move_body(&master, at(16, 14), at(16, 23)), None);
+        // 01:30 to 03:30 on the night the clocks go forward: one hour passes, the meeting takes two.
+        let master = json!({
+            "originalStartTimeZone": "W. Europe Standard Time",
+            "start": {"dateTime": "2026-03-29T00:30:00.0000000", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-03-29T01:30:00.0000000", "timeZone": "UTC"},
+        });
+        let moved = series_move_body(&master, at(16, 1), at(16, 3)).unwrap();
+        assert_eq!(moved["start"]["dateTime"], "2026-03-29T04:00:00");
+        assert_eq!(moved["end"]["dateTime"], "2026-03-29T06:00:00");
+    }
+
+    #[test]
     fn recurrence_maps_to_graph_patterns() {
-        let daily = new_event_body(&event(Repeat::Daily));
+        let daily = new_event_body(&event(Repeat::Daily { every: 1 }));
         assert_eq!(daily["recurrence"]["pattern"]["type"], "daily");
         assert_eq!(daily["recurrence"]["pattern"]["interval"], 1);
         assert_eq!(daily["recurrence"]["range"]["type"], "noEnd");
         assert_eq!(daily["recurrence"]["range"]["startDate"], "2026-10-14");
-        let weekdays = new_event_body(&event(Repeat::Weekdays));
+        let weekdays = new_event_body(&event(Repeat::weekly_on([
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ])));
         assert_eq!(weekdays["recurrence"]["pattern"]["type"], "weekly");
         assert_eq!(
             weekdays["recurrence"]["pattern"]["daysOfWeek"],
             json!(["monday", "tuesday", "wednesday", "thursday", "friday"])
         );
-        let monthly = new_event_body(&zoned(Repeat::Monthly, local(2026, 10, 14, 9, 0), 2));
+        let monthly = new_event_body(&zoned(
+            Repeat::Monthly {
+                every: 1,
+                on: MonthDay::Date,
+            },
+            local(2026, 10, 14, 9, 0),
+            2,
+        ));
         assert_eq!(
             monthly["recurrence"]["pattern"],
             json!({"type": "absoluteMonthly", "interval": 1, "dayOfMonth": 14})
         );
-        let yearly = new_event_body(&zoned(Repeat::Yearly, local(2026, 10, 14, 9, 0), 2));
+        let yearly = new_event_body(&zoned(
+            Repeat::Yearly { on: MonthDay::Date },
+            local(2026, 10, 14, 9, 0),
+            2,
+        ));
         assert_eq!(
             yearly["recurrence"]["pattern"],
             json!({"type": "absoluteYearly", "interval": 1, "dayOfMonth": 14, "month": 10})
@@ -1610,12 +1644,12 @@ mod tests {
                 repeat_until: NaiveDate::from_ymd_opt(2027, 1, 31),
                 ..EventOptions::default()
             },
-            ..event(Repeat::Daily)
+            ..event(Repeat::Daily { every: 1 })
         };
         let range = &new_event_body(&ending)["recurrence"]["range"];
         assert_eq!(range["type"], "endDate");
         assert_eq!(range["endDate"], "2027-02-01");
-        let weekly = new_event_body(&event(Repeat::Weekly));
+        let weekly = new_event_body(&event(Repeat::weekly_on([Weekday::Wed])));
         assert_eq!(
             weekly["recurrence"]["pattern"]["daysOfWeek"],
             json!(["wednesday"])
@@ -1851,7 +1885,13 @@ mod tests {
     fn a_meeting_that_starts_to_repeat_gets_its_times_in_the_mailbox_zone() {
         let original = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), 2);
         let weekdays = NewEvent {
-            repeat: Repeat::Weekdays,
+            repeat: Repeat::weekly_on([
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+            ]),
             day_shift: 1,
             ..original.clone()
         };
@@ -1875,7 +1915,7 @@ mod tests {
                 name: "Jonas Ortega".into(),
                 address: "jonas@example.invalid".into(),
             }],
-            repeat: Repeat::Weekly,
+            repeat: Repeat::weekly_on([Weekday::Wed]),
             ..original.clone()
         };
         let server = json!({

@@ -20,6 +20,8 @@ pub enum BrowserError {
     StopTimeout { port: u16, seconds: u64 },
     #[error("the browser on port {0} holds a WebDriver session of another process")]
     SessionTaken(u16),
+    #[error("this start opens no window to sign in")]
+    NoWindow,
     #[error("http: {0}")]
     Http(String),
     #[error("devtools: {0}")]

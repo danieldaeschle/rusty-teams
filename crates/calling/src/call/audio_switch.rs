@@ -1,3 +1,5 @@
+use crate::wav_dump::missing_samples;
+
 use super::*;
 
 #[derive(Default)]
@@ -249,6 +251,11 @@ pub(super) fn software_wanted(
         sharing_sound,
         audio.is_some_and(AudioSetup::uses_devices),
     )
+    .or_else(|| {
+        audio
+            .is_some_and(AudioSetup::device_track_failed)
+            .then(|| SoftwareAudioPlan::microphone(mic_settings))
+    })
 }
 
 /// Hold has already disabled both tracks. Replace the stopped bridge without
@@ -327,6 +334,9 @@ pub(super) fn sync_software_audio(
         control.send(CallUpdate::ShareSound(false));
         return;
     };
+    // Before the mix can send a frame, so a hang-up meanwhile ends it too.
+    let running = Arc::new(AtomicBool::new(true));
+    control.urgent().sound_started(running.clone());
     let started = SoftwareAudio::start(
         factory,
         options.audio,
@@ -335,6 +345,7 @@ pub(super) fn sync_software_audio(
         plan,
         muted || on_hold,
         remote_audio,
+        running,
     )
     .and_then(|audio| {
         hold_computer_sound(held, Some(&audio));
@@ -403,22 +414,6 @@ pub(super) async fn record_track(
     }
 }
 
-/// Above the ten frames `NativeAudioStream` queues, so a late recorder task never counts audio
-/// that is still waiting in the queue as missing.
-const RECORDING_GAP_TOLERANCE: Duration = Duration::from_millis(200);
-
-/// The remote track delivers nothing while no packets arrive (DTX). Against the wall clock since
-/// the first frame, the WAV gets that time as silence and keeps the call's timeline.
-fn missing_samples(since_start: Duration, written: usize) -> usize {
-    let expected = (since_start.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
-    let tolerance = (RECORDING_GAP_TOLERANCE.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize;
-    if expected > written + tolerance {
-        expected - written
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod recording_tests {
     use super::*;
@@ -445,6 +440,7 @@ mod recording_tests {
                 plan,
                 true,
                 None,
+                Arc::new(AtomicBool::new(true)),
             )
             .unwrap(),
         );
@@ -549,13 +545,6 @@ mod recording_tests {
         for audio in [mic, speaker, replacement, other] {
             audio.stop().await;
         }
-    }
-
-    #[test]
-    fn a_late_queue_adds_nothing_and_a_gap_becomes_silence() {
-        assert_eq!(missing_samples(Duration::from_millis(150), 0), 0);
-        assert_eq!(missing_samples(Duration::from_secs(1), 48_000 - 9_000), 0);
-        assert_eq!(missing_samples(Duration::from_secs(3), 48_000), 96_000);
     }
 
     #[tokio::test]

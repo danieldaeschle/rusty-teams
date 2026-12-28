@@ -29,12 +29,15 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 6] = [
+const CALENDAR_VIEW_TERMS: [&str; 9] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
     "settings.calendar.time_scale",
     "settings.calendar.weekend",
+    "settings.calendar.secondary_time_zone",
+    "settings.calendar.show_secondary_time_zone",
+    "settings.calendar.show_week_numbers",
     "settings.calendar.open_expanded",
 ];
 
@@ -66,6 +69,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tr("settings.general.sign_in_user_agent"),
+            #[cfg(windows)]
+            tr("settings.general.teams_links"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -88,6 +95,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
+            #[cfg(target_os = "linux")]
+            tr("settings.notifications.use_teams_sound"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
@@ -123,11 +132,16 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.status_icons"),
             tr("settings.chats.message_actions"),
             tr("sidebar.show_message_previews"),
+            tr("settings.chats.meeting_section"),
             tr("settings.chats.muted_section"),
             tr("settings.chats.enter_to"),
             tr("settings.chats.markdown"),
         ],
-        SettingsSection::Calls => vec![tr("settings.calls.ringtones")],
+        SettingsSection::Calls => vec![
+            tr("settings.calls.ringtones"),
+            tr("settings.calls.identify_me_in_captions"),
+            tr("settings.calls.identify_me_in_captions_detail"),
+        ],
         SettingsSection::Calendar => CALENDAR_VIEW_TERMS.iter().map(|key| tr(key)).collect(),
         SettingsSection::CalendarAccounts => {
             CALENDAR_ACCOUNTS_TERMS.iter().map(|key| tr(key)).collect()
@@ -148,7 +162,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.auto_framing"),
             tr("status_menu.test_call"),
             tr("settings.devices.report"),
-        ],
+        ]
+        .into_iter()
+        .chain(cfg!(windows).then(|| tr("settings.devices.headset_buttons")))
+        .collect(),
         SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),
@@ -160,6 +177,12 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.mcp.channels"),
             tr("settings.mcp.write"),
             tr("settings.mcp.review"),
+            tr("settings.mcp.organize"),
+            tr("settings.mcp.manage"),
+            tr("settings.mcp.status"),
+            tr("settings.mcp.calls"),
+            tr("settings.mcp.runs"),
+            tr("settings.mcp.app_settings"),
             tr("settings.mcp.calendar"),
             tr("settings.mcp.meetings"),
             tr("settings.mcp.transcripts"),
@@ -452,6 +475,8 @@ mod tests {
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Calls, "captions"));
+        assert!(matches(SettingsSection::Calls, "hide your name"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
         for query in [
             "Team @mentions",
@@ -496,6 +521,7 @@ mod tests {
                 "settings.general.confirm_quit_in_call",
                 "settings.general.away_after",
                 "settings.general.sign_in_browser",
+                "settings.general.sign_in_user_agent",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",
                 "settings.general.translate_into",
@@ -516,6 +542,8 @@ mod tests {
                 "settings.notifications.team_mentions",
                 "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
+                #[cfg(target_os = "linux")]
+                "settings.notifications.use_teams_sound",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
@@ -543,6 +571,7 @@ mod tests {
                 "settings.chats.status_icons",
                 "settings.chats.message_actions",
                 "sidebar.show_message_previews",
+                "settings.chats.meeting_section",
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
                 "settings.chats.markdown",
@@ -562,6 +591,12 @@ mod tests {
                 "settings.mcp.channels",
                 "settings.mcp.write",
                 "settings.mcp.review",
+                "settings.mcp.organize",
+                "settings.mcp.manage",
+                "settings.mcp.status",
+                "settings.mcp.calls",
+                "settings.mcp.runs",
+                "settings.mcp.app_settings",
                 "settings.mcp.calendar",
                 "settings.mcp.meetings",
                 "settings.mcp.transcripts",

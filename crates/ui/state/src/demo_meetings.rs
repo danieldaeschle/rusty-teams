@@ -178,7 +178,7 @@ fn recorded_standup() -> Vec<MessageRecord> {
             event(phase, STANDUP_CALL, DEMO_USER_ID, seconds),
             name,
             url,
-            MARA_ID,
+            DEMO_USER_ID,
         )
     };
     vec![

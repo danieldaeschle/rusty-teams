@@ -48,8 +48,24 @@ impl Composer {
         allowed_importance(self.importance, self.urgent_availability(cx))
     }
 
-    pub(super) fn reset_importance(&mut self) {
+    pub fn set_importance(&mut self, importance: MessageImportance) {
+        self.importance = importance;
+    }
+
+    /// Whether the message goes to the thread and to the chat it is in.
+    pub fn shares_in_main(&self) -> bool {
+        self.share_in_main && self.draft_thread.is_some() && self.editing.is_none()
+    }
+
+    pub fn set_share_in_main(&mut self, share: bool, cx: &mut Context<Self>) {
+        self.share_in_main = share;
+        self.schedule_draft_save(cx);
+        cx.notify();
+    }
+
+    pub(super) fn reset_delivery(&mut self) {
         self.importance = MessageImportance::Normal;
+        self.share_in_main = false;
         self.delivery_menu = false;
     }
 

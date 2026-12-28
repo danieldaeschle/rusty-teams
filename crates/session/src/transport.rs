@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use serde_json::json;
 
@@ -22,6 +23,9 @@ pub struct Diagnosis {
     pub login_pending: bool,
     pub app_tab_open: bool,
 }
+
+/// Reads the user id whose data the app holds, `None` while it holds none.
+pub type ExpectedUser = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// Where the signed-in Teams web app lives: a debug port or an embedded webview.
 pub trait Transport: Send + Sync {
@@ -55,6 +59,11 @@ pub trait Transport: Send + Sync {
         self.supports_cdp()
     }
 
+    /// The user id the browser has to be signed in with. No token of another account is used.
+    fn expected_user(&self) -> Option<String> {
+        None
+    }
+
     /// Taken for every script run in the page; waits while the host navigates it. `None` when the
     /// host never navigates this app's page on its own, or copes with a cut request.
     fn lease_page(&self, _app: App) -> BoxFuture<'_, Option<PageLease>> {
@@ -82,17 +91,28 @@ pub trait Transport: Send + Sync {
 
 pub struct CdpTransport {
     endpoint: String,
+    user: Option<ExpectedUser>,
 }
 
 impl CdpTransport {
     pub fn new(endpoint: &str) -> Self {
         CdpTransport {
             endpoint: endpoint.trim_end_matches('/').to_owned(),
+            user: None,
         }
+    }
+
+    pub fn for_user(mut self, user: ExpectedUser) -> Self {
+        self.user = Some(user);
+        self
     }
 }
 
 impl Transport for CdpTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.user.as_ref().and_then(|user| user())
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move { list_targets(&self.endpoint).await.map(drop) })
     }

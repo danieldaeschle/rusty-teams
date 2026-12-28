@@ -159,6 +159,7 @@ pub enum CallEvent {
     AddParticipantFailure(Value),
     /// The server refused an admit from the lobby after first accepting the request.
     AdmitFailure(Value),
+    UpdateMeetingStatesStatus(Value),
     ConversationEnd(Value),
     Rejection(Value),
     RetargetCompletion(Value),
@@ -190,6 +191,9 @@ impl CallEvent {
             CallEvent::AddParticipantSuccess(_) => "conversation/addParticipantSuccess".into(),
             CallEvent::AddParticipantFailure(_) => "conversation/addParticipantFailure".into(),
             CallEvent::AdmitFailure(_) => "conversation/admitParticipantFailure".into(),
+            CallEvent::UpdateMeetingStatesStatus(_) => {
+                "conversation/updateMeetingStatesStatus".into()
+            }
             CallEvent::ConversationEnd(_) => "conversation/conversationEnd".into(),
             CallEvent::Rejection(_) => "call/rejection".into(),
             CallEvent::RetargetCompletion(_) => "call/retargetCompletion".into(),
@@ -215,6 +219,7 @@ pub fn classify(path: &str, body: Value) -> Result<(String, CallEvent)> {
         ("conversation", "receiveMessage") => CallEvent::Reactions(parse_reactions(&body)),
         ("conversation", "addParticipantFailure") => CallEvent::AddParticipantFailure(body),
         ("conversation", "admitParticipantFailure") => CallEvent::AdmitFailure(body),
+        ("conversation", "updateMeetingStatesStatus") => CallEvent::UpdateMeetingStatesStatus(body),
         ("conversation", "conversationEnd") => CallEvent::ConversationEnd(body),
         ("call", "rejection") => CallEvent::Rejection(body),
         ("call", "retargetCompletion") => CallEvent::RetargetCompletion(body),

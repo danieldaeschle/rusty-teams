@@ -1,6 +1,6 @@
 use gpui_kit::*;
 use store::TeamRights;
-use teams_core::{ChannelPrivacy, MAX_CHANNEL_NAME_LENGTH};
+use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH};
 
 use crate::app_state::{AppState, Selection};
 
@@ -208,6 +208,49 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    pub fn leave_team(&mut self, team_id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let team_name = self.team_name(team_id).unwrap_or_default();
+        let team_id = team_id.to_owned();
+        let Some(engine) = engine else {
+            let _ = self.store.remove_team(&team_id);
+            self.after_leaving(cx);
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move { engine.leave_team(&team_id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |state, cx| match answer {
+                Some(LeaveTeamOutcome::Left) => state.after_leaving(cx),
+                Some(LeaveTeamOutcome::LastOwner) => {
+                    let notice = app_base::ui_locale::tr_with(
+                        "state.team_admin.leave_last_owner",
+                        &[("team", &team_name)],
+                    );
+                    state.raise_notice(notice, None, cx);
+                }
+                None => {
+                    let notice = app_base::ui_locale::tr("state.team_admin.leave_failed");
+                    state.raise_notice(notice, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The conversation on screen can be a channel of the team that is gone.
+    fn after_leaving(&mut self, cx: &mut Context<Self>) {
+        self.reload_sidebar(cx);
+        if let Some(Selection::Channel(channel_id)) = &self.selection
+            && self.store.channel(channel_id).ok().flatten().is_none()
+        {
+            self.leave_removed_selection(None, cx);
+        }
     }
 
     pub fn create_channel(

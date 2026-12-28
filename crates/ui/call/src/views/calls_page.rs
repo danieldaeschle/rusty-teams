@@ -483,6 +483,8 @@ impl CallsPage {
             .gap(px(12.))
             .child(
                 div()
+                    .px(px(20.))
+                    .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(tr("calls.page.speed_dial_empty")),

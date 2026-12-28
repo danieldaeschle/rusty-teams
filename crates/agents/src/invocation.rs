@@ -6,7 +6,11 @@ use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split
 
 const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
+/// macOS has no `/proc`. The agent leads its own process group, so its children go too.
+/// `kill -9 -- -1234` is an error in dash, the `sh` of Debian and Ubuntu.
+const KILL_SCRIPT: &str = r#"if [ -d /proc/self ]; then tr '\0' ' ' <"/proc/$1/cmdline"; else ps -ww -o args= -p "$1"; fi 2>/dev/null | grep -qaF -- "$2" && [ "$1" -gt 1 ] && { kill -s KILL -- "-$1" 2>/dev/null || kill -9 "$1"; }"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
+const OPENCODE_SESSION_FLAG: &str = "--session {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
 const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
 
@@ -102,14 +106,32 @@ pub fn wsl_path(path: &str) -> String {
     }
 }
 
-fn write_mcp_config(
+fn opencode_config_json(endpoint: &McpEndpoint) -> String {
+    serde_json::json!({
+        "$schema": "https://opencode.ai/config.json",
+        "mcp": {
+            "servers": {
+                "teams": {
+                    "type": "remote",
+                    "url": endpoint.url,
+                    "enabled": true,
+                    "oauth": false,
+                    "headers": {"Authorization": format!("Bearer {}", endpoint.token)},
+                }
+            }
+        }
+    })
+    .to_string()
+}
+
+fn write_config_file(
     directory: &Path,
-    session_id: &str,
-    endpoint: &McpEndpoint,
+    filename: &str,
+    contents: &str,
 ) -> Result<PathBuf, InvocationError> {
     let to_error = |error: std::io::Error| InvocationError::McpConfig(error.to_string());
     std::fs::create_dir_all(directory).map_err(to_error)?;
-    let path = directory.join(format!("mcp-{session_id}.json"));
+    let path = directory.join(filename);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -118,8 +140,20 @@ fn write_mcp_config(
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
         .map_err(to_error)?;
-    std::io::Write::write_all(&mut file, mcp_config_json(endpoint).as_bytes()).map_err(to_error)?;
+    std::io::Write::write_all(&mut file, contents.as_bytes()).map_err(to_error)?;
     Ok(path)
+}
+
+fn write_mcp_config(
+    directory: &Path,
+    session_id: &str,
+    endpoint: &McpEndpoint,
+) -> Result<PathBuf, InvocationError> {
+    write_config_file(
+        directory,
+        &format!("mcp-{session_id}.json"),
+        &mcp_config_json(endpoint),
+    )
 }
 
 fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> String {
@@ -197,24 +231,39 @@ pub fn build_invocation(
     let mut env = Vec::new();
     if let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
-        && !profile.mcp_config_flag.is_empty()
     {
-        tokens.push(profile.mcp_config_flag.clone());
-        if profile.mcp_config_flag == "-c" {
-            // Codex has no --mcp-config. Replace the installed entry without hiding other servers.
-            let url = serde_json::to_string(&endpoint.url).expect("a string serializes");
-            tokens.push(format!(
-                "mcp_servers.teams={{url={url},bearer_token_env_var=\"RUSTY_TEAMS_MCP_TOKEN\"}}"
-            ));
-            env.push(("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token.clone()));
-        } else {
-            let path = write_mcp_config(directory, session_id, endpoint)?;
-            tokens.push(mcp_config_argument(
-                &profile.mcp_config_flag,
-                &path,
-                &profile.environment,
-            ));
+        if profile.output == crate::profile::OutputFormat::OpenCodeJsonl
+            && profile.mcp_config_flag.is_empty()
+        {
+            let path = write_config_file(
+                directory,
+                &format!("mcp-opencode-{session_id}.json"),
+                &opencode_config_json(endpoint),
+            )?;
+            let config_path = match profile.environment {
+                Environment::Wsl { .. } if cfg!(windows) => wsl_path(&path.to_string_lossy()),
+                _ => path.to_string_lossy().into_owned(),
+            };
+            env.push(("OPENCODE_CONFIG".to_string(), config_path));
             cleanup.push(path);
+        } else if !profile.mcp_config_flag.is_empty() {
+            tokens.push(profile.mcp_config_flag.clone());
+            if profile.mcp_config_flag == "-c" {
+                // Codex has no --mcp-config. Replace the installed entry without hiding other servers.
+                let url = serde_json::to_string(&endpoint.url).expect("a string serializes");
+                tokens.push(format!(
+                    "mcp_servers.teams={{url={url},bearer_token_env_var=\"RUSTY_TEAMS_MCP_TOKEN\"}}"
+                ));
+                env.push(("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token.clone()));
+            } else {
+                let path = write_mcp_config(directory, session_id, endpoint)?;
+                tokens.push(mcp_config_argument(
+                    &profile.mcp_config_flag,
+                    &path,
+                    &profile.environment,
+                ));
+                cleanup.push(path);
+            }
         }
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
@@ -246,10 +295,12 @@ pub fn build_invocation(
             args.extend(tokens);
             if !env.is_empty() {
                 let mut wslenv = std::env::var("WSLENV").unwrap_or_default();
-                if !wslenv.is_empty() {
-                    wslenv.push(':');
+                for (key, _) in &env {
+                    if !wslenv.is_empty() {
+                        wslenv.push(':');
+                    }
+                    wslenv.push_str(&format!("{key}/u"));
                 }
-                wslenv.push_str("RUSTY_TEAMS_MCP_TOKEN/u");
                 env.push(("WSLENV".to_string(), wslenv));
             }
             Ok(RunPlan {
@@ -288,7 +339,7 @@ fn is_plain_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id
             .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invocation> {
@@ -311,15 +362,9 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
     }
     Some(Invocation {
         program: "sh".to_string(),
-        args: [
-            "-c",
-            r#"grep -qaF -- "$2" "/proc/$1/cmdline" && kill -9 "$1""#,
-            "sh",
-            &process_id.to_string(),
-            session_id,
-        ]
-        .map(String::from)
-        .to_vec(),
+        args: ["-c", KILL_SCRIPT, "sh", &process_id.to_string(), session_id]
+            .map(String::from)
+            .to_vec(),
         cwd: None,
         stdin: None,
         env: Vec::new(),
@@ -327,13 +372,20 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
 }
 
 pub fn supports_resume(profile: &AgentProfile) -> bool {
-    profile.is_command() && profile.command.contains(SESSION_FLAG)
+    profile.is_command()
+        && (profile.command.contains(SESSION_FLAG)
+            || profile.output == crate::profile::OutputFormat::OpenCodeJsonl)
+}
+
+pub fn uses_mcp(profile: &AgentProfile) -> bool {
+    !profile.mcp_config_flag.is_empty()
+        || profile.output == crate::profile::OutputFormat::OpenCodeJsonl
 }
 
 /// Whether a run of this agent can ask for a wake-up, which takes its own MCP token, and be
 /// continued by it. A chat API gets a new request with the wake-up's own text instead.
 pub fn can_be_woken(profile: &AgentProfile) -> bool {
-    profile.is_chat() || (supports_resume(profile) && !profile.mcp_config_flag.is_empty())
+    profile.is_chat() || (supports_resume(profile) && uses_mcp(profile))
 }
 
 pub fn resume_invocation(
@@ -371,7 +423,24 @@ fn resume_with_flag(
         return Err(InvocationError::InvalidSessionId);
     }
     let resuming_profile = AgentProfile {
-        command: profile.command.replace(SESSION_FLAG, flag),
+        command: if profile.command.contains(SESSION_FLAG) {
+            profile.command.replace(SESSION_FLAG, flag)
+        } else if profile.output == crate::profile::OutputFormat::OpenCodeJsonl
+            && !profile.command.contains(OPENCODE_SESSION_FLAG)
+        {
+            // Before the prompt with its quotes, else the option becomes a part of the prompt.
+            let prompt = ["\"{prompt}\"", "'{prompt}'", "{prompt}"]
+                .into_iter()
+                .find(|prompt| profile.command.contains(prompt));
+            match prompt {
+                Some(prompt) => {
+                    (profile.command).replace(prompt, &format!("{OPENCODE_SESSION_FLAG} {prompt}"))
+                }
+                None => format!("{} {OPENCODE_SESSION_FLAG}", profile.command),
+            }
+        } else {
+            profile.command.clone()
+        },
         ..profile.clone()
     };
     build_invocation(
@@ -1166,13 +1235,45 @@ mod tests {
                 .unwrap();
         }
 
-        #[cfg_attr(target_os = "macos", ignore = "the stop script reads /proc cmdline")]
         #[test]
         fn kills_a_process_whose_command_line_has_the_session_id() {
             let mut child = spawn_sleeper("fake-session-1");
             run_kill(child.id(), "fake-session-1");
             let status = child.wait().unwrap();
             assert!(!status.success());
+        }
+
+        #[test]
+        fn kills_what_the_agent_started_too() {
+            use std::os::unix::process::CommandExt;
+            let folder = tempfile::tempdir().unwrap();
+            let mark = folder.path().join("child");
+            let mut agent = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"sleep 30 </dev/null >/dev/null 2>&1 & echo $! >"$1.new"; mv "$1.new" "$1"; wait"#,
+                    "fake-session-3",
+                ])
+                .arg(&mark)
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            while !mark.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let child = std::fs::read_to_string(&mark).unwrap().trim().to_owned();
+            run_kill(agent.id(), "fake-session-3");
+            agent.wait().unwrap();
+            let gone = (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let state = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &child])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+                state.is_empty() || state.starts_with('Z')
+            });
+            assert!(gone);
         }
 
         #[test]
@@ -1192,6 +1293,7 @@ mod tests {
             AgentProfile::claude_host(),
             AgentProfile::copilot_wsl(),
             AgentProfile::copilot_host(),
+            AgentProfile::opencode_host(),
             AgentProfile::ollama(),
             AgentProfile::anthropic(),
         ] {
@@ -1221,5 +1323,73 @@ mod tests {
             resume_invocation(&profile, &action, "go on", "sid", None, None),
             Err(InvocationError::CannotResume)
         );
+    }
+
+    #[test]
+    fn opencode_uses_per_run_config_env_without_leaking_token_and_supports_underscore_sessions() {
+        let profile = AgentProfile::opencode_host();
+        let action = AgentAction::build_this("opencode");
+        let directory = tempfile::tempdir().unwrap();
+        let endpoint = McpEndpoint {
+            url: "http://127.0.0.1:4321/mcp".to_string(),
+            token: "secret-tok".to_string(),
+        };
+        let plan = build_invocation(
+            &profile,
+            &action,
+            "hello",
+            "ses_abc_123",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+
+        assert_eq!(plan.run.program, "opencode");
+        assert!(
+            !plan
+                .run
+                .args
+                .iter()
+                .any(|arg| arg.contains("secret-tok") || arg == "--auto" || arg == "--session")
+        );
+        assert_eq!(plan.cleanup.len(), 1);
+        let config_path = &plan.cleanup[0];
+        assert!(plan.run.env.iter().any(
+            |(key, value)| key == "OPENCODE_CONFIG" && value == &config_path.to_string_lossy()
+        ));
+        let written = std::fs::read_to_string(config_path).unwrap();
+        assert!(written.contains("Bearer secret-tok"));
+        assert!(written.contains("http://127.0.0.1:4321/mcp"));
+
+        let resumed = resume_invocation(
+            &profile,
+            &action,
+            "continue",
+            "ses_abc_123",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        assert!(resumed.run.args.contains(&"--session".to_string()));
+        assert!(resumed.run.args.contains(&"ses_abc_123".to_string()));
+
+        for command in [
+            "opencode run --format json \"{prompt}\"",
+            "opencode run --format json '{prompt}'",
+            "opencode run --format json {prompt}",
+        ] {
+            let quoted = AgentProfile {
+                command: command.to_owned(),
+                ..AgentProfile::opencode_host()
+            };
+            let resumed =
+                resume_invocation(&quoted, &action, "go on", "ses_1", None, None).unwrap();
+            let args: Vec<&str> = resumed.run.args.iter().map(String::as_str).collect();
+            assert_eq!(
+                args,
+                ["run", "--format", "json", "--session", "ses_1", "go on"],
+                "{command}"
+            );
+        }
     }
 }

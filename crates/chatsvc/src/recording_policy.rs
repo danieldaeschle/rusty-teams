@@ -6,6 +6,13 @@ pub struct RecordingPolicy {
     pub meeting_transcription: bool,
     pub call_recording: bool,
     pub call_transcription: bool,
+    /// Whether the tenant meeting policy allows users to override speaker attribution in live
+    /// captions and transcripts (`meetingPolicy.speakerAttributionMode` contains `"UserOverride"`
+    /// or is unset).
+    pub speaker_attribution_user_override: bool,
+    /// Effective tenant default when the user has not saved a preference
+    /// (`meetingPolicy.speakerAttributionMode` contains `"Enabled"` or is unset).
+    pub speaker_attribution_default: bool,
 }
 
 impl Default for RecordingPolicy {
@@ -15,6 +22,8 @@ impl Default for RecordingPolicy {
             meeting_transcription: true,
             call_recording: true,
             call_transcription: true,
+            speaker_attribution_user_override: true,
+            speaker_attribution_default: true,
         }
     }
 }
@@ -29,11 +38,18 @@ pub fn parse_recording_policy(body: &Value) -> RecordingPolicy {
             .and_then(Value::as_bool)
             .unwrap_or(true)
     };
+    let attribution_mode = body
+        .pointer("/meetingPolicy/value/speakerAttributionMode")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
     RecordingPolicy {
         meeting_recording: flag("/meetingPolicy/value/allowCloudRecording"),
         meeting_transcription: flag("/meetingPolicy/value/allowTranscription"),
         call_recording: flag("/callingPolicy/value/allowCloudRecordingForCalls"),
         call_transcription: flag("/callingPolicy/value/allowTranscriptionForCalling"),
+        speaker_attribution_user_override: attribution_mode
+            .is_none_or(|mode| mode.contains("UserOverride")),
+        speaker_attribution_default: attribution_mode.is_none_or(|mode| mode.contains("Enabled")),
     }
 }
 
@@ -62,8 +78,36 @@ mod tests {
                 meeting_transcription: true,
                 call_recording: true,
                 call_transcription: false,
+                ..RecordingPolicy::default()
             }
         );
+    }
+
+    #[test]
+    fn parses_speaker_attribution_mode_policy() {
+        let locked_on = parse_recording_policy(
+            &json!({"meetingPolicy": {"value": {"speakerAttributionMode": "Enabled"}}}),
+        );
+        assert!(!locked_on.speaker_attribution_user_override);
+        assert!(locked_on.speaker_attribution_default);
+
+        let locked_off = parse_recording_policy(
+            &json!({"meetingPolicy": {"value": {"speakerAttributionMode": "Disabled"}}}),
+        );
+        assert!(!locked_off.speaker_attribution_user_override);
+        assert!(!locked_off.speaker_attribution_default);
+
+        let disabled_override = parse_recording_policy(
+            &json!({"meetingPolicy": {"value": {"speakerAttributionMode": "DisabledUserOverride"}}}),
+        );
+        assert!(disabled_override.speaker_attribution_user_override);
+        assert!(!disabled_override.speaker_attribution_default);
+
+        let enabled_override = parse_recording_policy(
+            &json!({"meetingPolicy": {"value": {"speakerAttributionMode": "EnabledUserOverride"}}}),
+        );
+        assert!(enabled_override.speaker_attribution_user_override);
+        assert!(enabled_override.speaker_attribution_default);
     }
 
     #[test]

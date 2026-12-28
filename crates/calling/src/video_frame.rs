@@ -1,14 +1,39 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::{
-    BoxVideoBuffer, BoxVideoFrame, I420Buffer, VideoBuffer, VideoFormatType,
+    BoxVideoBuffer, BoxVideoFrame, I420Buffer, NV12Buffer, VideoBuffer, VideoFormatType,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::control::CallUpdate;
+
+/// Environment killswitch: `CALLING_GPU_VIDEO=0` forces CPU YUV scaling and YUV->BGRA conversion
+/// instead of publishing raw YUV planes for GPU conversion in the renderer.
+pub const GPU_VIDEO_ENV: &str = "CALLING_GPU_VIDEO";
+
+fn parse_gpu_video_env(value: Option<&str>) -> bool {
+    value != Some("0")
+}
+
+/// Whether the window converts YUV on the graphics card. Until it says so, frames are converted
+/// here: without a graphics card that is the cheaper way.
+static WINDOW_TAKES_YUV: AtomicBool = AtomicBool::new(false);
+
+pub fn set_window_takes_yuv(takes: bool) {
+    WINDOW_TAKES_YUV.store(takes, Ordering::Relaxed);
+}
+
+pub fn gpu_video_enabled() -> bool {
+    static ALLOWED: OnceLock<bool> = OnceLock::new();
+    WINDOW_TAKES_YUV.load(Ordering::Relaxed)
+        && *ALLOWED.get_or_init(|| {
+            let value = std::env::var(GPU_VIDEO_ENV).ok();
+            parse_gpu_video_env(value.as_deref())
+        })
+}
 
 pub const PERSON_FPS: u32 = 30;
 pub const SCREEN_FPS: u32 = 15;
@@ -74,6 +99,171 @@ impl VideoPicture {
     }
 }
 
+/// Planar or semi-planar 4:2:0 pixel format carried directly to the GPU renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoPixelFormat {
+    I420,
+    Nv12,
+}
+
+/// Raw 4:2:0 YUV frame plus target display dimensions for GPU YUV->BGRA conversion and scaling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YuvPicture {
+    pub format: VideoPixelFormat,
+    pub src_width: u32,
+    pub src_height: u32,
+    pub width: u32,
+    pub height: u32,
+    pub y_stride: u32,
+    pub uv_stride: u32,
+    pub v_stride: u32,
+    pub y: Vec<u8>,
+    pub u_or_uv: Vec<u8>,
+    pub v: Vec<u8>,
+    pub flip_horizontal: bool,
+}
+
+impl YuvPicture {
+    /// Returns true if dimensions, strides, and backing plane lengths are valid for conversion.
+    pub fn is_valid(&self) -> bool {
+        if self.src_width < 2
+            || self.src_height < 2
+            || self.width == 0
+            || self.height == 0
+            || i32::try_from(self.src_width).is_err()
+            || i32::try_from(self.src_height).is_err()
+            || i32::try_from(self.width).is_err()
+            || i32::try_from(self.height).is_err()
+        {
+            return false;
+        }
+        let Some(y_needed) = (self.y_stride as usize)
+            .checked_mul(self.src_height as usize - 1)
+            .and_then(|rows| rows.checked_add(self.src_width as usize))
+        else {
+            return false;
+        };
+        if self.y_stride < self.src_width || self.y.len() < y_needed {
+            return false;
+        }
+        let cw = self.src_width.div_ceil(2);
+        let ch = self.src_height.div_ceil(2);
+        match self.format {
+            VideoPixelFormat::I420 => {
+                let Some(u_needed) = (self.uv_stride as usize)
+                    .checked_mul(ch as usize - 1)
+                    .and_then(|rows| rows.checked_add(cw as usize))
+                else {
+                    return false;
+                };
+                let Some(v_needed) = (self.v_stride as usize)
+                    .checked_mul(ch as usize - 1)
+                    .and_then(|rows| rows.checked_add(cw as usize))
+                else {
+                    return false;
+                };
+                self.uv_stride >= cw
+                    && self.v_stride >= cw
+                    && self.u_or_uv.len() >= u_needed
+                    && self.v.len() >= v_needed
+            }
+            VideoPixelFormat::Nv12 => {
+                let Some(row_bytes) = (cw as usize).checked_mul(2) else {
+                    return false;
+                };
+                let Some(uv_needed) = (self.uv_stride as usize)
+                    .checked_mul(ch as usize - 1)
+                    .and_then(|rows| rows.checked_add(row_bytes))
+                else {
+                    return false;
+                };
+                (self.uv_stride as usize) >= row_bytes && self.u_or_uv.len() >= uv_needed
+            }
+        }
+    }
+
+    /// Converts this YUV frame to BGRA on the CPU (used as fallback or by tests draining BGRA).
+    pub fn to_bgra(&self) -> VideoPicture {
+        if !self.is_valid() {
+            return VideoPicture {
+                width: 0,
+                height: 0,
+                bgra: Vec::new(),
+            };
+        }
+        let mut picture = match self.format {
+            VideoPixelFormat::I420 => {
+                let mut i420 = I420Buffer::with_strides(
+                    self.src_width,
+                    self.src_height,
+                    self.y_stride,
+                    self.uv_stride,
+                    self.v_stride,
+                );
+                let (dy, du, dv) = i420.data_mut();
+                let y_len = dy.len().min(self.y.len());
+                dy[..y_len].copy_from_slice(&self.y[..y_len]);
+                let u_len = du.len().min(self.u_or_uv.len());
+                du[..u_len].copy_from_slice(&self.u_or_uv[..u_len]);
+                let v_len = dv.len().min(self.v.len());
+                dv[..v_len].copy_from_slice(&self.v[..v_len]);
+                if (self.width, self.height) != (self.src_width, self.src_height) {
+                    let scaled = i420.scale(self.width as i32, self.height as i32);
+                    bgra_from_buffer(&scaled)
+                } else {
+                    bgra_from_buffer(&i420)
+                }
+            }
+            VideoPixelFormat::Nv12 => {
+                let mut nv12 = NV12Buffer::with_strides(
+                    self.src_width,
+                    self.src_height,
+                    self.y_stride,
+                    self.uv_stride,
+                );
+                let (dy, duv) = nv12.data_mut();
+                let y_len = dy.len().min(self.y.len());
+                dy[..y_len].copy_from_slice(&self.y[..y_len]);
+                let uv_len = duv.len().min(self.u_or_uv.len());
+                duv[..uv_len].copy_from_slice(&self.u_or_uv[..uv_len]);
+                if (self.width, self.height) != (self.src_width, self.src_height) {
+                    let scaled = nv12.scale(self.width as i32, self.height as i32);
+                    bgra_from_buffer(&scaled)
+                } else {
+                    bgra_from_buffer(&nv12)
+                }
+            }
+        };
+        if self.flip_horizontal {
+            picture.flip_horizontally();
+        }
+        picture
+    }
+}
+
+/// Frame carried through [`VideoHub`]: either CPU-converted BGRA or raw YUV for GPU conversion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoSurface {
+    Bgra(VideoPicture),
+    Yuv(YuvPicture),
+}
+
+impl VideoSurface {
+    pub fn into_bgra(self) -> VideoPicture {
+        match self {
+            VideoSurface::Bgra(picture) => picture,
+            VideoSurface::Yuv(yuv) => yuv.to_bgra(),
+        }
+    }
+
+    pub fn to_bgra(&self) -> VideoPicture {
+        match self {
+            VideoSurface::Bgra(picture) => picture.clone(),
+            VideoSurface::Yuv(yuv) => yuv.to_bgra(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct CameraIdentity {
     binding: Option<crate::camera::CameraBinding>,
@@ -84,8 +274,9 @@ struct CameraIdentity {
 
 pub struct VideoHub {
     camera: Mutex<CameraIdentity>,
-    frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
+    frames: Mutex<HashMap<VideoKey, Arc<VideoSurface>>>,
     pending: AtomicBool,
+    self_view_enabled: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
 }
 
@@ -95,8 +286,19 @@ impl VideoHub {
             camera: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
+            self_view_enabled: AtomicBool::new(true),
             notify,
         })
+    }
+
+    /// Controls whether the local camera capture thread converts, mirrors, and publishes
+    /// self-view frames to this hub. WebRTC encoding continues regardless.
+    pub fn set_self_view_enabled(&self, enabled: bool) {
+        self.self_view_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn self_view_enabled(&self) -> bool {
+        self.self_view_enabled.load(Ordering::Relaxed)
     }
 
     /// The device behind the self-view, independent of later default changes.
@@ -167,6 +369,10 @@ impl VideoHub {
         self.publish_if(key, picture, || true);
     }
 
+    pub fn publish_surface(&self, key: VideoKey, surface: VideoSurface) {
+        self.publish_surface_if(key, surface, || true);
+    }
+
     /// Publishes only if `current` holds while the frames are locked, so a frame checked
     /// before a `forget` cannot land after it.
     pub fn publish_if(
@@ -175,12 +381,21 @@ impl VideoHub {
         picture: VideoPicture,
         current: impl FnOnce() -> bool,
     ) -> bool {
+        self.publish_surface_if(key, VideoSurface::Bgra(picture), current)
+    }
+
+    pub fn publish_surface_if(
+        &self,
+        key: VideoKey,
+        surface: VideoSurface,
+        current: impl FnOnce() -> bool,
+    ) -> bool {
         {
             let mut frames = self.frames.lock().expect("video frames lock");
             if !current() {
                 return false;
             }
-            frames.insert(key, Arc::new(picture));
+            frames.insert(key, Arc::new(surface));
         }
         if !self.pending.swap(true, Ordering::SeqCst) {
             let _ = self.notify.send(CallUpdate::VideoReady);
@@ -188,12 +403,26 @@ impl VideoHub {
         true
     }
 
-    pub fn drain(&self) -> Vec<(VideoKey, Arc<VideoPicture>)> {
+    pub fn drain_surfaces(&self) -> Vec<(VideoKey, Arc<VideoSurface>)> {
         self.pending.store(false, Ordering::SeqCst);
         self.frames
             .lock()
             .expect("video frames lock")
             .drain()
+            .collect()
+    }
+
+    pub fn drain(&self) -> Vec<(VideoKey, Arc<VideoPicture>)> {
+        self.drain_surfaces()
+            .into_iter()
+            .map(|(key, surface)| {
+                let picture = match Arc::try_unwrap(surface) {
+                    Ok(VideoSurface::Bgra(picture)) => Arc::new(picture),
+                    Ok(VideoSurface::Yuv(yuv)) => Arc::new(yuv.to_bgra()),
+                    Err(shared) => Arc::new(shared.to_bgra()),
+                };
+                (key, picture)
+            })
             .collect()
     }
 
@@ -249,6 +478,113 @@ fn target_dimensions(width: u32, height: u32, max_width: u32) -> Option<(u32, u3
     i32::try_from(target_height).ok()?;
     (stride as usize).checked_mul(target_height as usize)?;
     Some((target_width, target_height))
+}
+
+fn yuv_from_nv12(
+    nv12: &NV12Buffer,
+    target_width: u32,
+    target_height: u32,
+    flip_horizontal: bool,
+) -> YuvPicture {
+    let (y_stride, uv_stride) = nv12.strides();
+    let (y, uv) = nv12.data();
+    YuvPicture {
+        format: VideoPixelFormat::Nv12,
+        src_width: nv12.width(),
+        src_height: nv12.height(),
+        width: target_width,
+        height: target_height,
+        y_stride,
+        uv_stride,
+        v_stride: 0,
+        y: y.to_vec(),
+        u_or_uv: uv.to_vec(),
+        v: Vec::new(),
+        flip_horizontal,
+    }
+}
+
+fn yuv_from_i420(
+    i420: &I420Buffer,
+    target_width: u32,
+    target_height: u32,
+    flip_horizontal: bool,
+) -> YuvPicture {
+    let (y_stride, u_stride, v_stride) = i420.strides();
+    let (y, u, v) = i420.data();
+    YuvPicture {
+        format: VideoPixelFormat::I420,
+        src_width: i420.width(),
+        src_height: i420.height(),
+        width: target_width,
+        height: target_height,
+        y_stride,
+        uv_stride: u_stride,
+        v_stride,
+        y: y.to_vec(),
+        u_or_uv: u.to_vec(),
+        v: v.to_vec(),
+        flip_horizontal,
+    }
+}
+
+/// Captures an incoming decoded frame as a GPU-uploadable [`VideoSurface::Yuv`] on Linux when GPU
+/// video is enabled (skipping CPU scaling and YUV->BGRA conversion), falling back to CPU BGRA when
+/// disabled or on other platforms.
+pub fn surface_from_frame(frame: BoxVideoFrame, max_width: u32) -> Option<VideoSurface> {
+    if !gpu_video_enabled() {
+        return picture_from_frame(frame, max_width).map(VideoSurface::Bgra);
+    }
+    let buffer: BoxVideoBuffer = frame.buffer;
+    let (width, height) = (buffer.width(), buffer.height());
+    let (target_width, target_height) = target_dimensions(width, height, max_width)?;
+    if let Some(nv12) = buffer.as_nv12() {
+        return Some(VideoSurface::Yuv(yuv_from_nv12(
+            nv12,
+            target_width,
+            target_height,
+            false,
+        )));
+    }
+    if let Some(i420) = buffer.as_i420() {
+        return Some(VideoSurface::Yuv(yuv_from_i420(
+            i420,
+            target_width,
+            target_height,
+            false,
+        )));
+    }
+    let i420 = buffer.to_i420();
+    Some(VideoSurface::Yuv(yuv_from_i420(
+        &i420,
+        target_width,
+        target_height,
+        false,
+    )))
+}
+
+/// Captures an `I420Buffer` as a GPU-uploadable [`VideoSurface::Yuv`] on Linux when GPU video is
+/// enabled, or converts/scales/mirrors on CPU otherwise.
+pub fn surface_from_i420(
+    i420: I420Buffer,
+    max_width: u32,
+    flip_horizontal: bool,
+) -> Option<VideoSurface> {
+    if !gpu_video_enabled() {
+        let mut picture = picture_from_i420(i420, max_width)?;
+        if flip_horizontal {
+            picture.flip_horizontally();
+        }
+        return Some(VideoSurface::Bgra(picture));
+    }
+    let (width, height) = (i420.width(), i420.height());
+    let (target_width, target_height) = target_dimensions(width, height, max_width)?;
+    Some(VideoSurface::Yuv(yuv_from_i420(
+        &i420,
+        target_width,
+        target_height,
+        flip_horizontal,
+    )))
 }
 
 pub fn picture_from_frame(frame: BoxVideoFrame, max_width: u32) -> Option<VideoPicture> {
@@ -631,5 +967,134 @@ mod tests {
         let i420 = I420Buffer::new(8, 6);
         let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i420));
         assert!(picture_from_frame(frame, 0).is_none());
+    }
+
+    #[test]
+    fn surface_from_frame_captures_raw_yuv_and_roundtrips_to_bgra() {
+        use libwebrtc::video_frame::{VideoFrame, VideoRotation};
+
+        set_window_takes_yuv(true);
+
+        let nv12 = red_nv12(32, 24, 48, 48);
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12));
+        let surface = surface_from_frame(frame, 16).expect("nv12 surface");
+        if gpu_video_enabled() {
+            match &surface {
+                VideoSurface::Yuv(yuv) => {
+                    assert_eq!(yuv.format, VideoPixelFormat::Nv12);
+                    assert_eq!((yuv.src_width, yuv.src_height), (32, 24));
+                    assert_eq!((yuv.width, yuv.height), (16, 12));
+                }
+                VideoSurface::Bgra(_) => panic!("expected Yuv surface on Linux"),
+            }
+        }
+        let bgra = surface.into_bgra();
+        assert_eq!((bgra.width, bgra.height), (16, 12));
+        assert_solid_red(&bgra);
+
+        let i420 = red_i420(16, 12, 24, 16, 16);
+        let surface = surface_from_i420(i420, 16, true).expect("i420 surface");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(tx);
+        hub.publish_surface(VideoKey::LocalCamera, surface);
+        let drained = hub.drain();
+        assert_eq!(drained.len(), 1);
+        assert_eq!((drained[0].1.width, drained[0].1.height), (16, 12));
+        assert_solid_red(&drained[0].1);
+    }
+
+    #[test]
+    fn parse_gpu_video_env_honors_zero_killswitch() {
+        assert!(!parse_gpu_video_env(Some("0")));
+        assert!(parse_gpu_video_env(Some("1")));
+        assert!(parse_gpu_video_env(Some("")));
+        assert!(parse_gpu_video_env(None));
+    }
+
+    #[test]
+    fn surface_from_i420_flip_horizontal_mirrors_asymmetric_frame() {
+        let mut i420 = I420Buffer::new(16, 8);
+        let (y, u, v) = i420.data_mut();
+        for row in 0..8 {
+            for col in 0..16 {
+                // Left half dark (Y=32), right half bright (Y=220)
+                y[row * 16 + col] = if col < 8 { 32 } else { 220 };
+            }
+        }
+        u.fill(128);
+        v.fill(128);
+        let unflipped = surface_from_i420(i420, 16, false).unwrap().into_bgra();
+
+        let mut i420_b = I420Buffer::new(16, 8);
+        let (y, u, v) = i420_b.data_mut();
+        for row in 0..8 {
+            for col in 0..16 {
+                y[row * 16 + col] = if col < 8 { 32 } else { 220 };
+            }
+        }
+        u.fill(128);
+        v.fill(128);
+        let flipped = surface_from_i420(i420_b, 16, true).unwrap().into_bgra();
+
+        // Left pixel of unflipped must be dark; left pixel of flipped must be bright.
+        assert!(unflipped.bgra[0] < 40);
+        assert!(unflipped.bgra[15 * 4] > 200);
+        assert!(flipped.bgra[0] > 200);
+        assert!(flipped.bgra[15 * 4] < 40);
+    }
+
+    #[test]
+    fn surface_from_frame_handles_fallback_format_and_edge_dimensions() {
+        use libwebrtc::video_frame::{I444Buffer, VideoFrame, VideoRotation};
+
+        // Non-4:2:0 format (I444) converts via buffer.to_i420() into I420 YUV when GPU video is enabled.
+        let mut i444 = I444Buffer::new(16, 12);
+        let (y, u, v) = i444.data_mut();
+        y.fill(82);
+        u.fill(90);
+        v.fill(240);
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i444));
+        let surface = surface_from_frame(frame, 16).expect("i444 fallback surface");
+        if gpu_video_enabled() {
+            assert!(matches!(
+                surface,
+                VideoSurface::Yuv(YuvPicture {
+                    format: VideoPixelFormat::I420,
+                    ..
+                })
+            ));
+        }
+        assert_solid_red(&surface.into_bgra());
+
+        // Odd dimensions round down to even target dimensions.
+        let odd = red_i420(33, 25, 33, 17, 17);
+        let odd_surface = surface_from_i420(odd, 64, false).expect("odd surface");
+        let odd_bgra = odd_surface.into_bgra();
+        assert_eq!((odd_bgra.width, odd_bgra.height), (32, 24));
+        assert_solid_red(&odd_bgra);
+
+        // Degenerate dimensions and max_width <= 1 return None.
+        let tiny = I420Buffer::new(1, 8);
+        assert!(surface_from_i420(tiny, 16, false).is_none());
+        let ok = red_i420(8, 6, 8, 4, 4);
+        assert!(surface_from_i420(ok, 1, false).is_none());
+
+        // Invalid YuvPicture fails validation and returns empty picture safely without panicking.
+        let bad = YuvPicture {
+            format: VideoPixelFormat::Nv12,
+            src_width: 16,
+            src_height: 16,
+            width: 16,
+            height: 16,
+            y_stride: 16,
+            uv_stride: 16,
+            v_stride: 0,
+            y: vec![0; 4], // truncated
+            u_or_uv: vec![128; 4],
+            v: Vec::new(),
+            flip_horizontal: false,
+        };
+        assert!(!bad.is_valid());
+        assert!(bad.to_bgra().bgra.is_empty());
     }
 }

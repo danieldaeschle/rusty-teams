@@ -66,6 +66,9 @@ fn merge_events_in_zone(
             if existing.response_counts.is_none() {
                 existing.response_counts = event.response_counts;
             }
+            if existing.appointment.is_none() {
+                existing.appointment = event.appointment;
+            }
             if existing.attendees.is_empty() {
                 existing.attendees = event.attendees.clone();
             }

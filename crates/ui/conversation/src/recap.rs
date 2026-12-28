@@ -215,6 +215,7 @@ mod tests {
     #[test]
     fn transcript_only_sessions_show_no_recording_card() {
         let details = |transcript_only| RecordingDetails {
+            expiry_url: None,
             item_url: String::new(),
             audio_only: false,
             transcript_only,

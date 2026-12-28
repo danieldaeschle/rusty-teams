@@ -6,12 +6,23 @@ use session::{Method, Request};
 
 use super::Pins;
 use super::chats::{api_error, ensure_success};
+use super::teams::{ChannelTab, decode_tab_name, tab_open_url};
 use super::transport::CsaTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
 
 const PIN_MESSAGE_TYPE: &str = "pinmsg";
 const FOLDER_TYPE: &str = "folder";
+const TAB_TYPE: &str = "tab";
+const ENTITY_LINK: &str = "https://teams.microsoft.com/l/entity";
+
+/// What people put at the top of a chat: messages and tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatPinbar {
+    /// Newest first.
+    pub messages: Vec<PinnedMessage>,
+    pub tabs: Vec<ChannelTab>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinnedMessage {
@@ -43,28 +54,57 @@ fn pinned_message(item: &Value, parent_id: Option<&str>) -> Option<PinnedMessage
     })
 }
 
-pub fn parse_chat_pins(body: &Value) -> Result<Vec<PinnedMessage>> {
+/// `None` for a tab of an app that names nothing to open.
+fn chat_tab(item: &Value, chat_id: &str) -> Option<ChannelTab> {
+    if item.get("type")?.as_str()? != TAB_TYPE {
+        return None;
+    }
+    let properties = item.get("tabProperties")?;
+    let app_id = properties.get("appId").and_then(Value::as_str)?;
+    let configuration = properties.get("configuration").unwrap_or(&Value::Null);
+    let open_url = tab_open_url(configuration).or_else(|| {
+        let entity_id = configuration.get("entityId")?.as_str()?;
+        let context = json!({"chatId": chat_id, "contextType": "chat"});
+        Some(format!(
+            "{ENTITY_LINK}/{}/{}?context={}",
+            encode(app_id),
+            encode(entity_id),
+            encode(&context.to_string())
+        ))
+    })?;
+    Some(ChannelTab {
+        id: item.get("pinBarItemId")?.as_str()?.to_owned(),
+        name: decode_tab_name(item.get("displayName")?.as_str()?),
+        definition_id: app_id.to_owned(),
+        open_url: Some(open_url),
+    })
+}
+
+pub fn parse_chat_pinbar(chat_id: &str, body: &Value) -> Result<ChatPinbar> {
     let children = body
         .get("children")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("pinbar children missing".into()))?;
     let mut pins = Vec::new();
+    let mut tabs = Vec::new();
     for child in children {
         if child.get("type").and_then(Value::as_str) == Some(FOLDER_TYPE) {
             let folder_id = child.get("pinBarItemId").and_then(Value::as_str);
             let nested = child.get("children").and_then(Value::as_array);
-            pins.extend(
-                nested
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|item| pinned_message(item, folder_id)),
-            );
+            for item in nested.into_iter().flatten() {
+                pins.extend(pinned_message(item, folder_id));
+                tabs.extend(chat_tab(item, chat_id));
+            }
         } else {
             pins.extend(pinned_message(child, None));
+            tabs.extend(chat_tab(child, chat_id));
         }
     }
     pins.sort_by_key(|pin| Reverse(pin.pinned_at));
-    Ok(pins)
+    Ok(ChatPinbar {
+        messages: pins,
+        tabs,
+    })
 }
 
 fn pin_body(chat_id: &str, message_id: &str, parent_id: &str, operation: &str) -> Value {
@@ -87,14 +127,13 @@ impl<T: CsaTransport> Pins<T> {
         format!("{}/chats/{}/pinbar", self.api_url, encode(chat_id))
     }
 
-    /// Newest pin first, with the folder id of pins that live in a folder.
-    pub async fn chat_pins(&self, chat_id: &str) -> Result<Vec<PinnedMessage>> {
+    pub async fn chat_pinbar(&self, chat_id: &str) -> Result<ChatPinbar> {
         let answer = self
             .transport
             .send(Request::get(self.pinbar_url(chat_id)))
             .await?;
         ensure_success(&answer)?;
-        parse_chat_pins(&answer.body)
+        parse_chat_pinbar(chat_id, &answer.body)
     }
 
     pub async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
@@ -102,7 +141,7 @@ impl<T: CsaTransport> Pins<T> {
         self.write_pinbar(Method::Post, chat_id, body).await
     }
 
-    /// `parent_id` is the folder id from `chat_pins`, `None` for a pin at the root.
+    /// `parent_id` is the folder id from `chat_pinbar`, `None` for a pin at the root.
     pub async fn unpin_message(
         &self,
         chat_id: &str,
@@ -175,6 +214,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reads_the_tabs_people_added() {
+        let tab = |id: &str, configuration: Value| {
+            json!({
+                "type": "tab",
+                "pinBarItemId": id,
+                "displayName": "Team%20lunch",
+                "tabProperties": {"appId": "app-1", "configuration": configuration},
+            })
+        };
+        let body = json!({"children": [
+            tab("web", json!({
+                "entityId": "form",
+                "contentUrl": "https://forms.example/{locale}",
+                "websiteUrl": "https://forms.example/form",
+            })),
+            pinmsg("100", "1791368000000"),
+            {"type": "folder", "pinBarItemId": "f", "children": [
+                tab("app", json!({"entityId": "board 1", "contentUrl": "https://board.example/x"})),
+            ]},
+            tab("nothing to open", json!({})),
+        ]});
+        let bar = canned(200, body)
+            .chat_pinbar("19:abc@thread.v2")
+            .await
+            .unwrap();
+        assert_eq!(bar.messages.len(), 1);
+        assert_eq!(bar.tabs.len(), 2);
+        assert_eq!(bar.tabs[0].name, "Team lunch");
+        assert_eq!(
+            bar.tabs[0].open_url.as_deref(),
+            Some("https://forms.example/form")
+        );
+        assert_eq!(
+            bar.tabs[1].open_url.as_deref(),
+            Some(
+                "https://teams.microsoft.com/l/entity/app-1/board%201?context=%7B%22chatId%22%3A%2219%3Aabc%40thread.v2%22%2C%22contextType%22%3A%22chat%22%7D"
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn reads_root_and_folder_pins_newest_first() {
         let body = json!({
             "pinBarId": "19:abc@thread.v2",
@@ -189,7 +269,7 @@ mod tests {
             ]
         });
         let pins = canned(200, body);
-        let found = pins.chat_pins("19:abc@thread.v2").await.unwrap();
+        let found = pins.chat_pinbar("19:abc@thread.v2").await.unwrap().messages;
         let ids: Vec<&str> = found.iter().map(|pin| pin.message_id.as_str()).collect();
         assert_eq!(ids, ["300", "200", "100"]);
         assert_eq!(
@@ -252,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn failures_are_errors() {
         let pins = canned(403, json!({}));
-        assert!(pins.chat_pins("c").await.is_err());
+        assert!(pins.chat_pinbar("c").await.is_err());
         assert!(pins.pin_message("c", "1").await.is_err());
         assert!(pins.unpin_message("c", "1", None).await.is_err());
     }
@@ -261,7 +341,7 @@ mod tests {
     async fn pinbar_without_children_is_unexpected() {
         let pins = canned(200, json!({"pinBarId": "c"}));
         assert!(matches!(
-            pins.chat_pins("c").await,
+            pins.chat_pinbar("c").await,
             Err(Error::UnexpectedAnswer(_))
         ));
     }

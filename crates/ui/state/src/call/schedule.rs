@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use calling::OptionPicks;
 use chatsvc::{Attendee, CalendarEvent, EventOptions, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{
     DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone, Timelike, Utc,
@@ -45,8 +46,12 @@ pub struct MeetingDraft {
     /// Typed place that is not a room of the organization.
     pub location: Option<String>,
     pub options: EventOptions,
+    /// Teams options to set once the meeting exists.
+    pub meeting_options: OptionPicks,
 }
 
+/// The next half hour, for the default length. A window that runs to midnight ends at 23:59, so
+/// that it stays on one day, as a block picked on the grid does (ADR 0023).
 pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTime, NaiveDateTime) {
     let local = now.with_timezone(zone).naive_local();
     let past_half_hour = i64::from(local.minute()) % HALF_HOUR_MINUTES;
@@ -56,7 +61,10 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
         .unwrap_or(local)
         - Duration::minutes(past_half_hour)
         + Duration::minutes(HALF_HOUR_MINUTES);
-    (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
+    let end = start + Duration::minutes(DEFAULT_LENGTH_MINUTES);
+    let last_minute = start.date().and_time(NaiveTime::MIN)
+        + Duration::minutes(super::week_grid::MINUTES_PER_DAY - 1);
+    (start, end.min(last_minute))
 }
 
 pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
@@ -70,6 +78,8 @@ pub struct FormValues {
     pub subject: String,
     pub date: Option<NaiveDate>,
     pub start: NaiveTime,
+    /// The last day, the same as `date` for most meetings.
+    pub end_date: Option<NaiveDate>,
     pub end: NaiveTime,
     pub repeat: Repeat,
     pub details: String,
@@ -82,29 +92,36 @@ pub struct FormValues {
     pub options: EventOptions,
 }
 
-/// The moment a date and wall-clock time of the form stand for.
+/// The moments the wall-clock times of the form stand for.
 pub fn form_window(
-    date: NaiveDate,
-    start: NaiveTime,
-    end: NaiveTime,
+    start: NaiveDateTime,
+    end: NaiveDateTime,
     zone: &impl TimeZone,
 ) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    let window = (utc_of(zone, date, start)?, utc_of(zone, date, end)?);
+    let window = (
+        utc_of(zone, start.date(), start.time())?,
+        utc_of(zone, end.date(), end.time())?,
+    );
     (window.1 > window.0).then_some(window)
 }
 
-/// The moments an all-day event of `date` runs from and to: the day of the mailbox zone, as the
-/// event is written. `None` for a zone we cannot place, where any answer could be wrong.
+/// The moments an all-day event from `first` to `last` runs from and to: the days of the mailbox
+/// zone, as the event is written. `None` for a zone we cannot place, where any answer could be
+/// wrong, and when the days are the wrong way round.
 pub fn all_day_window(
-    date: NaiveDate,
+    first: NaiveDate,
+    last: NaiveDate,
     mailbox_zone: Option<&str>,
     computer_zone: &impl TimeZone,
 ) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    let Some(name) = chatsvc::all_day_zone(mailbox_zone) else {
-        return day_window(date, computer_zone);
+    if last < first {
+        return None;
+    }
+    let Some(name) = chatsvc::graph_zone(mailbox_zone) else {
+        return days_window(first, last, computer_zone);
     };
     if let Some(zone) = chatsvc::ical::resolve_tzid(name) {
-        return day_window(date, &zone);
+        return days_window(first, last, &zone);
     }
     let midnight = |date: NaiveDate| {
         let naive = date.and_time(NaiveTime::MIN);
@@ -118,15 +135,19 @@ pub fn all_day_window(
             .fix();
         Some((naive - offset).and_utc())
     };
-    Some((midnight(date)?, midnight(date.succ_opt()?)?))
+    Some((midnight(first)?, midnight(last.succ_opt()?)?))
 }
 
-/// The whole day, as the moments its midnights stand for in `zone`.
-fn day_window(date: NaiveDate, zone: &impl TimeZone) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+/// The whole days, as the moments their midnights stand for in `zone`.
+fn days_window(
+    first: NaiveDate,
+    last: NaiveDate,
+    zone: &impl TimeZone,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let midnight = NaiveTime::MIN;
     Some((
-        utc_of(zone, date, midnight)?,
-        utc_of(zone, date.succ_opt()?, midnight)?,
+        utc_of(zone, first, midnight)?,
+        utc_of(zone, last.succ_opt()?, midnight)?,
     ))
 }
 
@@ -148,9 +169,9 @@ struct EventTimes {
 }
 
 /// A day has no zone: it is the same date in the mailbox and on the computer.
-fn all_day_times(date: NaiveDate) -> EventTimes {
-    let local_start = date.and_time(NaiveTime::MIN);
-    let local_end = local_start + Duration::days(1);
+fn all_day_times(first: NaiveDate, last: NaiveDate) -> EventTimes {
+    let local_start = first.and_time(NaiveTime::MIN);
+    let local_end = last.and_time(NaiveTime::MIN) + Duration::days(1);
     EventTimes {
         start: local_start.and_utc(),
         end: local_end.and_utc(),
@@ -159,42 +180,53 @@ fn all_day_times(date: NaiveDate) -> EventTimes {
     }
 }
 
+/// The moments the form's times mean, or why they cannot be saved. `kept` has the moments of the
+/// times that an edit did not touch.
+pub fn form_moments(
+    (start, end): (NaiveDateTime, NaiveDateTime),
+    zone: &impl TimeZone,
+    kept: (Option<DateTime<Utc>>, Option<DateTime<Utc>>),
+) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
+    let start = (kept.0)
+        .or_else(|| utc_of(zone, start.date(), start.time()))
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
+    let end = (kept.1)
+        .or_else(|| utc_of(zone, end.date(), end.time()))
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
+    if end <= start {
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
+    }
+    Ok((start, end))
+}
+
 fn timed(
-    values: &FormValues,
-    date: NaiveDate,
+    typed: (NaiveDateTime, NaiveDateTime),
     zone: &impl TimeZone,
     time_zone_name: Option<&str>,
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
 ) -> Result<EventTimes, String> {
-    let start = start
-        .or_else(|| utc_of(zone, date, values.start))
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
-    let end = end
-        .or_else(|| utc_of(zone, date, values.end))
-        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
-    if end <= start {
-        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
-    }
+    let (start, end) = form_moments(typed, zone, (start, end))?;
     // The event goes out as wall-clock time in the mailbox zone. When the computer is in
     // another zone, the typed time has to be moved into that zone first, or the meeting
     // lands hours off (#882).
-    let in_mailbox_zone = |moment: DateTime<Utc>| {
-        let name = time_zone_name?;
-        teams_core::local_time(name, moment)
-            .map(|local| local.naive_local())
-            // IANA names and Windows zones the table above does not list.
-            .or_else(|| {
-                chatsvc::ical::resolve_tzid(name)
-                    .map(|zone| moment.with_timezone(&zone).naive_local())
-            })
-    };
     Ok(EventTimes {
         start,
         end,
-        local_start: in_mailbox_zone(start).unwrap_or(date.and_time(values.start)),
-        local_end: in_mailbox_zone(end).unwrap_or(date.and_time(values.end)),
+        local_start: in_mailbox_zone(time_zone_name, start).unwrap_or(typed.0),
+        local_end: in_mailbox_zone(time_zone_name, end).unwrap_or(typed.1),
     })
+}
+
+/// The wall-clock time of `moment` in the mailbox zone named `name`.
+pub(super) fn in_mailbox_zone(name: Option<&str>, moment: DateTime<Utc>) -> Option<NaiveDateTime> {
+    let name = name?;
+    teams_core::local_time(name, moment)
+        .map(|local| local.naive_local())
+        // IANA names and Windows zones the table above does not list.
+        .or_else(|| {
+            chatsvc::ical::resolve_tzid(name).map(|zone| moment.with_timezone(&zone).naive_local())
+        })
 }
 
 /// The optional people who are not in the required field too: nobody is invited twice.
@@ -226,10 +258,15 @@ pub(super) fn draft_with_times(
     let date = values
         .date
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_date"))?;
+    let end_date = values.end_date.unwrap_or(date);
+    if end_date < date {
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
+    }
     let times = if values.options.all_day {
-        all_day_times(date)
+        all_day_times(date, end_date)
     } else {
-        timed(&values, date, zone, time_zone_name.as_deref(), start, end)?
+        let typed = (date.and_time(values.start), end_date.and_time(values.end));
+        timed(typed, zone, time_zone_name.as_deref(), start, end)?
     };
     if values
         .options
@@ -258,6 +295,7 @@ pub(super) fn draft_with_times(
             .map(|place| place.trim().to_owned())
             .filter(|place| !place.is_empty()),
         options: values.options,
+        meeting_options: OptionPicks::default(),
     })
 }
 
@@ -464,17 +502,80 @@ impl AppState {
         });
         receiver
     }
+
+    pub fn event_meeting_options(
+        &self,
+        target: calling::MeetingTarget,
+        changes: Vec<calling::OptionWrite>,
+    ) -> oneshot::Receiver<Result<calling::MeetingOptions, String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            let _ = sender.send(Ok(super::demo::demo_options()));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        runtime::spawn(async move {
+            let _ = sender.send(launcher.meeting_options(&target, &changes).await);
+        });
+        receiver
+    }
+}
+
+/// The meeting whose options the user may change: an own one with a Teams link.
+pub fn options_target(event: &CalendarEvent) -> Option<calling::MeetingTarget> {
+    if event.response != ResponseType::Organizer || event.cancelled || !event.online {
+        return None;
+    }
+    calling::breakout::target_from_join_url(event.join_url.as_deref()?)
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use chrono::{FixedOffset, Weekday};
 
     use super::*;
 
     fn utc(hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 13, hour, minute, second)
             .unwrap()
+    }
+
+    #[test]
+    fn only_an_own_online_meeting_has_options() {
+        let own = CalendarEvent {
+            response: ResponseType::Organizer,
+            online: true,
+            join_url: Some(
+                "https://teams.microsoft.com/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant%22%2c%22Oid%22%3a%22me%22%7d"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let target = options_target(&own).unwrap();
+        assert_eq!(target.thread_id, "19:meeting_a@thread.v2");
+        assert_eq!(
+            (&*target.tenant_id, &*target.organizer_id),
+            ("tenant", "me")
+        );
+        for other in [
+            CalendarEvent {
+                response: ResponseType::Accepted,
+                ..own.clone()
+            },
+            CalendarEvent {
+                cancelled: true,
+                ..own.clone()
+            },
+            CalendarEvent {
+                join_url: None,
+                ..own.clone()
+            },
+        ] {
+            assert_eq!(options_target(&other), None);
+        }
     }
 
     fn plus_two() -> FixedOffset {
@@ -522,14 +623,25 @@ mod tests {
     }
 
     #[test]
+    fn a_default_window_to_midnight_can_be_sent() {
+        for minute in [0, 10, 29] {
+            let (start, end) = default_window(utc(21, minute, 0), &plus_two());
+            assert_eq!(start.to_string(), "2026-10-13 23:30:00");
+            assert_eq!(end.to_string(), "2026-10-13 23:59:00");
+            assert!(form_window(start, end, &plus_two()).is_some());
+        }
+    }
+
+    #[test]
     fn the_form_turns_local_times_into_utc() {
         let draft = draft_from_form(
             FormValues {
                 subject: " Planning ".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(11, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: "  Agenda  ".into(),
                 show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
@@ -552,7 +664,7 @@ mod tests {
             draft.end,
             Utc.with_ymd_and_hms(2026, 10, 14, 9, 30, 0).unwrap()
         );
-        assert_eq!(draft.repeat, Repeat::Weekly);
+        assert_eq!(draft.repeat, Repeat::weekly_on([Weekday::Wed]));
         assert_eq!(draft.show_as, ShowAs::OutOfOffice);
         assert_eq!(demo_event(&draft, 1).show_as, ShowAs::OutOfOffice);
         assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
@@ -570,6 +682,7 @@ mod tests {
                 subject: "Planning".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(11, 30),
                 repeat: Repeat::Never,
                 details: String::new(),
@@ -604,8 +717,15 @@ mod tests {
                 subject: "Offsite".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(9, 0),
-                repeat: Repeat::Weekdays,
+                repeat: Repeat::weekly_on([
+                    Weekday::Mon,
+                    Weekday::Tue,
+                    Weekday::Wed,
+                    Weekday::Thu,
+                    Weekday::Fri,
+                ]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: vec![person("mara")],
@@ -634,8 +754,42 @@ mod tests {
     }
 
     #[test]
+    fn an_event_over_several_days_ends_on_the_last_one() {
+        let on = |day| NaiveDate::from_ymd_opt(2026, 10, day);
+        let draft = |last, all_day| {
+            let values = FormValues {
+                subject: "Offsite".into(),
+                date: on(13),
+                start: time(22, 0),
+                end_date: on(last),
+                end: time(1, 0),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+                optional_people: Vec::new(),
+                rooms: Vec::new(),
+                location: None,
+                options: EventOptions {
+                    all_day,
+                    ..EventOptions::default()
+                },
+            };
+            draft_from_form(values, &plus_two(), None)
+        };
+        let night = draft(14, false).unwrap();
+        assert_eq!((night.start, night.end), (utc(20, 0, 0), utc(23, 0, 0)));
+        assert_eq!(night.local_end.to_string(), "2026-10-14 01:00:00");
+        let days = draft(15, true).unwrap();
+        assert_eq!(days.local_start.to_string(), "2026-10-13 00:00:00");
+        assert_eq!(days.local_end.to_string(), "2026-10-16 00:00:00");
+        assert!(draft(13, false).is_err(), "ends before it starts");
+        assert!(draft(12, true).is_err());
+    }
+
+    #[test]
     fn the_day_window_is_the_day_of_the_zone() {
-        let (start, end) = day_window(day().unwrap(), &plus_two()).unwrap();
+        let (start, end) = days_window(day().unwrap(), day().unwrap(), &plus_two()).unwrap();
         assert_eq!(start.to_string(), "2026-10-13 22:00:00 UTC");
         assert_eq!(end.to_string(), "2026-10-14 22:00:00 UTC");
     }
@@ -644,7 +798,7 @@ mod tests {
     fn an_all_day_window_is_the_day_of_the_mailbox() {
         let winter = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
         let window = |date, zone| {
-            all_day_window(date, zone, &Utc)
+            all_day_window(date, date, zone, &Utc)
                 .map(|(start, end)| (start.to_string(), end.to_string()))
         };
         let day = |start: &str, end: &str| Some((start.to_owned(), end.to_owned()));
@@ -672,8 +826,20 @@ mod tests {
     #[test]
     fn a_window_that_ends_before_it_starts_is_none() {
         let date = day().unwrap();
-        assert!(form_window(date, time(11, 0), time(11, 0), &plus_two()).is_none());
-        let (start, _) = form_window(date, time(11, 0), time(12, 0), &plus_two()).unwrap();
+        assert!(
+            form_window(
+                date.and_time(time(11, 0)),
+                date.and_time(time(11, 0)),
+                &plus_two()
+            )
+            .is_none()
+        );
+        let (start, _) = form_window(
+            date.and_time(time(11, 0)),
+            date.and_time(time(12, 0)),
+            &plus_two(),
+        )
+        .unwrap();
         assert_eq!(start, Utc.with_ymd_and_hms(2026, 10, 14, 9, 0, 0).unwrap());
     }
 
@@ -685,6 +851,7 @@ mod tests {
                 subject: "Planning".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(11, 30),
                 repeat: Repeat::Never,
                 details: String::new(),
@@ -716,8 +883,9 @@ mod tests {
                 subject: "Planning".into(),
                 date: day(),
                 start: time(20, 0),
+                end_date: None,
                 end: time(20, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -765,8 +933,15 @@ mod tests {
                 subject: "Standup".into(),
                 date: NaiveDate::from_ymd_opt(2026, 10, 16),
                 start: time(20, 0),
+                end_date: None,
                 end: time(20, 15),
-                repeat: Repeat::Weekdays,
+                repeat: Repeat::weekly_on([
+                    Weekday::Mon,
+                    Weekday::Tue,
+                    Weekday::Wed,
+                    Weekday::Thu,
+                    Weekday::Fri,
+                ]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -814,8 +989,9 @@ mod tests {
                 subject: "Planning".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(11, 30),
-                repeat: Repeat::Weekly,
+                repeat: Repeat::weekly_on([Weekday::Wed]),
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -839,6 +1015,7 @@ mod tests {
                 subject: "Planning".into(),
                 date: day(),
                 start: time(11, 0),
+                end_date: None,
                 end: time(11, 30),
                 repeat: Repeat::Never,
                 details: String::new(),
@@ -863,6 +1040,7 @@ mod tests {
                 subject: subject.into(),
                 date,
                 start,
+                end_date: None,
                 end,
                 repeat: Repeat::Never,
                 details: String::new(),

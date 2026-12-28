@@ -40,6 +40,10 @@ impl<R: Remote> SyncEngine<R> {
         self.stream_file(shared, &mut write, &|_| {}).await
     }
 
+    pub async fn file_as_html(&self, open_url: &str) -> Result<String> {
+        self.remote.shared_file_as_html(open_url).await
+    }
+
     /// Like `download_file` for a library entry. A `cached_url` from the listing skips the lookup.
     pub async fn download_library_file(
         &self,

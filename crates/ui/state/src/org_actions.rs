@@ -1,3 +1,8 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use app_base::orgs::{Org, Orgs};
 use gpui_kit::Context;
 
@@ -11,16 +16,18 @@ pub enum OpenTarget {
     Channel(usize),
     /// A chat or channel by id; waits until a sync has brought it into the sidebar.
     Conversation(String),
+    /// A message of a chat or channel, from a notification. Waits until the org knows the chat.
+    Message {
+        conversation_id: String,
+        message_id: String,
+    },
 }
 
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgRequest {
-    /// Show `org`, then open `open_conversation` once that org knows it.
-    Show {
-        org: Org,
-        open_conversation: Option<String>,
-    },
+    /// Show `org`, then open `open` once that org knows it.
+    Show { org: Org, open: Option<OpenTarget> },
     /// Open the target in the org that knows it.
     Open(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
@@ -112,19 +119,32 @@ impl AppState {
             .any(|org| self.org_needs_sign_in(org))
     }
 
-    /// Switches the window to `org` in place. `open_conversation` opens that chat once the org has loaded.
-    pub fn switch_org(
-        &mut self,
-        org: &Org,
-        open_conversation: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.orgs.is_active(org) && open_conversation.is_none() {
+    /// Switches the window to `org` in place.
+    pub fn switch_org(&mut self, org: &Org, cx: &mut Context<Self>) {
+        if self.orgs.is_active(org) {
             return;
         }
         cx.emit(AppEvent::Org(OrgRequest::Show {
             org: org.clone(),
-            open_conversation: open_conversation.map(str::to_owned),
+            open: None,
+        }));
+    }
+
+    /// Switches the window to `org` and opens the message a notification stands for once the org
+    /// knows its chat.
+    pub fn switch_org_to_message(
+        &mut self,
+        org: &Org,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open: Some(OpenTarget::Message {
+                conversation_id,
+                message_id,
+            }),
         }));
     }
 
@@ -134,7 +154,7 @@ impl AppState {
             return;
         }
         if let Some(home) = self.orgs.list.iter().find(|org| !org.guest).cloned() {
-            self.switch_org(&home, None, cx);
+            self.switch_org(&home, cx);
         }
     }
 
@@ -155,8 +175,8 @@ impl AppState {
         let Some(org) = self.orgs.list.iter().find(|org| org.id == tenant_id) else {
             return;
         };
-        // Only Linux and macOS open the guest org's own sign-in before leaving it.
-        let key = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Linux, macOS, and Windows open the guest org's own sign-in before leaving it.
+        let key = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             "notice.refused_org"
         } else {
             "notice.refused_org_no_sign_in"
@@ -179,6 +199,38 @@ impl AppState {
         self.raise_notice(text, None, cx);
     }
 
+    /// The foreground epoch changes each time this organization is left.
+    pub fn org_visibility_epoch(&self) -> usize {
+        self.times_left
+    }
+
+    /// Register a cooperative foreground operation only for its confirmed org epoch.
+    /// The state does not retain an operation after its last owner drops it.
+    pub fn register_org_leave_cancellation(
+        &mut self,
+        epoch: usize,
+        flag: &Arc<AtomicBool>,
+    ) -> bool {
+        if !self.shown || self.times_left != epoch {
+            flag.store(true, Ordering::Release);
+            return false;
+        }
+        self.org_leave_cancellations
+            .retain(|flag| flag.strong_count() != 0);
+        self.org_leave_cancellations.push(Arc::downgrade(flag));
+        true
+    }
+
+    /// Cancel foreground operations before the owning engine or organization
+    /// leaves, even when its conversation view will not render again.
+    pub(crate) fn cancel_org_foreground_operations(&mut self) {
+        for flag in self.org_leave_cancellations.drain(..) {
+            if let Some(flag) = flag.upgrade() {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
     /// Marks this state as the one the window shows, and remembers its org for the next start.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
@@ -188,8 +240,17 @@ impl AppState {
             self.notifications_paused_until = crate::notify::pause::load(&self.store);
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
-            self.reload_status_icons(cx);
+            self.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&self.store);
+            self.reload_chat_settings(cx);
+            self.refresh_caption_attribution(cx);
+            self.reload_spellcheck_settings(cx);
+            self.reload_rail_order(cx);
             self.save_orgs(&self.orgs);
+        } else {
+            self.times_left += 1;
+            // Do this synchronously: the old shell may never render again, and
+            // a Graph preflight can finish before another view observes us.
+            self.cancel_org_foreground_operations();
         }
     }
 

@@ -91,6 +91,12 @@ pub fn render(report: &Report) -> String {
     );
     let _ = writeln!(
         text,
+        "| Voice bands (50-150 / 150-300 / 300-1000 / 1000-4000 / 4000-8000 / 8000-20000 Hz) | send {}; receive {} |",
+        codec(&report.media.voice_sent),
+        codec(&report.media.voice_received)
+    );
+    let _ = writeln!(
+        text,
         "| Participants | {} present at peak, {} known |",
         report.participants.peak_present,
         report.participants.known.len()

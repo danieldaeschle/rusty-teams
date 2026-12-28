@@ -9,7 +9,7 @@ use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
 use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
-use super::{drawn_scale, gallery_page, measured_stage, video_wants};
+use super::{drawn_scale, gallery_page, measured_stage, stage_gallery_cells, video_wants};
 use crate::app_state::{AppEvent, AppState};
 
 const CHROME_TOUCH_THROTTLE: Duration = Duration::from_millis(250);
@@ -133,21 +133,35 @@ impl AppState {
         }
     }
 
-    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) {
-        let changed = self
-            .call
-            .as_mut()
-            .is_some_and(|call| call.model.refresh_layout(Instant::now()));
+    pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) -> bool {
+        let changed = self.call.as_mut().is_some_and(|call| {
+            let cells = stage_gallery_cells(measured_stage(call));
+            let resized = std::mem::replace(&mut call.model.gallery_cells, cells) != cells;
+            call.model.refresh_layout(Instant::now()) || resized
+        });
         self.sync_video_wants();
         if changed {
             cx.notify();
         }
+        changed
     }
 
     pub(super) fn sync_video_wants(&mut self) {
+        let prejoin_open = self.prejoin.is_some();
         let Some(call) = self.call.as_mut() else {
             return;
         };
+        let content_hides_self = call.model.has_content()
+            && !call.model.content_is_aside()
+            && call.model.effective_layout() == CallLayout::Content;
+        // Keep local self-view publishing when a second pre-join screen or mini-window may read
+        // it; skip conversion, mirroring, and upload when hidden on the main call stage.
+        let on_the_stage = call.model.focus().is_some_and(|focus| focus.own);
+        let wants_self_view = !call.viewing
+            || prejoin_open
+            || on_the_stage
+            || (!call.model.view.hide_me && !content_hides_self);
+        call.video.set_self_view_enabled(wants_self_view);
         let wants = video_wants(
             &call.model,
             measured_stage(call),

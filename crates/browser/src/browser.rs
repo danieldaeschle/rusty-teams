@@ -227,6 +227,13 @@ pub(crate) fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
+static NO_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+/// For a start without a screen: every sign-in window fails with [`BrowserError::NoWindow`].
+pub fn open_no_windows() {
+    NO_WINDOWS.store(true, Ordering::Relaxed);
+}
+
 impl Browser {
     pub fn detect() -> Result<Browser, BrowserError> {
         Ok(Browser::new(Config::detect()?))
@@ -604,6 +611,14 @@ impl Browser {
     pub async fn ensure_tabs(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.ensure_tabs_locked().await
+    }
+
+    /// The PID and the `.app` of our browser while it runs without a window, on macOS.
+    pub fn windowless_app(&self) -> Option<(u32, std::path::PathBuf)> {
+        if self.mode() != Mode::Headless {
+            return None;
+        }
+        self.inner.launcher.app_bundle()
     }
 
     pub fn is_visible_managed(&self) -> bool {
@@ -1012,6 +1027,9 @@ impl Browser {
     }
 
     async fn open_window(&self, urls: Vec<String>, home: bool) -> Result<(), BrowserError> {
+        if NO_WINDOWS.load(Ordering::Relaxed) {
+            return Err(BrowserError::NoWindow);
+        }
         let _guard = self.inner.operation.lock().await;
         // a showing window can be in the middle of a sign-in, leave its storage alone
         if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {

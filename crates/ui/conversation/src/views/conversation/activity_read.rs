@@ -14,11 +14,13 @@ impl ConversationView {
     /// Runs once this frame has placed the rows, so a new row, a scroll, an activated window and
     /// a changed feed need no check of their own: each of them paints.
     pub(super) fn mark_activity_after_paint(&self, cx: &mut Context<Self>) {
-        self.post_message_bounds.borrow_mut().clear();
         let this = cx.weak_entity();
         cx.defer(move |cx| {
-            this.update(cx, |this, cx| this.mark_activity_on_screen(cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.discard_unused_rows(cx);
+                this.mark_activity_on_screen(cx);
+            })
+            .ok();
         });
     }
 
@@ -195,6 +197,7 @@ mod tests {
         cx.update(|cx| {
             cx.set_global(TestActivity(app.clone(), activity.clone()));
             cx.set_global(AppHooks {
+                raise_meeting: |_, _| {},
                 pop_out: |_, _, _| {},
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),

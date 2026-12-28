@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::composer::{EditPreview, Outgoing, ReplyPreview};
+use super::super::composer::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
 use crate::outbox::{
@@ -59,10 +59,10 @@ impl ConversationView {
             _ => None,
         }
     }
-    pub(super) fn send_typing(&self, active: bool, cx: &App) {
-        self.send_typing_in(self.typing_root(), active, cx);
+    pub(super) fn send_typing(&self, cx: &App) {
+        self.send_typing_in(self.typing_root(), cx);
     }
-    pub(super) fn send_typing_in(&self, thread_root_id: Option<String>, active: bool, cx: &App) {
+    pub(super) fn send_typing_in(&self, thread_root_id: Option<String>, cx: &App) {
         let state = self.app.read(cx);
         if state.mode.demo || state.mode.read_only || self.draft_active {
             return;
@@ -73,7 +73,7 @@ impl ConversationView {
         };
         drop(runtime::spawn(async move {
             let sent = engine
-                .send_typing(&conversation_id, thread_root_id.as_deref(), active)
+                .send_typing(&conversation_id, thread_root_id.as_deref())
                 .await;
             if let Err(error) = sent
                 && cfg!(debug_assertions)
@@ -83,12 +83,8 @@ impl ConversationView {
         }));
     }
     pub(super) fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self
-            .composer
-            .update(cx, |composer, _| composer.stop_typing())
-        {
-            self.send_typing(false, cx);
-        }
+        self.composer
+            .update(cx, |composer, _| composer.stop_typing());
     }
     pub(super) fn reply_target(
         &self,
@@ -131,16 +127,27 @@ impl ConversationView {
             self.open_reply_editor(root_id, Some(preview), window, cx);
             return;
         }
-        self.composer.update(cx, |composer, cx| {
+        let added = self.composer.update(cx, |composer, cx| {
             if composer.is_editing() {
                 composer.cancel_edit(window, cx);
             }
-            composer.set_reply(Some(preview), cx);
+            let added = composer.add_reply(preview, cx);
             composer.focus(window, cx);
+            added
         });
+        self.note_added_reply(added, cx);
     }
-    /// Right-click reply: on the message already quoted it drops the quote and keeps the text, on any other
-    /// message it quotes that one instead. During an edit the composer shows the edit, not a quote, so a
+    pub(super) fn note_added_reply(&mut self, added: bool, cx: &mut Context<Self>) {
+        if !added {
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.too_many_quotes",
+                &[("count", &MAX_REPLIES.to_string())],
+            ));
+            cx.notify();
+        }
+    }
+    /// Right-click reply: on a message already quoted it drops that quote and keeps the text, any other
+    /// message it quotes as well. During an edit the composer shows the edit, not a quote, so a
     /// right-click always ends the edit (the draft from before it comes back) and quotes the message.
     pub(super) fn toggle_reply(
         &mut self,
@@ -149,28 +156,24 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let composer = if self.in_feed() {
-            self.reply_composer
-                .clone()
-                .filter(|_| self.reply_root.is_some())
+            self.reply_composer().cloned()
         } else {
             Some(self.composer.clone())
         };
         let drops_quote = composer.as_ref().is_some_and(|composer| {
             let composer = composer.read(cx);
-            right_click_drops_quote(
-                composer.reply_target_id(),
-                composer.is_editing(),
-                message_id,
-            )
+            right_click_drops_quote(composer.quotes(message_id), composer.is_editing())
         });
         match composer {
             Some(composer) if drops_quote => {
-                composer.update(cx, |composer, cx| composer.set_reply(None, cx));
+                composer.update(cx, |composer, cx| {
+                    composer.retain_replies(|id| id != message_id, cx)
+                });
             }
             _ => self.begin_reply(message_id, window, cx),
         }
     }
-    /// Escape in the chat composer drops the quote and keeps the text, as in Teams. It comes last: the composer's own
+    /// Escape in the chat composer drops the quotes and keeps the text, as in Teams. It comes last: the composer's own
     /// popups, an edit, forward selection and the view's Escape (feed reply box, new post, thread view) take it
     /// first. While an IME is composing, Escape belongs to the IME (it cancels the candidate) and the quote stays.
     pub(super) fn drop_reply_on_escape(
@@ -184,15 +187,13 @@ impl ConversationView {
         let composer = self.composer.clone();
         let quoted = {
             let composer = composer.read(cx);
-            composer.reply_target_id().is_some()
-                && !composer.is_editing()
-                && composer.has_focus(window, cx)
+            composer.has_replies() && !composer.is_editing() && composer.has_focus(window, cx)
         };
         quoted
             && composer.update(cx, |composer, cx| {
                 let composing = composer.is_composing(window, cx);
                 if !composing {
-                    composer.set_reply(None, cx);
+                    composer.retain_replies(|_| false, cx);
                 }
                 !composing
             })
@@ -445,8 +446,8 @@ impl ConversationView {
         self.notice = Some(message.to_owned());
         let inline = self.in_feed() && self.channel_kind(cx) == ChannelKind::Posts;
         if let (Some(root_id), true) = (reply_root, inline) {
-            self.open_reply_editor(root_id.to_owned(), outgoing.reply.clone(), window, cx);
-            if let Some(composer) = self.reply_composer.clone() {
+            self.open_reply_editor(root_id.to_owned(), None, window, cx);
+            if let Some(composer) = self.reply_composer().cloned() {
                 composer.update(cx, |composer, cx| composer.restore(outgoing, window, cx));
             }
         } else {
@@ -802,12 +803,13 @@ impl ConversationView {
             draft,
             subject: record.subject.clone().filter(|_| post),
             mentions,
-            reply: None,
+            replies: Vec::new(),
             edit: Some(edit),
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         };
         self.show_main_composer(cx);
         self.composer
@@ -835,7 +837,7 @@ impl ConversationView {
                 .iter()
                 .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
                 .collect(),
-            reply: None,
+            replies: Vec::new(),
             edit: Some(EditPreview {
                 message_id: record.message_id.clone(),
                 excerpt: reply_excerpt(&record),
@@ -846,6 +848,7 @@ impl ConversationView {
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         })
     }
 
@@ -854,13 +857,18 @@ impl ConversationView {
             return;
         }
         self.land_opening_rows(cx);
+        // Landing the rows can run a jump into a thread; its move must not drop the edit.
+        self.move_composer(window, cx);
         let key = self
             .rows
             .borrow()
             .iter()
             .flat_map(Row::messages)
             .filter(|message| {
-                message.own && !message.deleted && !message.key.starts_with(PENDING_KEY_PREFIX)
+                message.own
+                    && !message.deleted
+                    && message.voice_notes.is_empty()
+                    && !message.key.starts_with(PENDING_KEY_PREFIX)
             })
             .max_by_key(|message| message.created_at)
             .map(|message| message.key.clone());
@@ -1139,8 +1147,8 @@ fn personal_edit_html(
 
 /// Whether a right-click on `clicked` drops the composer's quote instead of quoting it: only when that very
 /// message is quoted and no edit is in progress.
-fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -> bool {
-    !editing && quoted == Some(clicked)
+fn right_click_drops_quote(quoted: bool, editing: bool) -> bool {
+    !editing && quoted
 }
 
 type SendResult = Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>;
@@ -1168,6 +1176,11 @@ fn settle_send(
     result: SendResult,
     cx: &mut AsyncWindowContext,
 ) {
+    if !send_left_queued(&result) {
+        let told = crate::agent_direct::delivery_result(&result);
+        cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
+            .ok();
+    }
     let mut result = Some(result);
     let handed = this.update(cx, |this, cx| {
         if let Some(result) = result.take() {
@@ -1393,19 +1406,9 @@ mod tests {
     }
 
     #[test]
-    fn right_click_on_the_quoted_message_drops_the_quote() {
-        assert!(right_click_drops_quote(Some("a"), false, "a"));
-    }
-
-    #[test]
-    fn right_click_on_another_message_or_without_a_quote_quotes_it() {
-        assert!(!right_click_drops_quote(Some("a"), false, "b"));
-        assert!(!right_click_drops_quote(None, false, "a"));
-    }
-
-    #[test]
-    fn right_click_during_an_edit_always_quotes() {
-        assert!(!right_click_drops_quote(Some("a"), true, "a"));
-        assert!(!right_click_drops_quote(None, true, "a"));
+    fn right_click_drops_the_quote_of_a_quoted_message_but_not_during_an_edit() {
+        assert!(right_click_drops_quote(true, false));
+        assert!(!right_click_drops_quote(false, false));
+        assert!(!right_click_drops_quote(true, true));
     }
 }

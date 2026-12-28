@@ -30,6 +30,7 @@ pub enum BannerKind {
     SignInLost,
     SignIn,
     UnsupportedAccount,
+    OtherAccount,
     LiveUnavailable,
 }
 
@@ -71,6 +72,7 @@ pub fn banner_kind(
         ConnectionState::Connecting => return Some(BannerKind::Connecting),
         ConnectionState::LoginRequired => return Some(BannerKind::SignIn),
         ConnectionState::UnsupportedAccount => return Some(BannerKind::UnsupportedAccount),
+        ConnectionState::OtherAccount => return Some(BannerKind::OtherAccount),
         // A browser that is missing or did not start cannot open a sign-in window either.
         ConnectionState::NoAppTab => return Some(BannerKind::SignInLost),
         ConnectionState::NoBrowser | ConnectionState::Failed(_) => {
@@ -117,6 +119,10 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
             banner
         }
+        BannerKind::OtherAccount => BannerText {
+            action: Some(app_base::ui_locale::tr("common.retry")),
+            ..text("auth.banner.other_account")
+        },
         BannerKind::LiveUnavailable => BannerText {
             action: Some(app_base::ui_locale::tr("common.retry")),
             ..text("auth.banner.live_unavailable")

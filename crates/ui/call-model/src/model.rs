@@ -6,24 +6,29 @@ use std::time::{Duration, Instant};
 
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
-    ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
-    SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
+    ContentShare, DEFAULT_TIMER_DURATION_MS, DeviceChoice, DeviceLists, EndKind, EndReason,
+    HoldState, MeetingCapability, MeetingRole, MeetingTarget, MeetingTimerState, MicStatus,
+    Progress, Reaction, Replacement, RosterEntry, ShareKind, SharePicker, ShareSource,
+    SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::background::BackgroundPick;
+use super::breakout_board::BreakoutBoard;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
+use super::meeting_info::MeetingInfo;
 use super::options_dialog::OptionsDialog;
 use super::pictures::CallPictures;
 use super::push_to_talk::PushToTalk;
 use super::report::SharedRecorder;
 use super::share_view::ShareStage;
+use super::speaker_level::SpeakerLevel;
 use super::stage_layout::{
-    FILMSTRIP_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size, split_overflow,
+    FILMSTRIP_MAX, GALLERY_MAX, RECENT_SPEAKER, SPEAKER_HOLD, VisibleRotation, first_page_size,
+    split_overflow,
 };
 use super::transcript::{Transcript, TranscriptEntry};
 use super::view_settings::{CallLayout, ViewSettings};
@@ -39,6 +44,8 @@ pub(crate) fn user_id_from_mri(mri: &str) -> Option<String> {
         .map(str::to_owned)
 }
 const BOT_PREFIX: &str = "28:";
+/// Teams numbers the raised hands on the tiles up to here.
+const LAST_NUMBERED_HAND: usize = 20;
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
 const MAX_AVATAR: f32 = 96.;
@@ -73,14 +80,34 @@ pub struct ActiveCall {
     pub transcript_open: bool,
     pub people_open: bool,
     pub people_scroll: gpui_kit::ScrollHandle,
+    pub meeting_info_open: bool,
+    pub meeting_info_scroll: gpui_kit::ScrollHandle,
+    pub explicit_join_url: Option<String>,
+    pub meeting_info: MeetingInfo,
+    pub join_info_copied_at: Option<Instant>,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
+    /// Room `(address, display_name)` selected on the pre-join screen to invite once connected.
+    pub pending_room: Option<(String, String)>,
     pub pending_move: Option<PendingMove>,
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
+    /// How another call takes over the person in this one.
+    pub replacement: Option<Replacement>,
+    /// The call on hold is being merged into this one. Holds the timer that gives up.
+    pub merging: Option<gpui_kit::Task<()>>,
     pub push_to_talk: PushToTalk,
+    pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
+    pub timer_draft_ms: u64,
+    /// The time and its popover show while somebody sets the timer.
+    pub timer_setup_open: bool,
+    /// The timer seen counting down here: only then its end plays the chime.
+    pub timer_counting: Option<u64>,
+    pub alone_watch: crate::alone::AloneWatch,
+    /// Everybody else left and the user is asked whether to stay: the minutes left to answer.
+    pub alone_minutes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,12 +115,12 @@ pub struct PendingMove {
     pub target: MeetingTarget,
     pub title: String,
     pub breakout: Option<BreakoutState>,
+    pub explicit_join_url: Option<String>,
 }
 
 pub struct ConsultCall {
     pub target: (String, String),
     pub held_name: String,
-    pub replacement: Option<Replacement>,
     pub transfer: ConsultTransfer,
 }
 
@@ -110,13 +137,8 @@ impl ConsultCall {
         ConsultCall {
             target,
             held_name,
-            replacement: None,
             transfer: ConsultTransfer::Idle,
         }
-    }
-
-    pub fn ready_to_transfer(&self, model: &CallModel) -> bool {
-        model.is_live() && self.replacement.is_some() && self.transfer == ConsultTransfer::Idle
     }
 
     pub fn banner_text(&self) -> String {
@@ -137,6 +159,16 @@ impl ConsultCall {
 }
 
 impl ActiveCall {
+    pub fn ready_to_transfer(&self) -> bool {
+        self.model.is_live()
+            && self.replacement.is_some()
+            && self.merging.is_none()
+            && self
+                .consult
+                .as_ref()
+                .is_some_and(|consult| consult.transfer == ConsultTransfer::Idle)
+    }
+
     pub fn new(
         id: u64,
         model: CallModel,
@@ -169,13 +201,27 @@ impl ActiveCall {
             transcript_open: false,
             people_open: false,
             people_scroll: gpui_kit::ScrollHandle::new(),
+            meeting_info_open: false,
+            meeting_info_scroll: gpui_kit::ScrollHandle::new(),
+            explicit_join_url: None,
+            meeting_info: MeetingInfo::default(),
+            join_info_copied_at: None,
             options_dialog: None,
             meeting_target: None,
+            pending_room: None,
             pending_move: None,
             pending_leave: false,
             consult: None,
+            replacement: None,
+            merging: None,
             push_to_talk: PushToTalk::default(),
+            speaker: SpeakerLevel::default(),
             report: None,
+            timer_draft_ms: DEFAULT_TIMER_DURATION_MS,
+            timer_setup_open: false,
+            timer_counting: None,
+            alone_watch: Default::default(),
+            alone_minutes: None,
         }
     }
 
@@ -194,8 +240,8 @@ pub fn chat_thread<'a>(
     conversation_id: Option<&'a str>,
 ) -> Option<&'a str> {
     match kind {
-        CallKind::Meeting => meeting_chat.or(conversation_id),
-        CallKind::Test | CallKind::Direct | CallKind::Group => conversation_id,
+        CallKind::Meeting | CallKind::Group => meeting_chat.or(conversation_id),
+        CallKind::Test | CallKind::Direct => conversation_id,
     }
 }
 
@@ -341,6 +387,8 @@ pub struct CallModel {
     pub share_picker: SharePicker,
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
+    /// Counts the lists that came, so a command knows when a new one is there.
+    pub share_lists: u64,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
     pub share_apps: Vec<(u64, ListedApp)>,
     /// A click on a person while content is shared: the people fill the stage and the content is
@@ -373,13 +421,19 @@ pub struct CallModel {
     pub hold: HoldState,
     pub health: HealthState,
     pub whiteboard: Option<ContentShare>,
+    pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
+    pub breakout_board: BreakoutBoard,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
     reaction_serial: u64,
     pub meeting_chat: Option<String>,
+    /// Channel post anchor `(thread_id, message_id)` reported by signaling (`activeModalities.groupChat`).
+    pub meeting_chat_post: Option<(String, String)>,
     pub view: ViewSettings,
     pub gallery_page: usize,
+    /// How many people a gallery page holds, fewer in a small window.
+    pub gallery_cells: usize,
     rotation: VisibleRotation,
     stage_speaker: Option<String>,
     recent_speakers: Vec<String>,
@@ -420,6 +474,7 @@ impl CallModel {
             share_picker: SharePicker::List,
             local_share_source: None,
             share_sources: Vec::new(),
+            share_lists: 0,
             share_thumbnails: Vec::new(),
             share_apps: Vec::new(),
             content_aside: false,
@@ -450,13 +505,17 @@ impl CallModel {
             hold: HoldState::Active,
             health: HealthState::default(),
             whiteboard: None,
+            meeting_timer: None,
             breakout: None,
+            breakout_board: BreakoutBoard::default(),
             main_meeting: None,
             reactions: Vec::new(),
             reaction_serial: 0,
             meeting_chat: None,
+            meeting_chat_post: None,
             view: ViewSettings::default(),
             gallery_page: 0,
+            gallery_cells: GALLERY_MAX,
             rotation: VisibleRotation::default(),
             stage_speaker: None,
             recent_speakers: Vec::new(),
@@ -581,6 +640,7 @@ impl CallModel {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
+                self.share_lists += 1;
             }
             CallUpdate::ShareApps(apps) => {
                 self.share_apps = apps
@@ -603,7 +663,40 @@ impl CallModel {
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
             }
-            CallUpdate::MeetingChat(thread) => self.meeting_chat = Some(thread),
+            CallUpdate::InviteFailed(mris) => self
+                .tiles
+                .retain(|tile| tile.state != TileState::Invited || !mris.contains(&tile.mri)),
+            CallUpdate::MeetingChat(thread) => {
+                let trimmed = thread.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                if self
+                    .meeting_chat_post
+                    .as_ref()
+                    .is_some_and(|(post_thread, _)| post_thread != trimmed)
+                {
+                    self.meeting_chat_post = None;
+                }
+                self.meeting_chat = Some(trimmed.to_owned());
+            }
+            CallUpdate::MeetingChatPost {
+                thread_id,
+                message_id,
+            } => {
+                let thread_id = thread_id.trim();
+                let message_id = message_id.trim();
+                if !thread_id.is_empty()
+                    && !message_id.is_empty()
+                    && message_id != "0"
+                    && self
+                        .meeting_chat
+                        .as_deref()
+                        .is_none_or(|current| current == thread_id)
+                {
+                    self.meeting_chat_post = Some((thread_id.to_owned(), message_id.to_owned()));
+                }
+            }
             CallUpdate::Captions(state) => {
                 if state != CaptionState::On {
                     self.caption_lines.clear();
@@ -631,7 +724,12 @@ impl CallModel {
                 self.whiteboard = share;
                 self.content_aside &= self.has_content();
             }
+            CallUpdate::MeetingTimer(timer) => {
+                self.meeting_timer = timer.is_active().then_some(timer);
+            }
             CallUpdate::Capability(capability) => self.capability = capability,
+            CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
+            CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)
@@ -643,7 +741,8 @@ impl CallModel {
             | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
-            | CallUpdate::TransferResult { .. } => {}
+            | CallUpdate::TransferResult { .. }
+            | CallUpdate::MergeResult { .. } => {}
         }
     }
 
@@ -765,6 +864,13 @@ impl CallModel {
         1 + raised.filter(|other| *other < rank).count()
     }
 
+    /// The number on the tile of a raised hand. `u64::MAX` stands for a rank Teams has not sent.
+    pub fn hand_number(&self, rank: u64) -> Option<usize> {
+        (rank != u64::MAX)
+            .then(|| self.hand_position(rank))
+            .filter(|position| *position <= LAST_NUMBERED_HAND)
+    }
+
     pub fn can_manage(&self) -> bool {
         self.can_end_meeting || self.organizer
     }
@@ -840,6 +946,16 @@ impl CallModel {
         (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
             && self.is_live()
             && !self.lobby
+    }
+
+    pub fn can_use_meeting_timer(&self) -> bool {
+        self.kind == CallKind::Meeting && self.is_live() && !self.lobby
+    }
+
+    /// Organizers, co-organizers, and presenters can start, pause, reset, and cancel the timer.
+    pub fn can_edit_meeting_timer(&self) -> bool {
+        self.can_use_meeting_timer()
+            && (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
     }
 
     pub fn is_pinned(&self, mri: &str) -> bool {
@@ -1156,7 +1272,7 @@ impl CallModel {
             _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
             CallLayout::Gallery | CallLayout::Content => {
-                return first_page_size(others, self.own_cells());
+                return first_page_size(others, self.own_cells(), self.gallery_cells);
             }
         };
         split_overflow(others, self.own_cells(), cells).shown
@@ -2160,7 +2276,7 @@ mod tests {
     #[test]
     fn a_pinned_person_outside_the_grid_moves_into_it() {
         let mut model = crowd(12);
-        let grid = first_page_size(12, 1);
+        let grid = first_page_size(12, 1, GALLERY_MAX);
         assert_eq!(grid, 8);
         assert!(!shown_mris(&model)[..grid].contains(&"8:orgid:p11".to_owned()));
         model.toggle_pin("8:orgid:p11");
@@ -2174,7 +2290,7 @@ mod tests {
         assert_eq!(model.own_cells(), 1);
         model.view.hide_me = true;
         assert_eq!(model.own_cells(), 0);
-        assert_eq!(first_page_size(12, model.own_cells()), 9);
+        assert_eq!(first_page_size(12, model.own_cells(), GALLERY_MAX), 9);
     }
 
     #[test]
@@ -2269,6 +2385,36 @@ mod tests {
             .map(|tile| tile.name.as_str())
             .collect();
         assert_eq!(strip, vec!["Cy", "Bo", "Ana"]);
+    }
+
+    #[test]
+    fn raised_hands_are_numbered_up_to_twenty() {
+        let mut model = meeting_with_me();
+        model.tiles = (1..=22)
+            .map(|rank| Tile {
+                hand: Some(rank * 10),
+                ..Tile::invited(&format!("8:orgid:p{rank}"), "Guest")
+            })
+            .collect();
+        let numbers = [10, 200, 210, 220].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(20), None, None]);
+        model.own_hand = Some(15);
+        let numbers = [10, 15, 190, 200].map(|rank| model.hand_number(rank));
+        assert_eq!(numbers, [Some(1), Some(2), Some(20), None]);
+    }
+
+    #[test]
+    fn the_own_hand_gets_its_number_when_teams_sends_the_rank() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![raised("8:orgid:b", "Bo", 9)]));
+        model.own_hand = Some(u64::MAX);
+        assert_eq!(model.hand_number(u64::MAX), None);
+        assert_eq!(model.hand_number(9), Some(1));
+        model.apply(CallUpdate::OwnHand(Some(12)));
+        assert_eq!(
+            model.own_hand.and_then(|rank| model.hand_number(rank)),
+            Some(2)
+        );
     }
 
     #[test]
@@ -2413,7 +2559,53 @@ mod tests {
             chat_thread(CallKind::Group, None, Some("19:group")),
             Some("19:group")
         );
+        assert_eq!(
+            chat_thread(CallKind::Group, Some("19:meeting_x"), Some("19:channel")),
+            Some("19:meeting_x")
+        );
         assert_eq!(chat_thread(CallKind::Test, None, None), None);
+    }
+
+    #[test]
+    fn a_failed_invite_takes_the_calling_tile_away() {
+        let mut model = connected_model();
+        let before = model.tiles.len();
+        model.tiles.push(Tile::invited("8:orgid:room", "Aurora"));
+        model.tiles.push(Tile::invited("8:orgid:guest", "Gus"));
+        model.apply(CallUpdate::InviteFailed(vec!["8:orgid:room".into()]));
+        assert_eq!(model.tiles.len(), before + 1);
+        assert!(model.tiles.iter().all(|tile| tile.mri != "8:orgid:room"));
+    }
+
+    #[test]
+    fn meeting_chat_post_stays_paired_with_active_meeting_chat() {
+        let mut model = CallModel::incoming("Standup", "8:orgid:caller", "Cara");
+        model.kind = CallKind::Group;
+
+        // Post arriving before MeetingChat for the same thread is preserved.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:channel@thread.tacv2".into(),
+            message_id: "1735100000000".into(),
+        });
+        model.apply(CallUpdate::MeetingChat("19:channel@thread.tacv2".into()));
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Mismatched MeetingChatPost does not clobber the valid anchor.
+        model.apply(CallUpdate::MeetingChatPost {
+            thread_id: "19:other@thread.tacv2".into(),
+            message_id: "1735999999999".into(),
+        });
+        assert_eq!(
+            model.meeting_chat_post,
+            Some(("19:channel@thread.tacv2".into(), "1735100000000".into()))
+        );
+
+        // Switching to a separate meeting chat clears the old channel post anchor.
+        model.apply(CallUpdate::MeetingChat("19:meeting_sep@thread.v2".into()));
+        assert_eq!(model.meeting_chat_post, None);
     }
 
     #[test]
@@ -3240,17 +3432,64 @@ mod tests {
 
     #[test]
     fn a_consultation_can_transfer_once_connected_with_a_replacement_link() {
-        let mut model = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
-        let mut consult = ConsultCall::new(("8:orgid:ana".into(), "Ana".into()), "Chris".into());
+        let model = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        let (handle, _control) = calling::call_channel();
+        let mut call = ActiveCall::new(1, model, handle.commands, None, handle.video);
+        let consult = ConsultCall::new(("8:orgid:ana".into(), "Ana".into()), "Chris".into());
         assert_eq!(consult.banner_text(), "Chris is on hold");
-        consult.replacement = Some(Replacement::of_call("https://cc/replacement"));
-        assert!(!consult.ready_to_transfer(&model));
-        model.apply(CallUpdate::State(CallState::Connected {
+        call.consult = Some(consult);
+        call.replacement = Some(Replacement::of_call("https://cc/replacement"));
+        assert!(!call.ready_to_transfer());
+        call.model.apply(CallUpdate::State(CallState::Connected {
             since: Instant::now(),
         }));
-        assert!(consult.ready_to_transfer(&model));
-        consult.transfer = ConsultTransfer::Pending;
-        assert!(!consult.ready_to_transfer(&model));
-        assert_eq!(consult.banner_text(), "Transferring Chris to Ana...");
+        assert!(call.ready_to_transfer());
+        call.merging = Some(gpui_kit::Task::ready(()));
+        assert!(!call.ready_to_transfer());
+        call.merging = None;
+        call.consult.as_mut().unwrap().transfer = ConsultTransfer::Pending;
+        assert!(!call.ready_to_transfer());
+        assert_eq!(
+            call.consult.as_ref().unwrap().banner_text(),
+            "Transferring Chris to Ana..."
+        );
+    }
+
+    #[test]
+    fn meeting_timer_permissions_require_live_meeting_and_presenter_or_organizer() {
+        let mut meeting = CallModel::meeting("Standup", false);
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(meeting.can_use_meeting_timer());
+        // Unknown role (before roster arrives) cannot edit.
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Attendee);
+        assert!(meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        meeting.own_role = Some(MeetingRole::Presenter);
+        assert!(meeting.can_edit_meeting_timer());
+
+        meeting.lobby = true;
+        assert!(!meeting.can_use_meeting_timer());
+        assert!(!meeting.can_edit_meeting_timer());
+
+        let mut organizer = CallModel::meeting("Standup", true);
+        organizer.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(organizer.can_edit_meeting_timer());
+
+        let mut direct = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        direct.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!direct.can_use_meeting_timer());
+        assert!(!direct.can_edit_meeting_timer());
     }
 }

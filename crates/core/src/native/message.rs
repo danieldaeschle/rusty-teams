@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::markup::{QuotedMessage, graph_body};
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
 const BOT_PREFIX: &str = "28:";
@@ -47,6 +48,8 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         "importance": text(properties, &["importance"]),
         "subject": text(properties, &["subject"]),
         "reactions": reactions(native),
+        "replyToId": thread_root(native).filter(|root| *root != id),
+        "sharedInMain": properties["isSharedInMain"].as_bool() == Some(true),
     });
     if is_event(message_type) {
         message["messageType"] = json!("systemEventMessage");
@@ -124,6 +127,15 @@ impl QuotedMessage {
     }
 }
 
+/// `.../conversations/{conversation};messageid={root}`: a message in the thread of `root`. The root
+/// itself names its own id there.
+fn thread_root(native: &Value) -> Option<String> {
+    let link = text(native, &["conversationLink"])?;
+    let (_, root) = link.rsplit('/').next()?.split_once(";messageid=")?;
+    let root = root.split([';', '?']).next()?;
+    (!root.is_empty() && root.bytes().all(|byte| byte.is_ascii_digit())).then(|| root.to_owned())
+}
+
 fn is_user_message(message_type: &str) -> bool {
     message_type == "Text" || message_type.starts_with("RichText")
 }
@@ -181,6 +193,7 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
                 Some(json!({
                     "id": item_id.parse::<i64>().ok()?,
                     "mentionText": texts.get(&item_id).cloned().or(name),
+                    "sharedContact": mention["mentionType"] == SHARED_CONTACT,
                     "mentioned": mentioned,
                 }))
             })
@@ -390,6 +403,55 @@ mod tests {
         assert!(record.edited_at.is_some());
         assert!(record.mentions_json.contains("\"user_id\":\"bob\""));
         assert_eq!(record.importance, store::MessageImportance::High);
+    }
+
+    #[test]
+    fn a_reply_in_a_chat_thread_names_the_message_it_answers() {
+        let mut message = native("RichText/Html", "<p>yes</p>", json!({}));
+        let mut root = |link: &str| {
+            message["conversationLink"] =
+                json!(format!("https://x/v1/users/ME/conversations/{link}"));
+            graph_message(CHAT, &message).unwrap().reply_to_id
+        };
+        assert_eq!(root("19:a@thread.v2"), None);
+        assert_eq!(root("19:a@thread.v2;messageid=1794474789021"), None);
+        assert_eq!(
+            root("19:a@thread.v2;messageid=1794474000000").as_deref(),
+            Some("1794474000000")
+        );
+    }
+
+    #[test]
+    fn a_reply_sent_to_the_chat_too_says_so() {
+        let shared = |properties: Value| {
+            let message = native("RichText/Html", "<p>yes</p>", properties);
+            let record = message_record(CHAT, &graph_message(CHAT, &message).unwrap());
+            record.unwrap().shared_in_main
+        };
+        assert!(shared(json!({"isSharedInMain": true})));
+        assert!(!shared(json!({"isSharedInMain": false})));
+        assert!(!shared(json!({})));
+    }
+
+    #[test]
+    fn a_shared_contact_names_somebody_without_mentioning_them() {
+        let message = native(
+            "RichText/Html",
+            r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="0">Bo</span></p>"#,
+            json!({
+                "mentions": r#"[{"itemid":0,"mri":"8:orgid:bob","mentionType":"share-contact","displayName":"Bo"}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        let record = message_record(CHAT, &graph).unwrap();
+        let mentions = crate::stored::mentions(&record);
+        assert_eq!(mentions[0].user_id.as_deref(), Some("bob"));
+        assert_eq!(mentions[0].mentioned_user(), None);
+        // An edit must not turn it into a mention, which would notify them.
+        assert_eq!(
+            mentions[0].edit_input("Bo"),
+            Some(crate::MentionInput::contact("bob", "Bo"))
+        );
     }
 
     #[test]

@@ -31,13 +31,26 @@ const WEEKDAY_WINDOW_DAYS: i64 = 6;
 const TWELVE_HOUR_LOCALES: [&str; 6] = ["en-us", "en-ca", "en-ph", "en-au", "en-nz", "en-in"];
 const DOTTED_LOCALES: [&str; 7] = ["de", "da", "nb", "no", "fi", "cs", "sk"];
 const PADDED_DOT_LOCALES: [&str; 4] = ["ru", "pl", "tr", "uk"];
-/// Regions whose week starts on Sunday (CLDR first-day data for the common locales).
-const SUNDAY_FIRST_LOCALES: [&str; 13] = [
-    "en-us", "en-ca", "en-ph", "en-au", "en-nz", "en-in", "ja", "ko", "zh-tw", "he", "pt-br",
-    "es-mx", "zh-hk",
+/// Regions whose week starts on Sunday (CLDR 49 `weekData`).
+const SUNDAY_FIRST_REGIONS: [&str; 56] = [
+    "ag", "as", "bd", "br", "bs", "bt", "bw", "bz", "ca", "co", "dm", "do", "et", "gt", "gu", "hk",
+    "hn", "id", "il", "in", "is", "jm", "jp", "ke", "kh", "kr", "la", "mh", "mm", "mo", "mt", "mx",
+    "mz", "ni", "np", "pa", "pe", "ph", "pk", "pr", "pt", "py", "sa", "sg", "sv", "th", "tt", "tw",
+    "um", "us", "ve", "vi", "ws", "ye", "za", "zw",
 ];
-/// Arabic regions that start on Monday instead of Saturday.
-const ARABIC_MONDAY_LOCALES: [&str; 2] = ["ar-ma", "ar-tn"];
+/// Regions whose week starts on Saturday (CLDR 49 `weekData`).
+const SATURDAY_FIRST_REGIONS: [&str; 14] = [
+    "af", "bh", "dj", "dz", "eg", "iq", "ir", "jo", "kw", "ly", "om", "qa", "sd", "sy",
+];
+/// The region of a language tag without one (CLDR likely subtags). Any other language alone
+/// starts on Monday, like an unknown locale.
+const LANGUAGE_REGIONS: [(&str, &str); 5] = [
+    ("ja", "jp"),
+    ("ko", "kr"),
+    ("he", "il"),
+    ("ar", "eg"),
+    ("fa", "ir"),
+];
 /// Languages that write a decimal comma (CLDR), except the locales below.
 const DECIMAL_COMMA_LANGUAGES: [&str; 17] = [
     "de", "fr", "it", "es", "pt", "nl", "sv", "da", "nb", "no", "fi", "pl", "cs", "sk", "ru", "tr",
@@ -137,18 +150,23 @@ pub fn regional_first_day() -> Weekday {
 
 /// First day of the week for a locale tag such as `en-CH` (CLDR region data).
 pub fn first_day_for_locale(locale: &str) -> Weekday {
-    let locale = locale.to_ascii_lowercase().replace('_', "-");
-    let language = locale.split('-').next().unwrap_or_default().to_owned();
-    first_day_for(&locale, &language)
-}
-
-fn first_day_for(locale: &str, language: &str) -> Weekday {
-    if SUNDAY_FIRST_LOCALES.contains(&locale) || SUNDAY_FIRST_LOCALES.contains(&language) {
-        Weekday::Sun
-    } else if (language == "ar" && !ARABIC_MONDAY_LOCALES.contains(&locale)) || language == "fa" {
-        Weekday::Sat
-    } else {
-        Weekday::Mon
+    let locale = locale.to_ascii_lowercase();
+    let mut parts = locale.split(['-', '_']);
+    let language = parts.next().unwrap_or_default();
+    // A script such as `Hant` in `zh-Hant-TW` has four letters; `-u-` starts the extensions.
+    let region = parts
+        .take_while(|part| part.len() > 1)
+        .find(|part| part.len() == 2)
+        .or_else(|| {
+            LANGUAGE_REGIONS
+                .iter()
+                .find(|(of, _)| *of == language)
+                .map(|(_, region)| *region)
+        });
+    match region {
+        Some(region) if SUNDAY_FIRST_REGIONS.contains(&region) => Weekday::Sun,
+        Some(region) if SATURDAY_FIRST_REGIONS.contains(&region) => Weekday::Sat,
+        _ => Weekday::Mon,
     }
 }
 
@@ -377,7 +395,7 @@ pub fn date_style(locale: &str) -> DateStyle {
         day_month,
         day_month_year,
         clock,
-        first_day: first_day_for(&locale, language),
+        first_day: first_day_for_locale(&locale),
         decimal: if decimal_comma { ',' } else { '.' },
         units,
     }
@@ -612,31 +630,41 @@ pub fn post_time_label_in(
     offset: impl Into<Zone>,
 ) -> String {
     let local = offset.into().at(time);
-    let day = local.date_naive();
-    let days_ago = (today - day).num_days();
     let clock = clock_label_in(style, &local);
-    let same_year = day.year() == today.year();
-    if days_ago <= 0 {
-        clock
-    } else if days_ago == 1 {
-        format!("{} {clock}", crate::ui_locale::tr("regional.yesterday"))
-    } else if days_ago <= WEEKDAY_WINDOW_DAYS {
-        format!(
-            "{} {clock}",
-            weekday_name(local.weekday(), WeekdayWidth::Short)
-        )
-    } else if let Some(style) = style {
-        let date = if same_year {
-            style.day_month
-        } else {
-            style.day_month_year
-        };
-        format!("{} {clock}", local.format(date))
-    } else if same_year {
-        format!("{} {clock}", local.format("%b %-d"))
-    } else {
-        format!("{} {clock}", local.format("%b %-d, %Y"))
+    match past_day_label_in(style, local.date_naive(), today, WeekdayWidth::Short) {
+        Some(day) => format!("{day} {clock}"),
+        None => clock,
     }
+}
+
+/// The day above a group of messages, as Teams writes it: "Yesterday", "Tuesday", "12/21".
+/// Nothing for today.
+pub fn group_day_label(day: NaiveDate, today: NaiveDate) -> Option<String> {
+    past_day_label_in(current_date_style(), day, today, WeekdayWidth::Full)
+}
+
+fn past_day_label_in(
+    style: Option<DateStyle>,
+    day: NaiveDate,
+    today: NaiveDate,
+    weekday: WeekdayWidth,
+) -> Option<String> {
+    let days_ago = (today - day).num_days();
+    if days_ago <= 0 {
+        return None;
+    }
+    if days_ago == 1 {
+        return Some(crate::ui_locale::tr("regional.yesterday"));
+    }
+    if days_ago <= WEEKDAY_WINDOW_DAYS {
+        return Some(weekday_name(day.weekday(), weekday));
+    }
+    let pattern = if day.year() == today.year() {
+        style.map_or("%b %-d", |style| style.day_month)
+    } else {
+        style.map_or("%b %-d, %Y", |style| style.day_month_year)
+    };
+    Some(day.format(pattern).to_string())
 }
 
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
@@ -674,11 +702,26 @@ mod tests {
         assert_eq!(first("en-US"), Weekday::Sun);
         assert_eq!(first("de-CH"), Weekday::Mon);
         assert_eq!(first("en-GB"), Weekday::Mon);
-        assert_eq!(first("ar-SA"), Weekday::Sat);
+        assert_eq!(first("ar-EG"), Weekday::Sat);
+        assert_eq!(first("ar-SA"), Weekday::Sun);
         assert_eq!(first("ar-MA"), Weekday::Mon);
+        assert_eq!(first("en-AU"), Weekday::Mon);
+        assert_eq!(first("en-NZ"), Weekday::Mon);
+        assert_eq!(first("fr-CA"), Weekday::Sun);
+        assert_eq!(first("es-MX"), Weekday::Sun);
+        assert_eq!(first("es-ES"), Weekday::Mon);
         assert_eq!(first("ja-JP"), Weekday::Sun);
         assert_eq!(first_day_for_locale("en-CH"), Weekday::Mon);
         assert_eq!(first_day_for_locale("en_US"), Weekday::Sun);
+        assert_eq!(first_day_for_locale("en_AU"), Weekday::Mon);
+        assert_eq!(first_day_for_locale("zh-Hant-TW"), Weekday::Sun);
+        assert_eq!(first_day_for_locale("zh-CN"), Weekday::Mon);
+        // Without a region, the language's own one decides.
+        assert_eq!(first_day_for_locale("ja"), Weekday::Sun);
+        assert_eq!(first_day_for_locale("ar"), Weekday::Sat);
+        assert_eq!(first_day_for_locale("de"), Weekday::Mon);
+        assert_eq!(first_day_for_locale("de-u-co-phonebk"), Weekday::Mon);
+        assert_eq!(first_day_for_locale("en-US-u-hc-h23"), Weekday::Sun);
         set_date_locale(None);
         assert_eq!(regional_first_day(), Weekday::Mon);
     }
@@ -1071,6 +1114,24 @@ mod tests {
             post_time_label_in(Some(date_style("en-GB")), last_year, today(), zero()),
             "02/05/2020 08:42"
         );
+    }
+
+    #[test]
+    fn a_group_names_its_day_unless_it_is_today() {
+        let label = |days_ago| {
+            let day = today() - chrono::Duration::days(days_ago);
+            past_day_label_in(Some(date_style("de-DE")), day, today(), WeekdayWidth::Full)
+        };
+        assert_eq!(label(0), None);
+        assert_eq!(label(1).as_deref(), Some("Yesterday"));
+        let weekday = weekday_name(
+            (today() - chrono::Duration::days(3)).weekday(),
+            WeekdayWidth::Full,
+        );
+        assert_eq!(label(3), Some(weekday));
+        let older = today() - chrono::Duration::days(20);
+        let expected = older.format("%-d.%-m.").to_string();
+        assert!(label(20).is_some_and(|text| text.starts_with(&expected)));
     }
 
     #[test]

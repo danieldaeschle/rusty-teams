@@ -22,6 +22,7 @@ app-people.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
 app-widgets.workspace = true
+calling.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

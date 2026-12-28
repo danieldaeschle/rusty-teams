@@ -14,6 +14,7 @@ use super::blocks::{CODE_PADDING, EMOJI_PLACEHOLDER};
 use super::hooks::{open_link, open_profile_link};
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
+use crate::copy_guard::{is_blocked, views_of};
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
 /// unlike the figure space (U+2007), whose fallback font left too little room for the time.
@@ -40,7 +41,14 @@ impl Participant {
                     let handle = TextSelectionHandle::new(text.clone(), cx);
                     let copied = Rc::new(RefCell::new(String::new()));
                     let source = copied.clone();
-                    handle.copy_with(move |_| source.borrow().clone(), cx);
+                    let views = global_id.map(views_of).unwrap_or_default();
+                    handle.copy_with(
+                        move |cx| match views.iter().any(|view| is_blocked(*view, cx)) {
+                            true => String::new(),
+                            false => source.borrow().clone(),
+                        },
+                        cx,
+                    );
                     Participant { handle, copied }
                 });
                 (participant.clone(), participant)
@@ -171,7 +179,11 @@ pub fn paint_inline_image(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
+    let loaded = match resource {
+        Resource::Path(_) => crate::image_memory::bounded_resource(resource, window, cx),
+        _ => window.use_asset::<ImgResourceLoader>(resource, cx),
+    };
+    let Some(Ok(image)) = loaded else {
         return false;
     };
     paint_inline_frames(
@@ -179,16 +191,26 @@ pub fn paint_inline_image(
         top_center,
         line_height,
         px(INLINE_IMAGE_SIZE),
+        animation_epoch(),
         window,
         cx,
     )
 }
 
+/// How long one round of an animated picture takes.
+pub(crate) fn round_length(image: &RenderImage) -> Duration {
+    (0..image.frame_count())
+        .map(|frame| played_delay(Duration::from(image.delay(frame))))
+        .sum()
+}
+
+/// The animation starts with its first frame at `epoch`.
 pub(crate) fn paint_inline_frames(
     image: std::sync::Arc<RenderImage>,
     top_center: Point<Pixels>,
     line_height: Pixels,
     max_side: Pixels,
+    epoch: Instant,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -200,7 +222,6 @@ pub(crate) fn paint_inline_frames(
         let delays: Vec<Duration> = (0..image.frame_count())
             .map(|frame| played_delay(Duration::from(image.delay(frame))))
             .collect();
-        let epoch = animation_epoch();
         let elapsed = epoch.elapsed();
         let (shown, remaining) = shown_frame(&delays, elapsed);
         frame = shown;
@@ -717,9 +738,10 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyView, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, FontWeight,
-        HighlightStyle, IntoElement, ParentElement as _, Point, Render, StyleRefinement,
-        Styled as _, TestAppContext, TextAlign, Window, WindowBounds, WindowOptions, div, point,
-        px, size,
+        HighlightStyle, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+        ParentElement as _, Point, Render, ScrollHandle, StatefulInteractiveElement as _,
+        StyleRefinement, Styled as _, TestAppContext, TextAlign, VisualTestContext, Window,
+        WindowBounds, WindowOptions, div, point, px, size,
     };
 
     use teams_core::Align;
@@ -791,6 +813,56 @@ mod tests {
                 .expect("open test window")
                 .0
         })
+    }
+
+    /// One line in a box that clips, as in a card, inside a chat that scrolls.
+    struct CardLine(ScrollHandle);
+
+    impl Render for CardLine {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let line = SelectableRichText::new("line", TEXT, Vec::new());
+            div()
+                .id("chat")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.0)
+                .child(div().h(px(100.)))
+                .child(div().overflow_hidden().child(line))
+                .child(div().h(px(1000.)))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn selecting_in_a_card_scrolls_only_at_the_edge_of_the_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let scroll = ScrollHandle::new();
+        let handle = cx.update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(300.)),
+                })),
+                ..Default::default()
+            };
+            let scroll = scroll.clone();
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| CardLine(scroll)))
+                .expect("open test window")
+                .0
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let scrolled_with_the_mouse_at = |y: f32, visual: &mut VisualTestContext| {
+            let to = point(px(60.), px(y));
+            visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            visual.executor().advance_clock(Duration::from_millis(100));
+            visual.run_until_parked();
+            scroll.offset().y
+        };
+        let start = point(px(2.), px(108.));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        assert_eq!(scrolled_with_the_mouse_at(109., &mut visual), px(0.));
+        assert_eq!(scrolled_with_the_mouse_at(200., &mut visual), px(0.));
+        assert!(scrolled_with_the_mouse_at(298., &mut visual) < px(0.));
     }
 
     #[test]

@@ -74,7 +74,7 @@ struct Host {
 }
 
 fn describe_browser_error(error: &browser::BrowserError) -> String {
-    use crate::i18n::tr_with;
+    use crate::i18n::{tr, tr_with};
     use browser::BrowserError;
     let number = |value: &dyn std::fmt::Display| value.to_string();
     match error {
@@ -108,6 +108,7 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::SessionTaken(port) => {
             tr_with("errors.browser.session_taken", &[("port", &number(port))])
         }
+        BrowserError::NoWindow => tr("errors.browser.no_window"),
         BrowserError::Http(detail) => tr_with("errors.browser.http", &[("error", detail)]),
         BrowserError::Cdp(detail) => tr_with("errors.browser.devtools", &[("error", detail)]),
         BrowserError::Parse(detail) => tr_with("errors.browser.parse", &[("error", detail)]),
@@ -420,6 +421,7 @@ impl BrowserHost {
         let mut tracker = HideAfterLogin::default();
         let mut follow = PersonalFollow::default();
         let mut shown_host = None;
+        let mut noted_sign_in = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if self.0.personal_follow_retry.swap(false, Ordering::SeqCst) {
@@ -477,7 +479,17 @@ impl BrowserHost {
                     status.as_ref(),
                     session_ready,
                 ) {
-                    Some(tab) => browser.personal_sign_in(tab).await,
+                    Some(tab) => {
+                        let sign_in = browser.personal_sign_in(tab).await;
+                        let seen = (sign_in.ready, sign_in.account.is_some());
+                        if noted_sign_in.replace(seen) != Some(seen) {
+                            app_base::diagnostics::record(format!(
+                                "browser_sign_in: Teams Free is open, token ready: {}, account named: {}",
+                                seen.0, seen.1
+                            ));
+                        }
+                        sign_in
+                    }
                     None => browser::PersonalSignIn::default(),
                 }
             };
@@ -721,6 +733,8 @@ impl BrowserHost {
         } else if browser.bidi().is_none() {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            #[cfg(target_os = "macos")]
+            crate::mac_open_browser::spawn(browser.clone());
             linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
         }
         if !personal {

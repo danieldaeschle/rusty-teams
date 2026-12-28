@@ -8,8 +8,10 @@ use regex::{Captures, Regex};
 use crate::italic::italicize;
 use crate::spans::Span;
 
-static CODE_FENCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)```[^\n`]*\n(.*?)```").unwrap());
+/// A fence that nothing closes runs to the end of the text, as Markdown says and Teams shows it.
+static CODE_FENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)```[^\n`]*\n(.*?)```|(?m:^) {0,3}```[^\n`]*\n(.*)\z").unwrap()
+});
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]+)`").unwrap());
 static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*([^*\n]+)\*\*").unwrap());
 static LINK_START: LazyLock<Regex> =
@@ -110,7 +112,9 @@ fn render(text: &str, dialect: Dialect) -> String {
         let whole = fence.get(0).expect("group 0 always exists");
         html.push_str(&block_html(&text[position..whole.start()], dialect));
         html.push_str("<pre>");
-        html.push_str(&escape_html(fence[1].trim_end_matches('\n')));
+        let code = fence.get(1).or_else(|| fence.get(2));
+        let code = code.map_or("", |code| code.as_str());
+        html.push_str(&escape_html(code.trim_end_matches('\n')));
         html.push_str("</pre>");
         position = whole.end();
     }

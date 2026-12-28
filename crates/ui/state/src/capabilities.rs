@@ -33,7 +33,7 @@ impl Capabilities {
                 mcp_agents: true,
             },
             // Personal product path: work-only chrome stays off. Chat list/read/send are
-            // capture-proven; calendar, calling and MCP stay gated.
+            // capture-proven, so agents get the chats too. Calendar and calling stay gated.
             TeamsContext::Personal => Self {
                 context,
                 teams_and_channels: false,
@@ -44,7 +44,7 @@ impl Capabilities {
                 personal_calendar_graph: false,
                 personal_onedrive_graph: false,
                 personal_calling: false,
-                mcp_agents: false,
+                mcp_agents: true,
             },
         }
     }
@@ -75,7 +75,7 @@ mod tests {
         let caps = Capabilities::personal();
         assert!(!caps.teams_and_channels);
         assert!(!caps.guest_orgs);
-        assert!(!caps.mcp_agents);
+        assert!(caps.mcp_agents);
         assert!(caps.personal_chat);
         assert!(!caps.calendar());
         assert!(!caps.calls());

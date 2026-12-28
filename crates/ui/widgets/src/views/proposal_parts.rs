@@ -106,6 +106,7 @@ pub fn sample_png(side: u32, padded_to: usize) -> Vec<u8> {
 pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -> ProposalEntry {
     ProposalEntry {
         body: std::sync::Arc::new(body_blocks(text, &[])),
+        message_bodies: Vec::new(),
         mention_labels: Vec::new(),
         proposal: mcp::Proposal {
             id: "p1".to_owned(),
@@ -113,6 +114,11 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             reply_to_message_id: None,
             subject: None,
             text: text.to_owned(),
+            send_at: None,
+            forward: None,
+            messages: Vec::new(),
+            importance: Default::default(),
+            gif: None,
             mentions: mentions
                 .iter()
                 .map(|(user_id, name)| mcp::ProposalMention {
@@ -134,6 +140,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             .enumerate()
             .map(|(index, bytes)| ProposalPicture {
                 name: format!("image-{index}.png"),
+                path: None,
                 bytes: std::sync::Arc::new(bytes.clone()),
                 thumbnail: None,
             })

@@ -201,6 +201,46 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0048_folder_unread_only.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0049_leave_team.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0050_message_reminders.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0051_agent_proposal_send_at.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0052_agent_proposal_forward.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0053_agent_proposal_messages.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0054_agent_proposal_importance.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0055_agent_proposal_gif.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0056_chat_threads.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0057_shared_replies.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0058_thread_state.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

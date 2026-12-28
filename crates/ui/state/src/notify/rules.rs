@@ -12,6 +12,7 @@ use teams_core::{
 use super::sound_settings::SoundSettings;
 use super::sounds::Ringtone;
 use crate::call::{CallKind, CallModel};
+use chatsvc::sounds::RingtoneCallType;
 
 pub const SOUND_THROTTLE: Duration = Duration::from_secs(10);
 
@@ -86,6 +87,9 @@ pub struct Settings {
     pub show_in_tray: bool,
     pub close_to_tray: bool,
     pub mute_in_calls: bool,
+    /// Play Teams' own notification sounds instead of letting the OS alert sound accompany
+    /// Linux desktop notifications.
+    pub use_teams_sound: bool,
     pub sounds: SoundSettings,
 }
 
@@ -93,6 +97,12 @@ impl Settings {
     /// Linux already routes to its desktop service unless in-app delivery is forced.
     pub fn use_system_notifications(&self) -> bool {
         !self.in_app_only && (cfg!(target_os = "linux") || self.system_notifications)
+    }
+
+    /// Whether Rusty Teams plays its own notification sound instead of leaving the alert sound
+    /// to Linux desktop notifications.
+    pub fn plays_teams_notification_sound(&self) -> bool {
+        self.use_teams_sound || !cfg!(target_os = "linux") || !self.use_system_notifications()
     }
 }
 
@@ -109,6 +119,7 @@ impl Default for Settings {
             show_in_tray: true,
             close_to_tray: true,
             mute_in_calls: false,
+            use_teams_sound: true,
             sounds: SoundSettings::default(),
         }
     }
@@ -255,13 +266,6 @@ pub struct Decision {
     pub toast: bool,
     pub sound: bool,
     pub urgent_sound: bool,
-}
-
-/// Whether a mention of me counts toward the unread mention dot: an @everyone only while
-/// "Everyone in chat @mentions" still puts it in the feed.
-pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
-    incoming.mentions_me
-        && !(incoming.everyone_only && account.everyone_mentions == ActivityAlert::Off)
 }
 
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
@@ -427,14 +431,19 @@ fn busy_allows_sound(settings: &Settings, busy: bool) -> bool {
     !busy || settings.sounds.sound_when_busy
 }
 
-pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ringtone> {
+pub fn ringtone_for(
+    settings: &Settings,
+    call_type: RingtoneCallType,
+    in_call: bool,
+    busy: bool,
+) -> Option<Ringtone> {
     let audible = !settings.all_off
         && settings.sounds.call_and_meeting_sound
         && busy_allows_sound(settings, busy);
     audible.then_some(if in_call {
         Ringtone::Beep
     } else {
-        settings.sounds.ringtones.regular
+        settings.sounds.ringtones.get(call_type)
     })
 }
 
@@ -575,7 +584,10 @@ mod tests {
             decide_proposal(&off, DesktopNotifications::On, Environment::default()),
             SILENT
         );
-        assert_eq!(ringtone_for(&off, false, false), None);
+        assert_eq!(
+            ringtone_for(&off, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&off, false));
         assert!(!should_flash(&off, true, false));
         assert!(should_flash(&Settings::default(), true, false));
@@ -821,13 +833,33 @@ mod tests {
     fn incoming_calls_ring_the_chosen_tone_and_beep_during_a_call() {
         let mut settings = Settings::default();
         settings.sounds.ringtones.regular = Ringtone::Bop;
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
-        assert_eq!(ringtone_for(&settings, true, true), Some(Ringtone::Beep));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, true, true),
+            Some(Ringtone::Beep)
+        );
+        settings.sounds.ringtones.delegate = Ringtone::Ring;
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Delegate, false, false),
+            Some(Ringtone::Ring)
+        );
         settings.sounds.sound_when_busy = false;
-        assert_eq!(ringtone_for(&settings, false, true), None);
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, true),
+            None
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
         settings.sounds.call_and_meeting_sound = false;
-        assert_eq!(ringtone_for(&settings, false, false), None);
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&settings, false));
     }
 
@@ -974,32 +1006,6 @@ mod tests {
         assert!(!toasts(&only_personal, &everyone(group())));
         assert!(toasts(&only_personal, &mention(group())));
         assert!(toasts(&only_personal, &both));
-    }
-
-    #[test]
-    fn an_everyone_lights_the_mention_dot_unless_its_setting_is_off() {
-        let mut everyone = group();
-        everyone.mentions_me = true;
-        everyone.everyone_only = true;
-        everyone.mentions_everyone = true;
-        for (alert, dot) in [
-            (ActivityAlert::BannerAndFeed, true),
-            (ActivityAlert::OnlyFeed, true),
-            (ActivityAlert::Off, false),
-        ] {
-            let account = NotificationAccountSettings {
-                everyone_mentions: alert,
-                ..NotificationAccountSettings::default()
-            };
-            assert_eq!(unread_mention(&account, &everyone), dot, "{alert:?}");
-        }
-        let mut both = everyone.clone();
-        both.everyone_only = false;
-        let off = NotificationAccountSettings {
-            everyone_mentions: ActivityAlert::Off,
-            ..NotificationAccountSettings::default()
-        };
-        assert!(unread_mention(&off, &both));
     }
 
     #[test]

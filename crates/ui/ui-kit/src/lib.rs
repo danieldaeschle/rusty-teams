@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod assets;
 pub mod card_chart;
 pub mod channel_tabs;
+pub mod copy_guard;
 pub mod date_filter;
 pub mod draft_style;
 pub mod emoji;
@@ -17,7 +18,9 @@ pub mod render;
 pub mod scroll_edge;
 pub mod search_filters;
 pub mod settings_controls;
+pub mod settings_file;
 pub mod settings_rows;
+pub mod settings_search;
 pub mod spinner;
 pub mod submitted_text;
 pub mod system_font;
@@ -26,6 +29,8 @@ pub mod widgets;
 pub mod window_corners;
 pub mod zoom;
 
+#[cfg(test)]
+mod bottom_list;
 #[cfg(test)]
 mod scrollable_layout;
 #[cfg(test)]

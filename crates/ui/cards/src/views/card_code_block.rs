@@ -83,6 +83,9 @@ pub(super) fn code_block_view(
                         .tooltip(|window, cx| Tooltip::new(tr("card.copy_code")).build(window, cx))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
+                            if app_ui_kit::copy_guard::refused(cx) {
+                                return;
+                            }
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
                         })
                         .child(icon(IconName::Copy, COPY_ICON_SIZE, theme::text_muted())),

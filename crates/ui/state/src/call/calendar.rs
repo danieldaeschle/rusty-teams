@@ -65,6 +65,7 @@ impl AppState {
         self.meeting_toasts.recheck();
         if self.grid_events.events != events {
             self.grid_events.events = events.to_vec();
+            self.refresh_call_meeting_info(cx);
         }
         self.grid_events.from_cache = from_cache;
         self.agenda_changed(cx);
@@ -175,6 +176,7 @@ impl AppState {
             return;
         }
         self.calendar_events = events;
+        self.refresh_call_meeting_info(cx);
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         cx.emit(AppEvent::CallHistory);
@@ -235,7 +237,7 @@ impl AppState {
             return;
         };
         match selection_for(&self.sidebar, thread_id) {
-            Some(selection @ Selection::Chat(_)) => self.select(selection, cx),
+            Some(selection @ Selection::Chat(_)) => self.show_conversation(selection, cx),
             _ => self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.no_meeting_chat"),
                 None,

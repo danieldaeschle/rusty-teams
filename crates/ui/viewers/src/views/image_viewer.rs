@@ -23,6 +23,7 @@ use super::avatar::person_avatar;
 use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
+use super::window_drag::moves_window;
 use crate::app_state::AppState;
 use crate::data::{Directory, ImageEntry};
 use crate::downloads;
@@ -38,6 +39,7 @@ use crate::views::title_bar::TRAFFIC_LIGHTS_INSET;
 use crate::window_corners::WindowCorners as _;
 
 pub(super) const HEADER_HEIGHT: f32 = 52.;
+const IMAGE_VIEWER_BUTTONS_TAG: &str = "image-viewer/buttons";
 const FOOTER_HEIGHT: f32 = 120.;
 const BUTTON_SIZE: f32 = 36.;
 const BUTTON_RADIUS: f32 = 8.;
@@ -721,6 +723,9 @@ impl ImageViewer {
     }
 
     fn copy_image(&mut self, cx: &mut Context<Self>) {
+        if app_ui_kit::copy_guard::refused(cx) {
+            return;
+        }
         let Some(path) = self.current_path(cx) else {
             return;
         };
@@ -901,7 +906,9 @@ impl ImageViewer {
             ))
             .child(
                 h_flex()
+                    .debug_selector(|| IMAGE_VIEWER_BUTTONS_TAG.into())
                     .flex_none()
+                    .occlude()
                     .gap(px(2.))
                     .items_center()
                     .child(control_button(
@@ -1331,7 +1338,7 @@ impl Render for ImageViewer {
             }
             (None, None) => loading_placeholder(),
         };
-        let header = self.header(layout, window, cx);
+        let header = moves_window(self.header(layout, window, cx), window, cx);
         let footer = self.footer(window, cx);
         div()
             .id("image-viewer")
@@ -1427,15 +1434,15 @@ mod tests {
         use gpui_kit::test::TestWindowExt as _;
         use gpui_kit::{
             AnyWindowHandle, AppContext as _, Bounds, ClipboardEntry, Entity, InputEvent as _,
-            Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, TestAppContext,
-            VisualTestContext, WindowBounds, WindowOptions, point, px, size,
+            Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+            TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px, size,
         };
         use store::Store;
         use teams_core::{FileCard, FileKind, ImageRef};
 
         use super::super::{
-            FOOTER_HEIGHT, HEADER_HEIGHT, IMAGE_VIEWER_BROWSER_TAG, IMAGE_VIEWER_DOWNLOAD_TAG,
-            ImageViewer, ImageViewerEvent,
+            FOOTER_HEIGHT, HEADER_HEIGHT, IMAGE_VIEWER_BROWSER_TAG, IMAGE_VIEWER_BUTTONS_TAG,
+            IMAGE_VIEWER_DOWNLOAD_TAG, ImageViewer, ImageViewerEvent,
         };
         use crate::app_state::{AppState, Mode};
         use crate::channel_files::DownloadSource;
@@ -1885,6 +1892,35 @@ mod tests {
                 .expect("an image on the clipboard");
             let decoded = image::load_from_memory(copied.bytes()).unwrap();
             assert_eq!((decoded.width(), decoded.height()), (60, 30));
+        }
+
+        #[gpui_kit::test]
+        fn the_header_moves_the_window_and_its_buttons_do_not(cx: &mut TestAppContext) {
+            use crate::views::window_drag::MOVES;
+            let opened = open(cx, false);
+            let mut visual = VisualTestContext::from_window(opened.handle, cx);
+            visual.simulate_resize(size(px(1000.), px(700.)));
+            visual.run_until_parked();
+            let drag = |visual: &mut VisualTestContext, from: Point<Pixels>| {
+                MOVES.with(|moves| moves.set(0));
+                visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+                let to = from + point(px(6.), px(0.));
+                visual.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+                visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+                MOVES.with(|moves| moves.get())
+            };
+            let middle = px(HEADER_HEIGHT / 2.);
+            assert_eq!(drag(&mut visual, point(px(30.), middle)), 1);
+            let buttons = visual
+                .debug_bounds(IMAGE_VIEWER_BUTTONS_TAG)
+                .expect("buttons");
+            assert_eq!(drag(&mut visual, buttons.center()), 0);
+            assert_eq!(opened.closes.get(), 0);
+            assert_eq!(
+                drag(&mut visual, point(px(30.), px(HEADER_HEIGHT + 40.))),
+                0,
+                "the picture is dragged there"
+            );
         }
     }
 }

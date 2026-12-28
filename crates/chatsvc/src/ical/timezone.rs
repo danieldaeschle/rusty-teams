@@ -1,4 +1,4 @@
-use chrono::{Offset as _, TimeZone as _, Utc};
+use chrono::{NaiveDateTime, Offset as _, TimeZone as _, Utc};
 use chrono_tz::Tz;
 
 /// Resolve a TZID to chrono-tz, including common Windows zone names from Outlook iMIP.
@@ -152,6 +152,16 @@ impl TimeZoneChoice {
     pub fn label(&self) -> String {
         zone_label(self.zone)
     }
+
+    /// The label with the offset the zone has at `moment`, in summer another one than in the list.
+    pub fn label_at(&self, moment: NaiveDateTime) -> String {
+        let offset = self.zone.offset_from_local_datetime(&moment).earliest();
+        let seconds = offset.map_or_else(
+            || standard_offset(self.zone),
+            |offset| offset.fix().local_minus_utc(),
+        );
+        label_with_offset(self.zone, seconds)
+    }
 }
 
 /// The zones from west to east, each place once.
@@ -176,6 +186,39 @@ pub fn computer_zone_label() -> Option<String> {
     resolve_tzid(&name).map(zone_label)
 }
 
+/// Short abbreviation for a zone at `moment` (e.g. "EST", "CEST", "JST", or "-03").
+pub fn zone_short_name(zone: Tz, moment: chrono::DateTime<Utc>) -> String {
+    let short = moment.with_timezone(&zone).format("%Z").to_string();
+    if !short.is_empty() {
+        return short;
+    }
+    let seconds = moment.with_timezone(&zone).offset().fix().local_minus_utc();
+    let minutes = seconds / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
+    if rest == 0 {
+        format!("UTC{sign}{hours}")
+    } else {
+        format!("UTC{sign}{hours}:{rest:02}")
+    }
+}
+
+/// Short abbreviation for the computer's current time zone at `moment`.
+pub fn computer_zone_short_name(moment: chrono::DateTime<Utc>) -> String {
+    if let Ok(name) = iana_time_zone::get_timezone()
+        && let Some(tz) = resolve_tzid(&name)
+    {
+        return zone_short_name(tz, moment);
+    }
+    let local = moment.with_timezone(&chrono::Local);
+    let short = local.format("%Z").to_string();
+    if !short.is_empty() {
+        short
+    } else {
+        local.format("%:z").to_string()
+    }
+}
+
 /// Seconds east of UTC without daylight saving time.
 fn standard_offset(zone: Tz) -> i32 {
     [1, 7]
@@ -190,8 +233,12 @@ fn standard_offset(zone: Tz) -> i32 {
 }
 
 fn zone_label(zone: Tz) -> String {
+    label_with_offset(zone, standard_offset(zone))
+}
+
+fn label_with_offset(zone: Tz, seconds: i32) -> String {
     let place = zone.name().rsplit('/').next().unwrap_or_default();
-    let minutes = standard_offset(zone) / 60;
+    let minutes = seconds / 60;
     let sign = if minutes < 0 { '-' } else { '+' };
     let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
     let offset = format!("(UTC{sign}{hours:02}:{rest:02})");
@@ -238,6 +285,20 @@ mod tests {
     }
 
     #[test]
+    fn a_label_beside_a_date_has_the_offset_of_that_day() {
+        let berlin = TimeZoneChoice {
+            name: "W. Europe Standard Time",
+            zone: chrono_tz::Europe::Berlin,
+        };
+        let label = |month| {
+            let day = chrono::NaiveDate::from_ymd_opt(2026, month, 15).unwrap();
+            berlin.label_at(day.and_hms_opt(14, 0, 0).unwrap())
+        };
+        assert_eq!(label(1), "(UTC+01:00) Berlin");
+        assert_eq!(label(7), "(UTC+02:00) Berlin");
+    }
+
+    #[test]
     fn parses_iana() {
         assert_eq!(
             resolve_tzid("Europe/Zurich"),
@@ -261,5 +322,14 @@ mod tests {
         );
         assert_eq!(resolve_tzid("UTC+12"), Some(chrono_tz::Etc::GMTMinus12));
         assert_eq!(resolve_tzid("UTC-08"), Some(chrono_tz::Etc::GMTPlus8));
+    }
+
+    #[test]
+    fn the_short_name_follows_daylight_saving_time() {
+        let winter = Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap();
+        let summer = Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap();
+        assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, winter), "CET");
+        assert_eq!(zone_short_name(chrono_tz::Europe::Berlin, summer), "CEST");
+        assert_eq!(zone_short_name(chrono_tz::Asia::Tokyo, winter), "JST");
     }
 }

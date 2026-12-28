@@ -49,6 +49,7 @@ impl UserInput {
     pub fn touch(&self) {
         let elapsed = self.origin.elapsed().as_millis() as u64;
         self.last_input_millis.store(elapsed, Ordering::Relaxed);
+        crate::graphics_wake::note_input();
     }
 
     fn last_input(&self) -> Option<Instant> {
@@ -127,6 +128,12 @@ pub fn activity_change(
 ) -> Option<bool> {
     let current = is_active(last_input, now, idle_after);
     (current != previous).then_some(current)
+}
+
+/// For a start without a window: never active, and never a change.
+pub fn nobody_there() -> watch::Receiver<bool> {
+    static NEVER: std::sync::OnceLock<watch::Sender<bool>> = std::sync::OnceLock::new();
+    NEVER.get_or_init(|| watch::channel(false).0).subscribe()
 }
 
 /// Whether the user is here, for the presence: waits as long as the user chose, and `Never` counts

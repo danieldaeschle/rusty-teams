@@ -13,8 +13,8 @@ pub use highlight::{HighlightedText, split_highlights};
 pub use kql::{MessageFilter, message_query_string};
 pub use model::{
     BestMatch, CHANNEL_GROUP, CHAT_GROUP, ChatMember, PEOPLE_GROUP, QueryResults, ResultPage,
-    SearchChannel, SearchChat, SearchEvent, SearchFile, SearchMessage, SearchPerson, SearchTeam,
-    SearchText, Suggestions, parse_query_results, parse_suggestions,
+    SearchChannel, SearchChat, SearchEvent, SearchFile, SearchMessage, SearchPerson, SearchPicture,
+    SearchTeam, SearchText, Suggestions, parse_query_results, parse_suggestions,
 };
 pub use request::{QueryRequest, QueryScope};
 

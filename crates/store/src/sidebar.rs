@@ -39,7 +39,8 @@ impl Store {
                 "SELECT teams.id, teams.name, team_layout.position, COALESCE(team_layout.hidden, 0),
                         COALESCE(team_layout.owner, 0), COALESCE(team_layout.add_channel, 0),
                         COALESCE(team_layout.add_private_channel, 0),
-                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0)
+                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0),
+                        COALESCE(team_layout.leave, 0)
                  FROM teams LEFT JOIN team_layout ON team_layout.team_id = teams.id",
             )?
             .query_map([], |row| {
@@ -56,6 +57,7 @@ impl Store {
                         add_private_channel: row.get(6)?,
                         edit_channel: row.get(7)?,
                         delete_channel: row.get(8)?,
+                        leave: row.get(9)?,
                     },
                 })
             })?
@@ -163,8 +165,8 @@ impl Store {
         {
             let mut team_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO team_layout
-                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel, leave)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             let mut thread_insert = transaction.prepare_cached(
                 // Reject ambiguous layouts. A second General designation invalidates the mapping.
@@ -189,7 +191,8 @@ impl Store {
                     team.rights.add_channel,
                     team.rights.add_private_channel,
                     team.rights.edit_channel,
-                    team.rights.delete_channel
+                    team.rights.delete_channel,
+                    team.rights.leave
                 ])?;
                 for channel in &team.channels {
                     if channel.general {
@@ -272,6 +275,30 @@ impl Store {
         self.lock()?
             .execute("DELETE FROM channels WHERE id = ?1", [channel_id])?;
         Ok(())
+    }
+
+    /// With its channels and their messages.
+    pub fn remove_team(&self, team_id: &str) -> Result<()> {
+        let channel_ids: Vec<String> = self
+            .read()?
+            .prepare_cached("SELECT id FROM channels WHERE team_id = ?1")?
+            .query_map([team_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        self.remove_chats(&channel_ids)?;
+        self.lock()?
+            .execute("DELETE FROM teams WHERE id = ?1", [team_id])?;
+        Ok(())
+    }
+
+    /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
+    pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached("SELECT threaded FROM channel_layout WHERE channel_id = ?1")?
+            .query_map(params![channel_id], |row| row.get::<_, bool>(0))?
+            .next()
+            .transpose()?
+            .unwrap_or(false))
     }
 
     /// The team's own thread id, which Teams' CSA routes take: the id of its General channel.
@@ -490,7 +517,38 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
 #[cfg(test)]
 mod tests {
     use super::{compare_names, folded_name, name_sort_key};
+    use crate::store::Store;
     use std::cmp::Ordering;
+
+    #[test]
+    fn a_channel_is_threaded_only_when_its_layout_says_so() {
+        use crate::models::{ChannelLayoutRecord, TeamLayoutRecord, TeamRights};
+        let store = Store::open_in_memory().unwrap();
+        let channel = |channel_id: &str, threaded| ChannelLayoutRecord {
+            channel_id: channel_id.into(),
+            general: false,
+            hidden: false,
+            tabs: Vec::new(),
+            notifications: Default::default(),
+            substrate_group_id: None,
+            threaded,
+        };
+        assert!(
+            !store.channel_threaded("19:a").unwrap(),
+            "unknown: not threaded"
+        );
+        store
+            .replace_team_layout(&[TeamLayoutRecord {
+                team_id: "t".into(),
+                copy_blocked: false,
+                hidden: false,
+                rights: TeamRights::default(),
+                channels: vec![channel("19:a", true), channel("19:b", false)],
+            }])
+            .unwrap();
+        assert!(store.channel_threaded("19:a").unwrap());
+        assert!(!store.channel_threaded("19:b").unwrap());
+    }
 
     #[test]
     fn names_compare_like_a_person_reads_them() {

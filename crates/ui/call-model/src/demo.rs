@@ -4,16 +4,16 @@ use std::time::{Duration, Instant};
 use calling::CameraDevice;
 use calling::call::VideoReport;
 use calling::timeline::TimelineEntry;
-use calling::video_frame::bgra_from_i420;
+use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
-    AttendeeLimits, AudioDevice, BackgroundChoice, BreakoutMove, CallCommand, CallControl,
-    CallHandle, CallHealth, CallState, CallUpdate, Caller, CaptionEntry, CaptionState,
+    AttendeeLimits, AudioDevice, BackgroundChoice, BreakoutMove, BreakoutRoom, CallCommand,
+    CallControl, CallHandle, CallHealth, CallState, CallUpdate, Caller, CaptionEntry, CaptionState,
     ContentShare, DeviceChoice, DeviceLists, EndReason, HealthSample, HoldState, IncomingRing,
-    Limitation, MediaPath, MeetingCapability, MeetingOptions, MeetingRole, MeetingTarget, Modality,
-    NetworkLevel, Progress, PublishedState, RaisedHand, Reaction, RecordingKind, Replacement,
-    RosterEntry, ShareKind, ShareSource, StopScope, TransportDetails, VideoKey, VideoPicture,
-    call_channel,
+    Limitation, MediaPath, MeetingCapability, MeetingOptions, MeetingRole, MeetingRooms,
+    MeetingTarget, Modality, NetworkLevel, Progress, PublishedState, RaisedHand, Reaction,
+    RecordingKind, Replacement, RoomsRequest, RosterEntry, ShareKind, ShareSource, StopScope,
+    TransportDetails, VideoKey, VideoPicture, call_channel,
 };
 use calling::{CallDiagnostics, SdpLine, SdpSummary, StatsSample};
 
@@ -103,11 +103,13 @@ pub enum DemoScene {
     Call,
     Recording,
     Consent,
+    Timer,
     Hold,
     Held,
     Consult,
     MeetingHold,
     MeetingHeld,
+    MeetingInfo,
     Breakout,
     Whiteboard,
     Document,
@@ -130,11 +132,13 @@ impl DemoScene {
             "call" => DemoScene::Call,
             "recording" => DemoScene::Recording,
             "consent" => DemoScene::Consent,
+            "timer" => DemoScene::Timer,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
             "meeting-hold" => DemoScene::MeetingHold,
             "meeting-held" => DemoScene::MeetingHeld,
+            "meeting-info" => DemoScene::MeetingInfo,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
             "document" => DemoScene::Document,
@@ -257,9 +261,11 @@ pub fn demo_ring() -> IncomingRing {
         ring_id: DEMO_RING_ID,
         caller: Caller { mri, display_name },
         thread_id: Some("demo-chat-mara".to_owned()),
+        message_id: None,
         video: false,
         is_group: false,
         subject: None,
+        call_type: Default::default(),
     }
 }
 
@@ -528,15 +534,21 @@ fn publish_demo_video(
     }
     for (index, (mri, _)) in people.iter().take(cameras).enumerate() {
         let frame = pattern_frame(PatternKind::Camera, tick + index as u32 * GUEST_PHASE);
-        control
-            .video
-            .publish(VideoKey::Person(mri.clone()), bgra_from_i420(frame));
+        let key = VideoKey::Person(mri.clone());
+        if let Some(surface) = surface_from_i420(frame, key.max_width(), false) {
+            control.video.publish_surface(key, surface);
+        }
     }
-    if sharing && sharer.is_some() && tick.is_multiple_of(SCREEN_EVERY_TICKS) {
-        control.video.publish(
-            VideoKey::Screen,
-            bgra_from_i420(pattern_frame(PatternKind::Screen, tick)),
-        );
+    if sharing
+        && sharer.is_some()
+        && tick.is_multiple_of(SCREEN_EVERY_TICKS)
+        && let Some(surface) = surface_from_i420(
+            pattern_frame(PatternKind::Screen, tick),
+            VideoKey::Screen.max_width(),
+            false,
+        )
+    {
+        control.video.publish_surface(VideoKey::Screen, surface);
     }
 }
 
@@ -550,6 +562,18 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         DemoScene::Consent => {
             control.send(CallUpdate::Recording(true));
             control.send(CallUpdate::ConsentRequired(true));
+        }
+        DemoScene::Timer => {
+            if let Some(timer) = calling::meeting_timer::apply_action(
+                None,
+                calling::MeetingTimerAction::Start {
+                    duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+                },
+                1,
+                calling::now_epoch_ms() - 4_000,
+            ) {
+                control.send(CallUpdate::MeetingTimer(timer));
+            }
         }
         DemoScene::Hold => control.send(CallUpdate::Hold(HoldState::Local)),
         DemoScene::Held => control.send(CallUpdate::Hold(HoldState::Remote)),
@@ -570,6 +594,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Consult
         | DemoScene::MeetingHold
         | DemoScene::MeetingHeld
+        | DemoScene::MeetingInfo
         | DemoScene::Breakout
         | DemoScene::Whiteboard
         | DemoScene::Document
@@ -662,6 +687,7 @@ async fn speak_until_hangup(
     let mut held = false;
     let mut incoming_video = true;
     let mut blur = false;
+    let mut breakout_rooms = MeetingRooms::default();
     let mut captions_on = scene == DemoScene::Recording;
     let mut recording_on = matches!(scene, DemoScene::Recording | DemoScene::Consent);
     let mut transcribing_on = scene == DemoScene::Recording;
@@ -673,6 +699,19 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
+    if scene == DemoScene::Timer
+        && let Some(timer) = calling::meeting_timer::apply_action(
+            None,
+            calling::MeetingTimerAction::Start {
+                duration_ms: calling::DEFAULT_TIMER_DURATION_MS,
+            },
+            1,
+            calling::now_epoch_ms() - 4_000,
+        )
+    {
+        meeting_timer.record_local("demo".to_owned(), timer);
+    }
     let mut tick = interval(LEVEL_PERIOD);
     loop {
         tokio::select! {
@@ -738,7 +777,7 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Camera(on));
                 }
                 Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
-                Some(CallCommand::SetMicSettings(_)) => {}
+                Some(CallCommand::SetMicSettings(_) | CallCommand::SetSpeakerVolume(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
                     if sharer.take().is_some() && std::mem::take(&mut sharing) {
                         control.send(CallUpdate::ScreenShare(None));
@@ -820,6 +859,15 @@ async fn speak_until_hangup(
                     }
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
+                Some(CallCommand::Merge { callee, .. }) => {
+                    roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, ..RosterEntry::default() });
+                    control.send(CallUpdate::Roster(roster.clone()));
+                    control.send(CallUpdate::MergeResult { succeeded: true });
+                }
+                Some(CallCommand::BreakoutRooms(request)) => {
+                    demo_rooms(&mut breakout_rooms, request);
+                    control.send(CallUpdate::BreakoutRooms(Ok(breakout_rooms.clone())));
+                }
                 Some(CallCommand::LoadMeetingOptions) => control.send(CallUpdate::MeetingOptions(Ok(demo_options()))),
                 Some(CallCommand::SaveMeetingOptions(_)) => control.send(CallUpdate::MeetingOptionsSaved(Ok(demo_options()))),
                 Some(CallCommand::Spotlight { mri }) => {
@@ -883,6 +931,17 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::MeetingTimer(action)) => {
+                    if let Some(next) = calling::meeting_timer::apply_action(
+                        meeting_timer.current(),
+                        action,
+                        meeting_timer.next_sequence(),
+                        calling::now_epoch_ms(),
+                    ) {
+                        meeting_timer.record_local("demo".to_owned(), next.clone());
+                        control.send(CallUpdate::MeetingTimer(next));
+                    }
+                }
                 Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)
@@ -920,7 +979,43 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     }
 }
 
-fn demo_options() -> MeetingOptions {
+pub fn demo_rooms(meeting: &mut MeetingRooms, request: RoomsRequest) {
+    let rooms = &mut meeting.rooms;
+    let room = |name: String| {
+        let target = MeetingTarget {
+            thread_id: format!("19:meeting_{name}@thread.v2"),
+            message_id: None,
+            tenant_id: "demo".into(),
+            organizer_id: "demo".into(),
+            meeting_data: None,
+        };
+        BreakoutRoom::new(name, target)
+    };
+    match request {
+        RoomsRequest::Load | RoomsRequest::Announce { .. } => {}
+        RoomsRequest::Open(_) | RoomsRequest::Close(_) => {}
+        RoomsRequest::Create { names, people } => {
+            rooms.extend(names.into_iter().map(room));
+            for (room, people) in rooms.iter_mut().zip(people) {
+                room.people = people;
+            }
+        }
+        RoomsRequest::Add { name } => rooms.push(room(name)),
+        RoomsRequest::Change(changed) => {
+            for new in changed {
+                let old = rooms.iter_mut().find(|room| room.target == new.target);
+                if let Some(old) = old {
+                    *old = new;
+                }
+            }
+        }
+        RoomsRequest::Delete(target) => rooms.retain(|room| room.target != target),
+        RoomsRequest::DeleteAll => rooms.clear(),
+        RoomsRequest::SaveSettings(settings) => meeting.settings = settings,
+    }
+}
+
+pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
         option("AutoAdmittedUsers", serde_json::json!("EveryoneInCompany")),

@@ -29,6 +29,7 @@ impl CommandWaker {
 /// Starts the first line of a forwarded message that carries the launch's activation token.
 /// The command, if any, follows on the next line. A message without it is only the command.
 const ACTIVATION_TOKEN_LINE: &str = "activation-token ";
+const BACKGROUND_PREFIX: &str = "background ";
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -56,6 +57,11 @@ pub fn queue_command(command: &str) {
     if !command.is_empty() {
         COMMANDS.lock().unwrap().push(command.to_owned());
     }
+}
+
+pub(crate) fn deliver_in_background(command: &str) {
+    queue_command(command);
+    WAKER.wake();
 }
 
 pub fn take_commands() -> Vec<String> {
@@ -102,6 +108,13 @@ fn launch_activation_token() -> Option<String> {
 
 fn received(message: &[u8]) {
     let message = String::from_utf8_lossy(message);
+    if let Some(command) = message.strip_prefix(BACKGROUND_PREFIX) {
+        let command = command.trim();
+        if !command.is_empty() {
+            deliver_in_background(command);
+        }
+        return;
+    }
     let (token, command) = decode(&message);
     if let Some(token) = token {
         *ACTIVATION_TOKEN
@@ -118,6 +131,12 @@ pub fn deliver(command: &str) {
     ACTIVATION.store(true, Ordering::Release);
     queue_command(command);
     WAKER.wake();
+}
+
+/// Send directly without activating the main window. Unix liveness probes use
+/// the same prefix, so their empty command cannot look like a foreground launch.
+pub fn forward_in_background(name: &str, command: &str) {
+    platform::notify_primary(name, &format!("{BACKGROUND_PREFIX}{command}"));
 }
 
 /// What a second process asks of the running instance.
@@ -397,12 +416,24 @@ mod platform {
 
     pub fn notify_primary(name: &str, command: &str) {
         let path = own_pipe_beside(name).unwrap_or_else(|| pipe_path(name));
-        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        if !command.starts_with(super::BACKGROUND_PREFIX) {
+            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        }
         for _ in 0..CONNECT_ATTEMPTS {
             if let Ok(mut pipe) = pipe_client().write(true).open(&path) {
                 // Another account can create this pipe name first: it gets no command.
                 if !server_is_this_user(&pipe) {
                     return;
+                }
+                // A Jump List click should focus the meeting, without also
+                // activating the main window. Pass foreground rights only to
+                // the verified running instance.
+                if command
+                    .strip_prefix(super::BACKGROUND_PREFIX)
+                    .is_some_and(|s| s.starts_with("meeting-shortcut "))
+                    && let Some(pid) = server_process(&pipe)
+                {
+                    let _ = unsafe { AllowSetForegroundWindow(pid) };
                 }
                 let _ = pipe.write_all(command.as_bytes());
                 let _ = unsafe { FlushFileBuffers(HANDLE(pipe.as_raw_handle())) };
@@ -535,11 +566,24 @@ mod platform {
         bound
     }
 
+    /// Current receivers ignore the empty background command. Older ones may
+    /// wake, but still queue no command or activation. Connect success alone
+    /// decides liveness: a reset during the best-effort write must not make a
+    /// live socket look stale.
+    fn probe(path: &Path) -> bool {
+        let Ok(mut stream) = UnixStream::connect(path) else {
+            return false;
+        };
+        let _ = stream.write_all(super::BACKGROUND_PREFIX.as_bytes());
+        drop(stream);
+        true
+    }
+
     fn listen(path: &PathBuf) -> Bound {
         match UnixListener::bind(path) {
             Ok(listener) => Bound::Listening(listener),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
-                if UnixStream::connect(path).is_ok() {
+                if probe(path) {
                     return Bound::Taken;
                 }
                 let _ = std::fs::remove_file(path);
@@ -568,7 +612,7 @@ mod platform {
 
     pub fn is_running(name: &str) -> bool {
         let path = socket_path(name);
-        trusted_directory(&path) && UnixStream::connect(path).is_ok()
+        trusted_directory(&path) && probe(&path)
     }
 
     pub fn notify_primary(name: &str, command: &str) {
@@ -585,6 +629,33 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Held by every test that forwards something: the commands and the activation belong to the
+    /// whole process.
+    static FORWARDING: Mutex<()> = Mutex::new(());
+
+    /// A test that ran before may have left its activation behind.
+    fn forwarding() -> std::sync::MutexGuard<'static, ()> {
+        let held = FORWARDING
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        take_activation();
+        take_activation_token();
+        take_commands();
+        held
+    }
+
+    fn wait_for_commands() -> Vec<String> {
+        let started = Instant::now();
+        loop {
+            let commands = take_commands();
+            if !commands.is_empty() {
+                return commands;
+            }
+            assert!(started.elapsed() < Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn replacing_the_command_waker_does_not_wake_another_centers_scheduler() {
@@ -665,8 +736,41 @@ mod tests {
         assert!(!platform::trusted_directory(&socket));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn status_probes_do_not_activate_the_running_window() {
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let _forwarding = forwarding();
+        let name = format!("rusty-teams-probe-{}", std::process::id());
+        let _cleanup = Cleanup(platform::socket_path(&name));
+        assert_eq!(claim(&name, false, &Launch::default()), Claim::Primary);
+
+        assert!(is_running(&name));
+        forward_in_background(&name, "status-barrier");
+        assert_eq!(wait_for_commands(), ["status-barrier"]);
+        assert!(!take_activation());
+
+        assert!(!platform::try_become_primary(&name));
+        forward_in_background(&name, "bind-barrier");
+        assert_eq!(wait_for_commands(), ["bind-barrier"]);
+        assert!(!take_activation());
+
+        // A real empty foreground launch still raises the window.
+        platform::notify_primary(&name, "");
+        forward_in_background(&name, "foreground-barrier");
+        assert_eq!(wait_for_commands(), ["foreground-barrier"]);
+        assert!(take_activation());
+    }
+
     #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
+        let _forwarding = forwarding();
         let name = format!("rusty-teams-test-{}", std::process::id());
         let sent = ["join https://example/meet", "hang-up"].map(str::to_owned);
         let launch = Launch {
@@ -675,6 +779,9 @@ mod tests {
         };
         assert_eq!(claim(&name, false, &launch), Claim::Primary);
         assert!(take_commands().is_empty());
+        forward_in_background(&name, "meeting-shortcut 42");
+        assert_eq!(wait_for_commands(), ["meeting-shortcut 42"]);
+        assert!(!take_activation());
         assert_eq!(claim(&name, false, &launch), Claim::Forwarded);
         let started = Instant::now();
         let mut commands = Vec::new();
@@ -722,6 +829,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_pipe_name_taken_by_another_account_does_not_stop_the_start() {
+        let _forwarding = forwarding();
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         use windows::Win32::Security::{
             ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
@@ -768,7 +876,13 @@ mod tests {
         assert!(is_running(&name));
         assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
         unsafe { CloseHandle(squatter) }.unwrap();
-        assert_eq!(claim(&name, false, &Launch::default()), Claim::Forwarded);
+        let last = Launch {
+            commands: vec!["last".to_owned()],
+            hands_on_token: false,
+        };
+        assert_eq!(claim(&name, false, &last), Claim::Forwarded);
+        // Messages arrive in order, so none can reach the next test any more.
+        assert_eq!(wait_for_commands(), ["last"]);
     }
 
     #[test]

@@ -16,6 +16,7 @@ use crate::forwarded::{
 use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
 use crate::spans::{Span, html_to_spans};
+use crate::voice_notes::VOICE_CARD_TYPE;
 
 const EMOJI_ITEMTYPE: &str = "schema.skype.com/Emoji";
 const REPLY_ITEMTYPE: &str = "schema.skype.com/Reply";
@@ -237,9 +238,17 @@ pub struct MentionInfo {
     pub group: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_kind: Option<GroupMentionKind>,
+    /// Somebody's shared contact info. It names them, but is no mention of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_contact: bool,
 }
 
 impl MentionInfo {
+    /// The person who is notified.
+    pub fn mentioned_user(&self) -> Option<&str> {
+        self.user_id.as_deref().filter(|_| !self.shared_contact)
+    }
+
     /// Only an application mention has a target that is neither a user nor a group.
     pub(crate) fn bot_id(&self) -> Option<&str> {
         if self.group || self.user_id.is_some() {
@@ -276,7 +285,10 @@ impl MentionInfo {
     /// The composer token for this stored mention. `text` is the name as it appears after `@`.
     pub fn edit_input(&self, text: &str) -> Option<MentionInput> {
         if let Some(user_id) = self.user_id.as_deref() {
-            return Some(MentionInput::user(user_id, text));
+            return Some(match self.shared_contact {
+                true => MentionInput::contact(user_id, text),
+                false => MentionInput::user(user_id, text),
+            });
         }
         let target = self.target_id.as_deref()?;
         match self.group_kind {
@@ -922,13 +934,14 @@ pub(crate) fn push_plain(text: &mut String, spans: &[Span]) {
     }
 }
 
-/// Own, not deleted. Whether the conversation supports the write is the engine's call.
+/// Own, not deleted. Whether the conversation supports the write is the engine's call. The text of a
+/// voice message is empty, and saving it would drop the recording.
 pub fn can_edit(record: &MessageRecord, my_user_id: &str) -> bool {
-    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
+    can_delete(record, my_user_id) && !record.attachments_json.contains(VOICE_CARD_TYPE)
 }
 
 pub fn can_delete(record: &MessageRecord, my_user_id: &str) -> bool {
-    can_edit(record, my_user_id)
+    !record.deleted && record.sender_id.as_deref() == Some(my_user_id)
 }
 
 /// Position in the message plus an FNV-1a hash of the URL, so two GIFs from the same host never share an id.
@@ -1315,6 +1328,7 @@ mod tests {
             mentions_json: "[]".to_owned(),
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 
@@ -2162,6 +2176,7 @@ mod tests {
             target_id: Some("19:channel".into()),
             group: true,
             group_kind: Some(GroupMentionKind::Channel),
+            shared_contact: false,
         };
         assert_eq!(
             channel.edit_input("General"),
@@ -2208,6 +2223,7 @@ mod tests {
             target_id: Some("bot-1".into()),
             group: false,
             group_kind: None,
+            shared_contact: false,
         };
         assert_eq!(
             bot.edit_input("Wiki"),

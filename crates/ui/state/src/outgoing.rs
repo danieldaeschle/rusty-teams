@@ -42,6 +42,9 @@ pub struct ReplyPreview {
     pub excerpt: String,
 }
 
+/// How many messages one message can quote, as in Teams.
+pub const MAX_REPLIES: usize = 5;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditPreview {
     pub message_id: String,
@@ -56,13 +59,16 @@ pub struct Outgoing {
     pub draft: Draft,
     pub subject: Option<String>,
     pub mentions: Vec<MentionInput>,
-    pub reply: Option<ReplyPreview>,
+    /// The quoted messages, in the order they were added.
+    pub replies: Vec<ReplyPreview>,
     pub edit: Option<EditPreview>,
     pub images: Vec<OutgoingImage>,
     pub files: Vec<OutgoingFile>,
     pub link_preview: Option<LinkPreview>,
     pub importance: MessageImportance,
     pub banner: Option<AnnouncementBanner>,
+    /// A reply in a thread that goes to the chat as well.
+    pub share_in_main: bool,
 }
 
 /// Teams shows a code block's language and Copy button only when a marker paragraph links to it.
@@ -150,6 +156,7 @@ impl Outgoing {
                 .map(|file| file.reference.clone())
                 .collect(),
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
+            share_in_main: self.share_in_main,
         }
     }
 }

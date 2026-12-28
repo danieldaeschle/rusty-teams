@@ -58,6 +58,44 @@ pub struct MeetingOptions {
     record_mode: String,
 }
 
+/// What the organizer picked before the meeting exists. `None` keeps what Teams gives a new
+/// meeting, which depends on the policies of the organization and cannot be read in advance.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OptionPicks {
+    pub bypass_lobby: Option<&'static str>,
+    pub presenters: Option<&'static str>,
+    pub attendee_mic: Option<bool>,
+    pub attendee_camera: Option<bool>,
+    pub meeting_chat: Option<&'static str>,
+    pub reactions: Option<bool>,
+    pub record_automatically: Option<bool>,
+}
+
+impl OptionPicks {
+    pub fn is_empty(&self) -> bool {
+        *self == OptionPicks::default()
+    }
+
+    /// The requests that turn the options of the new meeting into the picked ones.
+    pub fn writes(&self, current: &MeetingOptions) -> Vec<OptionWrite> {
+        let mut edited = current.clone();
+        let set = |field: &mut String, pick: Option<&str>| {
+            if let Some(pick) = pick {
+                *field = pick.to_owned();
+            }
+        };
+        set(&mut edited.bypass_lobby, self.bypass_lobby);
+        set(&mut edited.presenters, self.presenters);
+        set(&mut edited.meeting_chat, self.meeting_chat);
+        let switch = |field: &mut bool, pick: Option<bool>| *field = pick.unwrap_or(*field);
+        switch(&mut edited.attendee_mic, self.attendee_mic);
+        switch(&mut edited.attendee_camera, self.attendee_camera);
+        switch(&mut edited.reactions, self.reactions);
+        switch(&mut edited.record_automatically, self.record_automatically);
+        current.changes(&edited)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptionWrite {
     pub name: &'static str,
@@ -213,6 +251,33 @@ pub async fn fetch(session: &Session, target: &MeetingTarget) -> Result<MeetingO
     })
 }
 
+/// One request for each change, then the options as the service has them now.
+pub async fn save(
+    session: &Session,
+    target: &MeetingTarget,
+    changes: &[OptionWrite],
+) -> Result<MeetingOptions> {
+    for change in changes {
+        write(session, target, change).await?;
+    }
+    fetch(session, target).await
+}
+
+/// Tries every pick, also when the service refuses one: a policy can lock a single option.
+pub async fn save_picks(
+    session: &Session,
+    target: &MeetingTarget,
+    current: &MeetingOptions,
+    picks: &OptionPicks,
+) -> Result<()> {
+    let mut outcome = Ok(());
+    for change in picks.writes(current) {
+        let written = write(session, target, &change).await;
+        outcome = outcome.and(written);
+    }
+    outcome
+}
+
 pub fn write_failed(body: &Value) -> bool {
     body["success"].as_bool() == Some(false)
         || body["options"].as_array().is_some_and(|options| {
@@ -296,6 +361,36 @@ mod tests {
         assert!(!options.record_automatically);
         assert_eq!(options.record_mode(), "AutoTranscriptionOnly");
         assert!(MeetingOptions::from_response(&json!({"options": []})).is_none());
+    }
+
+    #[test]
+    fn a_new_meeting_gets_only_the_picks_it_does_not_have_yet() {
+        let current = MeetingOptions::from_response(&response()).unwrap();
+        assert!(OptionPicks::default().is_empty());
+        assert!(OptionPicks::default().writes(&current).is_empty());
+        let picks = OptionPicks {
+            bypass_lobby: Some("OrganizerOnly"),
+            presenters: Some("Everyone"),
+            attendee_camera: Some(false),
+            ..Default::default()
+        };
+        assert!(!picks.is_empty());
+        let writes: Vec<_> = picks
+            .writes(&current)
+            .into_iter()
+            .map(|write| (write.name, write.value))
+            .collect();
+        // The mic of attendees was off already and stays off, and both share one value.
+        assert_eq!(
+            writes,
+            [
+                ("AutoAdmittedUsers", json!("OrganizerOnly")),
+                (
+                    "AttendeeRestrictions",
+                    json!(restrictions_value(true, true))
+                ),
+            ]
+        );
     }
 
     #[test]

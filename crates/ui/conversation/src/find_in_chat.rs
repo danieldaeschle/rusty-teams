@@ -141,6 +141,19 @@ fn parse_local_snippet(snippet: &str) -> (String, Vec<Range<usize>>) {
     (text, highlights)
 }
 
+/// Who wrote it: a person, else an agent, named as the search of Teams names it (`28:...`).
+pub fn sender_of(record: &MessageRecord) -> Option<String> {
+    let agent = || {
+        let id = record.sender_application_id.as_deref()?;
+        Some(if id.contains(':') {
+            id.to_owned()
+        } else {
+            format!("28:{id}")
+        })
+    };
+    record.sender_id.clone().or_else(agent)
+}
+
 pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option<&str>) -> FindHit {
     let (text, highlights) = parse_local_snippet(&hit.snippet);
     FindHit {
@@ -148,7 +161,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
         root_message_id: record.and_then(|record| record.reply_to_id.clone()),
         sent_at: hit.created_at,
         sender_name: hit.sender_name.clone().unwrap_or_default(),
-        sender_id: record.and_then(|record| record.sender_id.clone()),
+        sender_id: record.and_then(sender_of),
         text,
         highlights,
         mentions_me: record.is_some_and(|record| mentions_user(record, my_id)),
@@ -162,7 +175,7 @@ pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
         root_message_id: record.reply_to_id.clone(),
         sent_at: record.created_at,
         sender_name: record.sender_name.clone().unwrap_or_default(),
-        sender_id: record.sender_id.clone(),
+        sender_id: sender_of(record),
         text: teams_core::preview_text(&record.body_html).unwrap_or_default(),
         highlights: Vec::new(),
         mentions_me: mentions_user(record, my_id),
@@ -192,8 +205,7 @@ fn mentions_user(record: &MessageRecord, my_id: Option<&str>) -> bool {
     };
     teams_core::mentions(record).iter().any(|mention| {
         mention
-            .user_id
-            .as_deref()
+            .mentioned_user()
             .is_some_and(|user_id| same_user(user_id, my_id))
     })
 }
@@ -292,6 +304,30 @@ mod tests {
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 10, 17).unwrap()
+    }
+
+    #[test]
+    fn the_from_filter_finds_the_cached_messages_of_an_agent() {
+        let agent = MessageRecord {
+            message_id: "m1".into(),
+            sender_name: Some("Helper".into()),
+            sender_application_id: Some("helper".into()),
+            ..Default::default()
+        };
+        let person = MessageRecord {
+            sender_id: Some("abc".into()),
+            ..agent.clone()
+        };
+        let filters = FindFilters {
+            from: Some(Sender {
+                user_id: "28:helper".into(),
+                name: "Helper".into(),
+            }),
+            ..Default::default()
+        };
+        let found = |record| filters.admits(&from_record(record, None), today(), utc());
+        assert!(found(&agent));
+        assert!(!found(&person));
     }
 
     #[test]

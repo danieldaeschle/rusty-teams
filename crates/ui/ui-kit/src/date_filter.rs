@@ -327,6 +327,7 @@ impl DateForm {
                 Weekday::Sun,
                 today(),
                 CELL_SIZE,
+                false,
                 self.allowed(field),
                 Rc::new(move |day, window, cx| on_pick(&day, window, cx)),
             ))

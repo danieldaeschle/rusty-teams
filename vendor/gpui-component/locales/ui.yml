@@ -28,12 +28,18 @@ Calendar:
   week.0:
     en: Su
     ar: "ح"
+    de: "So"
     es: "Do"
     fr: "Di"
     ja: "日"
     ko: "일"
+    nl: "Zo"
+    pl: "Nd"
     pt-BR: "Dom"
+    sk: "Ne"
+    tr: "Paz"
     uk: "Нд"
+    vi: "CN"
     zh-CN: 日
     zh-HK: 日
     zh-TW: 日
@@ -41,12 +47,18 @@ Calendar:
   week.1:
     en: Mo
     ar: "ن"
+    de: "Mo"
     es: "Lu"
     fr: "Lu"
     ja: "月"
     ko: "월"
+    nl: "Ma"
+    pl: "Pn"
     pt-BR: "Seg"
+    sk: "Po"
+    tr: "Pzt"
     uk: "Пн"
+    vi: "T2"
     zh-CN: 一
     zh-HK: 一
     zh-TW: 一
@@ -54,12 +66,18 @@ Calendar:
   week.2:
     en: Tu
     ar: "ث"
+    de: "Di"
     es: "Ma"
     fr: "Ma"
     ja: "火"
     ko: "화"
+    nl: "Di"
+    pl: "Wt"
     pt-BR: "Ter"
+    sk: "Ut"
+    tr: "Sal"
     uk: "Вт"
+    vi: "T3"
     zh-CN: 二
     zh-HK: 二
     zh-TW: 二
@@ -67,12 +85,18 @@ Calendar:
   week.3:
     en: We
     ar: "ر"
+    de: "Mi"
     es: "Mi"
     fr: "Me"
     ja: "水"
     ko: "수"
+    nl: "Wo"
+    pl: "Śr"
     pt-BR: "Qua"
+    sk: "St"
+    tr: "Çar"
     uk: "Ср"
+    vi: "T4"
     zh-CN: 三
     zh-HK: 三
     zh-TW: 三
@@ -80,12 +104,18 @@ Calendar:
   week.4:
     en: Th
     ar: "خ"
+    de: "Do"
     es: "Ju"
     fr: "Je"
     ja: "木"
     ko: "목"
+    nl: "Do"
+    pl: "Cz"
     pt-BR: "Qui"
+    sk: "Št"
+    tr: "Per"
     uk: "Чт"
+    vi: "T5"
     zh-CN: 四
     zh-HK: 四
     zh-TW: 四
@@ -93,12 +123,18 @@ Calendar:
   week.5:
     en: Fr
     ar: "ج"
+    de: "Fr"
     es: "Vi"
     fr: "Ve"
     ja: "金"
     ko: "금"
+    nl: "Vr"
+    pl: "Pt"
     pt-BR: "Sex"
+    sk: "Pi"
+    tr: "Cum"
     uk: "Пт"
+    vi: "T6"
     zh-CN: 五
     zh-HK: 五
     zh-TW: 五
@@ -106,12 +142,18 @@ Calendar:
   week.6:
     en: Sa
     ar: "س"
+    de: "Sa"
     es: "Sá"
     fr: "Sa"
     ja: "土"
     ko: "토"
+    nl: "Za"
+    pl: "So"
     pt-BR: "Sáb"
+    sk: "So"
+    tr: "Cmt"
     uk: "Сб"
+    vi: "T7"
     zh-CN: 六
     zh-HK: 六
     zh-TW: 六
@@ -119,12 +161,18 @@ Calendar:
   month.January:
     en: January
     ar: "يناير"
+    de: "Januar"
     es: "Enero"
     fr: "Janvier"
     ja: "1月"
     ko: "1월"
+    nl: "Januari"
+    pl: "Styczeń"
     pt-BR: "Janeiro"
+    sk: "január"
+    tr: "Ocak"
     uk: "Січень"
+    vi: "tháng 1"
     zh-CN: 一月
     zh-HK: 一月
     zh-TW: 一月
@@ -132,12 +180,18 @@ Calendar:
   month.February:
     en: February
     ar: "فبراير"
+    de: "Februar"
     es: "Febrero"
     fr: "Février"
     ja: "2月"
     ko: "2월"
+    nl: "Februari"
+    pl: "Luty"
     pt-BR: "Fevereiro"
+    sk: "február"
+    tr: "Şubat"
     uk: "Лютий"
+    vi: "tháng 2"
     zh-CN: 二月
     zh-HK: 二月
     zh-TW: 二月
@@ -145,12 +199,18 @@ Calendar:
   month.March:
     en: March
     ar: "مارس"
+    de: "März"
     es: "Marzo"
     fr: "Mars"
     ja: "3月"
     ko: "3월"
+    nl: "Maart"
+    pl: "Marzec"
     pt-BR: "Março"
+    sk: "marec"
+    tr: "Mart"
     uk: "Березень"
+    vi: "tháng 3"
     zh-CN: 三月
     zh-HK: 三月
     zh-TW: 三月
@@ -158,12 +218,18 @@ Calendar:
   month.April:
     en: April
     ar: "أبريل"
+    de: "April"
     es: "Abril"
     fr: "Avril"
     ja: "4月"
     ko: "4월"
+    nl: "April"
+    pl: "Kwiecień"
     pt-BR: "Abril"
+    sk: "apríl"
+    tr: "Nisan"
     uk: "Квітень"
+    vi: "tháng 4"
     zh-CN: 四月
     zh-HK: 四月
     zh-TW: 四月
@@ -171,12 +237,18 @@ Calendar:
   month.May:
     en: May
     ar: "مايو"
+    de: "Mai"
     es: "Mayo"
     fr: "Mai"
     ja: "5月"
     ko: "5월"
+    nl: "Mei"
+    pl: "Maj"
     pt-BR: "Maio"
+    sk: "máj"
+    tr: "Mayıs"
     uk: "Травень"
+    vi: "tháng 5"
     zh-CN: 五月
     zh-HK: 五月
     zh-TW: 五月
@@ -184,12 +256,18 @@ Calendar:
   month.June:
     en: June
     ar: "يونيو"
+    de: "Juni"
     es: "Junio"
     fr: "Juin"
     ja: "6月"
     ko: "6월"
+    nl: "Juni"
+    pl: "Czerwiec"
     pt-BR: "Junho"
+    sk: "jún"
+    tr: "Haziran"
     uk: "Червень"
+    vi: "tháng 6"
     zh-CN: 六月
     zh-HK: 六月
     zh-TW: 六月
@@ -197,12 +275,18 @@ Calendar:
   month.July:
     en: July
     ar: "يوليو"
+    de: "Juli"
     es: "Julio"
     fr: "Juillet"
     ja: "7月"
     ko: "7월"
+    nl: "Juli"
+    pl: "Lipiec"
     pt-BR: "Julho"
+    sk: "júl"
+    tr: "Temmuz"
     uk: "Липень"
+    vi: "tháng 7"
     zh-CN: 七月
     zh-HK: 七月
     zh-TW: 七月
@@ -210,12 +294,18 @@ Calendar:
   month.August:
     en: August
     ar: "أغسطس"
+    de: "August"
     es: "Agosto"
     fr: "Août"
     ja: "8月"
     ko: "8월"
+    nl: "Augustus"
+    pl: "Sierpień"
     pt-BR: "Agosto"
+    sk: "august"
+    tr: "Ağustos"
     uk: "Серпень"
+    vi: "tháng 8"
     zh-CN: 八月
     zh-HK: 八月
     zh-TW: 八月
@@ -223,12 +313,18 @@ Calendar:
   month.September:
     en: September
     ar: "سبتمبر"
+    de: "September"
     es: "Septiembre"
     fr: "Septembre"
     ja: "9月"
     ko: "9월"
+    nl: "September"
+    pl: "Wrzesień"
     pt-BR: "Setembro"
+    sk: "september"
+    tr: "Eylül"
     uk: "Вересень"
+    vi: "tháng 9"
     zh-CN: 九月
     zh-HK: 九月
     zh-TW: 九月
@@ -236,12 +332,18 @@ Calendar:
   month.October:
     en: October
     ar: "أكتوبر"
+    de: "Oktober"
     es: "Octubre"
     fr: "Octobre"
     ja: "10月"
     ko: "10월"
+    nl: "Oktober"
+    pl: "Październik"
     pt-BR: "Outubro"
+    sk: "október"
+    tr: "Ekim"
     uk: "Жовтень"
+    vi: "tháng 10"
     zh-CN: 十月
     zh-HK: 十月
     zh-TW: 十月
@@ -249,12 +351,18 @@ Calendar:
   month.November:
     en: November
     ar: "نوفمبر"
+    de: "November"
     es: "Noviembre"
     fr: "Novembre"
     ja: "11月"
     ko: "11월"
+    nl: "November"
+    pl: "Listopad"
     pt-BR: "Novembro"
+    sk: "november"
+    tr: "Kasım"
     uk: "Листопад"
+    vi: "tháng 11"
     zh-CN: 十一月
     zh-HK: 十一月
     zh-TW: 十一月
@@ -262,12 +370,18 @@ Calendar:
   month.December:
     en: December
     ar: "ديسمبر"
+    de: "Dezember"
     es: "Diciembre"
     fr: "Décembre"
     ja: "12月"
     ko: "12월"
+    nl: "December"
+    pl: "Grudzień"
     pt-BR: "Dezembro"
+    sk: "december"
+    tr: "Aralık"
     uk: "Грудень"
+    vi: "tháng 12"
     zh-CN: 十二月
     zh-HK: 十二月
     zh-TW: 十二月
@@ -629,51 +743,79 @@ Input:
   Cut:
     en: Cut
     ar: "قص"
+    de: "Ausschneiden"
     es: "Cortar"
     fr: "Couper"
     ja: "切り取り"
     ko: "오려두기"
+    nl: "Knippen"
+    pl: "Wytnij"
     pt-BR: "Recortar"
+    sk: "Vystrihnúť"
+    tr: "Kes"
     uk: "Вирізати"
+    vi: "Cắt"
     zh-CN: 剪切
     zh-HK: 剪切
     zh-TW: 剪下
+    it: "Taglia"
   Copy:
     en: Copy
     ar: "نسخ"
+    de: "Kopieren"
     es: "Copiar"
     fr: "Copier"
     ja: "コピー"
     ko: "복사하기"
+    nl: "Kopiëren"
+    pl: "Kopiuj"
     pt-BR: "Copiar"
+    sk: "Kopírovať"
+    tr: "Kopyala"
     uk: "Копіювати"
+    vi: "Sao chép"
     zh-CN: 复制
     zh-HK: 複製
     zh-TW: 複製
+    it: "Copia"
   Paste:
     en: Paste
     ar: "لصق"
+    de: "Einfügen"
     es: "Pegar"
     fr: "Coller"
     ja: "貼り付け"
     ko: "붙여넣기"
+    nl: "Plakken"
+    pl: "Wklej"
     pt-BR: "Colar"
+    sk: "Vložiť"
+    tr: "Yapıştır"
     uk: "Вставити"
+    vi: "Dán"
     zh-CN: 粘贴
     zh-HK: 貼上
     zh-TW: 貼上
+    it: "Incolla"
   Select All:
     en: Select All
     ar: "تحديد الكل"
+    de: "Alles auswählen"
     es: "Seleccionar todo"
     fr: "Tout sélectionner"
     ja: "すべて選択"
     ko: "모두 선택"
+    nl: "Alles selecteren"
+    pl: "Zaznacz wszystko"
     pt-BR: "Selecionar tudo"
+    sk: "Vybrať všetko"
+    tr: "Tümünü seç"
     uk: "Виділити все"
+    vi: "Chọn tất cả"
     zh-CN: 全选
     zh-HK: 全選
     zh-TW: 全選
+    it: "Seleziona tutto"
   Go to Definition:
     en: Go to Definition
     ar: "الانتقال إلى التعريف"

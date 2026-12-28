@@ -9,12 +9,7 @@ pub(super) async fn save_meeting_options(
     target: &MeetingTarget,
     writes: &[OptionWrite],
 ) -> std::result::Result<meeting_options::MeetingOptions, String> {
-    for change in writes {
-        meeting_options::write(session, target, change)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    meeting_options::fetch(session, target)
+    meeting_options::save(session, target, writes)
         .await
         .map_err(|error| error.to_string())
 }

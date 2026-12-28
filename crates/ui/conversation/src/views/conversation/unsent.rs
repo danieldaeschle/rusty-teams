@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use super::ConversationView;
+use crate::views::composer::Composer;
 
 /// Every conversation of the app: the main one of each org, Saved, calls and pop-outs.
 #[derive(Default)]
@@ -33,7 +34,38 @@ impl ConversationView {
         } else {
             !composer.is_empty(cx)
         };
-        unsent || self.has_unsent_reply(cx) || self.send_in_flight() || self.has_draft_pending()
+        unsent
+            || composer.has_uncommitted_start(cx)
+            || self.has_unsent_reply(cx)
+            || self.send_in_flight()
+            || self.has_draft_pending()
+    }
+
+    /// Saves what is typed here and in the thread beside it. False when that fails, or when a
+    /// part of it has no place in the stored drafts: a file, a voice clip, a reply under a post,
+    /// or an edit, which comes back to the composer when saving it fails.
+    pub(crate) fn save_all_typed(&mut self, cx: &mut Context<Self>) -> bool {
+        let saved = self
+            .composer
+            .update(cx, |composer, cx| composer.store_all_text(cx));
+        let pane = self.thread_pane.as_ref().map(|pane| pane.view.clone());
+        let pane_saved =
+            pane.is_none_or(|pane| pane.update(cx, |pane, cx| pane.save_all_typed(cx)));
+        saved && pane_saved && !self.holds_unstored(cx)
+    }
+
+    /// Whether something here has no place in the stored drafts.
+    pub(super) fn holds_unstored(&self, cx: &App) -> bool {
+        let composer = self.composer.read(cx);
+        let pane = self.thread_pane.as_ref();
+        !self.kept_panes.is_empty()
+            || !self.saving_edits.is_empty()
+            || !self.scheduled_in_flight.is_empty()
+            || self.has_unsent_reply(cx)
+            || composer.has_voice_clip()
+            || composer.has_content_without_draft(cx)
+            || composer.has_uncommitted_start(cx)
+            || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
     fn is_out_of_sight(&self, cx: &App) -> bool {
@@ -42,9 +74,11 @@ impl ConversationView {
 
     /// Replies under a channel post are kept only in memory, also after their editor closes.
     fn has_unsent_reply(&self, cx: &App) -> bool {
-        let editor = self.reply_root.as_ref().and(self.reply_composer.as_ref());
-        editor.is_some_and(|composer| !composer.read(cx).is_empty(cx))
-            || !self.reply_drafts.is_empty()
+        let unsent =
+            |composer: &Composer| !composer.is_empty(cx) || composer.has_uncommitted_start(cx);
+        self.reply_composer()
+            .is_some_and(|composer| unsent(composer.read(cx)))
+            || !self.kept_replies.is_empty()
     }
 }
 
@@ -58,6 +92,7 @@ mod tests {
 
     use super::any_unsent_message;
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::views::composer::ComposerEvent;
     use crate::views::conversation::{ConversationView, Delivery};
 
     const CHANNEL: &str = "demo-channel-1-1";
@@ -127,6 +162,128 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_reply_under_a_post_has_no_stored_draft(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("a post", window, cx);
+                assert!(view.save_all_typed(cx));
+                view.open_reply_editor("t1".into(), None, window, cx);
+                assert!(view.save_all_typed(cx), "nothing typed in it");
+                let reply = view.reply_composer().cloned().unwrap();
+                reply.update(cx, |reply, cx| reply.set_text("a reply", window, cx));
+                assert!(!view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_that_is_being_saved_has_no_stored_draft(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.saving_edits.insert("m1".into());
+                assert!(!view.save_all_typed(cx), "it comes back when it fails");
+                view.saving_edits.clear();
+                assert!(view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_thread_beside_the_chat_is_saved_too(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        let drafts = |cx: &gpui_kit::App| app.read(cx).store.draft_previews().unwrap();
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_thread_pane("t1".into(), false, window, cx);
+                let pane = view.thread_pane.as_ref().unwrap().view.clone();
+                pane.update(cx, |pane, cx| {
+                    pane.set_composer_text("in the thread", window, cx)
+                });
+                assert!(view.save_all_typed(cx));
+                assert!(drafts(cx).values().any(|text| text == "in the thread"));
+            });
+        })
+        .unwrap();
+    }
+
+    fn reply_text(view: &ConversationView, cx: &gpui_kit::App) -> Option<String> {
+        let unsent = view.reply_composer()?.read(cx).unsent(cx)?;
+        Some(unsent.text().to_owned())
+    }
+
+    #[gpui_kit::test]
+    fn a_begun_reply_stays_with_its_post(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        let channel = || Selection::Channel(CHANNEL.into());
+        let other_channel = || Selection::Channel("demo-channel-1-2".into());
+        let file = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into()];
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_reply_editor("t1".into(), None, window, cx);
+                let first = view.reply_composer().cloned().unwrap();
+                first.update(cx, |reply, cx| reply.set_text("a reply", window, cx));
+
+                view.open(other_channel(), window, cx);
+                assert!(view.reply_composer().is_none());
+                view.open_reply_editor("t1".into(), None, window, cx);
+                assert_eq!(reply_text(view, cx), None, "the same id elsewhere");
+                view.open(channel(), window, cx);
+                assert_eq!(reply_text(view, cx).as_deref(), Some("a reply"));
+
+                view.open_thread("t2".into(), window, cx);
+                assert!(view.reply_composer().is_none());
+                view.back_to_threads(cx);
+                assert_eq!(reply_text(view, cx).as_deref(), Some("a reply"));
+
+                view.open_reply_editor("t2".into(), None, window, cx);
+                let second = view.reply_composer().cloned().unwrap();
+                second.update(cx, |reply, cx| reply.add_paths(file, window, cx));
+                view.close_reply_editor(cx);
+                view.open(other_channel(), window, cx);
+                view.open(channel(), window, cx);
+                assert!(view.reply_composer().is_none(), "closed by the user");
+                view.open_reply_editor("t2".into(), None, window, cx);
+                assert!(!second.read(cx).is_empty(cx), "the file is still there");
+                assert!(view.reply_composer() == Some(&second));
+                view.open_reply_editor("t1".into(), None, window, cx);
+                assert_eq!(reply_text(view, cx).as_deref(), Some("a reply"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_kept_reply_does_not_act_on_the_open_one(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        let kept = cx
+            .update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.open_reply_editor("t1".into(), None, window, cx);
+                    let kept = view.reply_composer().cloned().unwrap();
+                    kept.update(cx, |reply, cx| reply.set_text("a reply", window, cx));
+                    view.open_reply_editor("t2".into(), None, window, cx);
+                    kept
+                })
+            })
+            .unwrap();
+        cx.update(|cx| {
+            kept.update(cx, |reply, cx| {
+                let outgoing = Box::new(reply.unsent(cx).unwrap());
+                cx.emit(ComposerEvent::Submit(outgoing));
+            })
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.reply_root().map(String::as_str), Some("t2"));
+            assert!(view.pending.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_restart_waits_for_messages_in_every_window(cx: &mut TestAppContext) {
         let (app, window, main) = open_channel(cx);
         let (pop_out_window, pop_out) = cx.update(|cx| {
@@ -167,7 +324,7 @@ mod tests {
                 view.set_composer_text("", window, cx);
                 view.open_reply_editor("t1".into(), None, window, cx);
                 assert!(!view.has_unsent_message(cx));
-                let reply = view.reply_composer.clone().unwrap();
+                let reply = view.reply_composer().cloned().unwrap();
                 reply.update(cx, |reply, cx| reply.set_text("a reply", window, cx));
                 view.set_covered(true, cx);
                 assert!(view.has_unsent_message(cx), "a reply is stored nowhere");

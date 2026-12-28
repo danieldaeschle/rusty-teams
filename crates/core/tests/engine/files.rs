@@ -437,6 +437,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
         files: Vec::new(),
         importance: None,
         links_json: None,
+        share_in_main: false,
     };
 
     engine
@@ -472,6 +473,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         files: Vec::new(),
         importance: None,
         links_json: None,
+        share_in_main: false,
     };
     let mut events = engine.subscribe();
 
@@ -488,6 +490,47 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
     }
     assert!(seeded);
 }
+
+#[tokio::test]
+async fn engines_on_one_picture_folder_see_each_others_downloads() {
+    let directory = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    let home = engine_with(&fake, small_pages())
+        .with_image_dir(directory.path(), 1024 * 1024)
+        .unwrap();
+    // A guest org of the same account, started before the picture arrives.
+    let guest = engine_with(&Arc::new(Fake::default()), small_pages())
+        .with_image_dir(directory.path(), 1024 * 1024)
+        .unwrap();
+    home.refresh_sidebar().await.unwrap();
+    let extras = MessageExtras {
+        kept: Vec::new(),
+        images: vec![HostedImage {
+            content_type: "image/png".into(),
+            bytes: Arc::new(vec![9, 8, 7]),
+        }],
+        files: Vec::new(),
+        importance: None,
+        links_json: None,
+        share_in_main: false,
+    };
+
+    home.send_message_with_extras(CHAT, "look", None, &[], &extras)
+        .await
+        .unwrap();
+
+    let image = teams_core::ImageRef {
+        id: SENT_AMS_IMAGE.into(),
+        url: SENT_AMS_IMAGE.into(),
+        width: None,
+        height: None,
+        alt: None,
+    };
+    assert_eq!(guest.image_path(&image), home.image_path(&image));
+    assert!(guest.image_path(&image).is_some());
+}
+
 const SENT_AMS_IMAGE: &str =
     "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/imgpsh_fullsize";
 const HOSTED: &str =

@@ -173,10 +173,19 @@ fn swallow_mouse_down<E: InteractiveElement>(element: E) -> E {
 }
 
 impl Composer {
+    /// Closes the innermost format menu. False when its toolbar is gone and took the menu along.
+    pub(super) fn close_format_menu(&mut self, cx: &App) -> bool {
+        let shown = self.format_bar_open() || self.post_layout() || self.toolbar_requested(cx);
+        let closed =
+            self.format_popup.take().is_some() || std::mem::take(&mut self.format_overflow);
+        closed && shown
+    }
+
     pub(super) fn toggle_format_popup(&mut self, popup: FormatPopup, cx: &mut Context<Self>) {
         self.table_picker = None;
         self.table_menu = None;
-        self.format_popup = (self.format_popup != Some(popup)).then_some(popup);
+        let open = [self.format_popup, self.menus_at_press.format_popup].contains(&Some(popup));
+        self.format_popup = (!open).then_some(popup);
         if self.format_bar_open() {
             self.toolbar_dismissed = Some(self.selection(cx));
         }
@@ -187,7 +196,7 @@ impl Composer {
         self.table_picker = None;
         self.table_menu = None;
         self.format_popup = None;
-        self.format_overflow = !self.format_overflow;
+        self.format_overflow = !(self.format_overflow || self.menus_at_press.format_overflow);
         cx.notify();
     }
 
@@ -275,6 +284,10 @@ impl Composer {
     }
 
     pub(super) fn clear_formatting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Emoji get their picture back when their code format is cleared.
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_emoji_pictures(window, cx)
+        });
         let selection = self.selection(cx);
         if selection.is_empty() && !self.cell_has_focus(window, cx) {
             self.draft.clear_formatting(selection.clone());

@@ -1058,7 +1058,9 @@ impl CallWindows {
 #[cfg(test)]
 mod tests {
     use super::{AppState, CallWindows, PreviewOwner, top_left};
+    use crate::call::{Tile, TileState};
     use crate::views::call_mini_window::{MINI_HIDE_TAG, MiniWindowView};
+    use crate::views::hand_badge::{HAND_BADGE, HAND_OUTLINE};
     use gpui_kit::{App, AppContext as _, Bounds, Pixels, TestAppContext, point, px, size};
 
     #[gpui_kit::test]
@@ -1136,6 +1138,35 @@ mod tests {
                 "a click meant for an earlier call"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_mini_window_shows_a_raised_hand(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        // The test call answers from its own network thread.
+        cx.executor().allow_parking();
+        for hand in [Some(3), None] {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let mode = crate::app_state::Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            app.update(cx, |state, cx| {
+                state.start_test_call(cx);
+                let mut ada = Tile::invited("8:orgid:ada", "Ada");
+                (ada.state, ada.hand) = (TileState::Present, hand);
+                state.call.as_mut().unwrap().model.tiles = vec![ada];
+            });
+            let (_, cx) = cx.add_window_view(|window, cx| {
+                let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+                MiniWindowView::new(windows, cx)
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            for part in [HAND_BADGE, HAND_OUTLINE] {
+                assert_eq!(cx.debug_bounds(part).is_some(), hand.is_some(), "{part}");
+            }
+        }
     }
 
     #[gpui_kit::test]

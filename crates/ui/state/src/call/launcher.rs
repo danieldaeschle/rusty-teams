@@ -21,7 +21,62 @@ const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+const NEW_MEETING_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const NEW_MEETING_LIMIT: Duration = Duration::from_secs(20);
 const START_RETRY_STEADY: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq)]
+enum NewMeetingLink {
+    Named(MeetingTarget),
+    /// A short link (`/meet/<code>?p=<passcode>`): Teams has to say which meeting it is.
+    Code(serde_json::Value),
+}
+
+fn new_meeting_link(join_url: &str) -> Result<NewMeetingLink, &'static str> {
+    if let Some(target) = calling::breakout::target_from_join_url(join_url) {
+        return Ok(NewMeetingLink::Named(target));
+    }
+    match teams_core::parse_meeting_link(join_url) {
+        Some(teams_core::MeetingLink::Code(code)) => Ok(NewMeetingLink::Code(code.meeting_data())),
+        _ => Err("the join link does not name the meeting"),
+    }
+}
+
+async fn new_meeting_options(
+    engine: &CallEngine,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+) -> Result<(calling::MeetingTarget, calling::MeetingOptions), String> {
+    let session = &engine.session();
+    let join_url = match (join_url, event_id) {
+        (Some(join_url), _) => join_url.to_owned(),
+        (None, Some(event_id)) => {
+            let event = chatsvc::Calendar::new(session)
+                .event_details(event_id, None)
+                .await
+                .map_err(|error| error.to_string())?;
+            let join_url = event["onlineMeeting"]["joinUrl"].as_str();
+            join_url.ok_or("no join link yet")?.to_owned()
+        }
+        (None, None) => return Err("no join link".to_owned()),
+    };
+    let target = match new_meeting_link(&join_url)? {
+        NewMeetingLink::Named(target) => target,
+        NewMeetingLink::Code(meeting_data) => engine
+            .resolve_meeting(&meeting_data)
+            .await
+            .map_err(|error| error.to_string())?,
+    };
+    let current = calling::meeting_options::fetch(session, &target)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((target, current))
+}
+
 pub(super) fn not_ready() -> String {
     app_base::ui_locale::tr("calls.notice.service_unreachable")
 }
@@ -116,6 +171,7 @@ pub struct CallLauncher {
     /// Signals `true` once any predecessor launcher's teardown has finished, shared with
     /// `shutdown()` so aborting a waiting launcher never drops the predecessor chain.
     predecessor_done: watch::Receiver<bool>,
+    home_tenant_id: OnceCell<String>,
 }
 
 impl CallLauncher {
@@ -198,6 +254,7 @@ impl CallLauncher {
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: watch::channel(true).1,
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
@@ -275,6 +332,7 @@ impl CallLauncher {
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: after_rx.clone(),
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
@@ -411,11 +469,16 @@ impl CallLauncher {
         self.start_when_ready(spec, true, CameraStart::Off)
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        concurrent: bool,
+    ) -> Option<CallHandle> {
         self.ready_engine()
             .await
             .ok()?
-            .accept_ring(ring_id, mode)
+            .accept_ring(ring_id, mode, concurrent)
             .await
     }
 
@@ -576,6 +639,14 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn room_user_id(&self, address: &str) -> Result<Option<String>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .room_user_id(address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn schedules(
         &self,
         addresses: &[String],
@@ -648,6 +719,48 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Saves `changes`, or only reads when there are none.
+    pub async fn meeting_options(
+        &self,
+        target: &calling::MeetingTarget,
+        changes: &[calling::OptionWrite],
+    ) -> Result<calling::MeetingOptions, String> {
+        let session = self.ready_engine().await?.session();
+        calling::meeting_options::save(&session, target, changes)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Sets the picked options of a meeting that was just created. Teams may not know a new
+    /// meeting for a moment, and Outlook may add its link later, so reading is tried again.
+    pub async fn set_new_meeting_options(
+        &self,
+        event_id: Option<&str>,
+        join_url: Option<&str>,
+        picks: &calling::OptionPicks,
+    ) -> Result<(), String> {
+        let work = async {
+            let engine = self.ready_engine().await?;
+            let mut waits = NEW_MEETING_WAITS.into_iter();
+            let (target, current) = loop {
+                match new_meeting_options(&engine, event_id, join_url).await {
+                    Ok(found) => break found,
+                    Err(error) => match waits.next() {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => return Err(error),
+                    },
+                }
+            };
+            calling::meeting_options::save_picks(&engine.session(), &target, &current, picks)
+                .await
+                .map_err(|error| error.to_string())
+        };
+        // The form waits for this, and the meeting exists already.
+        tokio::time::timeout(NEW_MEETING_LIMIT, work)
+            .await
+            .unwrap_or_else(|_| Err("setting the options took too long".to_owned()))
+    }
+
     pub async fn change_calendar_event(
         &self,
         event_id: &str,
@@ -657,6 +770,62 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .change_event(event_id, ical_uid, change)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn home_call_identity(&self) -> Result<(Session, String, String), String> {
+        let engine = self.ready_engine().await?;
+        let session = engine.session();
+        let user_id = engine.user_id().to_owned();
+        let tenant_id = self
+            .home_tenant_id
+            .get_or_try_init(|| async {
+                let tenants = chatsvc::list_tenants(&session)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                chatsvc::settle_home(tenants, Some(&user_id))
+                    .into_iter()
+                    .find(|tenant| tenant.home)
+                    .map(|tenant| tenant.id)
+                    .ok_or_else(|| "home tenant not found".to_owned())
+            })
+            .await?
+            .clone();
+        Ok((session, tenant_id, user_id))
+    }
+
+    /// Reads both the tenant speaker-attribution policy and the user's transcript setting from
+    /// the home account used for calls (including when browsing a guest org). Both reads must
+    /// succeed so an unreadable policy never falls back to an unconfirmed default.
+    pub async fn caption_attribution(
+        &self,
+    ) -> Result<(chatsvc::RecordingPolicy, chatsvc::TranscriptMeetingSettings), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        let policy_client = chatsvc::LanguageSettingsClient::new(&session);
+        let settings_client = chatsvc::TranscriptSettingsClient::new(&session);
+        let (policy, settings) = tokio::try_join!(
+            async {
+                policy_client
+                    .read_recording_policy()
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            async {
+                settings_client
+                    .read(&tenant_id, &user_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        )?;
+        Ok((policy, settings))
+    }
+
+    /// Saves the user's speaker-attribution preference to the home account used for calls.
+    pub async fn save_caption_attribution(&self, identify_me: bool) -> Result<(), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        chatsvc::TranscriptSettingsClient::new(&session)
+            .write(&tenant_id, &user_id, identify_me)
             .await
             .map_err(|error| error.to_string())
     }
@@ -708,6 +877,27 @@ impl CallLauncher {
             .map_err(|error| error.to_string())?;
         let patch = chatsvc::event_update_body(&original, &edited, &current)
             .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))?;
+        calendar
+            .update_event(&graph_id, patch)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The master is read first: its own start and zone say where the new time of day goes.
+    pub async fn move_series(
+        &self,
+        master_id: &str,
+        from: chrono::DateTime<chrono::Utc>,
+        to: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        let calendar = chatsvc::Calendar::new(&session);
+        let (graph_id, master) = calendar
+            .event_for_update(master_id, None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let patch = chatsvc::series_move_body(&master, from, to)
+            .ok_or_else(|| app_base::ui_locale::tr("calendar.actions.err_failed"))?;
         calendar
             .update_event(&graph_id, patch)
             .await
@@ -1036,6 +1226,22 @@ mod tests {
     use calling::CallCommand;
 
     use super::*;
+
+    #[test]
+    fn a_new_meeting_is_found_by_its_long_and_its_short_link() {
+        let long = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let NewMeetingLink::Named(target) = new_meeting_link(long).unwrap() else {
+            panic!("the long link names the meeting");
+        };
+        assert_eq!(target.thread_id, "19:meeting_x@thread.v2");
+        let short = "https://teams.microsoft.com/meet/234567890123?p=pw";
+        let NewMeetingLink::Code(data) = new_meeting_link(short).unwrap() else {
+            panic!("the short link has only a code");
+        };
+        assert_eq!(data["meetingCode"], "234567890123");
+        assert_eq!(data["passcode"], "pw");
+        assert!(new_meeting_link("https://example.com/call").is_err());
+    }
 
     #[test]
     fn engine_start_survives_errors_and_panics() {

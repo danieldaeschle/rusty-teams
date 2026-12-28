@@ -52,6 +52,9 @@ struct Payload {
     subject: Option<String>,
     mentions: Vec<MentionInput>,
     reply: Option<ReplyPreview>,
+    /// The quotes after the first one, apart so that older versions still read `reply`.
+    #[serde(default)]
+    more_replies: Vec<ReplyPreview>,
     files: Vec<OutgoingFile>,
     objects: Vec<StoredObject>,
     preview: Option<StoredPreview>,
@@ -59,6 +62,8 @@ struct Payload {
     importance: Option<String>,
     #[serde(default)]
     banner: Option<String>,
+    #[serde(default)]
+    share_in_main: bool,
 }
 
 pub struct StoredOutgoing {
@@ -109,7 +114,8 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         lines: outgoing.draft.to_lines(),
         subject: outgoing.subject.clone(),
         mentions: outgoing.mentions.clone(),
-        reply: outgoing.reply.clone(),
+        reply: outgoing.replies.first().cloned(),
+        more_replies: outgoing.replies.iter().skip(1).cloned().collect(),
         files: outgoing.files.clone(),
         objects: outgoing.images.iter().map(stored_object).collect(),
         preview: outgoing.link_preview.as_ref().map(|preview| StoredPreview {
@@ -122,6 +128,7 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         }),
         importance: outgoing.importance.stored().map(str::to_owned),
         banner: outgoing.banner.as_ref().map(AnnouncementBanner::content),
+        share_in_main: outgoing.share_in_main,
     })
     .ok()
 }
@@ -153,11 +160,13 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         subject,
         mentions,
         reply,
+        more_replies,
         files,
         objects,
         preview,
         importance,
         banner,
+        share_in_main,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
     let images = objects
@@ -172,7 +181,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         draft: Draft::from_lines(&lines),
         subject,
         mentions,
-        reply,
+        replies: reply.into_iter().chain(more_replies).collect(),
         edit: None,
         images,
         files,
@@ -186,6 +195,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         }),
         importance: MessageImportance::from_stored(importance.as_deref()),
         banner: banner.as_deref().and_then(AnnouncementBanner::parse),
+        share_in_main,
     })
 }
 
@@ -203,11 +213,13 @@ mod tests {
             draft,
             subject: Some("Release plan".to_owned()),
             mentions: vec![MentionInput::user("user-1", "Ada Lovelace")],
-            reply: Some(ReplyPreview {
-                message_id: "message-1".to_owned(),
-                author: "Grace".to_owned(),
-                excerpt: "earlier".to_owned(),
-            }),
+            replies: ["message-1", "message-2"]
+                .map(|id| ReplyPreview {
+                    message_id: id.to_owned(),
+                    author: "Grace".to_owned(),
+                    excerpt: "earlier".to_owned(),
+                })
+                .to_vec(),
             edit: None,
             images: vec![
                 OutgoingImage::Inline(InlineImage {
@@ -247,6 +259,7 @@ mod tests {
                 title: "Ship it".to_owned(),
                 background: teams_core::BannerBackground::Color("rose".to_owned()),
             }),
+            share_in_main: false,
         }
     }
 
@@ -267,7 +280,7 @@ mod tests {
         assert!(restored.draft.to_html().contains("<b>"));
         assert_eq!(restored.subject, original.subject);
         assert_eq!(restored.mentions, original.mentions);
-        assert_eq!(restored.reply, original.reply);
+        assert_eq!(restored.replies, original.replies);
         assert_eq!(restored.images, original.images);
         assert_eq!(restored.files, original.files);
         assert_eq!(restored.link_preview, original.link_preview);
@@ -290,6 +303,26 @@ mod tests {
             decode(&plain.payload, &plain.images).unwrap().importance,
             MessageImportance::Normal
         );
+    }
+
+    #[test]
+    fn a_reply_to_thread_and_chat_stays_one_in_the_outbox() {
+        let shares = |outgoing: &Outgoing, drop_key: bool| {
+            let mut payload: serde_json::Value =
+                serde_json::from_str(&encode(outgoing).unwrap().payload).unwrap();
+            if drop_key {
+                payload.as_object_mut().unwrap().remove("share_in_main");
+            }
+            let decoded = decode(&payload.to_string(), &[]).unwrap();
+            decoded.extras().share_in_main
+        };
+        let both = Outgoing {
+            share_in_main: true,
+            ..outgoing()
+        };
+        assert!(shares(&both, false));
+        assert!(!shares(&outgoing(), false));
+        assert!(!shares(&both, true), "stored by an older version");
     }
 
     #[test]

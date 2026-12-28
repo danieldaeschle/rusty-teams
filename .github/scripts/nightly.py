@@ -58,9 +58,31 @@ def delete_nightly(repository: str, tag: str) -> None:
     try:
         release = json.loads(gh_api("GET", f"repos/{repository}/releases/tags/{urllib.parse.quote(tag)}"))
         gh_api("DELETE", f"repos/{repository}/releases/{release['id']}")
-    except subprocess.CalledProcessError:
-        pass
+    except subprocess.CalledProcessError as error:
+        # Only a missing release (HTTP 404) may be skipped. Any other failure stops the
+        # run before the tag is deleted: previously a transient error silently deleted
+        # the tag while its release stayed orphaned, and no later run ever retried it.
+        # Now the run fails loudly and the tag stays for a person to clean up.
+        if "HTTP 404" not in (error.stderr or ""):
+            raise
     run("git", "push", "--delete", "origin", tag)
+
+
+def prune_stale(repository: str, tags: list[str], protect: frozenset[str] = frozenset()) -> None:
+    """Delete the nightlies beyond the newest KEEP_NIGHTLIES, oldest first.
+
+    Called on every main() invocation that gets this far, including the
+    unchanged-HEAD one, so a cleanup that failed in a previous run is retried
+    instead of being forgotten. Tags in `protect` are never deleted: on the
+    unchanged-HEAD path they are the tags whose build run was just confirmed,
+    and deleting one would make the next run dispatch a duplicate build for
+    the same HEAD. A failure raises and fails the workflow run loudly; the
+    next scheduled run tries again.
+    """
+    for stale in stale_nightlies(tags):
+        if stale not in protect:
+            delete_nightly(repository, stale)
+            print(f"deleted {stale}")
 
 
 def main() -> int:
@@ -71,7 +93,10 @@ def main() -> int:
         for tag in existing:
             if has_build_run(repository, tag, sha):
                 print(f"main has not moved; found a {BUILD_WORKFLOW} run for {tag}")
+                prune_stale(repository, run("git", "tag", "--list", "v*").split(), protect=frozenset(existing))
                 return 0
+        # No build run for any tag at HEAD: manual recovery. Deliberately no
+        # pruning here; leave every tag and release untouched for the operator.
         tag = max(existing, key=lambda tag: tag.rsplit(".", 1)[1])
         print(f"No {BUILD_WORKFLOW} run found for nightly tag {tag}.", file=sys.stderr)
         print(
@@ -87,9 +112,7 @@ def main() -> int:
     # A tag pushed with the workflow token starts no workflow; a dispatch does.
     run("gh", "workflow", "run", BUILD_WORKFLOW, "--ref", tag)
     print(f"started {BUILD_WORKFLOW} for {tag}")
-    for stale in stale_nightlies(tags + [tag]):
-        delete_nightly(repository, stale)
-        print(f"deleted {stale}")
+    prune_stale(repository, tags + [tag])
     return 0
 
 

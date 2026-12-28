@@ -158,6 +158,11 @@ impl RoomField {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn checked_window(&self) -> Option<MeetingWindow> {
+        self.window
+    }
+
     /// The time the rooms are checked for; `None` while the form has no valid one.
     pub fn set_window(&mut self, window: Option<MeetingWindow>, cx: &mut Context<Self>) {
         if self.window != window {

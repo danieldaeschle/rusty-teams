@@ -7,12 +7,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
+use super::announcement_banner::announcement_banner;
 use super::attachments::{
-    FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
+    FileActions, ImageActions, attachments_view, message_body_with_table_layouts, table_image_width,
 };
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
+use super::jump_highlight::{JumpHighlight, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
@@ -31,7 +33,7 @@ use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::{Block, table_preferred_width};
+use crate::render::{Block, TableLayout, measure_table};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
@@ -71,6 +73,9 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const SUBJECT_TAG: &str = "message-subject";
+/// Teams draws the title of a post in a bubble larger than its text.
+const BUBBLE_SUBJECT_SIZE: f32 = 18.;
 pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
@@ -90,6 +95,7 @@ const META_RIGHT_INSET: f32 = 8.;
 const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
+pub const REMINDER_MARK_TAG: &str = "message-reminder-mark";
 const FORWARDED_SIZE: f32 = 11.;
 const MENTION_MARK_SIZE: f32 = 16.;
 const MENTION_MARK_GAP: f32 = 6.;
@@ -103,10 +109,6 @@ pub(super) const BUBBLE_PADDING_X: f32 = 12.;
 const TIME_ROOM_WIDTH: f32 = 3.3;
 const PULSE_PERIOD: Duration = Duration::from_millis(1600);
 const RECEIPT_FADE_PERIOD: Duration = Duration::from_millis(600);
-pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
-const HIGHLIGHT_FADE_IN: f32 = 0.1;
-const HIGHLIGHT_FADE_OUT: f32 = 0.4;
-const HIGHLIGHT_TINT: f32 = 0.3;
 const SKELETON_LINE_HEIGHT: f32 = 20.;
 pub const SELECT_BOX_SIZE: f32 = 16.;
 pub const SELECT_GAP: f32 = 12.;
@@ -146,8 +148,11 @@ pub struct RowActions {
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
     pub open_image: Option<ImageActions>,
-    pub highlighted: bool,
+    pub voice: Vec<AnyElement>,
+    pub highlight: Option<JumpHighlight>,
     pub saved: bool,
+    /// When a local reminder is set: the tooltip of its clock mark.
+    pub reminder: Option<SharedString>,
     pub pinned: bool,
     pub translation: Option<TranslationActions>,
     pub timeline: TimelineBounds,
@@ -158,6 +163,8 @@ pub struct RowActions {
     pub compact: bool,
     pub status_icons: StatusIcons,
     pub appear: Option<Appear>,
+    /// A line under the name of the author, above the bubble: "Replied in thread".
+    pub under_author: Option<AnyElement>,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -344,34 +351,45 @@ fn bubble_max_width(
     compact: bool,
     directory: &Directory,
     cx: &App,
-) -> Length {
-    let image_width = |url: &str| {
-        table_image_width(
-            url,
-            &row.images,
-            &row.local_images,
-            &row.sent_previews,
-            directory,
-        )
-    };
-    let table_width = row
+) -> (Length, Vec<Option<TableLayout>>) {
+    let has_table = row
         .blocks
         .iter()
-        .filter_map(|block| match block {
-            Block::Table { header, rows } => {
-                Some(table_preferred_width(*header, rows, cx, &image_width))
-            }
-            _ => None,
-        })
-        .reduce(f32::max);
+        .any(|block| matches!(block, Block::Table { .. }));
     let Some(bounds) = timeline.get() else {
-        let ratio = if table_width.is_some() {
+        let ratio = if has_table {
             TABLE_WIDTH_RATIO
         } else {
             MAX_WIDTH_RATIO
         };
-        return relative(ratio).into();
+        return (relative(ratio).into(), Vec::new());
     };
+    let mut table_layouts = Vec::new();
+    let mut table_width: Option<f32> = None;
+    if has_table {
+        let image_width = |url: &str| {
+            table_image_width(
+                url,
+                &row.images,
+                &row.local_images,
+                &row.sent_previews,
+                directory,
+            )
+        };
+        table_layouts = row
+            .blocks
+            .iter()
+            .map(|block| match block {
+                Block::Table { header, rows } => {
+                    let layout = measure_table(*header, rows, cx, &image_width);
+                    let preferred = layout.preferred_width();
+                    table_width = Some(table_width.map_or(preferred, |max| max.max(preferred)));
+                    Some(layout)
+                }
+                _ => None,
+            })
+            .collect();
+    }
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
     let mut width = row_width * MAX_WIDTH_RATIO;
@@ -386,7 +404,10 @@ fn bubble_max_width(
     } else {
         0.
     };
-    px((bubble_width + mark_width).min(row_width)).into()
+    (
+        px((bubble_width + mark_width).min(row_width)).into(),
+        table_layouts,
+    )
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -402,7 +423,8 @@ fn bubble(
     index: usize,
     own: bool,
     directory: &Directory,
-    extras: BubbleExtras,
+    table_layouts: &[Option<TableLayout>],
+    mut extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
     let right_aligned = is_right_aligned(own, extras.compact);
@@ -421,11 +443,7 @@ fn bubble(
             element.debug_selector(|| tag.into())
         })
         .when(jumbo.is_none(), |element| {
-            element
-                .rounded_tl(px(corners.top_left))
-                .rounded_tr(px(corners.top_right))
-                .rounded_br(px(corners.bottom_right))
-                .rounded_bl(px(corners.bottom_left))
+            rounded(element, corners)
                 .px(px(BUBBLE_PADDING_X))
                 .py(px(bubble_padding_y(extras.compact)))
         })
@@ -463,13 +481,26 @@ fn bubble(
                 },
             )
         });
-    element = element.when(extras.highlighted, |bubble| {
-        bubble.child(jump_highlight(&row.key, corners))
+    element = element.when_some(extras.highlight, |bubble, highlight| {
+        bubble.child(jump_tint(rounded(div(), corners), highlight, cx))
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
+    let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
-    content = content.children(importance_header(row, extras.compact));
+    content = content.children(importance_header(row.importance, extras.compact));
+    content = content.children(
+        row.banner
+            .as_ref()
+            .filter(|_| !row.deleted)
+            .map(|banner| announcement_banner(banner, directory)),
+    );
+    content = content.children(
+        row.subject
+            .clone()
+            .filter(|_| !row.deleted)
+            .map(|subject| subject_heading(subject, BUBBLE_SUBJECT_SIZE)),
+    );
     if row.forwarded {
         content = content.child(forwarded_header());
     }
@@ -495,6 +526,7 @@ fn bubble(
         cx,
     );
     let trailing_content = attachments.is_some()
+        || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
         || !cards.is_empty();
@@ -502,7 +534,7 @@ fn bubble(
         && !trailing_content
         && jumbo.is_none()
         && row.blocks.last().is_some_and(Block::has_trailing_inline))
-    .then(|| meta_room(row, own, saved));
+    .then(|| meta_room(row, own, saved, reminder.is_some()));
     let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
@@ -510,7 +542,7 @@ fn bubble(
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
-        content = content.children(message_body_with_trailing_room(
+        content = content.children(message_body_with_table_layouts(
             &row.blocks,
             &row.images,
             &row.local_images,
@@ -518,12 +550,14 @@ fn bubble(
             &format!("message-{index}"),
             own,
             trailing_room,
+            table_layouts,
             directory,
             extras.open_image.as_ref(),
             cx,
         ));
     }
     content = content.children(attachments);
+    content = content.children(std::mem::take(&mut extras.voice));
     content = content.children(
         row.meeting_link
             .clone()
@@ -562,15 +596,27 @@ fn bubble(
                     h_flex()
                         .flex_none()
                         .mb(px(META_BOTTOM_INSET - bubble_padding_y(extras.compact)))
-                        .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+                        .child(bubble_meta(
+                            row,
+                            index,
+                            own,
+                            saved,
+                            reminder,
+                            extras.status_icons,
+                        )),
                     jumbo.is_some(),
                 )),
         );
     } else if !meta_inline {
         content = content.child(shifted_right(
-            h_flex()
-                .justify_end()
-                .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+            h_flex().justify_end().child(bubble_meta(
+                row,
+                index,
+                own,
+                saved,
+                reminder,
+                extras.status_icons,
+            )),
             jumbo.is_some(),
         ));
     }
@@ -582,8 +628,14 @@ fn bubble(
         } else {
             placed.right(px(META_RIGHT_INSET))
         };
-        element =
-            element.child(placed.child(bubble_meta(row, index, own, saved, extras.status_icons)));
+        element = element.child(placed.child(bubble_meta(
+            row,
+            index,
+            own,
+            saved,
+            reminder,
+            extras.status_icons,
+        )));
     }
     let toolbar_overflow = if right_aligned {
         ToolbarOverflow::Left
@@ -618,24 +670,35 @@ struct BubbleExtras {
     controls: Option<ReactionControls>,
     files: Option<FileActions>,
     open_image: Option<ImageActions>,
+    voice: Vec<AnyElement>,
     saved: bool,
+    reminder: Option<SharedString>,
     translation: Option<TranslationActions>,
     timeline: TimelineBounds,
     agent_run: Option<AgentRun>,
     reaction_proposal: Option<ReactionPill>,
     undo_delete: SharedRowAction,
     compact: bool,
-    highlighted: bool,
+    highlight: Option<JumpHighlight>,
     status_icons: StatusIcons,
+    under_author: Option<AnyElement>,
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
-    run.map(|run| div().py(px(2.)).child(run_chip(&run, theme::row_hover())))
+    run.map(|run| {
+        div()
+            .max_w_full()
+            .py(px(2.))
+            .child(run_chip(&run, theme::row_hover()))
+    })
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
-pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> {
-    let label = importance_label(row.importance)?;
+pub(super) fn importance_header(
+    importance: store::MessageImportance,
+    compact: bool,
+) -> Option<Div> {
+    let label = importance_label(importance)?;
     Some(
         div()
             .debug_selector(|| IMPORTANCE_LABEL_TAG.into())
@@ -649,6 +712,16 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// The title of a channel post, bold above its text.
+pub(super) fn subject_heading(subject: String, size: f32) -> Div {
+    div()
+        .debug_selector(|| SUBJECT_TAG.into())
+        .text_size(px(size))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::text())
+        .child(subject)
 }
 
 /// Teams: a red @ beside a message that mentions the signed-in user.
@@ -706,11 +779,28 @@ fn shifted_right(meta: Div, jumbo: bool) -> Div {
     }
 }
 
+/// Teams: an alarm clock beside the time of a message with a reminder; hovering shows when it is due.
+pub(super) fn reminder_mark(
+    key: &str,
+    label: SharedString,
+    size: f32,
+    color: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("{key}-reminder").into()))
+        .debug_selector(|| REMINDER_MARK_TAG.into())
+        .child(symbol("alarm", size, color))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+}
+
 fn bubble_meta(
     row: &MessageRow,
     index: usize,
     own: bool,
     saved: bool,
+    reminder: Option<&SharedString>,
     status_icons: StatusIcons,
 ) -> Div {
     let tint = if own {
@@ -733,6 +823,14 @@ fn bubble_meta(
             meta.child(icon(
                 IconName::Bookmark,
                 SAVED_MARK_SIZE,
+                theme::accent_text(),
+            ))
+        })
+        .when_some(reminder.cloned(), |meta, label| {
+            meta.child(reminder_mark(
+                &row.key,
+                label,
+                SAVED_MARK_SIZE + 1.,
                 theme::accent_text(),
             ))
         })
@@ -759,38 +857,25 @@ fn bubble_meta(
         })
 }
 
+const PULSE_FPS: f32 = 12.;
+
 fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> AnimationElement<E> {
     element.with_animation(
         id,
         Animation::new(PULSE_PERIOD)
             .repeat_synced()
+            .with_max_fps(PULSE_FPS)
             .with_easing(pulsating_between(0.35, 1.)),
         |element, opacity| element.opacity(opacity),
     )
 }
 
-/// Keyed by the message: its row number changes when older messages load above it, and the fade
-/// would start again.
-pub(super) fn jump_highlight(key: &str, corners: Corners) -> AnimationElement<Div> {
-    div()
-        .absolute()
-        .inset_0()
+fn rounded<E: Styled>(element: E, corners: Corners) -> E {
+    element
         .rounded_tl(px(corners.top_left))
         .rounded_tr(px(corners.top_right))
         .rounded_br(px(corners.bottom_right))
         .rounded_bl(px(corners.bottom_left))
-        .bg(theme::accent().opacity(HIGHLIGHT_TINT))
-        .with_animation(
-            SharedString::from(format!("jump-highlight/{key}")),
-            Animation::new(JUMP_HIGHLIGHT_PERIOD),
-            |highlight, delta| highlight.opacity(highlight_opacity(delta)),
-        )
-}
-
-fn highlight_opacity(delta: f32) -> f32 {
-    let fade_in = (delta / HIGHLIGHT_FADE_IN).min(1.);
-    let fade_out = ((1. - delta) / HIGHLIGHT_FADE_OUT).min(1.);
-    ease_in_out(fade_in.min(fade_out))
 }
 
 fn receipt_symbol(receipt: Receipt, status_icons: StatusIcons) -> Option<&'static str> {
@@ -860,10 +945,13 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
         .into_any_element()
 }
 
-fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
+fn meta_room(row: &MessageRow, own: bool, saved: bool, reminder: bool) -> usize {
     let mut width = 12. + row.time.chars().count() as f32 * 6.;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
+    }
+    if reminder {
+        width += SAVED_MARK_SIZE + 5.;
     }
     if row.edited {
         width += 56.;
@@ -952,6 +1040,17 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
     row.author.clone()
 }
 
+fn group_day(row: &MessageRow) -> Option<Div> {
+    let day = row.group_day.clone().filter(|_| !row.series.has_prev)?;
+    Some(
+        div()
+            .flex_none()
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted())
+            .child(day),
+    )
+}
+
 fn left_row(
     row: &MessageRow,
     index: usize,
@@ -966,38 +1065,46 @@ fn left_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let first = !row.series.has_prev;
     let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
+    let (max_width, table_layouts) = bubble_max_width(
+        row,
+        &extras.timeline,
+        AVATAR_SIZE + AVATAR_GAP,
+        extras.compact,
+        directory,
+        cx,
+    );
     let mut column = v_flex()
         .gap(px(if extras.compact { 1. } else { 2. }))
         .flex_1()
         .min_w_0()
-        .max_w(bubble_max_width(
-            row,
-            &extras.timeline,
-            AVATAR_SIZE + AVATAR_GAP,
-            extras.compact,
-            directory,
-            cx,
-        ))
+        .max_w(max_width)
         .items_start();
     if first {
         column = column.child(
-            h_flex().gap(px(8.)).items_baseline().pl(px(2.)).child(
-                opens_profile(
-                    div().id(ElementId::Name(format!("author-{index}").into())),
-                    profile_user,
+            h_flex()
+                .gap(px(8.))
+                .items_baseline()
+                .pl(px(2.))
+                .child(
+                    opens_profile(
+                        div().id(ElementId::Name(format!("author-{index}").into())),
+                        profile_user,
+                    )
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_soft())
+                    .child(author.clone()),
                 )
-                .text_size(theme::text_small())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text_soft())
-                .child(author.clone()),
-            ),
+                .children(group_day(row)),
         );
     }
+    column = column.children(under_author);
     let compact = extras.compact;
-    let bubble = bubble(row, index, own, directory, extras, cx);
+    let bubble = bubble(row, index, own, directory, &table_layouts, extras, cx);
     column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
@@ -1006,7 +1113,7 @@ fn left_row(
         column = column.child(note);
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
-        bot_avatar(bot, AVATAR_SIZE)
+        bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
@@ -1050,22 +1157,23 @@ fn own_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
-    column = column.child(
-        h_flex().w_full().justify_end().child(
-            div()
-                .min_w_0()
-                .max_w(bubble_max_width(
-                    row,
-                    &extras.timeline,
-                    0.,
-                    extras.compact,
-                    directory,
-                    cx,
-                ))
-                .child(bubble(row, index, true, directory, extras, cx)),
-        ),
-    );
+    column = column.children(group_day(row));
+    column = column.children(under_author);
+    let (max_width, table_layouts) =
+        bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
+    column = column.child(h_flex().w_full().justify_end().child(
+        div().min_w_0().max_w(max_width).child(bubble(
+            row,
+            index,
+            true,
+            directory,
+            &table_layouts,
+            extras,
+            cx,
+        )),
+    ));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
@@ -1112,8 +1220,10 @@ pub fn render_message_row(
         add_reaction: _,
         files,
         open_image,
-        highlighted,
+        voice,
+        highlight,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,
@@ -1124,7 +1234,9 @@ pub fn render_message_row(
         compact,
         status_icons,
         appear: entering,
+        under_author,
     } = actions;
+    let highlighted = highlight.is_some();
     let extras = BubbleExtras {
         hover: hovered,
         menu,
@@ -1133,15 +1245,18 @@ pub fn render_message_row(
         controls: reaction_controls,
         files,
         open_image,
+        voice,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,
         reaction_proposal,
         undo_delete,
         compact,
-        highlighted,
+        highlight,
         status_icons,
+        under_author,
     };
     let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
@@ -1226,19 +1341,6 @@ pub fn select_box(checked: bool, blocked: bool, index: usize) -> Div {
             }
         })
         .when(blocked, |element| element.opacity(SELECT_BLOCKED_OPACITY))
-}
-
-#[cfg(test)]
-mod highlight_tests {
-    use super::highlight_opacity;
-
-    #[test]
-    fn jump_highlight_fades_in_holds_and_fades_out() {
-        assert_eq!(highlight_opacity(0.), 0.);
-        assert_eq!(highlight_opacity(0.5), 1.);
-        assert!(highlight_opacity(0.8) < 1.);
-        assert!(highlight_opacity(0.99) < 0.05);
-    }
 }
 
 #[cfg(test)]
@@ -1329,6 +1431,7 @@ mod density_tests {
             series: Series::default(),
             time: "09:00".to_owned(),
             day_header: None,
+            group_day: None,
             blocks: Vec::new(),
             mentions_me: false,
             jumbo: None,
@@ -1339,6 +1442,9 @@ mod density_tests {
             local_images: Vec::new(),
             sent_previews: Vec::new(),
             files: Vec::new(),
+            voice_notes: Vec::new(),
+            thread: None,
+            replied_in: None,
             link_preview: None,
             meeting_link: None,
             adaptive_cards: Vec::new(),

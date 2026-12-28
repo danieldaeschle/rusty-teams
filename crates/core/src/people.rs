@@ -251,6 +251,10 @@ impl DirectoryCache {
     }
 }
 
+fn graph_tag_id(tenant_id: &str, team_id: &str, tag_id: &str) -> String {
+    STANDARD.encode(format!("{tenant_id}##{team_id}##{tag_id}"))
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
@@ -289,7 +293,7 @@ impl<R: Remote> SyncEngine<R> {
                 Ok(cards
                     .into_iter()
                     .map(|card| Tag {
-                        id: STANDARD.encode(format!("{tenant}##{team_id}##{}", card.tag_id)),
+                        id: graph_tag_id(&tenant, team_id, &card.tag_id),
                         display_name: card.tag_name,
                         member_count: card.member_count,
                     })
@@ -723,6 +727,18 @@ impl<R: Remote> SyncEngine<R> {
             && self.read_chat_apps(chat_id).await
     }
 
+    /// The `@` picker offers a removed agent no longer, and asks for the apps of the chat anew.
+    pub(crate) fn forget_chat_app(&self, chat_id: &str, bot_id: &str) {
+        locked(&self.chat_apps_due).remove(chat_id);
+        if let Some(apps) = locked(&self.chat_apps).get_mut(chat_id) {
+            apps.retain(|app| {
+                !app.bot_ids
+                    .iter()
+                    .any(|known| bare_bot_id(known).eq_ignore_ascii_case(bare_bot_id(bot_id)))
+            });
+        }
+    }
+
     /// A failed or slow lookup keeps the last known list and is tried again sooner. True when the list changed.
     async fn read_chat_apps(&self, chat_id: &str) -> bool {
         let slot = locked(&self.chat_apps_due)
@@ -833,6 +849,33 @@ impl<R: Remote> SyncEngine<R> {
         Ok(mentions)
     }
 
+    /// The way back: a scheduled post that is sent at once goes to Graph.
+    pub async fn with_graph_ids(
+        &self,
+        conversation_id: &str,
+        mentions: &[MentionInput],
+    ) -> Result<Vec<MentionInput>> {
+        let mut mentions = mentions.to_vec();
+        let Some(channel) = self.store.channel(conversation_id)? else {
+            return Ok(mentions);
+        };
+        for mention in &mut mentions {
+            match &mut mention.target {
+                MentionTarget::Team { team_id } if team_id.starts_with("19:") => {
+                    *team_id = channel.team_id.clone();
+                }
+                MentionTarget::Tag { tag_id }
+                    if crate::teams_quote::chatsvc_tag_id(tag_id).is_none() =>
+                {
+                    let tenant = self.my_tenant_id().await?;
+                    *tag_id = graph_tag_id(&tenant, &channel.team_id, tag_id);
+                }
+                _ => {}
+            }
+        }
+        Ok(mentions)
+    }
+
     fn local_people(&self, conversation_id: &str) -> Result<Vec<PersonCandidate>> {
         let member = |user_id: &str, display_name: &str| PersonCandidate {
             user_id: user_id.to_owned(),
@@ -842,9 +885,8 @@ impl<R: Remote> SyncEngine<R> {
             source: PersonSource::Member,
         };
         if let Some(chat) = self.store.chat(conversation_id)? {
-            let mut people: Vec<PersonCandidate> = chat
-                .members
-                .iter()
+            let mut people: Vec<PersonCandidate> = (chat.members.iter())
+                .chain(&chat.bots)
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
             let unnamed = |person: &PersonCandidate| {
@@ -994,7 +1036,7 @@ fn bot_candidate(app: &ChatApp) -> Option<MentionCandidate> {
         app_id: app.app_id.clone(),
         name: app.name.clone(),
         description: app.short_description.clone(),
-        icon_url: app.small_image_url.clone(),
+        icon_url: app.icon_url.clone(),
     })
 }
 
@@ -1083,6 +1125,10 @@ fn match_tier(candidate: &MentionCandidate, query: &str) -> Option<u8> {
         Some(mail) if mail.contains(query) => Some(4),
         _ => (person.source != PersonSource::Member).then_some(DIRECTORY_MATCH_TIER),
     }
+}
+
+fn bare_bot_id(id: &str) -> &str {
+    id.strip_prefix("28:").unwrap_or(id)
 }
 
 #[cfg(test)]

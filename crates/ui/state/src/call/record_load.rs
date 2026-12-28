@@ -10,10 +10,12 @@ impl AppState {
         };
         let read = runtime::spawn(async move { engine.recording_policy().await.ok() });
         cx.spawn(async move |this, cx| {
-            let Some(policy) = read.await.ok().flatten() else {
-                return;
-            };
+            let policy = read.await.ok().flatten();
             this.update(cx, |state, _| {
+                let Some(policy) = policy else {
+                    state.account_settings_failed = true;
+                    return;
+                };
                 state.recording_policy = policy;
                 if let Some(call) = state.call.as_mut() {
                     call.model.recording_policy = policy;

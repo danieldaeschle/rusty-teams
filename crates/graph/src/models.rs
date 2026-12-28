@@ -30,9 +30,17 @@ pub struct Member {
 
 impl Member {
     pub fn is_owner(&self) -> bool {
+        self.has_role("owner")
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.has_role("guest")
+    }
+
+    fn has_role(&self, wanted: &str) -> bool {
         self.roles
             .iter()
-            .any(|role| role.eq_ignore_ascii_case("owner"))
+            .any(|role| role.eq_ignore_ascii_case(wanted))
     }
 
     pub fn name(&self) -> &str {
@@ -134,6 +142,9 @@ pub struct Mention {
     pub id: Option<i64>,
     pub mention_text: Option<String>,
     pub mentioned: Option<Sender>,
+    /// Ours, not Graph's: contact info of a person, who is not notified.
+    #[serde(default)]
+    pub shared_contact: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -160,6 +171,10 @@ pub struct Message {
     pub mentions: Vec<Mention>,
     #[serde(default)]
     pub replies: Vec<Message>,
+    /// A reply that was sent to the chat as well as to its thread. Graph does not say it; the
+    /// chat service does.
+    #[serde(default)]
+    pub shared_in_main: bool,
 }
 
 impl Message {
@@ -185,6 +200,10 @@ pub struct Chat {
     pub last_updated_date_time: Option<DateTime<Utc>>,
     #[serde(default)]
     pub members: Vec<Member>,
+    /// Agents and bots in the chat, beside the people in `members`. Graph does
+    /// not send this; the chat service roster fills it.
+    #[serde(default)]
+    pub bots: Vec<Member>,
     pub last_message_preview: Option<Message>,
     pub viewpoint: Option<ChatViewpoint>,
     #[serde(default)]
@@ -195,6 +214,9 @@ pub struct Chat {
     /// Whether the source says if the chat has a picture: `false` keeps the one stored before.
     #[serde(default)]
     pub picture_known: bool,
+    /// Whether messages have threads here; only the chat service says so.
+    #[serde(default)]
+    pub threaded: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -216,6 +238,15 @@ impl Chat {
             .members
             .iter()
             .filter(|member| member.user_id.as_deref() != Some(my_user_id))
+            // A bot in a group chat does not name it; a 1:1 bot chat keeps its name.
+            .filter(|member| {
+                self.chat_type.eq_ignore_ascii_case("oneOnOne")
+                    || !member
+                        .user_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("28:"))
+            })
+            .chain(self.named_partner_bots())
             .map(Member::name)
             .collect();
         if names.is_empty() {
@@ -225,6 +256,16 @@ impl Chat {
         } else {
             names.join(", ")
         }
+    }
+
+    /// The bot a 1:1 chat is with, when only `bots` lists it and its name is known.
+    pub fn named_partner_bots(&self) -> impl Iterator<Item = &Member> {
+        let one_on_one = self.chat_type.eq_ignore_ascii_case("oneOnOne");
+        self.bots.iter().filter(move |bot| {
+            one_on_one
+                && (bot.display_name.as_deref()).is_some_and(|name| !name.trim().is_empty())
+                && !(self.members.iter()).any(|member| member.user_id == bot.user_id)
+        })
     }
 
     /// The other side of a 1:1 chat that Graph lists without a member, such as a bot, read from the `19:{a}_{b}@unq.gbl.spaces` id.

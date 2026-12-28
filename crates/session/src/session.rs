@@ -33,6 +33,9 @@ pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {
 pub(crate) const NOT_GRANTED_PREFIX: &str = "the app is not granted";
 const MAX_DOWNLOAD_BYTES: u64 = 60 * 1024 * 1024;
 const DEFAULT_CONCURRENCY: usize = 6;
+/// How long a call waits for the app tab to finish loading. The network decides that, not the browser.
+const LOADING_DOCUMENT_LIMIT: Duration = Duration::from_secs(10);
+const LOADING_DOCUMENT_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -116,11 +119,34 @@ impl SessionLifetime {
     }
 }
 
+/// Non-owning publication check for already verified local operations.
+/// No transport, account or access token is retained by this guard.
+pub struct SessionEpochGuard {
+    epoch: Weak<AtomicU64>,
+    revoked: Weak<AtomicBool>,
+    expected_epoch: u64,
+}
+
+impl SessionEpochGuard {
+    pub fn is_current(&self) -> bool {
+        self.epoch
+            .upgrade()
+            .is_some_and(|epoch| epoch.load(Ordering::Acquire) == self.expected_epoch)
+            && self
+                .revoked
+                .upgrade()
+                .is_some_and(|revoked| !revoked.load(Ordering::SeqCst))
+    }
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
     pub(crate) config: SessionConfig,
     tabs: Arc<HashMap<App, Mutex<Option<TabControl>>>>,
+    /// Held by a write until it left, also while it waits for the tab to load: a later one must
+    /// not overtake it.
+    writes: Arc<Mutex<()>>,
     /// How many batches currently retry a 401 and need a forced token refresh.
     force_refresh: Arc<AtomicUsize>,
     /// Scope -> end of the cooldown after a token wait that found nothing.
@@ -162,6 +188,7 @@ impl Session {
             tenant: None,
             transport,
             tabs: Self::page_connections(&config),
+            writes: Arc::default(),
             config,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
@@ -205,6 +232,7 @@ impl Session {
     pub fn with_independent_page_queue(&self) -> Session {
         Session {
             tabs: Self::page_connections(&self.config),
+            writes: Arc::default(),
             ..self.clone()
         }
     }
@@ -234,10 +262,102 @@ impl Session {
         self.native.is_some()
     }
 
+    /// Open a strict direct Graph v1.0 content response in this original
+    /// session. Caller must first verify exact drive/item identity and size.
+    /// No redirect/fallback or alternate audience; older tenant behavior
+    /// fails closed rather than forwarding a bearer to a signed URL.
+    pub async fn open_library_content_once(
+        &self,
+        expected_key: (u64, u64),
+        drive: &str,
+        item: &str,
+        expected_size: u64,
+        stopped: &AtomicBool,
+    ) -> std::result::Result<crate::GraphContentRead, crate::GraphContentError> {
+        use crate::strict_content::{self, GraphContentError};
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        if !strict_content::path_id(drive)
+            || !strict_content::path_id(item)
+            || expected_size > strict_content::MAX_CONTENT_BYTES
+        {
+            return Err(GraphContentError::InvalidRequest);
+        }
+        let native = self.native.as_ref().ok_or(GraphContentError::Unavailable)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(GraphContentError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(GraphContentError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) = native.token(self, &scope, false).await else {
+            return Err(GraphContentError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        strict_content::open(
+            client,
+            self,
+            expected_key,
+            drive,
+            item,
+            expected_size,
+            &token,
+            stopped,
+        )
+        .await
+    }
+
+    /// Open a direct Graph body, with the documented fresh metadata fallback
+    /// only for an authenticated 302. No redirection Location is used. The
+    /// immutable verified file identity is checked again for the fallback.
+    pub async fn open_verified_library_content_once(
+        &self,
+        expected_key: (u64, u64),
+        file: &crate::VerifiedLibraryFile<'_>,
+        stopped: &AtomicBool,
+    ) -> std::result::Result<crate::GraphContentRead, crate::GraphContentError> {
+        use crate::strict_content::{self, GraphContentError};
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        if !file.valid() {
+            return Err(GraphContentError::InvalidRequest);
+        }
+        let native = self.native.as_ref().ok_or(GraphContentError::Unavailable)?;
+        if native.is_down(crate::scope::GRAPH) {
+            return Err(GraphContentError::Unavailable);
+        }
+        let client = strict_content::client().ok_or(GraphContentError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let Some((_, token)) = native.token(self, &scope, false).await else {
+            return Err(GraphContentError::Unavailable);
+        };
+        if !strict_content::current(self, expected_key, stopped) {
+            return Err(GraphContentError::Stopped);
+        }
+        strict_content::open_verified(client, self, expected_key, file, &token, stopped).await
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
         (self.cache_id, self.cache_epoch.load(Ordering::Acquire))
+    }
+
+    /// Observe the exact current session epoch without retaining the session
+    /// or its credentials. The caller must separately check its operation
+    /// deadline and user-visible context.
+    pub fn epoch_guard(&self, expected: (u64, u64)) -> Option<SessionEpochGuard> {
+        if self.cache_key() != expected || self.is_revoked() {
+            return None;
+        }
+        Some(SessionEpochGuard {
+            epoch: Arc::downgrade(&self.cache_epoch),
+            revoked: Arc::downgrade(&self.revoked),
+            expected_epoch: expected.1,
+        })
     }
 
     /// Ends with the last clone of this session, so a cache can drop what it holds for it.
@@ -294,6 +414,7 @@ impl Session {
         scope: &Scope,
         trace: Option<&RequestTrace>,
     ) -> Result<Vec<ApiResponse>> {
+        self.ensure_live()?;
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
         let mut pending: Vec<usize> = Vec::with_capacity(requests.len());
         for (index, request) in requests.iter().enumerate() {
@@ -494,6 +615,7 @@ impl Session {
         requests: &[&Request],
         scope: &Scope,
     ) -> Result<(Vec<ApiResponse>, Path)> {
+        self.ensure_live()?;
         if let Some(native) = &self.native
             && !requests.iter().any(|request| native.is_down(&request.url))
             && let Some(mut results) = native
@@ -539,8 +661,9 @@ impl Session {
             )));
         }
         // A consumer account refusal is permanent. Reloading the tab would spin the sign-in page.
+        // Neither does a reload sign in the account the cache belongs to.
         if let Some(reason) = &search.refresh_error
-            && crate::is_consumer_token_refused(reason)
+            && (crate::is_consumer_token_refused(reason) || crate::error::is_other_account(reason))
         {
             return Err(Error::NoFreshToken {
                 scope: scope.to_string(),
@@ -679,6 +802,7 @@ impl Session {
         scope: &Scope,
         search: &mut TokenSearch,
     ) -> Result<Option<Vec<ApiResponse>>> {
+        self.ensure_live()?;
         let payload = self.payload(requests, scope);
         let expression = format!("({})({payload})", FETCH_SCRIPT.as_str());
         let has_write = requests.iter().any(|request| request.method != Method::Get);
@@ -693,6 +817,7 @@ impl Session {
                     if has_write {
                         return Err(error);
                     }
+                    self.ensure_live()?;
                     continue;
                 }
             };
@@ -736,6 +861,7 @@ impl Session {
             "maxBytes": MAX_DOWNLOAD_BYTES,
             "forceRefresh": self.force_refresh.load(Ordering::SeqCst) > 0,
             "tenant": self.tenant(),
+            "expectedUser": self.transport.expected_user(),
         })
         .to_string()
     }
@@ -830,7 +956,48 @@ impl Session {
             .await
     }
 
+    /// A browser that just started lists the tab under its Teams URL while the tab still holds
+    /// `about:blank`, which has no storage access. The script fails there before it sends
+    /// anything, so a write is safe to run again too.
     pub(crate) async fn evaluate_in_allowing_with_reason(
+        &self,
+        app: App,
+        expression: &str,
+        extra: Duration,
+        has_write: bool,
+        reason: CallReason,
+    ) -> Result<Option<Value>> {
+        let deadline = Instant::now() + LOADING_DOCUMENT_LIMIT;
+        let _turn = if has_write {
+            Some(self.writes.lock().await)
+        } else {
+            None
+        };
+        loop {
+            let outcome = self
+                .evaluate_once(app, expression, extra, has_write, reason)
+                .await;
+            match outcome {
+                Err(error) if error.is_loading_document_denial() && Instant::now() < deadline => {
+                    if self.shows_error_page(app, reason).await {
+                        return Err(error);
+                    }
+                    sleep(LOADING_DOCUMENT_POLL).await;
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    /// The browser's own page for a failed load refuses storage too, until something reloads the tab.
+    async fn shows_error_page(&self, app: App, reason: CallReason) -> bool {
+        let url = self
+            .evaluate_once(app, "document.URL", Duration::ZERO, false, reason)
+            .await;
+        matches!(url, Ok(Some(Value::String(url))) if url.starts_with("chrome-error:"))
+    }
+
+    async fn evaluate_once(
         &self,
         app: App,
         expression: &str,
@@ -869,11 +1036,12 @@ impl Session {
                 reason,
             )
             .await;
-        if outcome.is_err() {
+        if let Err(error) = &outcome {
+            let still_loading = error.is_loading_document_denial();
             *slot = None;
             // A write that already left must not run twice. A read can reopen: after sleep the
             // old tab connection is dead, and the reopen wakes the browser on the park page.
-            if !has_write {
+            if !has_write && !still_loading {
                 // A revoke during the first read must stay LoginRequired, not retry on a new tab.
                 self.ensure_live()?;
                 let lease = self.transport.lease_page(app).await;
@@ -1133,6 +1301,78 @@ mod tests {
         assert!(matches!(write(&before).await, Error::Cdp(_)));
         assert!(matches!(write(&after).await, Error::WriteInterrupted(_)));
         assert_eq!(stalled.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn folder_publication_epoch_guard_is_weak_and_revoked() {
+        let session =
+            Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
+                .await
+                .unwrap();
+        let key = session.cache_key();
+        let guard = session.epoch_guard(key).unwrap();
+        assert!(guard.is_current());
+        let tenant = session.in_tenant("other");
+        assert!(tenant.epoch_guard(key).is_none());
+        session.end_token_cooldowns();
+        assert!(!guard.is_current());
+        let guard = session.epoch_guard(session.cache_key()).unwrap();
+        session.revoked.store(true, Ordering::SeqCst);
+        assert!(!guard.is_current());
+        assert!(session.epoch_guard(session.cache_key()).is_none());
+        let independent =
+            Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
+                .await
+                .unwrap();
+        let guard = independent.epoch_guard(independent.cache_key()).unwrap();
+        drop(independent);
+        assert!(!guard.is_current());
+    }
+
+    #[tokio::test]
+    async fn strict_content_refuses_before_native_token_lookup() {
+        let tab = ScriptedTab::answering(vec![]);
+        let page_only = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let native = native_session(tab.clone()).await;
+        let stopped = AtomicBool::new(false);
+        let key = native.cache_key();
+        use crate::GraphContentError;
+        assert!(matches!(
+            page_only
+                .open_library_content_once(page_only.cache_key(), "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Unavailable)
+        ));
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "../item", 3, &stopped)
+                .await,
+            Err(GraphContentError::InvalidRequest)
+        ));
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", u64::MAX, &stopped)
+                .await,
+            Err(GraphContentError::InvalidRequest)
+        ));
+        stopped.store(true, Ordering::Release);
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Stopped)
+        ));
+        stopped.store(false, Ordering::Release);
+        native.end_token_cooldowns();
+        assert!(matches!(
+            native
+                .open_library_content_once(key, "b!drive", "item", 3, &stopped)
+                .await,
+            Err(GraphContentError::Stopped)
+        ));
+        assert!(tab.expressions().is_empty());
     }
 
     #[tokio::test]
@@ -2031,6 +2271,70 @@ mod tests {
         fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
+    }
+
+    #[tokio::test]
+    async fn a_revoked_session_answers_at_once_and_wakes_no_tab() {
+        #[derive(Default)]
+        struct Counting {
+            opens: AtomicUsize,
+            wakes: AtomicUsize,
+            entered: tokio::sync::Notify,
+        }
+        impl Transport for Counting {
+            fn check(&self) -> BoxFuture<'_, Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                _app: App,
+                _with_events: bool,
+            ) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+                self.opens.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(None) })
+            }
+
+            fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+                self.wakes.fetch_add(1, Ordering::SeqCst);
+                self.entered.notify_one();
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+        let withdrawn = |outcome: Result<ApiResponse>| matches!(&outcome, Err(Error::LoginRequired(detail)) if detail == PERSONAL_SESSION_WITHDRAWN);
+        let ask = |session: Session| async move {
+            let url = "https://graph.microsoft.com/v1.0/me";
+            let scope = Scope::graph("User.Read");
+            session.request(Method::Get, url, &scope, None).await
+        };
+        let config = SessionConfig {
+            token_poll: Duration::from_millis(10),
+            ..SessionConfig::default()
+        };
+        let transport = Arc::new(Counting::default());
+        let session = Session::with_transport(transport.clone(), config.clone())
+            .await
+            .unwrap();
+        session.revoke();
+        assert!(withdrawn(ask(session).await));
+        assert_eq!(transport.opens.load(Ordering::SeqCst), 0);
+        assert_eq!(transport.wakes.load(Ordering::SeqCst), 0);
+
+        // Withdrawn while the request waits for a token: it does not wait for the full minute.
+        let transport = Arc::new(Counting::default());
+        let session = Session::with_transport(transport.clone(), config)
+            .await
+            .unwrap();
+        let waiting = tokio::spawn(ask(session.clone()));
+        transport.entered.notified().await;
+        session.revoke();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+        assert!(withdrawn(outcome.unwrap().unwrap()));
+        assert!(session.no_token_until.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

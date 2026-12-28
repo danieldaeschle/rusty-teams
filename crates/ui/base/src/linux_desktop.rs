@@ -4,6 +4,7 @@
 use std::fs;
 use std::io;
 use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -196,6 +197,10 @@ fn remove(path: PathBuf) -> io::Result<()> {
 pub fn install_binary(executable: &Path, layout: &Layout) -> io::Result<PathBuf> {
     let target = layout.installed_binary();
     fs::create_dir_all(layout.install_dir())?;
+    // Check the launcher can be replaced BEFORE touching the download: a
+    // linked or unwritable existing entry would fail the entry write only
+    // after the binary was already moved and the icons installed.
+    writable_target_permissions(&layout.desktop_file())?;
     if fs::canonicalize(executable).ok() != fs::canonicalize(&target).ok() {
         if is_build_output(executable) {
             copy_file(executable, &target)?;
@@ -333,15 +338,20 @@ const TEMPLATE_ADDITIONS: [&str; 1] = ["StartupNotify=false\n"];
 /// temporary file renamed into place like `copy_file` does for the binary. A
 /// failed or interrupted write leaves the previous entry intact instead of a
 /// truncated one, and an edit another writer made before the re-check below is
-/// detected and left untouched. Two residual windows are accepted and documented
-/// here: between the metadata/read pair of the re-check, and between the
-/// re-check and the rename (one syscall each); closing them needs writers that
+/// detected and left untouched. Residual windows are accepted and documented
+/// here: between the metadata/read pair of the re-check, and between the last
+/// check and the rename (a few syscalls each); closing them needs writers that
 /// cooperate. The temporary file is created with `create_new` under a per-attempt
 /// name (pid + nonce), so it never clobbers or follows a file another writer left
 /// behind and a leftover file cannot block a later start; only the files this
 /// call created are cleaned up. The permission copy is required: if it fails the
 /// migration aborts and retries on the next start rather than installing default
-/// bits over a restrictive entry. Returns true when it replaced the entry.
+/// bits over a restrictive entry. The temporary file carries restrictive bits
+/// (0600) from creation, and an existing target must be one this process could
+/// have written in place: a read-only target is not migrated, because the rename
+/// would otherwise need only directory authority. Owner, group and ACLs are not
+/// preserved by the mode-bit copy (single-user ~/.local installs are unaffected).
+/// Returns true when it replaced the entry.
 fn replace_entry_if_unchanged(path: &Path, expected: &str, fresh: &str) -> bool {
     replace_entry_at(path, &partial_path(path), expected, fresh)
 }
@@ -360,36 +370,71 @@ fn partial_path(path: &Path) -> PathBuf {
 /// Writes `contents` to `path` through the per-attempt temporary file, so an
 /// interrupted first write leaves no truncated entry behind: either no entry
 /// (the missing-entry path repairs it) or a complete one. When `path` already
-/// exists its permission bits are carried over. Returns the io result.
+/// exists its permission bits are carried over, it must be a regular file we
+/// could have written in place (linked or special destinations are externally
+/// owned and refused, like AppRun treats them), and a read-only target is not
+/// replaced (rename would only need directory authority). Owner, group and
+/// ACLs are not preserved when an existing target is replaced (single-user
+/// ~/.local installs are unaffected). Returns the io result.
 fn write_entry(path: &Path, contents: &str) -> io::Result<()> {
     write_entry_at(path, &partial_path(path), contents)
+}
+
+/// The permission bits of an existing target this process could have written
+/// in place, or `None` for a first write. Non-regular destinations (symlinks,
+/// special files) are refused: they are externally owned (AppRun treats linked
+/// launchers the same way) and a rename would detach the link. A target we
+/// could not have written is refused too, preserving the old in-place EACCES
+/// semantics that a bare rename would bypass with directory authority alone.
+/// The bits are read as late as possible, just before the rename; the checks
+/// and the rename are separate syscalls, so a chmod or a type swap in those
+/// windows can still be lost — closing them needs writers that cooperate or
+/// kernel no-replace/exchange operations.
+fn writable_target_permissions(path: &Path) -> io::Result<Option<fs::Permissions>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing to replace a non-regular launcher entry",
+        ));
+    }
+    fs::OpenOptions::new().write(true).open(path)?;
+    Ok(Some(fs::metadata(path)?.permissions()))
 }
 
 /// The attempt behind `write_entry` with an explicit temporary path, so tests
 /// can inject collisions deterministically. A `create_new` collision propagates
 /// without cleanup because this call created nothing; every later error removes
-/// only the temporary file this call created.
+/// only the temporary file this call created. The temporary file starts with
+/// restrictive bits (0600, owner-only), so a killed attempt before the
+/// permission alignment never leaves a staged copy more permissive than that
+/// behind; the bits are then aligned to the target's before the rename. Owner,
+/// group and ACLs are not preserved by the
+/// mode-bit copy when a target is replaced (single-user ~/.local installs are
+/// unaffected).
 fn write_entry_at(path: &Path, partial: &Path, contents: &str) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(partial)?;
     if let Err(error) = file.write_all(contents.as_bytes()) {
         let _ = fs::remove_file(partial);
         return Err(error);
     }
-    // Carry the existing entry's permission bits over the rename. Only a
-    // missing target (first write) proceeds without them; any other metadata
-    // error aborts and retries later rather than installing default bits.
-    match fs::metadata(path) {
-        Ok(metadata) => {
-            if let Err(error) = fs::set_permissions(partial, metadata.permissions()) {
-                let _ = fs::remove_file(partial);
-                return Err(error);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+    let permissions = match writable_target_permissions(path) {
+        Ok(permissions) => permissions,
         Err(error) => {
+            let _ = fs::remove_file(partial);
+            return Err(error);
+        }
+    };
+    if let Some(permissions) = permissions {
+        if let Err(error) = fs::set_permissions(partial, permissions) {
             let _ = fs::remove_file(partial);
             return Err(error);
         }
@@ -405,6 +450,7 @@ fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) ->
     let Ok(mut file) = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(partial)
     else {
         // Not created by this call: leave whatever is there alone.
@@ -414,20 +460,25 @@ fn replace_entry_at(path: &Path, partial: &Path, expected: &str, fresh: &str) ->
         let _ = fs::remove_file(partial);
         return false;
     }
-    // Keep the entry's permission bits across the rename; if the copy fails the
-    // migration aborts and retries on the next start rather than installing
-    // default bits over a restrictive entry.
-    let Ok(metadata) = fs::metadata(path) else {
-        let _ = fs::remove_file(partial);
-        return false;
-    };
-    if fs::set_permissions(partial, metadata.permissions()).is_err() {
-        let _ = fs::remove_file(partial);
-        return false;
-    }
+    // Re-check first: the target must still be a regular file holding the
+    // expected bytes.
     let unchanged = fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
         && fs::read_to_string(path).is_ok_and(|now| now == expected);
     if !unchanged {
+        let _ = fs::remove_file(partial);
+        return false;
+    }
+    // The migration requires an existing target: if it vanished after the
+    // re-check, abort and retry on the next start instead of treating the
+    // disappearance as a first write (see writable_target_permissions).
+    let permissions = match writable_target_permissions(path) {
+        Ok(Some(permissions)) => permissions,
+        _ => {
+            let _ = fs::remove_file(partial);
+            return false;
+        }
+    };
+    if fs::set_permissions(partial, permissions).is_err() {
         let _ = fs::remove_file(partial);
         return false;
     }
@@ -1028,5 +1079,115 @@ mod tests {
             0o600
         );
         assert!(no_leftovers(&layout));
+    }
+
+    #[test]
+    fn a_read_only_entry_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        // Privileged runners (root, CAP_DAC_OVERRIDE) can open a 0444 file for
+        // writing, which would make the refusal assertions fail: skip there.
+        let probe = home.path().join("probe");
+        fs::write(&probe, b"").unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o444)).unwrap();
+        if fs::OpenOptions::new().write(true).open(&probe).is_ok() {
+            eprintln!("skipping: this runner can write read-only files (privileged)");
+            return;
+        }
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+        let fresh = desktop_entry(&executable);
+        let previous = fresh.replacen("StartupNotify=false\n", "", 1);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), &previous).unwrap();
+        fs::set_permissions(layout.desktop_file(), fs::Permissions::from_mode(0o444)).unwrap();
+
+        // The old in-place write was refused (EACCES); the rename must not
+        // bypass that with directory authority alone.
+        assert!(!migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
+        let partial = home.path().join("partial-test");
+        assert!(write_entry_at(&layout.desktop_file(), &partial, &fresh).is_err());
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), previous);
+        assert!(!partial.exists());
+
+        // With write permission restored, the migration retries and succeeds.
+        fs::set_permissions(layout.desktop_file(), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(migrate_desktop_entry(&layout, &executable));
+        assert_eq!(fs::read_to_string(layout.desktop_file()).unwrap(), fresh);
+    }
+
+    #[test]
+    fn a_symlinked_entry_is_not_replaced_by_the_first_write() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("rusty-teams.desktop");
+        let partial = home.path().join("partial-test");
+        let referent = home.path().join("elsewhere.desktop");
+        fs::write(&referent, "[Desktop Entry]\nExec=/external\n").unwrap();
+        std::os::unix::fs::symlink(&referent, &path).unwrap();
+
+        // Linked destinations are externally owned: the first-write path
+        // refuses instead of detaching the link (AppRun treats them the same).
+        assert!(write_entry_at(&path, &partial, "[Desktop Entry]\nExec=/new\n").is_err());
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(&referent).unwrap(),
+            "[Desktop Entry]\nExec=/external\n"
+        );
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_new_entry_is_created_with_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let layout = Layout::new(home.path());
+        let executable = layout.installed_binary();
+
+        write_desktop_entry(&layout, &executable).unwrap();
+        // The staged copy is 0600 from creation and no target existed to copy
+        // bits from, so the new entry keeps the restrictive bits.
+        assert_eq!(
+            fs::metadata(layout.desktop_file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn an_install_with_an_unreplaceable_launcher_keeps_the_download() {
+        let home = tempfile::tempdir().unwrap();
+        let downloads = home.path().join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        let binary = downloads.join("teams");
+        fs::write(&binary, b"v1").unwrap();
+        let layout = Layout::new(home.path().join("share"));
+        // A linked launcher is externally owned: the install must refuse
+        // BEFORE moving the download (Greptile P1 on #1657).
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        let referent = home.path().join("elsewhere.desktop");
+        fs::write(&referent, "[Desktop Entry]\n").unwrap();
+        std::os::unix::fs::symlink(&referent, layout.desktop_file()).unwrap();
+
+        assert!(install_binary(&binary, &layout).is_err());
+        assert!(
+            binary.exists(),
+            "the download must not be moved when the launcher cannot be replaced"
+        );
+        assert!(!layout.installed_binary().exists());
+        assert!(
+            fs::symlink_metadata(layout.desktop_file())
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

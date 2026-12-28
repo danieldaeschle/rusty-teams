@@ -1,6 +1,7 @@
 //! The message composer with its toolbars, pickers and attachments.
 
 pub mod gifs;
+mod sticker_picture;
 pub mod views;
 
 #[cfg(test)]

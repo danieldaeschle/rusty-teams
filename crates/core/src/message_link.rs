@@ -193,6 +193,9 @@ fn is_conversation_id(id: &str) -> bool {
     })
 }
 
+/// The most people a Teams group chat takes.
+const MAX_LINK_PEOPLE: usize = 250;
+
 /// Where a Teams link leads that names no message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaceLink {
@@ -203,13 +206,17 @@ pub enum PlaceLink {
         thread_id: String,
         group_id: Option<String>,
     },
-    /// A chat with the person of this address.
-    Person(String),
+    /// A chat with the people of these addresses, one or more. The name is for a group, the text
+    /// for the compose box; nothing is sent.
+    NewChat {
+        addresses: Vec<String>,
+        name: Option<String>,
+        text: Option<String>,
+    },
 }
 
 /// Reads a chat, channel, team or "chat with" link in the forms [`parse_message_link`] takes.
-/// `None` for what the app cannot show as Teams does: a channel tab, a new chat with several
-/// people, and one that brings a name or a text for the message.
+/// `None` for what the app cannot show as Teams does: a channel tab.
 pub fn parse_place_link(link: &str) -> Option<PlaceLink> {
     let rest = teams_path(link)?;
     let (path, query) = rest.split_once('?').unwrap_or((rest.as_str(), ""));
@@ -228,10 +235,18 @@ pub fn parse_place_link(link: &str) -> Option<PlaceLink> {
     };
     match kind {
         "chat" if id == "0" => {
-            let person = parameter("users")?;
-            let plain = parameter("message").is_none() && parameter("topicName").is_none();
-            (plain && !person.contains(',') && person.contains('@'))
-                .then(|| PlaceLink::Person(person.to_owned()))
+            let addresses: Vec<String> = parameter("users")?
+                .split(',')
+                .map(|address| address.trim().to_owned())
+                .filter(|address| !address.is_empty())
+                .collect();
+            let valid = (1..=MAX_LINK_PEOPLE).contains(&addresses.len())
+                && addresses.iter().all(|address| address.contains('@'));
+            valid.then(|| PlaceLink::NewChat {
+                addresses,
+                name: parameter("topicName").map(str::to_owned),
+                text: parameter("message").map(str::to_owned),
+            })
         }
         "chat" if is_conversation_id(&id) => Some(PlaceLink::Conversation(id)),
         "channel" if is_conversation_id(&id) && !page.starts_with("tab::") => {
@@ -332,11 +347,25 @@ mod tests {
         );
         assert_eq!(
             place("chat/0/0?users=ann@contoso.com"),
-            Some(PlaceLink::Person("ann@contoso.com".into()))
+            Some(PlaceLink::NewChat {
+                addresses: vec!["ann@contoso.com".into()],
+                name: None,
+                text: None
+            })
+        );
+        assert_eq!(
+            place(
+                "chat/0/0?users=ann@contoso.com,%20bob@contoso.com,&topicName=Plan%20B&message=Hi%20all%2C%0Aready%3F"
+            ),
+            Some(PlaceLink::NewChat {
+                addresses: vec!["ann@contoso.com".into(), "bob@contoso.com".into()],
+                name: Some("Plan B".into()),
+                text: Some("Hi all,\nready?".into())
+            })
         );
         for other in [
-            "chat/0/0?users=ann@contoso.com,bob@contoso.com",
-            "chat/0/0?users=ann@contoso.com&message=Hi",
+            "chat/0/0?users=ann@contoso.com,bob",
+            "chat/0/0?users=,&message=Hi",
             "message/19:abc@thread.v2/1791368000000",
             "meetup-join/19%3Ameeting_a%40thread.v2/0",
             "chat/abc/0",

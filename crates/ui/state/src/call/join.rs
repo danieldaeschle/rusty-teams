@@ -45,6 +45,7 @@ impl AppState {
         &mut self,
         target: MeetingTarget,
         title: Option<String>,
+        join_url: Option<String>,
         mode: JoinMode,
         cx: &mut Context<Self>,
     ) {
@@ -71,6 +72,7 @@ impl AppState {
             target,
             title,
             organizer,
+            join_url,
             demo: DemoMeeting {
                 guests: DEMO_GUEST_COUNT,
                 lobby: false,
@@ -93,7 +95,7 @@ impl AppState {
 
     /// The preview is called like the chat of the meeting.
     fn preview_untitled_meeting(&mut self, target: MeetingTarget, cx: &mut Context<Self>) {
-        self.join_resolved_meeting(target, None, JoinMode::Prejoin, cx);
+        self.join_resolved_meeting(target, None, None, JoinMode::Prejoin, cx);
     }
 
     fn join_meeting_code(
@@ -110,10 +112,11 @@ impl AppState {
         // Demo mode answers at once; GPUI tests send the answer when they want it.
         #[cfg(test)]
         if let Some(lookup) = self.next_meeting_lookup.take() {
-            self.join_looked_up_meeting(lookup, title, mode, cx);
+            self.join_looked_up_meeting(lookup, title, Some(code.url), mode, cx);
             return;
         }
         let meeting_data = code.meeting_data();
+        let join_url = Some(code.url);
         if self.mode.demo {
             let target = MeetingTarget {
                 thread_id: DEMO_CODE_THREAD.to_owned(),
@@ -122,7 +125,7 @@ impl AppState {
                 organizer_id: "demo-organizer".to_owned(),
                 meeting_data: Some(meeting_data),
             };
-            self.join_resolved_meeting(target, title, mode, cx);
+            self.join_resolved_meeting(target, title, join_url, mode, cx);
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
@@ -134,20 +137,21 @@ impl AppState {
             return;
         };
         let lookup = runtime::spawn(async move { launcher.resolve_meeting(&meeting_data).await });
-        self.join_looked_up_meeting(lookup, title, mode, cx);
+        self.join_looked_up_meeting(lookup, title, join_url, mode, cx);
     }
 
     fn join_looked_up_meeting(
         &mut self,
         lookup: MeetingLookup,
         title: Option<String>,
+        join_url: Option<String>,
         mode: JoinMode,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let resolved = lookup.await.ok().unwrap_or_else(|| Err(String::new()));
             this.update(cx, |state, cx| match resolved {
-                Ok(target) => state.join_resolved_meeting(target, title, mode, cx),
+                Ok(target) => state.join_resolved_meeting(target, title, join_url, mode, cx),
                 Err(message) if message == sign_in_needed() => state.raise_sign_in_notice(cx),
                 Err(message) if message == not_ready() => state.raise_notice(message, None, cx),
                 Err(_) => {
@@ -248,9 +252,13 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         match parse_meeting_link(text) {
-            Some(MeetingLink::Thread(meeting)) => {
-                self.join_resolved_meeting(meeting_target(&meeting), title, mode, cx)
-            }
+            Some(MeetingLink::Thread(meeting)) => self.join_resolved_meeting(
+                meeting_target(&meeting),
+                title,
+                Some(text.trim().to_owned()),
+                mode,
+                cx,
+            ),
             Some(MeetingLink::Code(code)) => self.join_meeting_code(code, title, mode, cx),
             None => self.raise_notice(
                 app_base::ui_locale::tr("calls.notice.meeting_unavailable"),

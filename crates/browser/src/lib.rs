@@ -5,6 +5,7 @@ mod broker;
 #[cfg(target_os = "linux")]
 mod broker_sso;
 mod browser;
+mod chromium_exceptions;
 mod config;
 mod devtools;
 mod error;
@@ -24,7 +25,7 @@ pub use bidi::{Bidi, Context, remote_value_to_json};
 pub use bidi_transport::{BidiTransport, session_transport};
 #[cfg(target_os = "linux")]
 pub use broker_sso::broker_sso;
-pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
+pub use browser::{Browser, RendererState, Status, Timeouts, open_no_windows, tenant_start_url};
 pub use config::{
     Config, ConfigInputs, DEBUG_PORT_ENV, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME,
     Platform, flatpak_profile_folders, requested_debug_port, snap_profile_folders,
@@ -40,8 +41,9 @@ pub use pipe_transport::PipeTransport;
 pub use process::stop_browsers_holding;
 pub use session::PersonalSignIn;
 pub use sign_in_choice::{
-    BrowserPathError, InstalledBrowser, SignInBrowser, automatic_browser, browser_display_name,
-    installed_browsers, resolve_browser_path,
+    BrowserPathError, InstalledBrowser, MAX_USER_AGENT_LEN, SignInBrowser, UserAgentError,
+    automatic_browser, browser_display_name, installed_browsers, load_user_agent,
+    resolve_browser_path, save_user_agent, validate_user_agent,
 };
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
 pub use watchdog::{BrowserEvent, Watchdog, WatchdogConfig};

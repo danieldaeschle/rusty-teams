@@ -33,8 +33,9 @@ pub fn is_account_image_url(url: &str) -> bool {
 
 impl<R: Remote> SyncEngine<R> {
     /// Keeps downloaded images as files in `directory` (least recently used evicted above `max_total_bytes`) instead of the database.
+    /// Engines on one folder, the orgs of one account, share its index: see [`ImageFileCache::shared`].
     pub fn with_image_dir(mut self, directory: &Path, max_total_bytes: u64) -> Result<Self> {
-        self.image_files = Some(ImageFileCache::open(directory, max_total_bytes)?);
+        self.image_files = Some(ImageFileCache::shared(directory, max_total_bytes)?);
         Ok(self)
     }
 

@@ -9,6 +9,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_share_gallery::view_switch_button;
 use super::call_view::{camera_button, leave_button, mute_button, round_control, status_line};
+use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{CallModel, CallWindows, Tile, TileState};
@@ -18,6 +19,7 @@ use crate::theme;
 pub(super) const CONTROLS_HEIGHT: f32 = 44.;
 pub(super) const CONTROL_SIZE: f32 = 30.;
 pub(super) const WINDOW_RADIUS: f32 = 10.;
+const WINDOW_BORDER: f32 = 2.;
 const HIDE_BUTTON_SIZE: f32 = 24.;
 pub const MINI_HIDE_TAG: &str = "call-mini-window-hide";
 const SELF_VIEW_WIDTH: f32 = 80.;
@@ -249,6 +251,7 @@ impl Render for MiniWindowView {
         let sharing = self.windows.read(cx).sharing();
         let speaking = speaker_speaking(model);
         let speaker_name = speaker_name_chip(state, model, now);
+        let hand = speaker_tile(model).and_then(|tile| RaisedHand::of(model, tile));
         div()
             .id("call-mini-window")
             .group("call-mini-window")
@@ -257,7 +260,7 @@ impl Render for MiniWindowView {
             .overflow_hidden()
             .rounded(px(WINDOW_RADIUS))
             .bg(theme::surface())
-            .border_2()
+            .border(px(WINDOW_BORDER))
             .border_color(if speaking {
                 theme::green()
             } else {
@@ -265,6 +268,10 @@ impl Render for MiniWindowView {
             })
             .text_color(theme::text())
             .child(speaker_layer(state, model, now))
+            .children(
+                hand.as_ref()
+                    .map(|_| hand_outline(WINDOW_RADIUS - WINDOW_BORDER)),
+            )
             .child(
                 div()
                     .id("call-mini-window-drag")
@@ -276,11 +283,15 @@ impl Render for MiniWindowView {
                     .window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child(
-                        div()
+                        // The hand comes below, so the call time stays where it is.
+                        v_flex()
                             .absolute()
                             .top(px(8.))
                             .left(px(8.))
-                            .child(chip(status)),
+                            .items_start()
+                            .gap(px(6.))
+                            .child(chip(status))
+                            .children(hand.map(|hand| hand_badge(&hand, false))),
                     )
                     .children(
                         speaker_name

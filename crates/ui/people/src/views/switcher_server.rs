@@ -313,7 +313,7 @@ pub fn server_message_results(
         .collect()
 }
 
-fn user_id_of(mri: &str) -> String {
+pub(super) fn user_id_of(mri: &str) -> String {
     mri.strip_prefix("8:orgid:").unwrap_or(mri).to_owned()
 }
 

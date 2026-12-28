@@ -18,6 +18,7 @@ use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
 use app_agents_state::agents::errors::localize_agent_message;
+use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;
@@ -522,12 +523,16 @@ impl AgentsSettings {
             return;
         };
         self.go_back(cx);
+        let mut heir = None;
         self.runs.update(cx, |runs, cx| {
-            runs.update_settings(
-                |settings| settings.agents.retain(|agent| agent.id != id),
-                cx,
-            )
+            runs.update_settings(|settings| heir = settings.remove_agent(&id), cx)
         });
+        if let Some(name) = heir {
+            raise_notice(
+                tr_with("agents.settings.actions_moved", &[("name", name.as_str())]),
+                cx,
+            );
+        }
     }
 
     fn open_folder(
@@ -741,6 +746,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Claude Code (WSL)", AgentProfile::claude_wsl),
             ("Claude Code (Windows)", AgentProfile::claude_host),
             ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     } else {
         vec![
@@ -749,6 +755,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Codex CLI", AgentProfile::codex_host),
             ("DeepSeek Harness", AgentProfile::dsh_host),
             ("Hermes Agent", AgentProfile::hermes_host),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     };
     presets.extend([

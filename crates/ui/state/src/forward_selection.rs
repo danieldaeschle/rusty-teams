@@ -203,7 +203,15 @@ mod tests {
             "chat".to_owned(),
             None,
             chrono::Utc::now(),
-            &crate::scheduled_rows::scheduled_outgoing("<p>hello</p>"),
+            &crate::scheduled_rows::scheduled_outgoing(&teams_core::ScheduledDraft {
+                id: key.to_owned(),
+                client_message_id: key.to_owned(),
+                inner_thread_id: "chat".to_owned(),
+                send_at: chrono::Utc::now(),
+                html: "<p>hello</p>".to_owned(),
+                properties: serde_json::json!({}),
+                delivery_state: None,
+            }),
             Delivery::Delivered,
         )
     }

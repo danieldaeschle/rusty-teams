@@ -1,4 +1,3 @@
-use chrono::Datelike;
 use serde_json::{Value, json};
 
 use crate::calendar::{Attendee, EventReminder, NewEvent, Repeat, Reply, ShowAs};
@@ -11,6 +10,7 @@ pub struct GoogleEventDraft {
     pub local: Option<LocalTimes>,
     /// The event covers whole days, `start` and `end` are UTC midnights of its dates.
     pub all_day: bool,
+    /// Last day of the series, on the UTC date.
     pub repeat_until: Option<chrono::NaiveDate>,
     pub attendees: Vec<Attendee>,
     pub optional_attendees: Vec<Attendee>,
@@ -43,19 +43,24 @@ const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 impl From<&NewEvent> for GoogleEventDraft {
     fn from(event: &NewEvent) -> Self {
+        let local = event
+            .options
+            .picked_zone
+            .clone()
+            .or_else(|| iana_time_zone::get_timezone().ok())
+            .filter(|_| !event.options.all_day)
+            .and_then(|iana_zone| local_times(event, iana_zone));
+        let first_day = local
+            .as_ref()
+            .map_or(event.start.naive_utc(), |local| local.start)
+            .date();
         GoogleEventDraft {
             subject: event.subject.clone(),
             start: event.start,
             end: event.end,
-            local: event
-                .options
-                .picked_zone
-                .clone()
-                .or_else(|| iana_time_zone::get_timezone().ok())
-                .filter(|_| !event.options.all_day)
-                .and_then(|iana_zone| local_times(event, iana_zone)),
+            local,
             all_day: event.options.all_day,
-            repeat_until: event.options.repeat_until,
+            repeat_until: event.repeat_until_in_utc(),
             optional_attendees: event.optional_attendees.clone(),
             attendees: event
                 .attendees
@@ -66,7 +71,7 @@ impl From<&NewEvent> for GoogleEventDraft {
             details: event.details.clone(),
             location: event.location_line(),
             join_url: None,
-            repeat: event.repeat,
+            repeat: event.repeat_from(first_day),
             transparent: event.show_as == ShowAs::Free,
             private: event.options.private,
             reminder: event.options.reminder,
@@ -92,28 +97,6 @@ fn local_times(event: &NewEvent, iana_zone: String) -> Option<LocalTimes> {
         end: event.end.with_timezone(&zone).naive_local(),
         iana_zone,
     })
-}
-
-pub fn rrule_for_repeat(repeat: Repeat, start: chrono::NaiveDateTime) -> Option<String> {
-    match repeat {
-        Repeat::Never => None,
-        Repeat::Daily => Some("RRULE:FREQ=DAILY".to_owned()),
-        Repeat::Weekdays => Some("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".to_owned()),
-        Repeat::Weekly => {
-            let day = match start.weekday() {
-                chrono::Weekday::Mon => "MO",
-                chrono::Weekday::Tue => "TU",
-                chrono::Weekday::Wed => "WE",
-                chrono::Weekday::Thu => "TH",
-                chrono::Weekday::Fri => "FR",
-                chrono::Weekday::Sat => "SA",
-                chrono::Weekday::Sun => "SU",
-            };
-            Some(format!("RRULE:FREQ=WEEKLY;BYDAY={day}"))
-        }
-        Repeat::Monthly => Some(format!("RRULE:FREQ=MONTHLY;BYMONTHDAY={}", start.day())),
-        Repeat::Yearly => Some("RRULE:FREQ=YEARLY".to_owned()),
-    }
 }
 
 /// The `UNTIL` part that ends a series after its last day. With times it has to be in UTC: half a
@@ -228,9 +211,9 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
     if let Some(uid) = &draft.shared_uid {
         body["extendedProperties"] = json!({"private": {SHARED_UID_PROPERTY: uid}});
     }
-    if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
+    if let Some(rule) = draft.repeat.rrule(series_start.date()) {
         let until = rrule_until(draft.start, draft.all_day, draft.repeat_until);
-        body["recurrence"] = json!([rrule + &until]);
+        body["recurrence"] = json!([format!("RRULE:{rule}{until}")]);
     }
     body
 }
@@ -249,9 +232,10 @@ pub fn google_rsvp_query(send_updates: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Weekday};
 
     use super::*;
+    use crate::calendar::MonthDay;
 
     fn draft(repeat: Repeat) -> GoogleEventDraft {
         GoogleEventDraft {
@@ -306,11 +290,17 @@ mod tests {
             body["recurrence"][0].as_str().unwrap().to_owned()
         };
         assert_eq!(
-            ending(Repeat::Daily, true),
+            ending(Repeat::Daily { every: 1 }, true),
             "RRULE:FREQ=DAILY;UNTIL=20270131"
         );
         assert_eq!(
-            ending(Repeat::Monthly, false),
+            ending(
+                Repeat::Monthly {
+                    every: 1,
+                    on: MonthDay::Date
+                },
+                false
+            ),
             "RRULE:FREQ=MONTHLY;BYMONTHDAY=11;UNTIL=20270131T210000Z"
         );
     }
@@ -326,7 +316,7 @@ mod tests {
             start: day(11),
             end: day(12),
             all_day: true,
-            ..draft(Repeat::Weekly)
+            ..draft(Repeat::weekly_on([Weekday::Wed]))
         });
         assert_eq!(body["start"], json!({"date": "2026-11-11"}));
         assert_eq!(body["end"], json!({"date": "2026-11-12"}));
@@ -377,7 +367,7 @@ mod tests {
 
     #[test]
     fn a_weekly_series_repeats_in_the_local_zone_on_the_local_weekday() {
-        let mut weekly = draft(Repeat::Weekly);
+        let mut weekly = draft(Repeat::weekly_on([Weekday::Mon]));
         let late_monday = chrono::NaiveDate::from_ymd_opt(2026, 6, 8)
             .unwrap()
             .and_hms_opt(0, 30, 0)
@@ -454,18 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_rrule_and_rsvp_query() {
-        assert_eq!(
-            rrule_for_repeat(
-                Repeat::Weekdays,
-                chrono::Utc
-                    .with_ymd_and_hms(2026, 11, 11, 9, 0, 0)
-                    .unwrap()
-                    .naive_utc()
-            )
-            .as_deref(),
-            Some("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
-        );
+    fn rsvp_status_and_query() {
         assert_eq!(google_rsvp_status(Reply::Decline), "declined");
         assert_eq!(google_rsvp_query(true), "sendUpdates=all");
         assert_eq!(google_rsvp_query(false), "sendUpdates=none");
@@ -487,7 +466,7 @@ mod tests {
             day_shift: 0,
             attendees: Vec::new(),
             optional_attendees: Vec::new(),
-            repeat: Repeat::Weekly,
+            repeat: Repeat::weekly_on([Weekday::Wed]),
             details: String::new(),
             show_as: ShowAs::Busy,
             rooms: Vec::new(),
@@ -504,6 +483,21 @@ mod tests {
         let picked = GoogleEventDraft::from(&tokyo).local.unwrap();
         assert_eq!(picked.iana_zone, "Asia/Tokyo");
         assert_eq!(picked.start.to_string(), "2026-10-15 03:00:00");
+        // Thursday in Tokyo, one day ahead of the mailbox in Berlin, and still Wednesday in UTC.
+        let series = GoogleEventDraft::from(&NewEvent {
+            day_shift: -1,
+            repeat: Repeat::weekly_on([Weekday::Thu]),
+            options: crate::EventOptions {
+                repeat_until: chrono::NaiveDate::from_ymd_opt(2026, 11, 12),
+                ..tokyo.options.clone()
+            },
+            ..event.clone()
+        });
+        assert_eq!(series.repeat, Repeat::weekly_on([Weekday::Thu]));
+        assert_eq!(
+            series.repeat_until,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 11)
+        );
         let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(local.end.to_string(), "2026-10-14 11:30:00");

@@ -26,6 +26,8 @@ pub enum Error {
     /// A stored older-page link this client no longer follows, or one answered without messages.
     #[error("the older chat history link is no longer usable")]
     StaleOlderLink,
+    #[error("this agent has no app in the chat to remove")]
+    NoAgentEntitlement,
 }
 
 impl Error {
@@ -52,6 +54,7 @@ impl From<chatsvc::Error> for Error {
             chatsvc::Error::GifsDisabled => Error::GifsDisabled,
             chatsvc::Error::AccessDenied => Error::Graph(graph::Error::NotAMember),
             chatsvc::Error::StaleLink(_) => Error::StaleOlderLink,
+            chatsvc::Error::NoAgentEntitlement => Error::NoAgentEntitlement,
             other => Error::Folders(other.to_string()),
         }
     }

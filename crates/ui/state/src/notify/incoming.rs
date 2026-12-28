@@ -440,7 +440,7 @@ pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> b
     };
     teams_core::mentions(record)
         .iter()
-        .filter_map(|mention| mention.user_id.as_deref())
+        .filter_map(|mention| mention.mentioned_user())
         .any(|mentioned| same_user(mentioned, me))
 }
 
@@ -559,6 +559,7 @@ mod tests {
             mentions_json: "[]".into(),
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 

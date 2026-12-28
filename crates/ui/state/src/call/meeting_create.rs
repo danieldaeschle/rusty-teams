@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use calling::OptionPicks;
 use chatsvc::{Attendee, CalDavEventDraft, CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
 use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
@@ -102,27 +103,57 @@ pub struct CreatedAcrossTargets {
     pub warning: Option<String>,
 }
 
+/// Sets the picked Teams options of a meeting that was just created, and says so when it could
+/// not. That is a warning and not an error: a second Send would create the meeting again.
+async fn options_warning(
+    launcher: &CallLauncher,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+    picks: &OptionPicks,
+) -> Option<String> {
+    if picks.is_empty() {
+        return None;
+    }
+    let error = launcher
+        .set_new_meeting_options(event_id, join_url, picks)
+        .await
+        .err()?;
+    crate::diagnostics::record(format!("meeting created without its options: {error}"));
+    Some(app_base::ui_locale::tr("calls.meeting.options_not_set"))
+}
+
+fn joined_notices(notices: impl IntoIterator<Item = String>) -> Option<String> {
+    notices
+        .into_iter()
+        .reduce(|all, notice| format!("{all} {notice}"))
+}
+
 pub async fn create_across_targets(
     launcher: Arc<CallLauncher>,
-    draft: MeetingDraft,
+    mut draft: MeetingDraft,
     mut accounts: CalendarAccounts,
     teams_account: Account,
     store: Arc<Store>,
 ) -> Result<CreatedAcrossTargets, String> {
+    let picks = std::mem::take(&mut draft.meeting_options);
+    let picks = if draft.options.teams_meeting {
+        picks
+    } else {
+        OptionPicks::default()
+    };
     if !needs_join_first(&accounts) {
-        return launcher
-            .create_meeting(draft)
-            .await
-            .map(|event| CreatedAcrossTargets {
-                event,
-                warning: None,
-            });
+        let event = launcher.create_meeting(draft).await?;
+        let join_url = event.join_url.as_deref();
+        let warning = options_warning(&launcher, Some(&event.id), join_url, &picks).await;
+        return Ok(CreatedAcrossTargets { event, warning });
     }
     let event = launcher.resolve_new_event(draft).await?;
     let join_url = match event.options.teams_meeting {
         true => Some(launcher.create_meet_now(&event.subject).await?),
         false => None,
     };
+    // Before the invitations, so that nobody finds the meeting with other options.
+    let options_notice = options_warning(&launcher, None, join_url.as_deref(), &picks).await;
     // What the notices call the event by: its link, or its title without one.
     let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
     let targets = create_targets(&accounts);
@@ -163,11 +194,15 @@ pub async fn create_across_targets(
             Err(error) => failed.push(format!("{} ({error})", target.key())),
         }
     }
-    let _ = store::save_calendar_accounts(&store, &accounts);
+    let _ = store::merge_google_tokens(&store, &accounts);
+    let _ = store::merge_caldav_metadata(&store, &accounts);
     if !failed.is_empty() {
         crate::diagnostics::record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
-            return Err(nothing_saved_notice(join_url.as_deref(), &failed));
+            let not_saved = nothing_saved_notice(join_url.as_deref(), &failed);
+            return Err(
+                joined_notices([not_saved].into_iter().chain(options_notice)).unwrap_or_default(),
+            );
         }
     }
     let invitations = event.attendees.len() + event.optional_attendees.len() + event.rooms.len();
@@ -176,7 +211,11 @@ pub async fn create_across_targets(
     if invitations_warning.is_some() {
         crate::diagnostics::record("meeting created without sending invitations");
     }
-    let warning = saved_warning(&failed, invitations_warning);
+    let warning = joined_notices(
+        saved_warning(&failed, invitations_warning)
+            .into_iter()
+            .chain(options_notice),
+    );
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
             id: if first_id.is_empty() {
@@ -284,6 +323,7 @@ fn caldav_draft(
     let addresses = |people: &[Attendee]| -> Vec<String> {
         people.iter().map(|person| person.address.clone()).collect()
     };
+    let (repeat, repeat_until) = event.repeat_in_utc();
     let mut attendees = addresses(&event.attendees);
     attendees.extend(addresses(&event.rooms));
     let mut draft = crate::caldav_sync::draft_from_meeting(
@@ -293,7 +333,7 @@ fn caldav_draft(
         join_url,
         &attendees,
         !outlook_written,
-        event.repeat,
+        repeat,
     );
     if let Some(uid) = shared_uid {
         draft.uid = uid.to_owned();
@@ -301,7 +341,7 @@ fn caldav_draft(
     draft.location = event.location_line();
     draft.transparent = event.show_as == ShowAs::Free;
     draft.all_day = event.options.all_day;
-    draft.repeat_until = event.options.repeat_until;
+    draft.repeat_until = repeat_until;
     draft.private = event.options.private;
     draft.reminder = event.options.reminder;
     if !outlook_written {
@@ -345,6 +385,13 @@ mod tests {
     }
 
     #[test]
+    fn notices_are_told_one_after_the_other() {
+        assert_eq!(joined_notices([]), None);
+        let both = joined_notices(["No rooms.".to_owned(), "No options.".to_owned()]);
+        assert_eq!(both.as_deref(), Some("No rooms. No options."));
+    }
+
+    #[test]
     fn google_home_needs_join_first() {
         assert!(needs_join_first(&google_home()));
     }
@@ -377,6 +424,42 @@ mod tests {
         assert_eq!(
             providers,
             [CalendarProvider::Outlook, CalendarProvider::Google]
+        );
+    }
+
+    /// Monday 1:00 in Tehran is still Sunday in UTC, the zone CalDAV gets the times in.
+    #[test]
+    fn a_caldav_series_repeats_on_the_utc_days() {
+        use chrono::{NaiveDate, TimeZone as _, Weekday};
+        let start = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 20, 21, 30, 0)
+            .unwrap();
+        let local_start = start.naive_utc() + chrono::Duration::minutes(210);
+        let event = NewEvent {
+            subject: "Sync".into(),
+            start,
+            end: start + chrono::Duration::hours(1),
+            local_start,
+            local_end: local_start + chrono::Duration::hours(1),
+            time_zone_name: None,
+            day_shift: 0,
+            attendees: Vec::new(),
+            optional_attendees: Vec::new(),
+            repeat: chatsvc::Repeat::weekly_on([Weekday::Mon, Weekday::Wed]),
+            details: String::new(),
+            show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
+            options: chatsvc::EventOptions {
+                repeat_until: NaiveDate::from_ymd_opt(2027, 1, 4),
+                ..Default::default()
+            },
+        };
+        let ics = chatsvc::build_vevent(&caldav_draft(&event, None, None, false), start);
+        // The last meeting is on January 3 at 21:30 UTC.
+        assert!(
+            ics.contains("RRULE:FREQ=WEEKLY;BYDAY=TU,SU;UNTIL=20270104T093000Z"),
+            "{ics}"
         );
     }
 

@@ -1,4 +1,5 @@
 use app_ui_kit::settings_controls::PAGE_PADDING;
+use app_ui_kit::settings_search;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -15,6 +16,7 @@ use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::sign_in_browser_form::SignInBrowserForm;
 use super::{about, appearance, calendar, calls, chats, files, general, notifications};
+use crate::active_locale::localized_input;
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -36,6 +38,7 @@ const COMPACT_BELOW_WIDTH: f32 = 1100.;
 const COMPACT_BELOW_HEIGHT: f32 = 720.;
 const NAV_WIDTH: f32 = 280.;
 const PADDING: f32 = 24.;
+const MAX_WIDTH: f32 = NAV_WIDTH + CONTENT_MAX_WIDTH + 2. * PADDING;
 const SEARCH_HEIGHT: f32 = 32.;
 
 pub enum SettingsDialogEvent {
@@ -45,14 +48,17 @@ pub enum SettingsDialogEvent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DialogMetrics {
     pub inset: f32,
+    pub width: f32,
     pub nav_width: f32,
     pub padding: f32,
 }
 
 pub fn metrics(window_width: f32, window_height: f32) -> DialogMetrics {
     let compact = window_width < COMPACT_BELOW_WIDTH || window_height < COMPACT_BELOW_HEIGHT;
+    let inset = if compact { 24. } else { 48. };
     DialogMetrics {
-        inset: if compact { 24. } else { 48. },
+        inset,
+        width: (window_width - 2. * inset).min(MAX_WIDTH),
         nav_width: NAV_WIDTH,
         padding: PADDING,
     }
@@ -65,6 +71,9 @@ pub fn available(section: SettingsSection, agents_available: bool) -> SettingsSe
         section
     }
 }
+
+/// Room above the first hit of the search.
+const HIT_MARGIN: f32 = 48.;
 
 pub struct SettingsDialog {
     app: Entity<AppState>,
@@ -96,8 +105,7 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.search_placeholder")));
+        let search = localized_input(|| tr("settings.search_placeholder"), window, cx);
         let calendar = app_calendar_state::calendar(&app, cx);
         let subscriptions = [
             cx.observe(&calendar, |_, _, cx| cx.notify()),
@@ -165,6 +173,10 @@ impl SettingsDialog {
         } else {
             self.help = None;
         }
+        if section == SettingsSection::Calls {
+            self.app
+                .update(cx, |state, cx| state.refresh_caption_attribution(cx));
+        }
         if section == SettingsSection::Mcp && self.mcp.is_none() {
             let app = self.app.clone();
             self.mcp = Some(cx.new(|cx| McpView::new(app, window, cx)));
@@ -177,7 +189,7 @@ impl SettingsDialog {
         if section == SettingsSection::General {
             match &self.sign_in_browser {
                 // A drive can come back or go away while Settings is open.
-                Some(form) => form.update(cx, |form, cx| form.refresh_availability(cx)),
+                Some(form) => form.update(cx, |form, cx| form.refresh_availability(window, cx)),
                 None => {
                     self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
                 }
@@ -200,8 +212,31 @@ impl SettingsDialog {
         cx.notify();
     }
 
+    /// Brings the first setting that matches the search into view, once the page is drawn.
+    fn scroll_to_first_hit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        settings_search::forget_first_hit();
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |dialog, _, cx| {
+                let Some(top) = settings_search::first_hit() else {
+                    return;
+                };
+                let page = dialog.body_scroll.bounds();
+                let mut offset = dialog.body_scroll.offset();
+                let below = top - page.top() - px(HIT_MARGIN);
+                offset.y = (offset.y - below)
+                    .max(-dialog.body_scroll.max_offset().y)
+                    .min(px(0.));
+                dialog.body_scroll.set_offset(offset);
+                cx.notify();
+            });
+        });
+    }
+
     fn follow_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().to_string();
+        if !query.trim().is_empty() {
+            self.scroll_to_first_hit(window, cx);
+        }
         if !matches(self.section, &query) {
             let agents_available = crate::agents::runs_handle(cx).is_some();
             if let Some(section) = first_match(&query, agents_available) {
@@ -256,7 +291,7 @@ impl SettingsDialog {
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
             SettingsSection::Files => files::render(&self.app, cx).into_any_element(),
-            SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
+            SettingsSection::Calls => calls::render(&self.center, &self.app, cx).into_any_element(),
             SettingsSection::Calendar => {
                 calendar::render_view(&self.calendar, cx).into_any_element()
             }
@@ -327,12 +362,19 @@ impl SettingsDialog {
     }
 }
 
+impl Drop for SettingsDialog {
+    fn drop(&mut self) {
+        settings_search::set_query("");
+    }
+}
+
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let metrics = metrics(f32::from(viewport.width), f32::from(viewport.height));
         let dialog = cx.entity();
         let query = self.search.read(cx).value().to_string();
+        settings_search::set_query(&query);
         let nav = render_nav(
             self.section,
             crate::agents::runs_handle(cx).is_some(),
@@ -427,8 +469,8 @@ impl Render for SettingsDialog {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .absolute()
                     .top(px(metrics.inset))
-                    .left(px(metrics.inset))
-                    .right(px(metrics.inset))
+                    .left((viewport.width - px(metrics.width)) / 2.)
+                    .w(px(metrics.width))
                     .bottom(px(metrics.inset))
                     .overflow_hidden()
                     .rounded(px(PANEL_RADIUS))
@@ -458,6 +500,8 @@ mod tests {
     fn small_windows_get_the_compact_inset() {
         assert_eq!(metrics(1280., 800.).inset, 48.);
         assert_eq!(metrics(960., 640.).inset, 24.);
+        assert_eq!(metrics(960., 640.).width, 912.);
+        assert_eq!(metrics(2560., 1440.).width, 1072.);
         assert_eq!(metrics(1280., 640.).inset, 24.);
     }
 

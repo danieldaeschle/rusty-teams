@@ -9,11 +9,12 @@ use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
+use super::jump_highlight::jump_tint;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    jump_highlight, mention_mark, on_right_click,
+    mention_mark, on_right_click, reminder_mark, subject_heading,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -27,7 +28,7 @@ use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
 use crate::data::Directory;
 use crate::i18n::tr;
-use crate::rows::{Corners, Delivery, MessageRow, PostRow};
+use crate::rows::{Delivery, MessageRow, PostRow};
 use crate::theme;
 
 const ROOT_AVATAR: f32 = 32.;
@@ -39,7 +40,6 @@ const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 12.;
 const SLOTS_PER_POST: usize = 64;
 const TOOLBAR_RIGHT_INSET: f32 = 8.;
-const SUBJECT_SIZE: f32 = 14.;
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_BUTTON_PADDING: f32 = 6.;
 const FOOTER_BUTTON_VERTICAL: f32 = 4.;
@@ -51,6 +51,8 @@ pub const POST_AVATAR_TAG: &str = "post-card/avatar";
 pub const POST_BODY_TAG: &str = "post-card/body";
 pub const POST_FOOTER_AVATAR_TAG: &str = "post-card/footer-avatar";
 pub const POST_IN_CHANNEL_TAG: &str = "post-in-channel";
+
+const CARD_SUBJECT_SIZE: f32 = 14.;
 
 pub type PostAction = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -95,7 +97,7 @@ fn message_content(
     row: &MessageRow,
     index: usize,
     directory: &Directory,
-    actions: &RowActions,
+    actions: &mut RowActions,
     cx: &App,
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
@@ -136,6 +138,7 @@ fn message_content(
         actions.files.as_ref(),
         actions.open_image.as_ref(),
     ));
+    content = content.children(std::mem::take(&mut actions.voice));
     content = content.children(
         row.meeting_link
             .clone()
@@ -191,6 +194,7 @@ fn message_header(
     author: String,
     profile_user: Option<&str>,
     saved: bool,
+    reminder: Option<SharedString>,
     pinned: bool,
 ) -> Div {
     h_flex()
@@ -207,6 +211,9 @@ fn message_header(
         .when(pinned, |line| line.child(pinned_marker()))
         .when(saved, |line| {
             line.child(icon(IconName::Bookmark, 12., theme::accent_text()))
+        })
+        .when_some(reminder, |line, label| {
+            line.child(reminder_mark(&row.key, label, 13., theme::accent_text()))
         })
         .when(row.delivery == Delivery::Sending, |line| {
             line.child(symbol("schedule", 13., theme::text_muted()))
@@ -243,7 +250,9 @@ fn message_block(
         .as_ref()
         .map_or_else(|| row.author.clone(), |bot| bot.name.clone());
     let avatar = match (&actions.bot, row.sender_id.as_deref()) {
-        (Some(bot), _) if bot.icon_url.is_some() => bot_avatar(bot, size),
+        (Some(bot), _) if bot.icon_url.is_some() => {
+            bot_avatar(directory, row.avatar_id().as_deref(), bot, size)
+        }
         (None, Some(sender_id)) if role == Role::Root => with_presence(
             person_avatar(directory, Some(sender_id), &row.author, size),
             directory.badge_presence_of(sender_id),
@@ -271,9 +280,10 @@ fn message_block(
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
-        None => message_content(row, index, directory, &actions, cx),
+        None => message_content(row, index, directory, &mut actions, cx),
     };
     let saved = actions.saved;
+    let reminder = actions.reminder.clone();
     let pinned = actions.pinned && role == Role::Root;
     let RowActions {
         delivery,
@@ -281,7 +291,7 @@ fn message_block(
         hovered,
         menu,
         scheduled_menu,
-        highlighted,
+        highlight,
         translation: translation_actions,
         timeline,
         agent_run,
@@ -297,13 +307,7 @@ fn message_block(
         .subject
         .clone()
         .filter(|_| role == Role::Root)
-        .map(|subject| {
-            div()
-                .text_size(px(SUBJECT_SIZE))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::text())
-                .child(subject)
-        });
+        .map(|subject| subject_heading(subject, CARD_SUBJECT_SIZE));
     let banner = row
         .banner
         .as_ref()
@@ -342,6 +346,7 @@ fn message_block(
                         author,
                         profile_user,
                         saved,
+                        reminder.clone(),
                         pinned,
                     )),
             )
@@ -361,6 +366,7 @@ fn message_block(
                         author,
                         profile_user,
                         saved,
+                        reminder.clone(),
                         pinned,
                     ))
                     .child(details),
@@ -374,8 +380,8 @@ fn message_block(
         .when(role == Role::Reply, |block| {
             block.bg(theme::reply_surface())
         })
-        .when(highlighted, |block| {
-            block.child(jump_highlight(&row.key, Corners::default()))
+        .when_some(highlight, |block, highlight| {
+            block.child(jump_tint(div(), highlight, cx))
         })
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))

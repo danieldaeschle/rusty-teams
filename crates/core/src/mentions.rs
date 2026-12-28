@@ -56,10 +56,24 @@ impl MentionInput {
         }
     }
 
+    /// A member of a chat by its id, which can be a bot.
     pub fn user(user_id: &str, text: &str) -> Self {
+        if let Some(bot_id) = user_id.strip_prefix(store::BOT_MRI_PREFIX) {
+            return Self::bot(bot_id, None, text);
+        }
         MentionInput {
             occurrence: None,
             target: MentionTarget::User {
+                user_id: user_id.to_owned(),
+            },
+            text: text.to_owned(),
+        }
+    }
+
+    pub fn contact(user_id: &str, text: &str) -> Self {
+        MentionInput {
+            occurrence: None,
+            target: MentionTarget::Contact {
                 user_id: user_id.to_owned(),
             },
             text: text.to_owned(),
@@ -389,7 +403,10 @@ pub(crate) fn ensure_allowed_in_chat(inputs: &[MentionInput]) -> Result<()> {
     if inputs.iter().any(|input| {
         !matches!(
             input.target,
-            MentionTarget::User { .. } | MentionTarget::Everyone { .. } | MentionTarget::Bot { .. }
+            MentionTarget::User { .. }
+                | MentionTarget::Contact { .. }
+                | MentionTarget::Everyone { .. }
+                | MentionTarget::Bot { .. }
         )
     }) {
         return Err(Error::Unsupported(
@@ -402,6 +419,14 @@ pub(crate) fn ensure_allowed_in_chat(inputs: &[MentionInput]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_that_is_a_bot_is_mentioned_as_a_bot() {
+        assert_eq!(
+            MentionInput::user("28:helper", "Helper"),
+            MentionInput::bot("helper", None, "Helper")
+        );
+    }
 
     #[test]
     fn a_mention_right_after_a_heading_or_rule_is_still_a_mention() {

@@ -529,6 +529,7 @@ fn on_source_changed(shared: &Shared, app: App, url: String) {
             SourceAction::Hide => {
                 let _ = KillTimer(Some(window), LOGIN_TIMER);
                 let _ = ShowWindow(window, SW_HIDE);
+                sync_login_visible(shared);
             }
             SourceAction::Keep => {}
         }
@@ -580,6 +581,10 @@ fn drain(shared: &Rc<Shared>) {
                 }
             }
             UiRequest::ShowLogin { force } => show_login(shared, force),
+            UiRequest::ShowLoginForTenant { tenant_id } => {
+                show_login_for_tenant(shared, &tenant_id);
+            }
+            UiRequest::HideLogin => hide_login(shared),
             UiRequest::LoginSettled => {
                 shared.login_prompted.set(false);
                 settle_login_windows(shared);
@@ -791,6 +796,35 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
     shared.login_prompted.set(true);
 }
 
+fn show_login_for_tenant(shared: &Rc<Shared>, tenant_id: &str) {
+    let Some(&app) = shared.config.apps.first() else {
+        return;
+    };
+    let prior_url = current_url(shared, app);
+    let Some(target_url) = crate::sign_in::guest_tenant_start_url(app, &prior_url, tenant_id)
+    else {
+        return;
+    };
+    if shared.sleep.borrow().asleep() || webview_of(shared, app).is_none() {
+        wake_views(shared, Some(app));
+    }
+    if let Some(webview) = webview_of(shared, app)
+        && unsafe { webview.Navigate(&HSTRING::from(target_url)) }.is_ok()
+    {
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .note_navigation_started(Instant::now());
+    }
+    if !shared.windows.contains_key(&app) {
+        return;
+    }
+    show_prompt(shared, app, true);
+    shared.login_prompted.set(true);
+}
+
 fn prompt_login(shared: &Shared, app: App) {
     show_prompt(shared, app, false);
 }
@@ -813,6 +847,33 @@ fn show_prompt(shared: &Shared, app: App, force: bool) {
 
 fn window_visible(window: HWND) -> bool {
     unsafe { IsWindowVisible(window) }.as_bool()
+}
+
+fn sync_login_visible(shared: &Shared) {
+    let visible = shared
+        .windows
+        .values()
+        .any(|&window| window_visible(window));
+    shared.state.send_modify(|state| {
+        state.login_visible = visible;
+    });
+}
+
+fn hide_login(shared: &Shared) {
+    shared.login_prompted.set(false);
+    for (&app, &window) in &shared.windows {
+        unsafe {
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .on_hide();
+    }
+    sync_login_visible(shared);
 }
 
 /// After the session is online again: drop a pending login-URL show, hide app windows, and
@@ -845,6 +906,7 @@ fn settle_login_windows(shared: &Shared) {
             }
         }
     }
+    sync_login_visible(shared);
 }
 
 fn show(shared: &Shared, app: App) {
@@ -864,6 +926,7 @@ fn show(shared: &Shared, app: App) {
         }
         fit(window, &view.controller);
     }
+    sync_login_visible(shared);
 }
 
 fn restart(shared: &Rc<Shared>) {
@@ -874,6 +937,7 @@ fn restart(shared: &Rc<Shared>) {
         state.failure = None;
         state.urls.clear();
         state.sign_in_pending.clear();
+        state.login_visible = false;
     });
     for &window in shared.windows.values() {
         unsafe {
@@ -1184,9 +1248,12 @@ extern "system" fn window_procedure(
                 }
             }
         }
-        WM_CLOSE => unsafe {
-            let _ = ShowWindow(window, SW_HIDE);
-        },
+        WM_CLOSE => {
+            unsafe {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+            sync_login_visible(&shared);
+        }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)

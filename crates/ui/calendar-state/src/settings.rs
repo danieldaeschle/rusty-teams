@@ -273,6 +273,12 @@ mod tests {
                 state
                     .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("en-CH".into()), cx);
                 assert_eq!(state.calendar_layout().first_day, Weekday::Mon);
+                state
+                    .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("fr-CA".into()), cx);
+                assert_eq!(state.calendar_layout().first_day, Weekday::Sun);
+                state
+                    .update_calendar_prefs(|prefs| prefs.mailbox_locale = Some("en-AU".into()), cx);
+                assert_eq!(state.calendar_layout().first_day, Weekday::Mon);
             });
             app_state.update(cx, |state, cx| {
                 let prefs = crate::regional::RegionalPrefs {

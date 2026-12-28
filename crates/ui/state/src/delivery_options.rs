@@ -132,10 +132,12 @@ impl AppState {
         };
         let read = runtime::spawn(async move { engine.allow_priority_messages().await.ok() });
         cx.spawn(async move |this, cx| {
-            let Some(allowed) = read.await.ok().flatten() else {
-                return;
-            };
+            let allowed = read.await.ok().flatten();
             this.update(cx, |state, cx| {
+                let Some(allowed) = allowed else {
+                    state.account_settings_failed = true;
+                    return;
+                };
                 state.allow_priority_messages = allowed;
                 state.changed(cx);
             })

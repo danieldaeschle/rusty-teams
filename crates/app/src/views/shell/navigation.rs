@@ -32,6 +32,7 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.document.is_some()
         {
             return None;
         }
@@ -166,11 +167,16 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.document.is_some()
     }
 
     /// Closes what is open on top of the place.
     fn close_transient(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
+            if state.document.is_some() {
+                state.close_document(cx);
+                return;
+            }
             state.close_quick_view(cx);
             state.close_new_chat(cx);
             state.close_manage_team(cx);
@@ -215,10 +221,10 @@ impl AppShell {
     }
 
     /// Shows the place once the view on top has closed: Back returns to the place it covered (Saved
-    /// opens in Chats, closing a new chat over Calendar leaves Calendar), Forward to the next one.
-    /// The close's own reactions are deferred, some twice (the selection event, then the tab change
-    /// that leaves Calendar), so the place is shown two turns later, after them, and nothing is
-    /// recorded until then. A place that is gone by then leaves the history at what is shown.
+    /// opens in Chats), Forward to the next one. The close's own reactions are deferred, some twice
+    /// (the selection event, then the tab change), so the place is shown two turns later, after
+    /// them, and nothing is recorded until then. A place that is gone by then leaves the history at
+    /// what is shown.
     fn show_after_close(
         &mut self,
         place: Option<Place>,

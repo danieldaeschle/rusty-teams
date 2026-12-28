@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::account_context;
 use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
@@ -60,6 +61,19 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
+fn teams_links_row(center: &Entity<NotificationCenter>, cx: &App) -> Stateful<Div> {
+    let on = center.read(cx).startup().teams_links;
+    let center = center.clone();
+    toggle_row(
+        "settings-teams-links",
+        tr("settings.general.teams_links"),
+        tr("settings.general.teams_links_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
+}
+
 pub fn render(
     center: &Entity<NotificationCenter>,
     app: &Entity<AppState>,
@@ -97,6 +111,10 @@ pub fn render(
         .child(confirm_quit_row(app, cx))
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
+        })
+        .when(cfg!(windows), |rows| {
+            rows.child(teams_links_row(center, cx))
+                .child(os_sso_row(app, cx))
         })
         .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
@@ -250,7 +268,6 @@ fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)
@@ -372,7 +389,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
 
         use crate::i18n::tr_args;
         use crate::linux_install::{self, Installation};
-        use crate::views::settings_rows::{control_row, text_button};
+        use crate::views::settings_rows::{control_group, control_row, text_button};
 
         let with = |key: &str, name: &str, value: String| {
             let mut args = HashMap::new();
@@ -392,7 +409,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             Installation::OtherCopy => with("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
-        let mut buttons = h_flex().gap(px(8.)).flex_none();
+        let mut buttons = control_group();
         if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
@@ -481,6 +498,25 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
         )
         .into_any_element(),
     ]
+}
+
+fn os_sso_row(app: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let account = app.read(cx).account.clone();
+    let on = account_context::os_sso_wanted(&account);
+    let app = app.clone();
+    toggle_row(
+        "settings-os-sso",
+        tr("settings.general.os_sso"),
+        tr("settings.general.os_sso_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        if let Err(error) = account_context::set_os_sso_wanted(&account, !on) {
+            app_base::diagnostics::record(format!("os sso: choice not saved: {error}"));
+        }
+        app.update(cx, |_, cx| cx.notify());
+    })
 }
 
 fn external_browser_rows(
@@ -682,7 +718,6 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)

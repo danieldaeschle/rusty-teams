@@ -1,4 +1,5 @@
 mod app;
+mod approval;
 mod error;
 mod events;
 mod forget_sign_in;
@@ -12,6 +13,7 @@ mod request;
 mod request_count;
 mod scope;
 mod session;
+mod strict_content;
 #[cfg(test)]
 mod test_tab;
 pub mod token_plane;
@@ -24,6 +26,7 @@ pub use app::{
     App, MCAS_SUFFIX, RETIRED_HOSTS, Target, find_app_tab, has_login_tab, is_login_url,
     is_mcas_url, is_provider_url, unproxied_host,
 };
+pub use approval::ApprovalTransport;
 pub use error::{Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending};
 pub use events::{CallReason, TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use forget_sign_in::{AfterForget, forget_sign_in_script};
@@ -41,9 +44,12 @@ pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{
     ASKS_FOR_SIGN_IN_SCRIPT, DEFAULT_ENDPOINT, PERSONAL_SESSION_WITHDRAWN, Session, SessionConfig,
-    SessionLifetime, TabHold, UNSEAL_SCRIPT,
+    SessionEpochGuard, SessionLifetime, TabHold, UNSEAL_SCRIPT,
 };
+pub use strict_content::{GraphContentError, GraphContentRead, VerifiedLibraryFile};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
-pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, PageLease, Transport};
+pub use transport::{
+    BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, PageLease, Transport,
+};
 pub use user_realm::{RealmKind, classify_realm_json};

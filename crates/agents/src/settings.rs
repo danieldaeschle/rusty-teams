@@ -117,6 +117,21 @@ impl AgentSettings {
         })
     }
 
+    /// Deletes an agent and gives its actions to the first one left, whose name comes back when
+    /// there was an action to give.
+    pub fn remove_agent(&mut self, agent_id: &str) -> Option<String> {
+        self.agents.retain(|agent| agent.id != agent_id);
+        let heir = self.agents.first()?;
+        let mut given = false;
+        for action in &mut self.actions {
+            if action.agent_id == agent_id {
+                action.agent_id = heir.id.clone();
+                given = true;
+            }
+        }
+        given.then(|| heir.name.clone())
+    }
+
     /// True when the agent exists and has a command to open its sessions.
     pub fn can_open_session(&self, agent_id: &str) -> bool {
         // `find`, like the click, so a duplicate id cannot show a button the click cannot use.
@@ -465,6 +480,25 @@ mod tests {
         assert_eq!(loaded.actions[0].working_dir, "");
         let only_actions = AgentSettings::from_json(r#"{"actions":[]}"#).unwrap();
         assert_eq!(only_actions.agents.len(), 2);
+    }
+
+    #[test]
+    fn a_deleted_agent_leaves_its_actions_to_another_one() {
+        let mut settings = AgentSettings::default();
+        let deleted = settings.actions[0].agent_id.clone();
+        let heir = settings
+            .agents
+            .iter()
+            .find(|agent| agent.id != deleted)
+            .unwrap()
+            .clone();
+        assert_eq!(settings.remove_agent(&deleted), Some(heir.name));
+        assert_eq!(settings.actions[0].agent_id, heir.id);
+        assert_eq!(
+            settings.actions_with_agent().count(),
+            settings.actions.len()
+        );
+        assert_eq!(settings.remove_agent("ghost"), None);
     }
 
     #[test]

@@ -443,7 +443,11 @@ pub(super) fn settle_microphone(
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
 /// still wait and a hold the other side has not answered yet count too.
 pub(super) fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
-    let silent = s.muted || s.local_hold || s.hold_asked() || control.silence_waits(s.muted);
+    let silent = s.muted
+        || s.local_hold
+        || s.switch_held
+        || s.hold_asked()
+        || control.silence_waits(s.muted);
     silence_for_hold(
         silent,
         s.muted,
@@ -489,7 +493,12 @@ fn go_live(
     );
     if software.is_none() {
         s.factory.set_adm_recording_enabled(true);
-        return devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
+        let records =
+            devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
+        if records || !cfg!(windows) {
+            return records;
+        }
+        return record_without_webrtc(s, options, live, control, timeline);
     }
     // Music mode. When our capture fails, this falls back to the device track by itself.
     let on_hold = s.direct_hold(control);
@@ -511,6 +520,97 @@ fn go_live(
     match &s.software_audio {
         Some(audio) => audio.microphone_source.is_some(),
         None => s.factory.adm_recording_enabled() && s.factory.recording_is_initialized(),
+    }
+}
+
+/// A call that began without a microphone gets one as soon as it is plugged in. It stays muted
+/// until the user unmutes: nobody expects to be heard at that moment.
+pub(super) async fn take_up_new_microphone(
+    s: &mut DriveState,
+    live: &mut Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    let on_hold = s.local_hold || s.switch_held || s.hold_asked();
+    // The shared computer sound has the sender's track; this comes back once it has ended.
+    if s.audio_disabled || on_hold || s.software_audio.is_some() || s.device_lists.inputs.is_empty()
+    {
+        return;
+    }
+    let Some(audio) =
+        (live.audio.as_ref()).and_then(|audio| audio.with_new_microphone(s.mic_settings))
+    else {
+        return;
+    };
+    s.muted = apply_mute(MuteCommand::Mute, s.muted, &audio, None, &s.remote, control);
+    if let Err(error) = swap_audio_track(&s.current.peer, &audio.track) {
+        timeline.record("new microphone not used", error.to_string());
+        audio.stop().await;
+        return;
+    }
+    s.track = audio.track.clone();
+    if let Some(silent) = live.audio.replace(audio) {
+        silent.stop().await;
+    }
+    s.applied_input = devices::applied_device(
+        &s.device_lists.inputs,
+        &devices::present_or_default(&s.device_lists.inputs, &s.input),
+        devices::system_default_id(Flow::Capture).as_deref(),
+    );
+    s.mic = MicStart::released();
+    timeline.record("new microphone", "taken up, muted");
+    control.send(CallUpdate::ListenOnly(false));
+}
+
+/// Some Windows drivers refuse the format WebRTC asks for (#558). Our own capture lets Windows
+/// convert, so it can still work, with our own echo cancellation.
+fn record_without_webrtc(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> bool {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let Some(audio) = live.audio.as_ref().filter(|audio| audio.uses_devices()) else {
+        return false;
+    };
+    s.factory.stop_recording();
+    s.factory.set_adm_recording_enabled(false);
+    timeline.record(
+        "microphone fallback",
+        "WebRTC cannot record, our own capture tries",
+    );
+    // Before it can send a frame, so a hang-up meanwhile ends it too.
+    let running = Arc::new(AtomicBool::new(true));
+    control.urgent().sound_started(running.clone());
+    let started = SoftwareAudio::start(
+        &s.factory,
+        options.audio,
+        options.tone_hz,
+        &s.input,
+        SoftwareAudioPlan::microphone(s.mic_settings),
+        true,
+        s.remote_audio.clone(),
+        running,
+    )
+    .and_then(|software| {
+        hold_computer_sound(s.direct_hold(control), Some(&software));
+        swap_audio_track(&s.current.peer, &software.track).map(|()| software)
+    });
+    match started {
+        Ok(software) => {
+            if let Some(source) = &software.microphone_source {
+                timeline.record("mic capture", source.clone());
+            }
+            audio.set_device_track_failed();
+            s.software_audio = Some(software);
+            true
+        }
+        Err(error) => {
+            timeline.record("microphone fallback failed", error.to_string());
+            false
+        }
     }
 }
 

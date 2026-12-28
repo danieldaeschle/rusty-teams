@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::markdown::escape_html;
 use crate::table::{TABLE_MARK, Table};
+pub use shortcuts::is_explicit_plain_fence;
 
 pub const MAX_DEPTH: u8 = 2;
 pub const MAX_HEADING: u8 = 3;

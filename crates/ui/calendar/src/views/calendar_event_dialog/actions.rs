@@ -1,7 +1,9 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
+use app_base::print_page::PrintRow;
 use chatsvc::{
-    CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType, ShowAs,
+    CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
+    ShowAs,
 };
 use chrono::{Duration, Local, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
@@ -16,9 +18,11 @@ use crate::CalendarState;
 use crate::call::can_forward;
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::event_change::{can_change_own_copy, can_propose_time, toggled_category};
+use crate::external_browser;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::forward_meeting_dialog::open_forward_meeting;
+use crate::views::meeting_print::MeetingPrint;
 use crate::views::new_chat::{Pick, email_pick};
 use crate::views::new_meeting_dialog::{MeetingCopy, open_meeting_copy, show_as_label};
 use crate::views::propose_time_dialog::open_propose_time;
@@ -27,10 +31,11 @@ use crate::views::propose_time_dialog::open_propose_time;
 const REMINDER_MINUTES: [u32; 11] = [0, 5, 10, 15, 30, 60, 120, 720, 1440, 2880, 10080];
 /// Outlook names this choice "1 week before", not "7 days before".
 const WEEK_MINUTES: u32 = 10080;
-const SWATCH_SIZE: f32 = 10.;
+pub(crate) const SWATCH_SIZE: f32 = 10.;
 const DIVIDER_HEIGHT: f32 = 20.;
+pub(crate) const PRINT_TAG: &str = "calendar-peek/print";
 
-fn confirm_delete(
+pub(crate) fn confirm_delete(
     calendar: Entity<CalendarState>,
     key: String,
     title: String,
@@ -73,6 +78,103 @@ fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) 
         .collect()
 }
 
+/// What the details show, as the printed new meeting form has it, with the organizer and the text.
+fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (start, end) = all_day_dates(event, Local);
+        let last = (end - Duration::days(1)).max(start);
+        (
+            start.and_time(NaiveTime::MIN),
+            last.and_time(NaiveTime::MIN),
+        )
+    } else {
+        let local = |moment: chrono::DateTime<Utc>| moment.with_timezone(&Local).naive_local();
+        (local(event.start), local(event.end))
+    };
+    let people = |required| {
+        let guests = (event.attendees.iter())
+            .filter(|attendee| attendee.required == required && !event.is_organizer(attendee));
+        guests.map(|attendee| attendee.name.clone()).collect()
+    };
+    let mut rows = MeetingPrint {
+        title: event.subject.clone(),
+        places: event.location.iter().cloned().collect(),
+        start,
+        end,
+        all_day,
+        zone: None,
+        show_as: event.show_as,
+        required: people(true),
+        optional: people(false),
+    }
+    .rows(true);
+    let mut add = |label: &str, values: Vec<String>| {
+        if !values.is_empty() {
+            rows.push(PrintRow {
+                label: tr(label),
+                values,
+            });
+        }
+    };
+    let organizer = (!organizer.is_empty()).then(|| organizer.to_owned());
+    add("calendar.peek.organizer", organizer.into_iter().collect());
+    let text = match &event.body_html {
+        Some(html) => chatsvc::reusable_event_text(html),
+        None => event.body_preview.clone().unwrap_or_default(),
+    };
+    let lines = text.trim().lines().map(str::to_owned).collect();
+    add("calls.meeting.details", lines);
+    rows
+}
+
+pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> MeetingCopy {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (first, after_last) = all_day_dates(event, Local);
+        // Only shown when the user turns All day off again.
+        let half_hour = Duration::minutes(30);
+        let morning = NaiveTime::MIN + Duration::hours(9);
+        let last = after_last - Duration::days(1);
+        (first.and_time(morning), last.and_time(morning + half_hour))
+    } else {
+        (
+            event.start.with_timezone(&Local).naive_local(),
+            event.end.with_timezone(&Local).naive_local(),
+        )
+    };
+    MeetingCopy {
+        title: event.subject.clone(),
+        people: copied_people(&event.attendees, true, me),
+        optional_people: copied_people(&event.attendees, false, me),
+        start,
+        end,
+        all_day,
+        show_as: ShowAs::Busy,
+        details: event
+            .body_html
+            .as_deref()
+            .map(chatsvc::reusable_event_text)
+            .unwrap_or_default(),
+    }
+}
+
+pub(crate) fn category_choices(
+    presets: &std::collections::HashMap<String, u8>,
+    current: &[String],
+) -> Vec<(String, Option<Hsla>)> {
+    let mut names: Vec<String> = presets.keys().chain(current).cloned().collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let color = presets.get(&name).copied().and_then(theme::category_color);
+            (name, color)
+        })
+        .collect()
+}
+
 impl EventPeek {
     fn change(&mut self, change: EventChange, cx: &mut Context<Self>) {
         let event = self.event.clone();
@@ -109,7 +211,8 @@ impl EventPeek {
             meeting.push(self.forward_button(cx));
         }
         meeting.extend(self.duplicate_button(cx));
-        [answers, meeting, self.own_copy_actions(cx)]
+        let file = vec![self.print_button(cx), self.save_file_button(cx)];
+        [answers, meeting, self.own_copy_actions(cx), file]
             .into_iter()
             .filter(|group| !group.is_empty())
             .enumerate()
@@ -169,27 +272,12 @@ impl EventPeek {
             .into_any_element()
     }
 
-    /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
-        let all_day = is_effective_all_day(event, Local);
-        let (start, end) = if all_day {
-            let (first, after_last) = all_day_dates(event, Local);
-            // Only shown when the user turns All day off again.
-            let half_hour = Duration::minutes(30);
-            let morning = NaiveTime::MIN + Duration::hours(9);
-            let last = after_last - Duration::days(1);
-            (first.and_time(morning), last.and_time(morning + half_hour))
-        } else {
-            (
-                event.start.with_timezone(&Local).naive_local(),
-                event.end.with_timezone(&Local).naive_local(),
-            )
-        };
-        let offered = !self.state.read(cx).mode.read_only
-            && !event.source.is_read_only()
-            && start.date() == end.date();
-        offered.then(|| {
+        if self.state.read(cx).mode.read_only || event.source.is_read_only() {
+            return None;
+        }
+        Some(
             Button::new("calendar-peek-duplicate")
                 .ghost()
                 .icon(IconName::Copy)
@@ -198,27 +286,12 @@ impl EventPeek {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
                     let me = me.map(|me| me.display_name.as_str());
-                    let attendees = &this.event.attendees;
-                    let copy = MeetingCopy {
-                        title: this.event.subject.clone(),
-                        people: copied_people(attendees, true, me),
-                        optional_people: copied_people(attendees, false, me),
-                        start,
-                        end,
-                        all_day,
-                        show_as: ShowAs::Busy,
-                        details: this
-                            .event
-                            .body_html
-                            .as_deref()
-                            .map(chatsvc::reusable_event_text)
-                            .unwrap_or_default(),
-                    };
+                    let copy = duplicate_copy(&this.event, me);
                     this.close(cx);
                     open_meeting_copy(state, copy, window, cx);
                 }))
-                .into_any_element()
-        })
+                .into_any_element(),
+        )
     }
 
     /// Accept and Decline in one click until the meeting is answered. A series keeps only the
@@ -267,6 +340,68 @@ impl EventPeek {
             actions.extend(self.categories_button(busy, cx));
         }
         actions
+    }
+
+    /// Teams' "Print".
+    fn print_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-print")
+            .debug_selector(|| PRINT_TAG.into())
+            .ghost()
+            .icon(IconName::Printer)
+            .tooltip(tr("calls.meeting.print"))
+            .on_click(cx.listener(|this, _, _, cx| this.print(cx)))
+            .into_any_element()
+    }
+
+    fn print(&self, cx: &mut Context<Self>) {
+        let rows = printed_rows(&self.event, &self.organizer_label());
+        let served = app_base::print_page::serve(&self.subject_label(), &rows);
+        let state = self.state.clone();
+        // The card may be closed before the browser opens.
+        cx.spawn(async move |_, cx| {
+            let served = served.await;
+            state.update(cx, |state, cx| match served {
+                Ok(Ok(url)) => external_browser::open_url(cx, &state.store.clone(), &url),
+                _ => state.raise_notice(tr("calls.meeting.print_failed"), None, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Teams' "Save as .ics".
+    fn save_file_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-save-file")
+            .ghost()
+            .icon(IconName::Download)
+            .tooltip(tr("calendar.actions.save_file"))
+            .on_click(cx.listener(|this, _, _, cx| this.save_file(cx)))
+            .into_any_element()
+    }
+
+    fn save_file(&self, cx: &mut Context<Self>) {
+        let text = chatsvc::ical::event_file(&self.event, &Local, Utc::now());
+        let folder = app_base::downloads::downloads_directory();
+        let name = format!("{}.ics", self.subject_label());
+        let name = app_base::downloads::free_name(&folder, &name);
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        let state = self.state.clone();
+        // The card may be closed before the file is written.
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(path, text) })
+                .await;
+            if let Err(error) = written {
+                state.update(cx, |state, cx| {
+                    let detail = error.to_string();
+                    let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                    state.raise_notice(text, None, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn propose_time_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -384,19 +519,10 @@ impl EventPeek {
     fn categories_button(&self, busy: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let presets = &self.calendar.read(cx).category_presets;
         let current = self.event.categories.clone();
-        let mut names: Vec<String> = presets.keys().chain(&current).cloned().collect();
-        names.sort();
-        names.dedup();
-        if names.is_empty() {
+        let choices = category_choices(presets, &current);
+        if choices.is_empty() {
             return None;
         }
-        let choices: Vec<(String, Option<Hsla>)> = names
-            .into_iter()
-            .map(|name| {
-                let color = presets.get(&name).copied().and_then(theme::category_color);
-                (name, color)
-            })
-            .collect();
         let peek = cx.entity();
         Some(
             Button::new("calendar-peek-categories")
@@ -457,9 +583,46 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::{EventAttendee, EventReminder, ResponseType};
+    use chatsvc::{CalendarEvent, EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_people, reminder_choices};
+    use super::{REMINDER_MINUTES, copied_people, duplicate_copy, printed_rows, reminder_choices};
+
+    #[test]
+    fn a_copy_runs_over_the_same_days() {
+        let at = |day, hour| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            crate::call::utc_of(
+                &chrono::Local,
+                date,
+                chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap(),
+            )
+            .unwrap()
+        };
+        let night = CalendarEvent {
+            start: at(14, 22),
+            end: at(15, 1),
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&night, None);
+        assert_eq!(copy.start.to_string(), "2026-12-14 22:00:00");
+        assert_eq!(copy.end.to_string(), "2026-12-15 01:00:00");
+        let midnight = |day| {
+            at(day, 0)
+                .with_timezone(&chrono::Local)
+                .naive_local()
+                .and_utc()
+        };
+        let offsite = CalendarEvent {
+            start: midnight(14),
+            end: midnight(17),
+            all_day: true,
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&offsite, None);
+        assert!(copy.all_day);
+        let days = [copy.start, copy.end].map(|moment| moment.date().to_string());
+        assert_eq!(days, ["2026-12-14", "2026-12-16"]);
+    }
 
     #[test]
     fn a_copy_invites_everyone_but_the_user() {
@@ -481,6 +644,39 @@ mod tests {
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].name, "Ann");
         assert_eq!(people[0].mail.as_deref(), Some("ann@example.com"));
+    }
+
+    #[test]
+    fn the_printed_event_has_its_people_and_its_text() {
+        let person = |name: &str, required, response| EventAttendee {
+            name: name.into(),
+            address: None,
+            response,
+            required,
+        };
+        let event = CalendarEvent {
+            subject: "Review".into(),
+            location: Some("Room 2".into()),
+            attendees: vec![
+                person("Ann", true, ResponseType::Organizer),
+                person("Bo", true, ResponseType::Accepted),
+                person("Cy", false, ResponseType::NotResponded),
+            ],
+            body_html: Some("<p>First</p><p>Second</p>".into()),
+            ..Default::default()
+        };
+        let values: Vec<_> = printed_rows(&event, "Ann")
+            .into_iter()
+            .map(|row| row.values)
+            .collect();
+        assert_eq!(values.len(), 8);
+        assert_eq!(values[0], ["Room 2"]);
+        assert_eq!(values[4], ["Bo"]);
+        assert_eq!(values[5], ["Cy"]);
+        assert_eq!(values[6], ["Ann"]);
+        let lines: Vec<_> = values[7].iter().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, ["First", "Second"]);
+        assert_eq!(printed_rows(&CalendarEvent::default(), "").len(), 3);
     }
 
     #[test]

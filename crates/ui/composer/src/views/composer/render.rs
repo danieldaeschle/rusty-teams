@@ -70,6 +70,9 @@ pub(super) fn looks_like_url(text: &str) -> bool {
         && !text.contains(char::is_whitespace)
 }
 
+/// Three quotes; more scroll.
+const REPLY_STRIPS_MAX_HEIGHT: f32 = 164.;
+
 impl Composer {
     fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_input_focused(window, cx) || self.link_editor.is_some() {
@@ -288,13 +291,17 @@ impl Composer {
                 ),
         )
     }
-    pub(super) fn render_reply_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let reply = self.reply.as_ref()?;
-        Some(
+    /// One strip for each quoted message.
+    pub(super) fn render_reply_strips(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.replies.is_empty() {
+            return None;
+        }
+        let strips = self.replies.iter().enumerate().map(|(index, reply)| {
+            let message_id = reply.message_id.clone();
             h_flex()
                 .w_full()
                 .h(px(52.))
-                .mb(px(8.))
+                .flex_none()
                 .gap(px(12.))
                 .items_center()
                 .px(px(12.))
@@ -326,7 +333,7 @@ impl Composer {
                 )
                 .child(
                     div()
-                        .id("reply-close")
+                        .id(("reply-close", index))
                         .size(px(28.))
                         .flex_none()
                         .flex()
@@ -336,8 +343,20 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
-                ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retain_replies(|id| id != message_id, cx)
+                        })),
+                )
+        });
+        Some(
+            v_flex()
+                .id("reply-strips")
+                .w_full()
+                .max_h(px(REPLY_STRIPS_MAX_HEIGHT))
+                .mb(px(8.))
+                .gap(px(4.))
+                .overflow_y_scroll()
+                .children(strips),
         )
     }
 }
@@ -446,6 +465,7 @@ impl Render for Composer {
             .children(table_remove)
             .children(fun)
             .children(attach)
+            .children(self.render_voice_button(cx))
             .children(self.render_rewrite_button(cx))
             .children(self.render_plus_button(cx));
         // Teams gives a code block the full width and keeps the actions right, beside Send.
@@ -825,7 +845,9 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(this.selection(cx).start, window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx)
+                    || this.leave_code_block(this.selection(cx).start, window, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -957,7 +979,9 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
+                    || this.close_format_menu(cx)
                     || this.code_language_menu.take().is_some()
+                    || this.code_options_menu.take().is_some()
                     || this.table_selection.take().is_some()
                 {
                     cx.notify();
@@ -1005,8 +1029,9 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
+            .child(self.menu_press_probe(cx))
             .children(notice)
-            .children(self.render_reply_strip(cx))
+            .children(self.render_reply_strips(cx))
             .children(self.render_edit_strip(cx))
             .children(self.render_urgent_banner(cx))
             .children(self.render_audience_hint())
@@ -1021,6 +1046,7 @@ impl Render for Composer {
                     .children(self.render_emoji_popup(window, cx))
                     .children(self.render_toolbar(focused, cx))
                     .children(self.render_code_language_menu(cx))
+                    .children(self.render_code_options_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))
                     .children(self.render_plus_menu(cx))
@@ -1060,6 +1086,7 @@ impl Render for Composer {
                             )
                             .children(post_header)
                             .children(format_bar)
+                            .children(self.render_chat_subject(cx))
                             .children(self.render_importance_label(cx))
                             .children(tray)
                             .child(

@@ -2,9 +2,14 @@ use super::*;
 
 pub(super) enum PeerEvent {
     Ice(IceConnectionState),
+    /// A relay that could not be used, without addresses.
+    RelayError(String),
     Connection(PeerConnectionState),
     Track(RtcAudioTrack),
-    VideoTrack { mid: String, track: RtcVideoTrack },
+    VideoTrack {
+        mid: String,
+        track: RtcVideoTrack,
+    },
     Data(Vec<u8>),
 }
 
@@ -271,6 +276,7 @@ pub(super) fn open_peer(
 ) -> Result<PeerSession> {
     let mut configuration = RtcConfiguration::default();
     configuration.ice_servers = vec![grant.ice_server(relay_host)];
+    configuration.unbound_ports = crate::relay::binding_is_blocked();
     let peer = factory
         .create_peer_connection(configuration)
         .map_err(|error| Error::Webrtc(error.to_string()))?;
@@ -298,6 +304,11 @@ pub(super) fn open_peer(
         IceGatheringState::Complete => gathering_done.store(true, Ordering::SeqCst),
         IceGatheringState::Gathering => gathering_done.store(false, Ordering::SeqCst),
         IceGatheringState::New => {}
+    })));
+    let relay_sender = sender.clone();
+    peer.on_ice_candidate_error(Some(Box::new(move |error| {
+        let text = format!("{}: {} {}", error.url, error.error_code, error.error_text);
+        let _ = relay_sender.send(PeerEvent::RelayError(text));
     })));
     let ice_sender = sender.clone();
     peer.on_ice_connection_state_change(Some(Box::new(move |state| {
