@@ -1,12 +1,12 @@
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use libwebrtc::peer_connection_factory::IceServer;
 use serde::Deserialize;
 use session::{IC3, Request, Scope, Session};
-use tokio::net::{TcpSocket, TcpStream, lookup_host};
+use tokio::net::{TcpSocket, TcpStream, UdpSocket, lookup_host};
 use tokio::task::JoinSet;
 
 use crate::error::{Error, Result};
@@ -142,8 +142,24 @@ pub fn binding_is_blocked() -> bool {
 async fn probe_binding(host: &str, port: u16, limit: Duration) -> Option<bool> {
     let connected = tokio::time::timeout(limit, TcpStream::connect((host, port)));
     let connected = connected.await.ok()?.ok()?;
-    let (own, remote) = (connected.local_addr().ok()?, connected.peer_addr().ok()?);
-    Some(!connects_from(own.ip(), remote, limit).await)
+    let remote = connected.peer_addr().ok()?;
+    let own = network_address_towards(remote)
+        .await
+        .or_else(|| Some(connected.local_addr().ok()?.ip()))?;
+    Some(!connects_from(own, remote, limit).await)
+}
+
+/// The address of the network card that leads to `remote`, which WebRTC binds to. Security software
+/// that takes a connection over can leave 127.0.0.1 as the address of the connection itself (#1683).
+/// Connecting a UDP socket sends nothing.
+async fn network_address_towards(remote: SocketAddr) -> Option<IpAddr> {
+    let any: SocketAddr = match remote {
+        SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+        SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
+    };
+    let socket = UdpSocket::bind(any).await.ok()?;
+    socket.connect(remote).await.ok()?;
+    Some(socket.local_addr().ok()?.ip())
 }
 
 async fn connects_from(own: IpAddr, remote: SocketAddr, limit: Duration) -> bool {
@@ -425,6 +441,16 @@ mod tests {
         assert!(!connects_from(foreign, remote, limit).await);
         drop(listener);
         assert_eq!(probe_binding("127.0.0.1", remote.port(), limit).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_network_address_is_the_one_the_route_starts_from() {
+        let own = network_address_towards("127.0.0.1:443".parse().unwrap()).await;
+        assert_eq!(own, Some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        // Documentation range: never this computer. `None` on a machine without a network.
+        if let Some(own) = network_address_towards("192.0.2.1:443".parse().unwrap()).await {
+            assert!(!own.is_loopback() && !own.is_unspecified());
+        }
     }
 
     /// Who connects to a relay on this computer, as WebRTC does it.

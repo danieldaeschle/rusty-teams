@@ -35,6 +35,7 @@ common:
   copy_link: "Sao chép liên kết"
   open_in: "Mở bằng"
   open_in_app: "Mở trong ứng dụng trên máy tính"
+  open_in_this_app: "Mở trong ứng dụng này"
   open_in_browser: "Mở trong trình duyệt"
   preview: "Xem trước"
   stop_preview: "Dừng xem trước"
@@ -76,6 +77,7 @@ settings:
   files:
     office: "Luôn mở tệp Word, PowerPoint và Excel trong"
     office_detail: "Áp dụng cho thiết bị này. Vẫn có thể mở tệp ở nơi khác từ menu của tệp."
+    this_app: "Ứng dụng này"
     desktop_app: "Ứng dụng máy tính"
     browser: "Trình duyệt"
   search:

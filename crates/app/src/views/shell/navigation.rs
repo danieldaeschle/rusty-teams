@@ -32,6 +32,7 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.document.is_some()
         {
             return None;
         }
@@ -166,11 +167,16 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.document.is_some()
     }
 
     /// Closes what is open on top of the place.
     fn close_transient(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
+            if state.document.is_some() {
+                state.close_document(cx);
+                return;
+            }
             state.close_quick_view(cx);
             state.close_new_chat(cx);
             state.close_manage_team(cx);

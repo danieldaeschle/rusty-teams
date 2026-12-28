@@ -5251,6 +5251,25 @@ impl Window {
         hitbox
     }
 
+    /// The parts of `hitbox` that lie under something that blocks the mouse, such as an open menu
+    /// or a dialog. Only complete in the paint phase, when every hitbox of the frame exists.
+    pub fn blocking_bounds_over(&self, hitbox: &Hitbox) -> Vec<Bounds<Pixels>> {
+        self.invalidator.debug_assert_paint();
+        let area = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        self.next_frame
+            .hitboxes
+            .iter()
+            .skip_while(|other| other.id != hitbox.id)
+            .skip(1)
+            .filter(|other| other.behavior != HitboxBehavior::Normal)
+            .map(|other| {
+                let visible = other.bounds.intersect(&other.content_mask.bounds);
+                visible.intersect(&area)
+            })
+            .filter(|part| part.size.width > px(0.) && part.size.height > px(0.))
+            .collect()
+    }
+
     /// Set a hitbox which will act as a control area of the platform window.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
