@@ -179,7 +179,14 @@ impl SettingsDialog {
         }
         if section == SettingsSection::Mcp && self.mcp.is_none() {
             let app = self.app.clone();
-            self.mcp = Some(cx.new(|cx| McpView::new(app, window, cx)));
+            let mcp = cx.new(|cx| McpView::new(app, window, cx));
+            cx.observe(&mcp, |dialog, _, cx| {
+                if dialog.section == SettingsSection::Mcp {
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.mcp = Some(mcp);
         }
         if section == SettingsSection::Agents && self.agents.is_none() {
             self.agents = crate::agents::runs_handle(cx)
@@ -485,6 +492,9 @@ impl Render for SettingsDialog {
                             .min_w_0()
                             .h_full()
                             .child(self.header(metrics, cx))
+                            .when(self.section == SettingsSection::Mcp, |panel| {
+                                panel.children(super::mcp::save_warning(cx))
+                            })
                             .child(with_top_edge(body, &self.body_scroll, BODY_SCROLL_DIVIDER)),
                     ),
             )
