@@ -6,11 +6,14 @@
 #
 # Linux gets the package for its distro (.deb, .rpm or Arch), or the plain binary in
 # ~/.local/share/rusty-teams when there is no such package or no sudo. macOS gets the app in
-# /Applications. Every download is checked against the release's SHA256SUMS first.
+# /Applications. Every download is checked against the release's SHA256SUMS first, and that list
+# against the signature of the release key.
 set -eu
 
 REPO="danieldaeschle/rusty-teams"
 API="https://api.github.com/repos/$REPO/releases"
+# The public halves of the release signing key, the same as RELEASE_PUBLIC_KEY of the builds.
+PUBLIC_KEYS="DVs5kaAXBQW5hJghxqqTl5YEEWTYtaPJGwYcnBkt5cU= aQO8Hgv6sosAY2U2GwgPBkOR81bvssSCIyoeRZkP6zE="
 
 channel="stable"
 version=""
@@ -117,6 +120,45 @@ expected_hash() {
   return 0
 }
 
+# Releases from before the list was signed: up to 0.12.0, and the nightlies of 2026.
+is_unsigned_release() {
+  case "$1" in
+  v0.[0-9].* | v0.1[0-2].* | v*-nightly.2026*) return 0 ;;
+  esac
+  return 1
+}
+
+# True when openssl knows Ed25519 signatures. The LibreSSL of macOS and openssl 1 do not.
+can_verify() {
+  has openssl && has base64 && openssl pkeyutl -help 2>&1 | grep -q -e -rawin
+}
+
+# Stops unless a release key signed the SHA256SUMS in $work. $1 is the folder of the release.
+verify_checksum_list() {
+  if is_unsigned_release "${1##*/}"; then
+    say "This release has no signed checksums yet"
+    return 0
+  fi
+  if ! can_verify; then
+    say "The signature of the checksums was not checked: that needs openssl 3"
+    return 0
+  fi
+  fetch -o "$work/SHA256SUMS.sig" "$1/SHA256SUMS.sig" || fail "the release has no signature for its checksums, nothing installed"
+  base64 -d <"$work/SHA256SUMS.sig" >"$work/signature" 2>/dev/null || fail "the signature of the checksums is broken, nothing installed"
+  for key in $PUBLIC_KEYS; do
+    {
+      printf '\060\052\060\005\006\003\053\145\160\003\041\000'
+      printf '%s' "$key" | base64 -d
+    } >"$work/key.der"
+    if openssl pkeyutl -verify -pubin -keyform DER -inkey "$work/key.der" -rawin \
+      -in "$work/SHA256SUMS" -sigfile "$work/signature" >/dev/null 2>&1; then
+      say "Signature OK"
+      return 0
+    fi
+  done
+  fail "the checksums are not signed by the release key, nothing installed"
+}
+
 # Downloads $1 and its release's SHA256SUMS into $work, stops unless the hash matches.
 download_verified() {
   url="$1"
@@ -124,6 +166,7 @@ download_verified() {
   say "Downloading ${url##*/}"
   fetch -o "$file" "$url"
   fetch -o "$work/SHA256SUMS" "${url%/*}/SHA256SUMS"
+  verify_checksum_list "${url%/*}"
   expected="$(expected_hash "${url##*/}" "$work/SHA256SUMS")"
   [ -n "$expected" ] || fail "${url##*/} is not listed in the release's SHA256SUMS"
   [ "$(sha256_of "$file")" = "$expected" ] || fail "checksum mismatch for ${url##*/}, nothing installed"

@@ -21,7 +21,7 @@ Only the latest release gets security fixes.
 
 ## Verify a download
 
-Every release asset is built by `.github/workflows/build.yml` from the tagged commit. The release job signs a build provenance attestation for each asset and lists all assets in `SHA256SUMS`.
+Every release asset is built by `.github/workflows/build.yml` from the tagged commit. The release job signs a build provenance attestation for each asset and lists all assets in `SHA256SUMS`. From the first release after 0.12.0 on, `SHA256SUMS.sig` signs that list with the release key, and the install script installs nothing without it (it needs openssl 3 to check, and says so when that is missing).
 
 Check that a file came from this repository's workflow, unchanged:
 
