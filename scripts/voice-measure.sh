@@ -31,7 +31,7 @@ model_sha256=269fbebdb513aa23cddfbb593542ecc540284a91849ac50516870e1ac78f6edd
 is_model() { echo "$model_sha256  $1" | sha256sum --check --status 2>/dev/null; }
 if ! is_model "$model"; then
   mkdir -p "$(dirname "$model")"
-  if curl -fsSL -o "$model.part" "$model_url" && is_model "$model.part"; then
+  if curl -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$model.part" "$model_url" && is_model "$model.part"; then
     mv "$model.part" "$model"
   else
     echo "no scores: the DNSMOS model could not be downloaded" >&2
