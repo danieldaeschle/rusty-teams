@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::DriveEntry;
+use teams_core::{DriveEntry, DriveItemVersion};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -142,6 +142,61 @@ impl DemoLibrary {
             return false;
         }
         entry.size = size;
+        entry.modified_at = Some(Utc::now());
+        entry.e_tag = Some(format!(
+            "\"demo-etag-{}\"",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        true
+    }
+
+    pub fn item_versions(&self, parent_id: &str, item_id: &str) -> Vec<DriveItemVersion> {
+        let Some(entries) = self.children.get(parent_id) else {
+            return Vec::new();
+        };
+        let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.id == item_id && !entry.is_folder())
+        else {
+            return Vec::new();
+        };
+        let modified = entry.modified_at.unwrap_or_else(Utc::now);
+        vec![
+            DriveItemVersion {
+                id: "2.0".into(),
+                last_modified_date_time: Some(modified.to_rfc3339()),
+                last_modified_by: entry.modified_by.clone(),
+                size: Some(entry.size),
+                download_url: Some(entry.web_url.clone()),
+            },
+            DriveItemVersion {
+                id: "1.0".into(),
+                last_modified_date_time: Some((modified - Duration::days(3)).to_rfc3339()),
+                last_modified_by: Some(AUTHORS[0].to_owned()),
+                size: Some(entry.size.saturating_sub(256).max(512)),
+                download_url: Some(entry.web_url.clone()),
+            },
+        ]
+    }
+
+    pub fn restore_item_version(
+        &mut self,
+        parent_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> bool {
+        let Some(entries) = self.children.get_mut(parent_id) else {
+            return false;
+        };
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|entry| entry.id == item_id && !entry.is_folder())
+        else {
+            return false;
+        };
+        if version_id.trim().is_empty() {
+            return false;
+        }
         entry.modified_at = Some(Utc::now());
         entry.e_tag = Some(format!(
             "\"demo-etag-{}\"",

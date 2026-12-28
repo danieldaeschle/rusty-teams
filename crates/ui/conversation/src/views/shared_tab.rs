@@ -63,6 +63,7 @@ pub enum SharedCommand {
     OpenInBrowser(usize, u64),
     Download(usize, u64),
     DownloadFolder(usize, u64),
+    VersionHistory(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
     FolderColor(usize, u64, u8),
@@ -432,11 +433,17 @@ fn library_row_menu(
     } else if folder.is_some() {
         popup
     } else {
-        popup.item(item(
-            tr("text_viewer.download"),
-            IconName::Download,
-            SharedCommand::Download(index, generation),
-        ))
+        popup
+            .item(item(
+                tr("text_viewer.download"),
+                IconName::Download,
+                SharedCommand::Download(index, generation),
+            ))
+            .item(item(
+                tr("shared_tab.version_history"),
+                IconName::Clock,
+                SharedCommand::VersionHistory(index, generation),
+            ))
     };
     let popup = popup.item(item(
         tr("common.copy_link"),
