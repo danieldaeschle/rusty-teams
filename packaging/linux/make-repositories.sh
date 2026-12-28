@@ -163,7 +163,8 @@ if [[ ${#rpms[@]} -gt 0 ]]; then
   done
   for stage in "$STAGE"/*/; do
     arch="$(basename "$stage")"
-    args=(--quiet --checksum sha256 --outputdir "$OUTPUT/rpm/$arch")
+    # gzip: newer createrepo_c writes zstd, which older dnf and zypper cannot read.
+    args=(--quiet --checksum sha256 --general-compress-type gz --outputdir "$OUTPUT/rpm/$arch")
     # xml:base makes dnf/zypper fetch the packages from the external location.
     [[ -z "$RPM_BASE_URL" ]] || args+=(--baseurl "$RPM_BASE_URL")
     createrepo_c "${args[@]}" "$stage"
