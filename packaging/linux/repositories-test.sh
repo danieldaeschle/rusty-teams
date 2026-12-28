@@ -72,16 +72,17 @@ make_arch() { # version
   tar --zstd -cf "$IN/rusty-teams-$1-1-x86_64.pkg.tar.zst" -C "$root" .PKGINFO usr
 }
 
+have_all() { local tool; for tool in "$@"; do command -v "$tool" >/dev/null || return 1; done; }
 HAVE_DEB=0 HAVE_RPM=0 HAVE_ARCH=0
-if command -v dpkg-deb >/dev/null && command -v dpkg-scanpackages >/dev/null; then
+if have_all dpkg-deb dpkg-scanpackages apt-get; then
   make_deb 1.0; make_deb 1.1; HAVE_DEB=1
-else note "skip deb fixtures (dpkg-deb/dpkg-scanpackages missing)"; fi
-if command -v rpmbuild >/dev/null && command -v createrepo_c >/dev/null; then
+else note "skip deb fixtures (dpkg-deb/dpkg-scanpackages/apt-get missing)"; fi
+if have_all rpmbuild createrepo_c; then
   make_rpm 1.0; make_rpm 1.1; HAVE_RPM=1
 else note "skip rpm fixtures (rpmbuild/createrepo_c missing)"; fi
-if command -v repo-add >/dev/null; then
+if have_all repo-add bsdtar zstd; then
   make_arch 1.0; make_arch 1.1; HAVE_ARCH=1
-else note "skip Arch fixtures (repo-add missing)"; fi
+else note "skip Arch fixtures (repo-add/bsdtar/zstd missing)"; fi
 
 # Publish 1.0 first, install it, then publish 1.1 and upgrade: the repository a user has.
 # The 1.1 publish passes only the new packages, so retention of 1.0 in every index is
