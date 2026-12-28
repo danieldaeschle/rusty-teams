@@ -258,7 +258,8 @@ if [[ $CONTAINERS = 1 ]]; then
           test "$(teams)" = 1.1
           # Only the repository moves to the wrong-key copy; the trusted key stays.
           sed -i "s|baseurl=file:///repo/|baseurl=file:///repo-wrong/|" /etc/yum.repos.d/rusty-teams.repo
-          if out="$(dnf makecache --refresh 2>&1)"; then
+          # Fedora skips a repository that fails with exit code 0 unless it is told not to.
+          if out="$(dnf --setopt=rusty-teams.skip_if_unavailable=0 makecache --refresh 2>&1)"; then
             echo "dnf accepted wrong-key metadata" >&2; exit 1
           fi
           printf "%s\n" "$out" | grep -qi "signature\|gpg" || {
