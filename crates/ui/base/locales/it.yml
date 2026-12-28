@@ -558,6 +558,7 @@ settings:
     folder_rules: "Sono incluse le sottocartelle. Se l’elenco è vuoto, la revisione è sempre necessaria. Altrimenti deve essere disattivata o deve esserci un’autorizzazione temporanea attiva."
     add_folder: "Aggiungi cartella"
     invalid_folder: "Scegli una cartella accessibile. Sono escluse le cartelle nascoste, i percorsi sensibili e le radici delle unità."
+    policy_not_saved: "Le modifiche sono attive, ma non è stato possibile salvarle. Al riavvio potrebbero essere ripristinate le autorizzazioni precedenti."
     recent_sends: "Invii recenti senza revisione su questo dispositivo"
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"

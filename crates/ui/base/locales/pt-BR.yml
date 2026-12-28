@@ -558,6 +558,7 @@ settings:
     folder_rules: "Inclui subpastas. Uma lista vazia sempre exige revisão. Caso contrário, a revisão deve estar desativada ou deve haver uma autorização temporária ativa."
     add_folder: "Adicionar pasta"
     invalid_folder: "Escolha uma pasta acessível. Pastas ocultas, locais confidenciais e raízes de unidades ficam de fora."
+    policy_not_saved: "As alterações estão ativas, mas não foi possível salvá-las. As permissões anteriores podem voltar após a reinicialização."
     recent_sends: "Envios recentes sem revisão neste dispositivo"
     review_off: "Desativado: os agentes enviam mensagens e reagem imediatamente em seu nome"
     review_on: "Cartão acima da caixa de composição, nota abaixo de uma mensagem. Você decide"

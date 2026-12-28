@@ -558,6 +558,7 @@ settings:
     folder_rules: "Obejmuje podfoldery. Pusta lista zawsze wymaga sprawdzenia. W pozostałych przypadkach trzeba wyłączyć sprawdzanie lub udzielić tymczasowej zgody na pisanie."
     add_folder: "Dodaj folder"
     invalid_folder: "Wybierz dostępny folder. Foldery ukryte, lokalizacje poufne i katalogi główne dysków są wykluczone."
+    policy_not_saved: "Zmiany są aktywne, ale nie udało się ich zapisać. Po ponownym uruchomieniu mogą wrócić poprzednie uprawnienia."
     recent_sends: "Ostatnio wysłane bez sprawdzania na tym urządzeniu"
     review_off: "Wyłączony: agenci od razu wysyłają i reagują jako Ty"
     review_on: "Karta nad polem wiadomości, notatka pod wiadomością. Decydujesz Ty"

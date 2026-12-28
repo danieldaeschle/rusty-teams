@@ -86,6 +86,7 @@ pub struct AgentApi {
     seen_proposals: HashSet<String>,
     server: Option<ServerHandle>,
     status: ServerStatus,
+    policy_save_failed: bool,
     running_host: Option<String>,
     generation: u64,
     reinstall_note: Option<String>,
@@ -230,6 +231,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         seen_proposals,
         server: None,
         status: ServerStatus::Off,
+        policy_save_failed: false,
         running_host: None,
         generation: 0,
         reinstall_note: None,
@@ -383,6 +385,10 @@ pub fn policy(cx: &App) -> AgentPolicy {
     handle(cx)
         .map(|api| api.read(cx).hub.saved_policy())
         .unwrap_or_default()
+}
+
+pub fn policy_save_failed(cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).policy_save_failed)
 }
 
 pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
@@ -1117,12 +1123,17 @@ impl AgentApi {
         let previous_port = policy.port;
         change(&mut policy);
         let port_changed = policy.port != previous_port;
-        mcp::save_policy(&self.store, &policy);
+        // Revocations must take effect even when the database cannot be written.
         self.hub.set_policy(policy);
+        self.save_policy(cx);
         self.reconcile(cx);
         if port_changed {
             self.reinstall_agent_configs(cx);
         }
+    }
+
+    pub fn save_policy(&mut self, cx: &mut Context<Self>) {
+        self.policy_save_failed = mcp::save_policy(&self.store, &self.hub.saved_policy()).is_err();
         cx.notify();
     }
 
@@ -1376,6 +1387,34 @@ mod tests {
     fn start_demo(store: Arc<Store>, cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| init(store, true, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_stays_revoked_while_saving_fails_and_after_retry(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teams.db");
+        let store = Arc::new(Store::open(&path).unwrap());
+        let original = mcp::AgentPolicy {
+            send_local_attachments: true,
+            attachment_folders: ["reports".to_owned()].into(),
+            ..Default::default()
+        };
+        mcp::save_policy(&store, &original).unwrap();
+        let read_only = Arc::new(Store::open_read_only(&path).unwrap().unwrap());
+        cx.update(|cx| {
+            init(read_only.clone(), false, cx);
+            update_policy(cx, |policy| policy.attachment_folders.clear());
+            assert!(super::policy(cx).attachment_folders.is_empty());
+            assert!(super::policy_save_failed(cx));
+            assert_eq!(mcp::load_policy(&store), original);
+
+            read_only.take_app_settings_from(store.clone());
+            handle(cx)
+                .unwrap()
+                .update(cx, |api, cx| api.save_policy(cx));
+            assert!(!super::policy_save_failed(cx));
+            assert!(mcp::load_policy(&store).attachment_folders.is_empty());
+        });
     }
 
     fn propose_file(cx: &mut TestAppContext) -> Proposal {

@@ -26,7 +26,7 @@ pub fn load(store: &Store) -> AgentPolicy {
         return AgentPolicy::default();
     };
     let policy = parse(&text);
-    save(store, &policy);
+    let _ = save(store, &policy);
     policy
 }
 
@@ -52,8 +52,8 @@ pub fn local_server(database: &std::path::Path) -> store::Result<Option<LocalSer
     )
 }
 
-pub fn save(store: &Store, policy: &AgentPolicy) {
-    let _ = store.set_meta(SETTINGS_KEY, &serialize(policy));
+pub fn save(store: &Store, policy: &AgentPolicy) -> store::Result<()> {
+    store.set_meta(SETTINGS_KEY, &serialize(policy))
 }
 
 pub fn load_or_create_token(store: &Store) -> store::Result<String> {
@@ -250,7 +250,7 @@ mod tests {
             write: true,
             ..AgentPolicy::default()
         };
-        save(&store, &policy);
+        save(&store, &policy).unwrap();
         assert_eq!(load(&store), policy);
     }
 
@@ -288,7 +288,7 @@ mod tests {
             enabled: true,
             ..AgentPolicy::default()
         };
-        save(&store, &policy);
+        save(&store, &policy).unwrap();
         store.set_meta(TOKEN_KEY, "").unwrap();
         assert!(local_server(&path).unwrap().is_none());
         let token = load_or_create_token(&store).unwrap();

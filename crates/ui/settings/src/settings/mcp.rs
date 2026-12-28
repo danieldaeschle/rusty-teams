@@ -1011,6 +1011,19 @@ impl McpView {
                     });
                 })),
             )
+            .when(agent_api::policy_save_failed(cx), |column| {
+                column.child(
+                    note_box(tr("settings.mcp.policy_not_saved"), 0.)
+                        .text_color(theme::red_soft())
+                        .child(small_button("mcp-retry-save", tr("common.retry")).on_click(
+                            cx.listener(|_, _, _, cx| {
+                                if let Some(api) = agent_api::handle(cx) {
+                                    api.update(cx, |api, cx| api.save_policy(cx));
+                                }
+                            }),
+                        )),
+                )
+            })
             .when(
                 policy.send_local_attachments || !policy.attachment_folders.is_empty(),
                 |column| {

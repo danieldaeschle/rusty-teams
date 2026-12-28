@@ -558,6 +558,7 @@ settings:
     folder_rules: "Includes subfolders. An empty list always requires review. Agents still need review turned off or an active write window."
     add_folder: "Add folder"
     invalid_folder: "Choose an accessible folder. Hidden folders, secret locations and drive roots are excluded."
+    policy_not_saved: "Changes are active but could not be saved. Previous permissions may return after a restart."
     recent_sends: "Recently sent without review on this device"
     review_off: "Off: agents send and react right away, as you"
     review_on: "Card above the composer, note under a message. You decide"

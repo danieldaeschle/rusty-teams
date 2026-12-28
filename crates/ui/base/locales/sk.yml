@@ -558,6 +558,7 @@ settings:
     folder_rules: "Vrátane podpriečinkov. Prázdny zoznam vždy vyžaduje kontrolu. Inak musí byť kontrola vypnutá alebo musí platiť dočasné povolenie na písanie."
     add_folder: "Pridať priečinok"
     invalid_folder: "Vyberte dostupný priečinok. Skryté priečinky, citlivé miesta a koreňové adresáre diskov sú vylúčené."
+    policy_not_saved: "Zmeny sú aktívne, ale nepodarilo sa ich uložiť. Po reštarte sa môžu obnoviť pôvodné povolenia."
     recent_sends: "Nedávno odoslané bez kontroly na tomto zariadení"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"

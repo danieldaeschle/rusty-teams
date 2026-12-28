@@ -558,6 +558,7 @@ settings:
     folder_rules: "Gilt auch für Unterordner. Bei leerer Liste ist die Prüfung immer nötig. Die Prüfung muss ausgeschaltet oder ein Schreibzeitfenster aktiv sein."
     add_folder: "Ordner hinzufügen"
     invalid_folder: "Wählen Sie einen zugänglichen Ordner. Versteckte Ordner, vertrauliche Speicherorte und Stammverzeichnisse sind ausgeschlossen."
+    policy_not_saved: "Die Änderungen sind aktiv, konnten aber nicht gespeichert werden. Nach einem Neustart gelten möglicherweise wieder die bisherigen Berechtigungen."
     recent_sends: "Auf diesem Gerät zuletzt ohne Prüfung gesendet"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"
