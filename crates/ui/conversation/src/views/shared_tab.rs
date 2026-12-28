@@ -639,9 +639,51 @@ pub(super) fn access_change_role(
     .then_some(role)
 }
 
+fn access_name_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.trim()
+        .chars()
+        .filter(|ch| !matches!(ch, '\u{200c}' | '\u{200d}'))
+        .nfkc()
+        .flat_map(char::to_uppercase)
+        .nfkc()
+        .collect()
+}
+
+/// The displayed name alone cannot distinguish recipients. Every displayed
+/// non-link People row participates, even a row that is itself read-only.
+pub(super) fn access_unique_change_role(
+    overview: &LibraryAccessOverview,
+    index: usize,
+    demo_mutable: bool,
+) -> Option<AccessRole> {
+    let permission = overview.permissions.get(index)?;
+    let role = access_change_role(permission, demo_mutable)?;
+    let name = access_name_key(permission.principals.first()?.display_name.as_deref()?);
+    if name.is_empty() {
+        return None;
+    }
+    let count = overview
+        .permissions
+        .iter()
+        .filter(|p| p.link.is_none())
+        .flat_map(|p| &p.principals)
+        .filter(|principal| {
+            principal.kind == AccessPrincipalKind::Person
+                && principal
+                    .display_name
+                    .as_ref()
+                    .is_some_and(|other| access_name_key(other) == name)
+        })
+        .take(2)
+        .count();
+    (count == 1).then_some(role)
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct AccessActions<'a> {
     pub writable: bool,
+    pub changing: bool,
     pub demo_mutable: Option<usize>,
     pub revision: u64,
     pub notice: Option<&'a str>,
@@ -690,6 +732,7 @@ pub(super) fn render_access_overview(
                 .compact()
                 .icon(IconName::X)
                 .label(tr("common.close"))
+                .disabled(actions.changing)
                 .tab_stop(true)
                 .on_click(move |_, window, cx| {
                     close_run(SharedCommand::CloseAccessOverview, window, cx)
@@ -758,8 +801,9 @@ pub(super) fn render_access_overview(
                 let role = actions
                     .writable
                     .then(|| {
-                        access_change_role(
-                            &overview.permissions[index],
+                        access_unique_change_role(
+                            overview,
+                            index,
                             demo && actions.demo_mutable == Some(index),
                         )
                     })
@@ -932,7 +976,7 @@ pub(super) fn render_access_overview(
                         .compact()
                         .icon(IconName::ExternalLink)
                         .label(tr("shared_tab.access_open_sharepoint"))
-                        .disabled(!can_open_sharepoint)
+                        .disabled(!can_open_sharepoint || actions.changing)
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             open_run(SharedCommand::OpenAccessInSharePoint, window, cx)
@@ -2117,6 +2161,58 @@ mod tests {
             true,
         );
     }
+    #[test]
+    fn manage_access_duplicate_people_names_are_never_actionable() {
+        use super::{AccessRole, access_unique_change_role};
+        use teams_core::{
+            AccessOrigin, AccessPermission, AccessPrincipal, AccessPrincipalKind,
+            LibraryAccessOverview,
+        };
+        let person = |name: &str, role| AccessPermission {
+            roles: vec![role],
+            principals: vec![AccessPrincipal {
+                kind: AccessPrincipalKind::Person,
+                display_name: Some(name.into()),
+            }],
+            link: None,
+            origin: AccessOrigin::Unknown,
+            mutation: None,
+        };
+        for other in [
+            "Élodie",
+            "éLODIE",
+            "E\u{301}lodie",
+            "Élo\u{200d}die",
+            "Élo\u{200c}die",
+        ] {
+            let overview = LibraryAccessOverview {
+                permissions: vec![
+                    person("Élodie", AccessRole::Read),
+                    person(other, AccessRole::Read),
+                ],
+            };
+            assert_eq!(access_unique_change_role(&overview, 0, true), None);
+            assert_eq!(access_unique_change_role(&overview, 1, true), None);
+        }
+        let overview = LibraryAccessOverview {
+            permissions: vec![
+                person("Élodie", AccessRole::Read),
+                person("Élodie", AccessRole::Owner),
+            ],
+        };
+        assert_eq!(access_unique_change_role(&overview, 0, true), None);
+        let overview = LibraryAccessOverview {
+            permissions: vec![
+                person("Élodie", AccessRole::Read),
+                person("Someone Else", AccessRole::Read),
+            ],
+        };
+        assert_eq!(
+            access_unique_change_role(&overview, 0, true),
+            Some(AccessRole::Read)
+        );
+    }
+
     #[test]
     fn manage_access_tabs_keep_link_recipients_separate_and_unknown_unclassified() {
         use super::{AccessTab, access_change_role, access_display_rows, access_row_matches};

@@ -48,7 +48,7 @@ use crate::views::channel_tabs::{
 };
 use crate::views::shared_tab::{
     AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
-    MessagesView, SharedCommand, SharedRun, SharedScope, access_change_role,
+    MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
     render_access_overview, render_library, render_messages,
 };
 
@@ -69,15 +69,46 @@ impl Drop for BulkDeleteCancellation {
 
 enum AccessPanelState {
     Loading,
+    Changing,
     Ready(LibraryAccessOverview),
     Failed(String),
 }
+#[derive(Clone)]
+struct AccessConfirmation {
+    index: usize,
+    revision: u64,
+    change: PermissionChange,
+    // Both the panel and callbacks share this unique, one-shot ticket. Only
+    // the focus root assigned to this particular modal can consume it.
+    focus: Rc<std::cell::RefCell<Option<FocusHandle>>>,
+}
+impl AccessConfirmation {
+    fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.focus, &other.focus)
+            && self.index == other.index
+            && self.revision == other.revision
+            && self.change == other.change
+    }
+    fn owns_dialog(&self, window: &mut Window, cx: &mut App) -> bool {
+        window.has_active_dialog(cx)
+            && self
+                .focus
+                .borrow()
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) || focus.contains_focused(window, cx))
+    }
+    fn invalidate(&self) {
+        self.focus.borrow_mut().take();
+    }
+}
+
 struct AccessPanel {
     context: FolderArchiveContext,
     cancelled: Arc<AtomicBool>,
     session_guard: Option<teams_core::SessionEpochGuard>,
     state: AccessPanelState,
     revision: u64,
+    confirmation: Option<AccessConfirmation>,
     demo_mutable: Option<usize>,
     notice: Option<String>,
     tab: AccessTab,
@@ -87,6 +118,8 @@ struct AccessPanel {
 impl Drop for AccessPanel {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        // Keep the focus ticket in the actual dialog callback so the original
+        // modal can still be dismissed after a forced org/cover cancellation.
     }
 }
 
@@ -865,7 +898,9 @@ impl ConversationView {
             .filter(|panel| self.access_panel_current(panel, cx))
         {
             let view = match &panel.state {
-                AccessPanelState::Loading => AccessOverviewView::Loading,
+                AccessPanelState::Loading | AccessPanelState::Changing => {
+                    AccessOverviewView::Loading
+                }
                 AccessPanelState::Ready(overview) => AccessOverviewView::Ready(overview),
                 AccessPanelState::Failed(message) => AccessOverviewView::Failed(message),
             };
@@ -889,6 +924,7 @@ impl ConversationView {
                     && access_sharepoint_url(&panel.context.entry.web_url).is_some(),
                 AccessActions {
                     writable: self.access_mutation_ready(cx),
+                    changing: matches!(panel.state, AccessPanelState::Changing),
                     demo_mutable: panel.demo_mutable,
                     revision: panel.revision,
                     notice: panel.notice.as_deref(),
@@ -1180,6 +1216,9 @@ impl ConversationView {
                 }
             }
             SharedCommand::CloseAccessOverview => {
+                if self.access_change_in_flight(cx) {
+                    return;
+                }
                 self.shared.access_overview = None;
                 window.focus(&self.focus_handle, cx);
                 cx.notify();
@@ -1193,7 +1232,7 @@ impl ConversationView {
                 }
             }
             SharedCommand::OpenAccessInSharePoint => {
-                if self.access_overview_active(cx) {
+                if !self.access_change_in_flight(cx) && self.access_overview_active(cx) {
                     if let Some(panel) = self
                         .shared
                         .access_overview
@@ -1452,6 +1491,7 @@ impl ConversationView {
         self.shared.access_overview = Some(AccessPanel {
             context,
             revision: 0,
+            confirmation: None,
             demo_mutable: demo.then_some(0),
             notice: None,
             tab: AccessTab::People,
@@ -1465,6 +1505,7 @@ impl ConversationView {
                 AccessPanelState::Loading
             },
         });
+        window.focus(&self.focus_handle, cx);
         cx.notify();
         if demo {
             return;
@@ -1522,6 +1563,40 @@ impl ConversationView {
         .detach();
     }
 
+    fn access_change_in_flight(&self, cx: &App) -> bool {
+        self.shared.access_overview.as_ref().is_some_and(|panel| {
+            self.access_panel_current(panel, cx)
+                && matches!(panel.state, AccessPanelState::Changing)
+        })
+    }
+
+    pub(super) fn escape_access_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.access_overview_active(cx) || window.has_active_dialog(cx) {
+            return false;
+        }
+        if self.access_change_in_flight(cx) {
+            return true;
+        }
+        if let Some(panel) = self.shared.access_overview.as_ref() {
+            let search = panel.search.clone();
+            if search.read(cx).focus_handle(cx).is_focused(window)
+                && search.update(cx, |input, cx| {
+                    input.marked_text_range(window, cx).is_some()
+                })
+            {
+                // Let the input cancel its marked composition; the bubble
+                // handler guards that Escape from the underlying folder edit.
+                return false;
+            }
+        }
+        self.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+        true
+    }
+
     fn access_mutation_ready(&self, cx: &App) -> bool {
         !self.app.read(cx).mode.read_only
             && self.shared.mutation_running.is_none()
@@ -1556,7 +1631,7 @@ impl ConversationView {
         };
         let permission = overview.permissions.get(index)?;
         let demo_mutable = panel.context.demo && panel.demo_mutable == Some(index);
-        let role = access_change_role(permission, demo_mutable)?;
+        let role = access_unique_change_role(overview, index, demo_mutable)?;
         if (role == AccessRole::Read && change == PermissionChange::Read)
             || (role == AccessRole::Write && change == PermissionChange::Write)
         {
@@ -1580,6 +1655,37 @@ impl ConversationView {
         Some((proof, name, is_self))
     }
 
+    // A callback may close only its own focused modal. Consume its ticket once
+    // before closing, and return separately whether its panel/action is current.
+    fn consume_access_confirmation(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        ticket: &AccessConfirmation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (bool, bool) {
+        if !ticket.owns_dialog(window, cx) {
+            return (false, false);
+        }
+        let same = self.shared.access_overview.as_ref().is_some_and(|panel| {
+            Arc::ptr_eq(flag, &panel.cancelled)
+                && panel.revision == ticket.revision
+                && panel
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|active| active.same(ticket))
+        });
+        let allowed = same
+            && self
+                .access_change_target(flag, ticket.index, ticket.revision, ticket.change, cx)
+                .is_some();
+        ticket.invalidate();
+        if same {
+            self.shared.access_overview.as_mut().unwrap().confirmation = None;
+        }
+        (true, allowed)
+    }
+
     fn request_access_change(
         &mut self,
         flag: &Arc<AtomicBool>,
@@ -1596,10 +1702,21 @@ impl ConversationView {
         else {
             return;
         };
+        let panel = self.shared.access_overview.as_mut().unwrap();
+        if let Some(old) = panel.confirmation.take() {
+            old.invalidate();
+        }
         if !access_requires_confirmation(change, is_self) {
             self.start_access_change(flag, index, revision, change, false, cx);
             return;
         }
+        let ticket = AccessConfirmation {
+            index,
+            revision,
+            change,
+            focus: Rc::new(std::cell::RefCell::new(None)),
+        };
+        panel.confirmation = Some(ticket.clone());
         let view = cx.weak_entity();
         let flag = flag.clone();
         let body = tr_with(
@@ -1615,12 +1732,41 @@ impl ConversationView {
         } else {
             "shared_tab.access_overview"
         });
+        let modal_ticket = ticket.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            let flag = flag.clone();
+            let (cancel_view, confirm_view, escape_view) =
+                (view.clone(), view.clone(), view.clone());
+            let (cancel_flag, confirm_flag, escape_flag) =
+                (flag.clone(), flag.clone(), flag.clone());
+            let (cancel_ticket, confirm_ticket, escape_ticket) = (
+                modal_ticket.clone(),
+                modal_ticket.clone(),
+                modal_ticket.clone(),
+            );
             let cancel = Button::new("access-change-cancel")
                 .label(tr("common.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx));
+                .on_click(move |_, window, cx| {
+                    let close = cancel_view
+                        .update(cx, |view, cx| {
+                            view.consume_access_confirmation(
+                                &cancel_flag,
+                                &cancel_ticket,
+                                window,
+                                cx,
+                            )
+                            .0
+                        })
+                        .unwrap_or_else(|_| {
+                            let owns = cancel_ticket.owns_dialog(window, cx);
+                            if owns {
+                                cancel_ticket.invalidate();
+                            }
+                            owns
+                        });
+                    if close {
+                        window.close_dialog(cx);
+                    }
+                });
             let confirm = Button::new("access-change-confirm")
                 .label(tr(if change == PermissionChange::Remove {
                     "common.remove"
@@ -1629,21 +1775,34 @@ impl ConversationView {
                 }))
                 .when(change == PermissionChange::Remove, |button| button.danger())
                 .on_click(move |_, window, cx| {
-                    // A retained confirmation must not close a newer dialog or act on a successor panel.
-                    let current = view
+                    let (close, allowed) = confirm_view
                         .update(cx, |view, cx| {
-                            view.access_change_target(&flag, index, revision, change, cx)
-                                .is_some()
+                            view.consume_access_confirmation(
+                                &confirm_flag,
+                                &confirm_ticket,
+                                window,
+                                cx,
+                            )
                         })
-                        .unwrap_or(false);
-                    if !current {
+                        .unwrap_or((false, false));
+                    if !close {
                         return;
                     }
                     window.close_dialog(cx);
-                    view.update(cx, |view, cx| {
-                        view.start_access_change(&flag, index, revision, change, true, cx)
-                    })
-                    .ok();
+                    if allowed {
+                        confirm_view
+                            .update(cx, |view, cx| {
+                                view.start_access_change(
+                                    &confirm_flag,
+                                    index,
+                                    revision,
+                                    change,
+                                    true,
+                                    cx,
+                                )
+                            })
+                            .ok();
+                    }
                 });
             alert
                 .title(title.clone())
@@ -1662,7 +1821,29 @@ impl ConversationView {
                         ),
                 )
                 .on_ok(|_, _, _| false)
+                .on_cancel(move |_, window, cx| {
+                    escape_view
+                        .update(cx, |view, cx| {
+                            view.consume_access_confirmation(
+                                &escape_flag,
+                                &escape_ticket,
+                                window,
+                                cx,
+                            )
+                            .0
+                        })
+                        .unwrap_or_else(|_| {
+                            let owns = escape_ticket.owns_dialog(window, cx);
+                            if owns {
+                                escape_ticket.invalidate();
+                            }
+                            owns
+                        })
+                })
         });
+        // WindowState gives this modal a fresh root FocusHandle synchronously.
+        // Never substitute a later handle: that may belong to another dialog.
+        *ticket.focus.borrow_mut() = window.focused(cx);
     }
 
     fn start_access_change(
@@ -1721,8 +1902,7 @@ impl ConversationView {
         let listed = panel.context.entry.clone();
         let flag = flag.clone();
         let worker_flag = flag.clone();
-        panel.state = AccessPanelState::Loading;
-        panel.notice = Some(tr("shared_tab.change_running"));
+        panel.state = AccessPanelState::Changing;
         cx.notify();
         let receiver = runtime::spawn(async move {
             let result = engine
@@ -2220,26 +2400,8 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(panel) = self
-            .shared
-            .access_overview
-            .as_ref()
-            .filter(|panel| self.access_panel_current(panel, cx))
-        {
-            let search = panel.search.clone();
-            if search.read(cx).focus_handle(cx).is_focused(window)
-                && search.update(cx, |input, cx| {
-                    input.marked_text_range(window, cx).is_some()
-                })
-            {
-                // The input should handle marked text first; the bubble guard
-                // prevents that Escape from cancelling a hidden library edit.
-                return false;
-            }
-            self.shared.access_overview = None;
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-            return true;
+        if self.access_overview_active(cx) {
+            return self.escape_access_panel(window, cx);
         }
         if !self.shared_active() {
             return false;
@@ -2450,6 +2612,7 @@ impl ConversationView {
 
     fn create_folder(&mut self, cx: &mut Context<Self>) {
         if !self.shared.new_folder_open
+            || self.access_overview_active(cx)
             || self.app.read(cx).mode.read_only
             || self.pane != ChannelPane::Shared
             || self.shared.scope != SharedScope::Library
@@ -4687,7 +4850,10 @@ mod tests {
     fn manage_access_demo_changes_and_confirms_removal_through_real_menu(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use super::{AccessPanelState, AccessRole, AccessTab, ChannelPane, ConversationView};
+        use super::{
+            AccessPanelState, AccessRole, AccessTab, ChannelPane, ConversationView,
+            PermissionChange,
+        };
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::component::WindowExt as _;
         use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
@@ -4722,12 +4888,28 @@ mod tests {
                     panic!("listing")
                 };
                 let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_name_input(None, window, cx);
+                let input = view.new_folder_input.clone().unwrap();
+                input.update(cx, |input, cx| {
+                    input.set_value("Unsubmitted folder", window, cx)
+                });
                 view.run_shared(
                     SharedCommand::AccessOverview(index, view.shared.generation),
                     window,
                     cx,
                 );
                 assert!(view.access_overview_active(cx));
+                assert!(!input.read(cx).focus_handle(cx).is_focused(window));
+                // A retained Enter handler cannot submit a hidden draft.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.create_folder(cx);
+                assert!(
+                    view.demo_library
+                        .find_item(&folder.item_id, "Unsubmitted folder")
+                        .is_none()
+                );
+                assert!(view.shared.new_folder_open);
+                assert_eq!(input.read(cx).value().to_string(), "Unsubmitted folder");
             })
         });
         let draw = |visual: &mut VisualTestContext| {
@@ -4753,6 +4935,72 @@ mod tests {
             })
         };
         let initial = permissions(&mut visual);
+        // Ambiguous displayed name disables both live UI and retained command.
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_mut().unwrap();
+                let AccessPanelState::Ready(overview) = &mut panel.state else {
+                    panic!("ready")
+                };
+                let mut duplicate = overview.permissions[0].clone();
+                duplicate.principals[0].display_name = Some("aLEX De\u{200d}mo".into());
+                overview.permissions.push(duplicate);
+                let flag = panel.cancelled.clone();
+                let revision = panel.revision;
+                view.run_access_panel(
+                    &flag,
+                    SharedCommand::AccessChange(0, revision, PermissionChange::Write),
+                    window,
+                    cx,
+                );
+                let AccessPanelState::Ready(overview) =
+                    &view.shared.access_overview.as_ref().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                assert_eq!(overview.permissions[0].roles, vec![AccessRole::Read]);
+                cx.notify();
+            })
+        });
+        draw(&mut visual);
+        assert!(visual.debug_bounds("access-role-0").is_none());
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let AccessPanelState::Ready(overview) =
+                    &mut view.shared.access_overview.as_mut().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                overview.permissions.pop();
+                cx.notify();
+            })
+        });
+        // A pending operation keeps the panel and draft intact on close and Escape.
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_mut().unwrap();
+                panel.state = AccessPanelState::Changing;
+                let flag = panel.cancelled.clone();
+                view.run_access_panel(&flag, SharedCommand::CloseAccessOverview, window, cx);
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.run_access_panel(&flag, SharedCommand::OpenAccessInSharePoint, window, cx);
+                assert!(view.escape_access_panel(window, cx));
+                assert!(view.access_change_in_flight(cx));
+                assert!(view.shared.new_folder_open);
+            })
+        });
+        draw(&mut visual);
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.access_change_in_flight(cx));
+                assert!(view.shared.new_folder_open);
+                view.shared.access_overview.as_mut().unwrap().state =
+                    AccessPanelState::Ready(super::demo_access_overview());
+                cx.notify();
+            })
+        });
         assert!(
             initial
                 .iter()
@@ -4769,14 +5017,95 @@ mod tests {
         visual.simulate_keystrokes("down down enter");
         draw(&mut visual);
         visual.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        let (old_flag, old_ticket) = visual.update(|_, cx| {
+            let panel = view.read(cx).shared.access_overview.as_ref().unwrap();
+            (
+                panel.cancelled.clone(),
+                panel.confirmation.clone().expect("first ticket"),
+            )
+        });
         let cancel = visual.debug_bounds("access-change-cancel").expect("cancel");
         visual.simulate_click(cancel.center(), Default::default());
         draw(&mut visual);
         assert_eq!(permissions(&mut visual), changed);
-        // Same action, explicitly confirm.
+        visual.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .is_none()
+            )
+        });
+        // Exercise Escape cancellation as a separate prompt.
         open_menu(&mut visual);
         visual.simulate_keystrokes("down down enter");
         draw(&mut visual);
+        let escape_ticket = visual.update(|_, cx| {
+            view.read(cx)
+                .shared
+                .access_overview
+                .as_ref()
+                .unwrap()
+                .confirmation
+                .clone()
+                .unwrap()
+        });
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            assert!(
+                view.read(cx)
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .is_none()
+            );
+        });
+        assert_eq!(permissions(&mut visual), changed);
+        // Same action, explicitly confirm. Prior retained tickets can't consume
+        // or close this new modal, even with the same row/revision/change.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let current = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .clone()
+                    .unwrap();
+                assert!(!current.same(&old_ticket));
+                assert!(!current.same(&escape_ticket));
+                assert_eq!(
+                    view.consume_access_confirmation(&old_flag, &old_ticket, window, cx),
+                    (false, false)
+                );
+                assert_eq!(
+                    view.consume_access_confirmation(&old_flag, &escape_ticket, window, cx),
+                    (false, false)
+                );
+                assert!(
+                    view.shared
+                        .access_overview
+                        .as_ref()
+                        .unwrap()
+                        .confirmation
+                        .as_ref()
+                        .unwrap()
+                        .same(&current)
+                );
+                assert!(window.has_active_dialog(cx));
+            });
+        });
         let confirm = visual
             .debug_bounds("access-change-confirm")
             .expect("confirm");

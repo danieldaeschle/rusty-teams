@@ -2828,7 +2828,11 @@ impl Render for ConversationView {
                     })),
             )
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.reaction_details.is_some() {
+                if this.access_overview_active(cx) {
+                    if this.escape_access_panel(window, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();
                 } else if this.close_shared_search_on_escape(window, cx) {

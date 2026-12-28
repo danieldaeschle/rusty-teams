@@ -553,6 +553,9 @@ impl ConversationView {
     }
 
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.escape_access_panel(window, cx) {
+            return true;
+        }
         if self.close_new_folder(cx) {
             return true;
         }

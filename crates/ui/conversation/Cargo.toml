@@ -47,3 +47,4 @@ store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+unicode-normalization = "=0.1.26"
