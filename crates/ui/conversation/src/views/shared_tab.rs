@@ -64,6 +64,7 @@ pub enum SharedCommand {
     Download(usize, u64),
     DownloadFolder(usize, u64),
     VersionHistory(usize, u64),
+    ShareAccess(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
     FolderColor(usize, u64, u8),
@@ -445,11 +446,17 @@ fn library_row_menu(
                 SharedCommand::VersionHistory(index, generation),
             ))
     };
-    let popup = popup.item(item(
-        tr("common.copy_link"),
-        IconName::Link,
-        SharedCommand::CopyLink(index, generation),
-    ));
+    let popup = popup
+        .item(item(
+            tr("common.copy_link"),
+            IconName::Link,
+            SharedCommand::CopyLink(index, generation),
+        ))
+        .item(item(
+            tr("shared_tab.share"),
+            IconName::Link,
+            SharedCommand::ShareAccess(index, generation),
+        ));
     if let Some(generation) = mutation_generation {
         let popup = popup
             .item(item(

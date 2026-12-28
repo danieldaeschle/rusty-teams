@@ -25,9 +25,9 @@ pub use files::{
     next_expected_start, percent_done, share_id,
 };
 pub use library::{
-    DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    DriveEntry, DriveItemVersion, DrivePermission, FolderDownloadError, FolderDownloadOperation,
     FolderPublicationGuard, LibraryFolderManifest, LibraryManifestError, LibraryManifestItem,
-    LibraryManifestKind,
+    LibraryManifestKind, ShareLinkScope, ShareLinkType,
 };
 pub use mailbox::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,
