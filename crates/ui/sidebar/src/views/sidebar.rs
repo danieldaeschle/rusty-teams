@@ -112,6 +112,7 @@ pub const TEAM_ROW_TAG: &str = "sidebar/team-row";
 pub const CHANNEL_ROW_TAG: &str = "sidebar/channel-row";
 pub const SEE_ALL_CHANNELS_TAG: &str = "sidebar/see-all-channels";
 const PRIVATE_MEMBERSHIP: &str = "private";
+const SHARED_MEMBERSHIP: &str = "shared";
 const REVEAL_ROW_HEIGHT: f32 = 32.;
 const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
 pub const NEW_ITEMS_TAG: &str = "chat-list-new-items";
@@ -2489,6 +2490,13 @@ impl SidebarView {
                             14.,
                             theme::text_muted(),
                         )))
+                    })
+                    .when(is_shared_channel(channel), |name| {
+                        name.child(div().flex_none().child(symbol(
+                            "shared_channel",
+                            14.,
+                            theme::text_muted(),
+                        )))
                     }),
             )
             .children(notification_badge(notifications.level))
@@ -2890,6 +2898,13 @@ fn is_private_channel(channel: &ChannelRecord) -> bool {
         .membership_type
         .as_deref()
         .is_some_and(|membership| membership.eq_ignore_ascii_case(PRIVATE_MEMBERSHIP))
+}
+
+fn is_shared_channel(channel: &ChannelRecord) -> bool {
+    channel
+        .membership_type
+        .as_deref()
+        .is_some_and(|membership| membership.eq_ignore_ascii_case(SHARED_MEMBERSHIP))
 }
 
 fn channel_activity(channel: &ChannelRecord) -> String {

@@ -162,6 +162,8 @@ const DEMO_TEAMS: [(&str, &str, [&str; 3]); 4] = [
 ];
 const DEMO_TEAM_ORDER: [&str; 4] = ["demo-team-2", "demo-team-1", "demo-team-3", "demo-team-4"];
 const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
+/// A channel of Product that is shared with Platform.
+const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
 const DEMO_HIDDEN_CHANNEL: &str = "demo-channel-3-3";
 const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     ("demo-channel-1-2", mentions(2, 0, 0)),
@@ -1303,6 +1305,14 @@ pub fn seed(store: &Store) {
             });
         }
     }
+    channels.push(ChannelRecord {
+        id: DEMO_SHARED_CHANNEL.to_owned(),
+        team_id: "demo-team-2".to_owned(),
+        name: "Partner projects".to_owned(),
+        membership_type: Some("shared".to_owned()),
+        last_message_at: Some(at(0, 11, 20)),
+        unread: false,
+    });
     for channel in channels.iter_mut().filter(|channel| {
         DEMO_CHANNEL_MENTIONS
             .iter()
@@ -1311,6 +1321,7 @@ pub fn seed(store: &Store) {
         channel.unread = true;
     }
     let _ = store.upsert_channels(&channels);
+    let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
@@ -1325,6 +1336,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
+    let _ = store.upsert_messages(&partner_channel_messages());
     let _ = store.upsert_messages(&threads_channel_messages());
     // Jonas sent this reply to the channel as well, so it is a post of the channel too.
     let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
@@ -2945,6 +2957,36 @@ const ROLLOUT_REPLIES: [(&str, &str); 12] = [
     (PRIYA_ID, "Rollback steps are in the runbook."),
     (LEA_ID, "All green from QA. Go for Friday."),
 ];
+
+fn partner_channel_messages() -> Vec<MessageRecord> {
+    let post = |id: &str, sender, minute, html: &str| {
+        let time = at(0, 11, minute);
+        message(
+            DEMO_SHARED_CHANNEL,
+            id,
+            None,
+            sender,
+            time,
+            html,
+            "[]",
+            false,
+        )
+    };
+    vec![
+        post(
+            "p1",
+            (MARA_ID, "Mara Lindqvist"),
+            5,
+            "<p>The shared plan for the pilot is in the Files tab.</p>",
+        ),
+        post(
+            "p2",
+            (TOBIAS_ID, "Tobias Klein"),
+            20,
+            "<p>Thanks, we will add our dates this week.</p>",
+        ),
+    ]
+}
 
 fn channel_messages() -> Vec<MessageRecord> {
     let channel = "demo-channel-1-1";
