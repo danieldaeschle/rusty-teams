@@ -47,7 +47,14 @@ impl ChatPopOutView {
         cx: &mut Context<Self>,
     ) -> Self {
         let handle = window.window_handle();
+        let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
+            closing
+                .update(cx, |view, cx| {
+                    view.conversation
+                        .update(cx, |conversation, cx| conversation.save_typed_drafts(cx))
+                })
+                .ok();
             forget(handle, cx);
             true
         });
@@ -66,6 +73,11 @@ impl ChatPopOutView {
             image_viewer,
             focus,
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn conversation(&self) -> &Entity<ConversationView> {
+        &self.conversation
     }
 }
 

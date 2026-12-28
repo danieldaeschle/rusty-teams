@@ -1046,6 +1046,15 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.save_draft_now(cx));
     }
 
+    /// Saves what was typed here and in the thread beside it, before the window closes.
+    pub(crate) fn save_typed_drafts(&mut self, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.save_typed_draft(cx));
+        if let Some(pane) = &self.thread_pane {
+            pane.view.update(cx, |view, cx| view.save_typed_drafts(cx));
+        }
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
@@ -1277,6 +1286,17 @@ impl ConversationView {
     fn on_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.mark_read(ReadTrigger::Activation, cx);
+        // The same chat can be open in another window, with the same draft.
+        if self.window_active {
+            self.composer
+                .update(cx, |composer, cx| composer.take_newer_draft(window, cx));
+        } else if !self
+            .composer
+            .update(cx, |composer, cx| composer.is_composing(window, cx))
+        {
+            self.composer
+                .update(cx, |composer, cx| composer.save_typed_draft(cx));
+        }
     }
 
     pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
@@ -1625,6 +1645,11 @@ impl ConversationView {
                 )
                 .into_any_element(),
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn composer(&self) -> &Entity<Composer> {
+        &self.composer
     }
 
     pub fn set_composer_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
