@@ -18,6 +18,8 @@ pub struct DesktopTarget {
     pub mention: bool,
     pub seen_unread: bool,
     pub proposal_id: Option<String>,
+    /// A draft or a finished run of an agent: its chat is one of the home org.
+    pub from_agent: bool,
 }
 
 #[derive(Default)]
@@ -124,6 +126,7 @@ mod tests {
             is_channel: false,
             seen_unread: false,
             proposal_id: None,
+            from_agent: false,
         }
     }
 
