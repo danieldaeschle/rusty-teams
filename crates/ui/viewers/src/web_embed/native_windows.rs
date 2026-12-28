@@ -1,39 +1,19 @@
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use webview::{EmbedBounds, EmbedEvent, EmbedHost, EmbedSpec, MainEmbed};
+use webview::{EmbedBounds, EmbedEvent, EmbedSpec, MainEmbed, shared_host};
 
 use crate::theme;
 use app_desktop::notify::platform;
 
-static USER_DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
-static USER_OS_SSO: OnceLock<bool> = OnceLock::new();
-
-thread_local! {
-    static HOST: OnceCell<EmbedHost> = const { OnceCell::new() };
-}
-
 pub fn configure(user_data_folder: PathBuf, os_sso: bool) {
-    let _ = USER_DATA_FOLDER.set(user_data_folder);
-    let _ = USER_OS_SSO.set(os_sso);
+    webview::configure_shared_host(user_data_folder, os_sso);
 }
 
 pub fn available() -> bool {
-    USER_DATA_FOLDER.get().is_some()
-}
-
-fn host() -> Option<EmbedHost> {
-    let folder = USER_DATA_FOLDER.get()?;
-    // Same options as the sign-in host: WebView2 refuses a second environment with other
-    // options on the same user data folder.
-    let os_sso = USER_OS_SSO.get().copied().unwrap_or(true);
-    Some(HOST.with(|host| {
-        host.get_or_init(|| EmbedHost::new(folder.clone(), os_sso))
-            .clone()
-    }))
+    shared_host().is_some()
 }
 
 fn physical(bounds: Bounds<Pixels>, scale: f32) -> EmbedBounds {
@@ -55,10 +35,11 @@ pub struct Native {
 impl Native {
     pub fn open(url: &str, window: &Window) -> Option<(Native, UnboundedReceiver<String>)> {
         let parent = platform::native_handle(window)?;
-        let (embed, mut events) = host()?.open(EmbedSpec {
+        let (embed, mut events) = shared_host()?.open(EmbedSpec {
             parent,
             url: url.to_owned(),
             background: theme::background_hex(),
+            page_html: None,
         })?;
         let (opened, new_windows) = unbounded_channel();
         std::thread::spawn(move || {
@@ -68,7 +49,10 @@ impl Native {
                         let _ = opened.send(target);
                     }
                     EmbedEvent::Closed => break,
-                    EmbedEvent::Navigated(_) | EmbedEvent::Loaded => {}
+                    EmbedEvent::Navigated(_)
+                    | EmbedEvent::Loaded
+                    | EmbedEvent::Message(_)
+                    | EmbedEvent::Escape => {}
                 }
             }
         });
