@@ -416,6 +416,63 @@ impl Session {
         result
     }
 
+    /// Only Work native sessions may acquire explicit permission mutation evidence.
+    pub(crate) fn strict_permission_work(&self) -> bool {
+        self.native.is_some() && self.config.apps == crate::App::ALL.as_slice()
+    }
+
+    /// Use the existing isolated, silent access lookup. Scope is constructed
+    /// solely in the strict module (fixed Graph scopes or a proven SPO origin).
+    pub(crate) async fn strict_permission_token(
+        &self,
+        scope: &Scope,
+    ) -> std::result::Result<String, crate::AccessOverviewError> {
+        use crate::AccessOverviewError;
+        if !self.strict_permission_work() {
+            return Err(AccessOverviewError::Unsupported);
+        }
+        let native = self
+            .native
+            .as_ref()
+            .ok_or(AccessOverviewError::Unsupported)?;
+        if native.is_down(scope.resource.as_ref()) {
+            return Err(AccessOverviewError::Unavailable);
+        }
+        match native.access_overview_token(self, scope).await {
+            Some((crate::App::Teams, token)) => Ok(token),
+            _ => Err(AccessOverviewError::Unavailable),
+        }
+    }
+
+    /// One exact direct personal grant, with fresh Graph and SPO provenance,
+    /// one documented Graph request and independent verification. Never replay.
+    pub async fn mutate_library_permission(
+        &self,
+        expected_key: (u64, u64),
+        drive: &str,
+        parent: &str,
+        item: &str,
+        name: &str,
+        proof: crate::PermissionMutationProof,
+        change: crate::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> crate::PermissionMutationResult {
+        crate::strict_permissions::mutate_permission(
+            self,
+            expected_key,
+            drive,
+            parent,
+            item,
+            name,
+            proof,
+            change,
+            confirm_self,
+            cancelled,
+        )
+        .await
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {

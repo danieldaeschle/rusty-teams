@@ -1,4 +1,4 @@
-//! Read-only, caller-visible sharing permission metadata. Raw permission
+//! Caller-visible sharing permission metadata. Raw permission
 //! payloads may contain bearer-like sharing URLs; the projection never
 //! exposes a permission ID, link URL, shareId, invitation or raw JSON/error.
 
@@ -11,9 +11,14 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 use crate::{Session, scope::GRAPH, strict_content};
 
-const ITEM_SELECT: &str = "id,name,file,folder,package,remoteItem,root,deleted,parentReference";
-const PERMISSION_SELECT: &str =
-    "id,roles,grantedToV2,grantedToIdentitiesV2,grantedTo,grantedToIdentities,link,inheritedFrom";
+mod sharepoint_provenance;
+pub use sharepoint_provenance::{
+    PermissionChange, PermissionMutationProof, PermissionMutationRefusal, PermissionMutationResult,
+};
+
+const ITEM_SELECT: &str =
+    "id,name,file,folder,package,remoteItem,root,deleted,parentReference,eTag,webUrl,sharepointIds";
+const PERMISSION_SELECT: &str = "id,roles,grantedToV2,grantedToIdentitiesV2,grantedTo,grantedToIdentities,link,inheritedFrom,invitation";
 const MAX_RESPONSE: usize = 1024 * 1024;
 const MAX_PAGES: usize = 10;
 const MAX_PERMISSIONS: usize = 500;
@@ -97,6 +102,7 @@ pub struct AccessPermission {
     pub principals: Vec<AccessPrincipal>,
     pub link: Option<AccessLink>,
     pub origin: AccessOrigin,
+    pub mutation: Option<PermissionMutationProof>,
 }
 
 /// A caller-visible list, never a complete effective ACL. Graph may return
@@ -275,6 +281,7 @@ fn project_permission(raw: &Value, drive: &str) -> Result<AccessPermission> {
         principals,
         link,
         origin,
+        mutation: None,
     })
 }
 
@@ -390,13 +397,36 @@ async fn get_json(
     url: &str,
     token: &str,
 ) -> Result<Value> {
+    get_json_profile(
+        client,
+        session,
+        key,
+        cancelled,
+        deadline,
+        url,
+        token,
+        "application/json",
+    )
+    .await
+}
+
+async fn get_json_profile(
+    client: &reqwest::Client,
+    session: &Session,
+    key: (u64, u64),
+    cancelled: &AtomicBool,
+    deadline: Instant,
+    url: &str,
+    token: &str,
+    accept: &str,
+) -> Result<Value> {
     check(session, key, cancelled, deadline)?;
     let mut response = timeout_at(
         deadline,
         client
             .get(url)
             .bearer_auth(token)
-            .header(ACCEPT, "application/json")
+            .header(ACCEPT, accept)
             .header(ACCEPT_ENCODING, "identity")
             .header(CACHE_CONTROL, "no-store")
             .send(),
@@ -482,12 +512,13 @@ pub(crate) async fn read(
         return Err(AccessOverviewError::Changed);
     }
     let base = format!("{GRAPH}/v1.0/drives/{drive}/items/{item}");
-    read_from(
-        client, session, key, drive, parent, item, name, cancelled, token, deadline, &base,
+    read_from_inner(
+        client, session, key, drive, parent, item, name, cancelled, token, deadline, &base, true,
     )
     .await
 }
 
+#[cfg(test)]
 async fn read_from(
     client: reqwest::Client,
     session: &Session,
@@ -500,6 +531,26 @@ async fn read_from(
     token: &str,
     deadline: Instant,
     base: &str,
+) -> Result<LibraryAccessOverview> {
+    read_from_inner(
+        client, session, key, drive, parent, item, name, cancelled, token, deadline, base, false,
+    )
+    .await
+}
+
+async fn read_from_inner(
+    client: reqwest::Client,
+    session: &Session,
+    key: (u64, u64),
+    drive: &str,
+    parent: &str,
+    item: &str,
+    name: &str,
+    cancelled: &AtomicBool,
+    token: &str,
+    deadline: Instant,
+    base: &str,
+    enrich: bool,
 ) -> Result<LibraryAccessOverview> {
     let metadata = get_json(
         &client,
@@ -521,6 +572,7 @@ async fn read_from(
     let mut seen_pages = HashSet::new();
     let mut seen_ids = HashSet::new();
     let mut principal_count = 0usize;
+    let mut raw_values = Vec::new();
     for _ in 0..MAX_PAGES {
         if !seen_pages.insert(url.clone()) {
             return Err(AccessOverviewError::InvalidResponse);
@@ -550,6 +602,9 @@ async fn read_from(
                 .filter(|n| *n <= MAX_PRINCIPALS)
                 .ok_or(AccessOverviewError::Limit)?;
             overview.permissions.push(permission);
+            if enrich {
+                raw_values.push(raw.clone());
+            }
         }
         match page.get("@odata.nextLink") {
             None | Some(Value::Null) => {
@@ -569,6 +624,31 @@ async fn read_from(
                 if !verified_file(&final_item, drive, parent, item, name) {
                     return Err(AccessOverviewError::Changed);
                 }
+                if enrich
+                    && metadata.get("eTag") == final_item.get("eTag")
+                    && metadata.get("sharepointIds") == final_item.get("sharepointIds")
+                    && metadata.get("webUrl") == final_item.get("webUrl")
+                {
+                    sharepoint_provenance::decorate(
+                        &client,
+                        session,
+                        key,
+                        drive,
+                        parent,
+                        item,
+                        name,
+                        cancelled,
+                        token,
+                        deadline,
+                        &final_item,
+                        &raw_values,
+                        &mut overview.permissions,
+                    )
+                    .await;
+                    if !strict_content::current(session, key, cancelled) {
+                        return Err(AccessOverviewError::Stopped);
+                    }
+                }
                 return Ok(overview);
             }
             Some(Value::String(next)) if same_permissions_collection(drive, item, next) => {
@@ -579,6 +659,8 @@ async fn read_from(
     }
     Err(AccessOverviewError::Limit)
 }
+
+pub(crate) use sharepoint_provenance::mutate as mutate_permission;
 
 pub(crate) fn deadline() -> Instant {
     Instant::now() + DEADLINE

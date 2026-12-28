@@ -358,6 +358,20 @@ pub trait Remote {
         Err(session::AccessOverviewError::Unsupported)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn mutate_library_permission(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _proof: session::PermissionMutationProof,
+        _change: session::PermissionChange,
+        _confirm_self: bool,
+        _cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        session::PermissionMutationResult::Refused(session::PermissionMutationRefusal::Unsupported)
+    }
+
     fn can_attempt_folder_download(&self) -> bool {
         false
     }
@@ -1563,6 +1577,34 @@ impl Remote for Graph {
             return Err(session::AccessOverviewError::Unsupported);
         }
         Graph::library_access_overview(self, parent, listed, expected_key, cancelled).await
+    }
+
+    async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        if !self.can_attempt_access_overview() {
+            return session::PermissionMutationResult::Refused(
+                session::PermissionMutationRefusal::Unsupported,
+            );
+        }
+        Graph::mutate_library_permission(
+            self,
+            parent,
+            listed,
+            expected_key,
+            proof,
+            change,
+            confirm_self,
+            cancelled,
+        )
+        .await
     }
 
     fn can_attempt_folder_download(&self) -> bool {

@@ -312,6 +312,40 @@ impl Graph {
             .await
     }
 
+    pub async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        if listed.is_folder()
+            || listed.drive_id != parent.drive_id
+            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+            || listed.id == parent.item_id
+        {
+            return session::PermissionMutationResult::Refused(
+                session::PermissionMutationRefusal::Changed,
+            );
+        }
+        self.session()
+            .mutate_library_permission(
+                expected_key,
+                &parent.drive_id,
+                &parent.item_id,
+                &listed.id,
+                &listed.name,
+                proof,
+                change,
+                confirm_self,
+                cancelled,
+            )
+            .await
+    }
+
     /// Graph DELETE of a driveItem sends it to the SharePoint recycle bin.
     /// PATCH updates only the name. Never use a path or a wildcard version for a mutation.
     pub async fn change_library_item(

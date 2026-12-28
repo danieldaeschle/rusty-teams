@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
     AccessLinkScope, AccessLinkType, AccessOrigin, AccessPrincipalKind, AccessRole, DriveEntry,
-    LibraryAccessOverview,
+    LibraryAccessOverview, PermissionChange,
 };
 
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
@@ -76,6 +76,7 @@ pub enum SharedCommand {
     CloseAccessOverview,
     AccessTab(AccessTab),
     OpenAccessInSharePoint,
+    AccessChange(usize, u64, PermissionChange),
     CopyLink(usize, u64),
     Rename(usize, u64),
     FolderColor(usize, u64, u8),
@@ -520,6 +521,7 @@ fn access_type_key(kind: AccessLinkType) -> &'static str {
 // A display row is not a permission identity or a capability. In particular,
 // a recipient named in a sharing link is not a direct People/Groups grant.
 struct AccessDisplayRow {
+    permission_index: usize,
     name: String,
     detail: String,
     roles: String,
@@ -534,7 +536,7 @@ fn access_row_matches(row: &AccessDisplayRow, query: &str) -> bool {
 
 fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow> {
     let mut rows = Vec::new();
-    for permission in &overview.permissions {
+    for (permission_index, permission) in overview.permissions.iter().enumerate() {
         let roles = permission
             .roles
             .iter()
@@ -568,6 +570,7 @@ fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow
                 details.push(origin);
             }
             rows.push(AccessDisplayRow {
+                permission_index,
                 name: format!(
                     "{} · {}",
                     tr(access_scope_key(link.scope)),
@@ -581,6 +584,7 @@ fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow
         }
         for principal in &permission.principals {
             rows.push(AccessDisplayRow {
+                permission_index,
                 name: principal
                     .display_name
                     .clone()
@@ -600,6 +604,7 @@ fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow
         }
         if permission.principals.is_empty() {
             rows.push(AccessDisplayRow {
+                permission_index,
                 name: tr("common.unknown"),
                 detail: origin,
                 roles,
@@ -610,11 +615,43 @@ fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow
     rows
 }
 
+pub(super) fn access_change_role(
+    permission: &teams_core::AccessPermission,
+    demo_mutable: bool,
+) -> Option<AccessRole> {
+    if permission.link.is_some()
+        || permission.origin == AccessOrigin::Inherited
+        || !matches!(permission.principals.as_slice(), [principal] if principal.kind == AccessPrincipalKind::Person
+            && principal.display_name.as_ref().is_some_and(|name| !name.trim().is_empty()))
+    {
+        return None;
+    }
+    let role = match permission.roles.as_slice() {
+        [AccessRole::Read] => AccessRole::Read,
+        [AccessRole::Write] => AccessRole::Write,
+        _ => return None,
+    };
+    (demo_mutable
+        || permission
+            .mutation
+            .as_ref()
+            .is_some_and(|proof| proof.role() == role))
+    .then_some(role)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AccessActions<'a> {
+    pub writable: bool,
+    pub demo_mutable: Option<usize>,
+    pub revision: u64,
+    pub notice: Option<&'a str>,
+}
+
 /// Classic Manage Access ordering follows Microsoft's published reference:
 /// https://techcommunity.microsoft.com/blog/microsoftmissioncriticalblog/the-new-sharing-experience-is-coming-to-sharepoint-online-what-admins-need-to-kn/4539859
 /// This foundation shows only the returned subset, without claiming edit rights.
 #[allow(clippy::too_many_arguments)]
-pub fn render_access_overview(
+pub(super) fn render_access_overview(
     entry: &DriveEntry,
     demo: bool,
     state: AccessOverviewView<'_>,
@@ -622,6 +659,7 @@ pub fn render_access_overview(
     search: &Entity<InputState>,
     query: &str,
     can_open_sharepoint: bool,
+    actions: AccessActions<'_>,
     run: &SharedRun,
 ) -> AnyElement {
     let close_run = run.clone();
@@ -716,6 +754,81 @@ pub fn render_access_overview(
                     Some(AccessTab::Links) => IconName::Link,
                     None => IconName::Users,
                 };
+                let index = row.permission_index;
+                let role = actions
+                    .writable
+                    .then(|| {
+                        access_change_role(
+                            &overview.permissions[index],
+                            demo && actions.demo_mutable == Some(index),
+                        )
+                    })
+                    .flatten();
+                let role_view = if let Some(role) = role {
+                    let run = run.clone();
+                    let revision = actions.revision;
+                    div()
+                        .debug_selector(move || format!("access-role-{index}").into())
+                        .child(
+                            Button::new(("access-role", index))
+                                .ghost()
+                                .compact()
+                                .tab_stop(true)
+                                .label(row.roles.clone())
+                                .icon(IconName::ChevronDown)
+                                .dropdown_menu(move |menu, _, _| {
+                                    let mut menu = menu;
+                                    for (choice, label, glyph) in [
+                                        (
+                                            PermissionChange::Write,
+                                            "shared_tab.access_edit",
+                                            IconName::Pencil,
+                                        ),
+                                        (
+                                            PermissionChange::Read,
+                                            "shared_tab.access_view",
+                                            IconName::Eye,
+                                        ),
+                                        (
+                                            PermissionChange::Remove,
+                                            "shared_tab.access_remove_direct",
+                                            IconName::Trash,
+                                        ),
+                                    ] {
+                                        if (choice == PermissionChange::Read
+                                            && role == AccessRole::Read)
+                                            || (choice == PermissionChange::Write
+                                                && role == AccessRole::Write)
+                                        {
+                                            continue;
+                                        }
+                                        let run = run.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(tr(label))
+                                                .icon(menu_icon(glyph))
+                                                .on_click(move |_, window, cx| {
+                                                    run(
+                                                        SharedCommand::AccessChange(
+                                                            index, revision, choice,
+                                                        ),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_none()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(row.roles.clone())
+                        .into_any_element()
+                };
                 h_flex()
                     .w_full()
                     .items_center()
@@ -737,13 +850,7 @@ pub fn render_access_overview(
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(row.roles.clone()),
-                    )
+                    .child(role_view)
             };
             v_flex()
                 .size_full()
@@ -837,6 +944,12 @@ pub fn render_access_overview(
                         .text_color(theme::text_muted())
                         .child(tr("shared_tab.access_disclaimer")),
                 )
+                .children(actions.notice.map(|notice| {
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(notice.to_owned())
+                }))
                 .child(v_flex().flex_1().min_h_0().w_full().child(body)),
         )
         .into_any_element()
@@ -2006,7 +2119,7 @@ mod tests {
     }
     #[test]
     fn manage_access_tabs_keep_link_recipients_separate_and_unknown_unclassified() {
-        use super::{AccessTab, access_display_rows, access_row_matches};
+        use super::{AccessTab, access_change_role, access_display_rows, access_row_matches};
         use teams_core::{
             AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessPermission,
             AccessPrincipal, AccessPrincipalKind, AccessRole, LibraryAccessOverview,
@@ -2019,19 +2132,21 @@ mod tests {
             kind: AccessPrincipalKind::Group,
             display_name: Some("Project Demo".into()),
         };
-        let rows = access_display_rows(&LibraryAccessOverview {
+        let overview = LibraryAccessOverview {
             permissions: vec![
                 AccessPermission {
                     roles: vec![AccessRole::Read],
                     principals: vec![person.clone()],
                     link: None,
                     origin: AccessOrigin::Unknown,
+                    mutation: None,
                 },
                 AccessPermission {
                     roles: vec![AccessRole::Write],
                     principals: vec![group.clone()],
                     link: None,
                     origin: AccessOrigin::Inherited,
+                    mutation: None,
                 },
                 AccessPermission {
                     roles: vec![AccessRole::Read],
@@ -2042,15 +2157,34 @@ mod tests {
                         prevents_download: Some(true),
                     }),
                     origin: AccessOrigin::Unknown,
+                    mutation: None,
                 },
                 AccessPermission {
                     roles: vec![AccessRole::Unknown],
                     principals: vec![],
                     link: None,
                     origin: AccessOrigin::Unknown,
+                    mutation: None,
                 },
             ],
-        });
+        };
+        let rows = access_display_rows(&overview);
+        for permission in &overview.permissions {
+            assert_eq!(access_change_role(permission, false), None);
+        }
+        assert_eq!(
+            access_change_role(&overview.permissions[0], true),
+            Some(AccessRole::Read)
+        );
+        for permission in &overview.permissions[1..] {
+            assert_eq!(access_change_role(permission, true), None);
+        }
+        let mut owner = overview.permissions[0].clone();
+        owner.roles = vec![AccessRole::Owner];
+        assert_eq!(access_change_role(&owner, true), None);
+        let mut unnamed = overview.permissions[0].clone();
+        unnamed.principals[0].display_name = None;
+        assert_eq!(access_change_role(&unnamed, true), None);
         assert_eq!(
             rows.iter().map(|row| row.tab).collect::<Vec<_>>(),
             vec![
@@ -2086,6 +2220,7 @@ mod tests {
                 &self.search,
                 "",
                 false,
+                super::AccessActions::default(),
                 &run,
             ))
         }

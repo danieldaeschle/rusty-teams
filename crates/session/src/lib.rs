@@ -51,6 +51,7 @@ pub use strict_content::{GraphContentError, GraphContentRead, VerifiedLibraryFil
 pub use strict_permissions::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
     AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, LibraryAccessOverview,
+    PermissionChange, PermissionMutationProof, PermissionMutationRefusal, PermissionMutationResult,
 };
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};

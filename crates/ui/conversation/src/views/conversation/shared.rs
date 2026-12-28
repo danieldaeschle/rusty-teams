@@ -20,7 +20,8 @@ use store::ChannelTabRecord;
 use teams_core::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
     AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, DriveEntry, DriveFolder,
-    LibraryAccessOverview,
+    LibraryAccessOverview, PermissionChange, PermissionMutationProof, PermissionMutationRefusal,
+    PermissionMutationResult,
 };
 
 use super::ConversationView;
@@ -46,8 +47,9 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction, MessagesView,
-    SharedCommand, SharedRun, SharedScope, render_access_overview, render_library, render_messages,
+    AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
+    MessagesView, SharedCommand, SharedRun, SharedScope, access_change_role,
+    render_access_overview, render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -75,6 +77,9 @@ struct AccessPanel {
     cancelled: Arc<AtomicBool>,
     session_guard: Option<teams_core::SessionEpochGuard>,
     state: AccessPanelState,
+    revision: u64,
+    demo_mutable: Option<usize>,
+    notice: Option<String>,
     tab: AccessTab,
     search: Entity<InputState>,
     _search_subscription: Subscription,
@@ -882,6 +887,12 @@ impl ConversationView {
                 panel.search.read(cx).value().as_ref(),
                 !panel.context.demo
                     && access_sharepoint_url(&panel.context.entry.web_url).is_some(),
+                AccessActions {
+                    writable: self.access_mutation_ready(cx),
+                    demo_mutable: panel.demo_mutable,
+                    revision: panel.revision,
+                    notice: panel.notice.as_deref(),
+                },
                 &panel_run,
             );
         }
@@ -982,15 +993,23 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(
-            command,
-            SharedCommand::CloseAccessOverview
-                | SharedCommand::AccessTab(_)
-                | SharedCommand::OpenAccessInSharePoint
-        ) && self.shared.access_overview.as_ref().is_some_and(|panel| {
+        if !self.shared.access_overview.as_ref().is_some_and(|panel| {
             Arc::ptr_eq(flag, &panel.cancelled) && self.access_panel_current(panel, cx)
         }) {
-            self.run_shared(command, window, cx);
+            return;
+        }
+        match command {
+            SharedCommand::AccessChange(index, revision, change) => {
+                self.request_access_change(flag, index, revision, change, window, cx);
+            }
+            SharedCommand::CloseAccessOverview
+            | SharedCommand::AccessTab(_)
+            | SharedCommand::OpenAccessInSharePoint => {
+                if !window.has_active_dialog(cx) {
+                    self.run_shared(command, window, cx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1187,6 +1206,8 @@ impl ConversationView {
                     }
                 }
             }
+            // Only the original panel-run closure admits a permission action.
+            SharedCommand::AccessChange(..) => {}
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
@@ -1430,6 +1451,9 @@ impl ConversationView {
         });
         self.shared.access_overview = Some(AccessPanel {
             context,
+            revision: 0,
+            demo_mutable: demo.then_some(0),
+            notice: None,
             tab: AccessTab::People,
             search,
             _search_subscription: subscription,
@@ -1491,6 +1515,272 @@ impl ConversationView {
                         }
                     };
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn access_mutation_ready(&self, cx: &App) -> bool {
+        !self.app.read(cx).mode.read_only
+            && self.shared.mutation_running.is_none()
+            && self.shared.uploads_running == 0
+            && self.shared.creations_running == 0
+            && !self.shared.upload_conflict_open
+            && self.access_overview_active(cx)
+            && self
+                .shared
+                .access_overview
+                .as_ref()
+                .is_some_and(|panel| matches!(panel.state, AccessPanelState::Ready(_)))
+    }
+
+    fn access_change_target(
+        &self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        cx: &App,
+    ) -> Option<(Option<PermissionMutationProof>, String, bool)> {
+        if !self.access_mutation_ready(cx) {
+            return None;
+        }
+        let panel = self.shared.access_overview.as_ref()?;
+        if !Arc::ptr_eq(flag, &panel.cancelled) || panel.revision != revision {
+            return None;
+        }
+        let AccessPanelState::Ready(overview) = &panel.state else {
+            return None;
+        };
+        let permission = overview.permissions.get(index)?;
+        let demo_mutable = panel.context.demo && panel.demo_mutable == Some(index);
+        let role = access_change_role(permission, demo_mutable)?;
+        if (role == AccessRole::Read && change == PermissionChange::Read)
+            || (role == AccessRole::Write && change == PermissionChange::Write)
+        {
+            return None;
+        }
+        let proof = if panel.context.demo {
+            if !demo_mutable || permission.mutation.is_some() {
+                return None;
+            }
+            None
+        } else {
+            Some(permission.mutation.clone()?)
+        };
+        let is_self = proof.as_ref().is_some_and(|proof| proof.is_self());
+        let name = permission
+            .principals
+            .first()?
+            .display_name
+            .clone()
+            .unwrap_or_else(|| tr("common.unknown"));
+        Some((proof, name, is_self))
+    }
+
+    fn request_access_change(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some((_, name, is_self)) = self.access_change_target(flag, index, revision, change, cx)
+        else {
+            return;
+        };
+        if !access_requires_confirmation(change, is_self) {
+            self.start_access_change(flag, index, revision, change, false, cx);
+            return;
+        }
+        let view = cx.weak_entity();
+        let flag = flag.clone();
+        let body = tr_with(
+            if is_self {
+                "shared_tab.access_confirm_self"
+            } else {
+                "shared_tab.access_confirm_remove"
+            },
+            &[("name", &name)],
+        );
+        let title = tr(if change == PermissionChange::Remove {
+            "shared_tab.access_remove_direct"
+        } else {
+            "shared_tab.access_overview"
+        });
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let view = view.clone();
+            let flag = flag.clone();
+            let cancel = Button::new("access-change-cancel")
+                .label(tr("common.cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let confirm = Button::new("access-change-confirm")
+                .label(tr(if change == PermissionChange::Remove {
+                    "common.remove"
+                } else {
+                    "common.save"
+                }))
+                .when(change == PermissionChange::Remove, |button| button.danger())
+                .on_click(move |_, window, cx| {
+                    // A retained confirmation must not close a newer dialog or act on a successor panel.
+                    let current = view
+                        .update(cx, |view, cx| {
+                            view.access_change_target(&flag, index, revision, change, cx)
+                                .is_some()
+                        })
+                        .unwrap_or(false);
+                    if !current {
+                        return;
+                    }
+                    window.close_dialog(cx);
+                    view.update(cx, |view, cx| {
+                        view.start_access_change(&flag, index, revision, change, true, cx)
+                    })
+                    .ok();
+                });
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            div()
+                                .debug_selector(|| "access-change-cancel".into())
+                                .child(cancel),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "access-change-confirm".into())
+                                .child(confirm),
+                        ),
+                )
+                .on_ok(|_, _, _| false)
+        });
+    }
+
+    fn start_access_change(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((proof, _, is_self)) =
+            self.access_change_target(flag, index, revision, change, cx)
+        else {
+            return;
+        };
+        if access_requires_confirmation(change, is_self) && !confirmed {
+            return;
+        }
+        let Some(panel) = self.shared.access_overview.as_mut() else {
+            return;
+        };
+        let Some(next_revision) = panel.revision.checked_add(1) else {
+            return;
+        };
+        panel.revision = next_revision;
+        panel.notice = None;
+        if panel.context.demo {
+            let AccessPanelState::Ready(overview) = &mut panel.state else {
+                return;
+            };
+            match change {
+                PermissionChange::Read => {
+                    overview.permissions[index].roles = vec![AccessRole::Read]
+                }
+                PermissionChange::Write => {
+                    overview.permissions[index].roles = vec![AccessRole::Write]
+                }
+                PermissionChange::Remove => {
+                    overview.permissions.remove(index);
+                    panel.demo_mutable = None;
+                }
+            }
+            panel.notice = Some(tr(access_applied_key(change)));
+            cx.notify();
+            return;
+        }
+        let (Some(proof), Some(engine), Some(guard)) = (
+            proof,
+            panel.context.engine.as_ref().and_then(Weak::upgrade),
+            panel.session_guard.clone(),
+        ) else {
+            return;
+        };
+        let parent = panel.context.folder.clone();
+        let listed = panel.context.entry.clone();
+        let flag = flag.clone();
+        let worker_flag = flag.clone();
+        panel.state = AccessPanelState::Loading;
+        panel.notice = Some(tr("shared_tab.change_running"));
+        cx.notify();
+        let receiver = runtime::spawn(async move {
+            let result = engine
+                .mutate_library_permission(
+                    &parent,
+                    &listed,
+                    guard.expected_key(),
+                    proof,
+                    change,
+                    is_self && confirmed,
+                    &worker_flag,
+                )
+                .await;
+            // Do not retry mutations. Only a fresh read may follow, and refusal
+            // or ambiguity disables every returned mutation capability.
+            let refreshed = if guard.is_current() && !worker_flag.load(Ordering::Acquire) {
+                engine
+                    .library_access_overview(&parent, &listed, guard.expected_key(), &worker_flag)
+                    .await
+            } else {
+                Err(AccessOverviewError::Stopped)
+            };
+            (result, refreshed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (result, refreshed) = receiver.await.unwrap_or((
+                PermissionMutationResult::Unconfirmed,
+                Err(AccessOverviewError::Unavailable),
+            ));
+            this.update(cx, |this, cx| {
+                let current = this.shared.access_overview.as_ref().is_some_and(|panel| {
+                    Arc::ptr_eq(&panel.cancelled, &flag)
+                        && panel.revision == next_revision
+                        && this.access_panel_current(panel, cx)
+                });
+                if !current {
+                    return;
+                }
+                let panel = this.shared.access_overview.as_mut().unwrap();
+                let applied = matches!(result, PermissionMutationResult::Applied);
+                panel.notice = Some(tr(match result {
+                    PermissionMutationResult::Applied => access_applied_key(change),
+                    PermissionMutationResult::Unconfirmed => {
+                        "shared_tab.access_mutation_unconfirmed"
+                    }
+                    PermissionMutationResult::Refused(reason) => access_refusal_key(reason),
+                }));
+                panel.state = match refreshed {
+                    Ok(mut overview) => {
+                        if !applied {
+                            for permission in &mut overview.permissions {
+                                permission.mutation = None;
+                            }
+                        }
+                        AccessPanelState::Ready(overview)
+                    }
+                    Err(error) => AccessPanelState::Failed(tr(access_overview_error_key(error))),
+                };
                 cx.notify();
             })
             .ok();
@@ -3402,42 +3692,29 @@ fn confirm_bulk_delete(
 }
 
 fn access_sharepoint_url(raw: &str) -> Option<String> {
-    use session::trusted_url::{HostRule, trusted_https_url};
-    if !raw.starts_with("https://")
-        || raw
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
-        return None;
+    session::trusted_url::library_sharepoint_browser_url(raw)
+}
+
+fn access_requires_confirmation(change: PermissionChange, is_self: bool) -> bool {
+    change == PermissionChange::Remove || is_self
+}
+
+fn access_applied_key(change: PermissionChange) -> &'static str {
+    if change == PermissionChange::Remove {
+        "shared_tab.access_removed_grant"
+    } else {
+        "shared_tab.access_updated_grant"
     }
-    let url = trusted_https_url(
-        raw,
-        &[
-            HostRule::Domain("sharepoint.com"),
-            HostRule::Domain("sharepoint.us"),
-        ],
-    )?;
-    let host = url.host_str()?;
-    let tenant = host
-        .strip_suffix(".sharepoint.com")
-        .or_else(|| host.strip_suffix(".sharepoint.us"))?;
-    let authority = raw
-        .strip_prefix("https://")?
-        .split(['/', '?', '#'])
-        .next()?;
-    if tenant.is_empty()
-        || tenant.starts_with('-')
-        || tenant.ends_with('-')
-        || !tenant
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || !authority.eq_ignore_ascii_case(host)
-        || url.path() == "/"
-        || url.fragment().is_some()
-    {
-        return None;
+}
+fn access_refusal_key(reason: PermissionMutationRefusal) -> &'static str {
+    match reason {
+        PermissionMutationRefusal::Forbidden => "shared_tab.access_mutation_forbidden",
+        PermissionMutationRefusal::Changed => "shared_tab.access_mutation_changed",
+        PermissionMutationRefusal::Unproven => "shared_tab.access_mutation_unproven",
+        PermissionMutationRefusal::Stopped => "shared_tab.access_mutation_stopped",
+        PermissionMutationRefusal::Unsupported => "shared_tab.access_unavailable",
+        PermissionMutationRefusal::Unavailable => "shared_tab.access_unavailable",
     }
-    Some(url.into())
 }
 
 fn access_overview_error_key(error: AccessOverviewError) -> &'static str {
@@ -3462,6 +3739,7 @@ fn demo_access_overview() -> LibraryAccessOverview {
                 }],
                 link: None,
                 origin: AccessOrigin::Unknown,
+                mutation: None,
             },
             AccessPermission {
                 roles: vec![AccessRole::Write],
@@ -3471,6 +3749,7 @@ fn demo_access_overview() -> LibraryAccessOverview {
                 }],
                 link: None,
                 origin: AccessOrigin::Unknown,
+                mutation: None,
             },
             AccessPermission {
                 roles: vec![AccessRole::Read],
@@ -3481,12 +3760,14 @@ fn demo_access_overview() -> LibraryAccessOverview {
                     prevents_download: Some(true),
                 }),
                 origin: AccessOrigin::Unknown,
+                mutation: None,
             },
             AccessPermission {
                 roles: vec![AccessRole::Unknown],
                 principals: vec![],
                 link: None,
                 origin: AccessOrigin::Unknown,
+                mutation: None,
             },
         ],
     }
@@ -3661,6 +3942,27 @@ mod tests {
 
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
+
+    #[test]
+    fn access_confirmation_covers_every_removal_and_any_own_access_change() {
+        use super::{PermissionChange, access_requires_confirmation};
+        assert!(access_requires_confirmation(
+            PermissionChange::Remove,
+            false
+        ));
+        for change in [
+            PermissionChange::Read,
+            PermissionChange::Write,
+            PermissionChange::Remove,
+        ] {
+            assert!(access_requires_confirmation(change, true));
+        }
+        assert!(!access_requires_confirmation(PermissionChange::Read, false));
+        assert!(!access_requires_confirmation(
+            PermissionChange::Write,
+            false
+        ));
+    }
 
     #[test]
     fn access_sharepoint_fallback_is_only_original_trusted_web_host() {
@@ -4379,6 +4681,128 @@ mod tests {
         assert!(semaphore.clone().try_acquire_owned().is_err());
         drop(confirmed);
         assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
+    #[gpui_kit::test]
+    fn manage_access_demo_changes_and_confirms_removal_through_real_menu(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccessPanelState, AccessRole, AccessTab, ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.run_shared(
+                    SharedCommand::AccessOverview(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(view.access_overview_active(cx));
+            })
+        });
+        let draw = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| window.render_frame(cx));
+        };
+        let open_menu = |visual: &mut VisualTestContext| {
+            draw(visual);
+            let button = visual
+                .debug_bounds("access-role-0")
+                .expect("mutable demo role");
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+        };
+        let permissions = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let AccessPanelState::Ready(overview) =
+                    &view.read(cx).shared.access_overview.as_ref().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                overview.permissions.clone()
+            })
+        };
+        let initial = permissions(&mut visual);
+        assert!(
+            initial
+                .iter()
+                .all(|permission| permission.mutation.is_none())
+        );
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down enter");
+        visual.run_until_parked();
+        let changed = permissions(&mut visual);
+        assert_eq!(changed[0].roles, vec![AccessRole::Write]);
+        assert_eq!(changed[1..], initial[1..]);
+        // Open real Remove dialog, cancel without changing the displayed grant.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        visual.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        let cancel = visual.debug_bounds("access-change-cancel").expect("cancel");
+        visual.simulate_click(cancel.center(), Default::default());
+        draw(&mut visual);
+        assert_eq!(permissions(&mut visual), changed);
+        // Same action, explicitly confirm.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        let confirm = visual
+            .debug_bounds("access-change-confirm")
+            .expect("confirm");
+        visual.simulate_click(confirm.center(), Default::default());
+        draw(&mut visual);
+        assert_eq!(permissions(&mut visual), initial[1..]);
+        assert!(visual.debug_bounds("access-role-0").is_none());
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_ref().unwrap();
+                assert!(panel.demo_mutable.is_none());
+                assert_eq!(
+                    panel.notice.as_deref(),
+                    Some(crate::i18n::tr("shared_tab.access_removed_grant").as_str())
+                );
+                let flag = panel.cancelled.clone();
+                view.run_access_panel(
+                    &flag,
+                    SharedCommand::AccessTab(AccessTab::Groups),
+                    window,
+                    cx,
+                );
+            })
+        });
+        draw(&mut visual);
+        assert!(visual.debug_bounds("access-role-0").is_none());
     }
 
     #[gpui_kit::test]
