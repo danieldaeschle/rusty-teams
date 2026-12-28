@@ -202,6 +202,8 @@ pub struct ToastModel {
     pub reply_text: String,
     /// Incremented on each reply submission so late completions cannot overwrite a newer attempt.
     pub reply_attempt: u64,
+    /// Original card ID for a recovery card, so a retry's success only clears its own recovery cards.
+    pub reply_origin: Option<u64>,
     /// Set from opening the reply field of a channel post until it is closed.
     pub answering: Option<Answering>,
     pub hovered: bool,
@@ -390,11 +392,13 @@ impl ToastStack {
         }
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
+        let origin = sent.reply_origin.unwrap_or(sent.id);
         self.add(ToastModel {
             id: self.next_id,
             timer: ToastTimer::new(now, sent.mentions_me),
             reply: ReplyState::Failed,
             reply_attempt: 0,
+            reply_origin: Some(origin),
             answering: Some(Answering {
                 newer_posts: is_channel,
             }),
@@ -406,21 +410,19 @@ impl ToastStack {
         });
     }
 
-    /// Removes failed recovery cards for the same target and text once a retry succeeds.
+    /// Removes failed recovery cards spawned from `origin_id` with matching `text` once a retry succeeds.
     pub fn clear_failed_replies_matching(
         &mut self,
         keep_id: u64,
-        conversation_id: &str,
-        message_id: Option<&str>,
+        origin_id: u64,
         text: &str,
     ) -> Vec<u64> {
         let mut removed = Vec::new();
         self.toasts.retain(|card| {
             let matches = card.id != keep_id
                 && card.reply == ReplyState::Failed
-                && card.conversation_id == conversation_id
-                && card.reply_text == text
-                && message_id.is_none_or(|id| card.message_id == id);
+                && card.reply_origin == Some(origin_id)
+                && card.reply_text == text;
             if matches {
                 removed.push(card.id);
             }
@@ -448,6 +450,7 @@ impl ToastStack {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_origin: None,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -489,6 +492,7 @@ impl ToastStack {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_origin: None,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -531,6 +535,7 @@ impl ToastStack {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_origin: None,
             answering: None,
             hovered: false,
             time: String::new(),
@@ -568,6 +573,7 @@ impl ToastStack {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_origin: None,
             hovered: false,
             time: String::new(),
             queued,
@@ -611,6 +617,7 @@ impl ToastStack {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_origin: None,
             answering: None,
             hovered: false,
             time: String::new(),

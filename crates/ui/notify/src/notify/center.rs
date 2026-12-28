@@ -3018,6 +3018,7 @@ impl NotificationCenter {
         toast.reply_attempt += 1;
         toast.reply_text = text.clone();
         let attempt = toast.reply_attempt;
+        let origin_id = toast.reply_origin.unwrap_or(toast.id);
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
         let answered_message_id = message_id.clone();
@@ -3032,7 +3033,14 @@ impl NotificationCenter {
             text,
             move |center, sent, cx| {
                 if sent {
-                    center.finish_reply_for(id, attempt, answered_message_id, sent_text, cx);
+                    center.finish_reply_for(
+                        id,
+                        origin_id,
+                        attempt,
+                        answered_message_id,
+                        sent_text,
+                        cx,
+                    );
                 } else if center.draws_own_cards() {
                     center.stack.keep_unsent_reply(submitted, Instant::now());
                     center.sync_windows(cx);
@@ -3130,44 +3138,49 @@ impl NotificationCenter {
         let Some(toast) = self.stack.get(id) else {
             return;
         };
-        let (attempt, message_id, text) = (
+        let (origin_id, attempt, message_id, text) = (
+            toast.reply_origin.unwrap_or(toast.id),
             toast.reply_attempt,
             toast.message_id.clone(),
             toast.reply_text.clone(),
         );
-        self.finish_reply_for(id, attempt, message_id, text, cx);
+        self.finish_reply_for(id, origin_id, attempt, message_id, text, cx);
     }
 
     fn finish_reply_for(
         &mut self,
         id: u64,
+        origin_id: u64,
         attempt: u64,
         answered_message_id: String,
         sent_text: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(toast) = self.stack.get_mut(id) else {
-            return;
-        };
-        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
-        if toast.reply_attempt != attempt || (is_channel && toast.message_id != answered_message_id)
-        {
-            return;
-        }
-        toast.reply = ReplyState::Sent;
-        let conversation_id = toast.conversation_id.clone();
-        let cleared = self.stack.clear_failed_replies_matching(
-            id,
-            &conversation_id,
-            is_channel.then_some(answered_message_id.as_str()),
-            &sent_text,
-        );
+        let cleared = self
+            .stack
+            .clear_failed_replies_matching(id, origin_id, &sent_text);
         for cleared_id in &cleared {
             self.close_window(*cleared_id, cx);
         }
         if !cleared.is_empty() {
             self.sync_windows(cx);
         }
+        let Some(toast) = self.stack.get_mut(id) else {
+            if !cleared.is_empty() {
+                cx.notify();
+            }
+            return;
+        };
+        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
+        if toast.reply_attempt != attempt || (is_channel && toast.message_id != answered_message_id)
+        {
+            if !cleared.is_empty() {
+                cx.notify();
+            }
+            return;
+        }
+        toast.reply = ReplyState::Sent;
+        let conversation_id = toast.conversation_id.clone();
         cx.notify();
         let source = self.toast_state(id);
         cx.spawn(async move |this, cx| {
@@ -3429,7 +3442,21 @@ impl NotificationCenter {
             return;
         }
         let key = match channel_message_id.filter(|id| !id.is_empty()) {
-            Some(message_id) => format!("{conversation_id};messageid={message_id}"),
+            Some(message_id) => {
+                let root_id = source
+                    .read(cx)
+                    .store
+                    .messages_by_id(conversation_id, &[message_id.to_owned()])
+                    .ok()
+                    .and_then(|found| {
+                        found
+                            .get(message_id)
+                            .and_then(|msg| msg.reply_to_id.clone())
+                    })
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| message_id.to_owned());
+                format!("{conversation_id};messageid={root_id}")
+            }
             None => conversation_id.to_owned(),
         };
         source.update(cx, |state, cx| {
@@ -3445,6 +3472,8 @@ impl NotificationCenter {
                         || !existing.files.is_empty()
                         || !existing.replies.is_empty()
                         || existing.subject.is_some()
+                        || existing.banner.is_some()
+                        || existing.link_preview.is_some()
                 });
             let outgoing = match existing {
                 Some(mut existing) => {
@@ -3469,7 +3498,7 @@ impl NotificationCenter {
                 return;
             };
             let record = store::DraftRecord {
-                conversation_id: key,
+                conversation_id: key.clone(),
                 payload: stored.payload,
                 preview: crate::local_previews::draft_preview(&outgoing),
                 images: stored.images,
@@ -3478,6 +3507,10 @@ impl NotificationCenter {
             if state.store.save_draft(&record).is_ok() {
                 state.refresh_local_previews(cx);
                 cx.emit(AppEvent::StoredDrafts);
+                cx.emit(AppEvent::UnsentReplySaved {
+                    draft_key: key,
+                    text: text.to_owned(),
+                });
             }
         });
     }
@@ -4518,6 +4551,49 @@ mod tests {
             );
             assert_eq!(decoded.replies.len(), 1, "existing quoted reply kept");
             assert_eq!(decoded.replies[0].message_id, "q1");
+
+            // A channel thread reply is keyed by its thread root ID (`reply_to_id`), not its own ID.
+            let reply_msg = store::MessageRecord {
+                conversation_id: "ch-1".into(),
+                message_id: "reply-2".into(),
+                reply_to_id: Some("root-1".into()),
+                sender_id: Some("u1".into()),
+                sender_name: Some("Mara".into()),
+                sender_application_id: None,
+                body_html: "hi".into(),
+                created_at: chrono::Utc::now(),
+                edited_at: None,
+                deleted: false,
+                reactions_json: "[]".into(),
+                attachments_json: "[]".into(),
+                mentions_json: "[]".into(),
+                subject: None,
+                importance: store::MessageImportance::Normal,
+                links_json: "[]".into(),
+                call_event_json: None,
+            };
+            app.read(cx).store.upsert_messages(&[reply_msg]).unwrap();
+            center.update(cx, |center, cx| {
+                center.save_unsent_reply_as_draft(&app, "ch-1", Some("reply-2"), "Thread note", cx);
+            });
+            assert!(
+                app.read(cx)
+                    .store
+                    .draft("ch-1;messageid=reply-2")
+                    .unwrap()
+                    .is_none(),
+                "must not orphan draft under the reply's own ID"
+            );
+            let thread_saved = app
+                .read(cx)
+                .store
+                .draft("ch-1;messageid=root-1")
+                .unwrap()
+                .expect("thread draft must be keyed by the thread root ID");
+            let thread_decoded =
+                crate::stored_outgoing::decode(&thread_saved.payload, &thread_saved.images)
+                    .unwrap();
+            assert_eq!(thread_decoded.draft.text(), "Thread note");
         });
     }
 
@@ -4551,7 +4627,7 @@ mod tests {
                 assert_eq!(center.stack.visible().len(), 3);
 
                 // Attempt 3 succeeds: clears the matching "Same" recovery card, keeps "Other".
-                center.finish_reply_for(id, 3, "m1".into(), "Same".into(), cx);
+                center.finish_reply_for(id, id, 3, "m1".into(), "Same".into(), cx);
                 assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Sent);
                 let failed: Vec<_> = center
                     .stack
@@ -4561,6 +4637,37 @@ mod tests {
                     .map(|card| card.reply_text.as_str())
                     .collect();
                 assert_eq!(failed, ["Other"]);
+
+                // An independent recovery card with the same text (different origin) is preserved,
+                // while a recovery card from the same origin is cleared even if the original card
+                // was already removed.
+                let mut other_alert = demo_incoming().remove(0);
+                other_alert.conversation_id = "ch".into();
+                let independent = center
+                    .stack
+                    .push_unsent_reply(&other_alert, "Same".into(), now);
+                let mut same_origin = center.stack.get(id).unwrap().clone();
+                same_origin.reply_attempt = 4;
+                same_origin.reply_text = "Same".into();
+                center.stack.remove(id);
+                center.stack.keep_unsent_reply(same_origin, now);
+                center.finish_reply_for(id, id, 4, "m1".into(), "Same".into(), cx);
+                let remaining: Vec<_> = center
+                    .stack
+                    .visible()
+                    .iter()
+                    .filter(|card| card.reply == ReplyState::Failed)
+                    .map(|card| card.id)
+                    .collect();
+                assert!(
+                    remaining.contains(&independent),
+                    "independent recovery card must not be cleared"
+                );
+                assert_eq!(
+                    remaining.len(),
+                    2,
+                    "only the original 'Other' and the independent 'Same' recovery cards remain"
+                );
             });
         });
     }
@@ -4584,7 +4691,7 @@ mod tests {
             let attempt = card.reply_attempt;
             center.close_reply(id, cx);
             assert_eq!(push_post_in(center, "a", "second"), id);
-            center.finish_reply_for(id, attempt, "first".into(), "Yes".into(), cx);
+            center.finish_reply_for(id, id, attempt, "first".into(), "Yes".into(), cx);
             id
         });
         window.executor().advance_clock(super::SENT_DURATION);
