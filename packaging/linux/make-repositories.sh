@@ -30,13 +30,18 @@
 # --rpm-base-url URL leaves the .rpm files out of the output and points the metadata at
 # URL/<arch>/ instead: dnf and zypper follow an absolute location. apt and pacman cannot
 # do that (Packages Filename is relative to the archive root, the pacman database names
-# files beside it), so .deb and Arch packages are always copied into the output.
+# files beside it), so .deb and Arch packages are always copied into the output. The
+# signed locations are URL/<arch>/<filename>; whoever serves them must map that layout
+# to the real package files (GitHub release assets are flat under the tag, see the ADR).
+# Retention in metadata-only mode: the output holds no .rpm files to seed the next run
+# from, so a run keeps exactly the versions its input lists; pass every version that
+# should stay selectable.
 #
 # Needs: gpg, dpkg-scanpackages (dpkg-dev) for .deb, createrepo_c for .rpm, repo-add
 # (pacman) for Arch. Re-running over the same output keeps the same package set and
 # metadata content; the Release Date (from SOURCE_DATE_EPOCH when set), gzip headers
 # (gzip -n) and signatures may still differ byte for byte.
-# See docs/decisions/0111-linux-package-repositories.md.
+# See docs/decisions/0113-linux-package-repositories.md.
 set -euo pipefail
 umask 022
 
@@ -56,7 +61,7 @@ while [[ $# -gt 0 ]]; do
         --rpm-base-url) RPM_BASE_URL="${2%/}" ;;
       esac
       shift 2 ;;
-    -h | --help) sed -n '2,38p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,44p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
 done
@@ -128,6 +133,7 @@ if [[ ${#rpms[@]} -gt 0 ]]; then
   trap 'rm -rf "$STAGE"' EXIT
   # Group by the architecture in the file name (rusty-teams-<version>-linux-<arch>.rpm);
   # fall back to rpm -qp when rpm is installed and the name does not carry it.
+  declare -A seeded=()
   for f in "${rpms[@]}"; do
     base="$(basename "$f")"
     case "$base" in
@@ -138,11 +144,21 @@ if [[ ${#rpms[@]} -gt 0 ]]; then
         arch="$(rpm -qp --qf '%{ARCH}' "$f")"
         ;;
     esac
-    mkdir -p "$OUTPUT/rpm/$arch"
+    mkdir -p "$OUTPUT/rpm/$arch" "$STAGE/$arch"
+    # Seed the stage with the packages a previous run left in the output, so
+    # re-running with only a newer rpm keeps the older versions in the signed
+    # index instead of replacing it with the new input alone. Input files are
+    # copied after the seed, so a re-published file wins over the retained one.
+    # Metadata-only output holds no packages, so there is nothing to seed and
+    # the input lists every version to keep (see the header).
+    if [[ -z "$RPM_BASE_URL" && -z "${seeded[$arch]:-}" ]]; then
+      seeded[$arch]=1
+      retained=("$OUTPUT/rpm/$arch"/*.rpm)
+      [[ ${#retained[@]} -eq 0 ]] || cp -f "${retained[@]}" "$STAGE/$arch/"
+    fi
     [[ -n "$RPM_BASE_URL" ]] || cp -f "$f" "$OUTPUT/rpm/$arch/"
     # Stage every rpm for metadata generation even when it is not published here.
     # The stage lives outside the output so a failed run cannot publish it.
-    mkdir -p "$STAGE/$arch"
     cp -f "$f" "$STAGE/$arch/"
   done
   for stage in "$STAGE"/*/; do
@@ -180,7 +196,10 @@ if [[ ${#archpkgs[@]} -gt 0 ]]; then
       "$dir"rusty-teams.db "$dir"rusty-teams.db.sig \
       "$dir"rusty-teams.files.tar.gz "$dir"rusty-teams.files.tar.gz.sig \
       "$dir"rusty-teams.files "$dir"rusty-teams.files.sig
-    GNUPGHOME="${GNUPGHOME:-$HOME/.gnupg}" repo-add --quiet --nocolor --sign --key "$KEY" \
+    # --prevent-downgrade: the glob order is lexical, so an older version can be
+    # processed after a newer one; the database must keep the newest entry.
+    GNUPGHOME="${GNUPGHOME:-$HOME/.gnupg}" repo-add --quiet --nocolor --prevent-downgrade \
+      --sign --key "$KEY" \
       "$dir/rusty-teams.db.tar.gz" "$dir"*.pkg.tar.zst >/dev/null
     # pacman fetches rusty-teams.db[.sig]; repo-add leaves symlinks, publish real copies.
     rm -f "$dir/rusty-teams.db" "$dir/rusty-teams.db.sig"

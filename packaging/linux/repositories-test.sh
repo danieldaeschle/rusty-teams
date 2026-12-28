@@ -84,8 +84,11 @@ if command -v repo-add >/dev/null; then
 else note "skip Arch fixtures (repo-add missing)"; fi
 
 # Publish 1.0 first, install it, then publish 1.1 and upgrade: the repository a user has.
-mkdir -p "$TMP/in-1.0"
+# The 1.1 publish passes only the new packages, so retention of 1.0 in every index is
+# the writer's doing, not the input's.
+mkdir -p "$TMP/in-1.0" "$TMP/in-1.1"
 cp "$IN"/*1.0* "$TMP/in-1.0/"
+cp "$IN"/*1.1* "$TMP/in-1.1/"
 "$HERE/make-repositories.sh" --input "$TMP/in-1.0" --output "$TMP/repo" --key "$KEY"
 
 # A repository signed with the wrong key, for every refusal check below.
@@ -115,8 +118,10 @@ EOF
   (cd "$TMP" && "${APT[@]}" download -qq rusty-teams)
   got="$(ls "$TMP"/rusty-teams_*.deb)"
   [[ "$got" == *rusty-teams_1.0_amd64.deb ]] || fail "apt fetched $got, want 1.0"
-  # Publish 1.1 into the same repository and upgrade.
-  "$HERE/make-repositories.sh" --input "$IN" --output "$TMP/repo" --key "$KEY" >/dev/null
+  # Publish 1.1 (only the new packages) into the same repository and upgrade.
+  "$HERE/make-repositories.sh" --input "$TMP/in-1.1" --output "$TMP/repo" --key "$KEY" >/dev/null
+  grep -q '^Version: 1.0$' "$TMP/repo/apt/dists/stable/main/binary-amd64/Packages" \
+    || fail "apt Packages lost 1.0 when only 1.1 was published"
   "${APT[@]}" update -qq
   (cd "$TMP" && "${APT[@]}" download -qq rusty-teams)
   ls "$TMP"/rusty-teams_1.1_amd64.deb >/dev/null \
@@ -154,22 +159,35 @@ EOF
   echo "apt ok"
 fi
 
+# Without deb fixtures the apt block above did not publish 1.1; do it here so the
+# rpm and Arch checks see the upgraded repository either way.
+if [[ $HAVE_DEB = 0 ]]; then
+  "$HERE/make-repositories.sh" --input "$TMP/in-1.1" --output "$TMP/repo" --key "$KEY" >/dev/null
+fi
+
 # ---- rpm metadata --------------------------------------------------------------------------
 if [[ $HAVE_RPM = 1 ]]; then
-  note "rpm: repomd signature, primary.xml locations, external base-url"
+  note "rpm: repomd signature, primary.xml locations, retention, external base-url"
   gpg --batch --verify "$TMP/repo/rpm/x86_64/repodata/repomd.xml.asc" \
     "$TMP/repo/rpm/x86_64/repodata/repomd.xml" 2>/dev/null || fail "repomd.xml signature bad"
   primary="$(ls "$TMP/repo/rpm/x86_64/repodata/"*primary.xml.gz)"
   zgrep -q 'href="rusty-teams-1.1-linux-x86_64.rpm"' "$primary" \
     || fail "primary.xml does not list the 1.1 rpm beside repodata"
-  # Metadata-only mode: packages stay on the release, locations point there.
-  "$HERE/make-repositories.sh" --input "$IN" --output "$TMP/repo-ext" --key "$KEY" \
+  # The 1.1 publish passed only the new rpm; 1.0 must stay selectable.
+  zgrep -q 'href="rusty-teams-1.0-linux-x86_64.rpm"' "$primary" \
+    || fail "primary.xml lost the retained 1.0 rpm when only 1.1 was published"
+  # Metadata-only mode: packages stay on the release, locations point there, and
+  # the index keeps exactly the versions the input lists (nothing to seed from).
+  "$HERE/make-repositories.sh" --input "$TMP/in-1.1" --output "$TMP/repo-ext" --key "$KEY" \
     --rpm-base-url "https://example.invalid/releases" >/dev/null
   [[ ! -e "$TMP/repo-ext/rpm/x86_64/rusty-teams-1.1-linux-x86_64.rpm" ]] \
     || fail "metadata-only rpm output still contains the package"
   primary="$(ls "$TMP/repo-ext/rpm/x86_64/repodata/"*primary.xml.gz)"
   zgrep -q 'xml:base="https://example.invalid/releases/x86_64"' "$primary" \
     || fail "primary.xml has no xml:base for the external packages"
+  if zgrep -q 'href="rusty-teams-1.0-linux-x86_64.rpm"' "$primary"; then
+    fail "metadata-only primary.xml lists 1.0, which its input did not"
+  fi
   # The same metadata signed with the wrong key must not verify against this keyring.
   if gpg --batch --verify "$TMP/repo-wrong/rpm/x86_64/repodata/repomd.xml.asc" \
       "$TMP/repo-wrong/rpm/x86_64/repodata/repomd.xml" 2>/dev/null; then
@@ -184,6 +202,8 @@ if [[ $HAVE_ARCH = 1 ]]; then
   db="$TMP/repo/arch/x86_64/rusty-teams.db.tar.gz"
   gpg --batch --verify "$db.sig" "$db" 2>/dev/null || fail "Arch database signature bad"
   tar -tzf "$db" | grep -q 'rusty-teams-1.1-1/desc' || fail "Arch database lacks 1.1"
+  [[ -f "$TMP/repo/arch/x86_64/rusty-teams-1.0-1-x86_64.pkg.tar.zst" ]] \
+    || fail "Arch directory lost the retained 1.0 package"
   # pacman fetches rusty-teams.db[.sig]: real copies, not symlinks.
   for f in rusty-teams.db rusty-teams.db.sig; do
     [[ -f "$TMP/repo/arch/x86_64/$f" && ! -L "$TMP/repo/arch/x86_64/$f" ]] \
@@ -207,48 +227,81 @@ if [[ $CONTAINERS = 1 ]]; then
     note "container $image"
     case "$image" in
       debian:* | ubuntu:*)
+        # shellcheck disable=SC2016 # $(teams) expands in the container shell, not here
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" "$image" sh -ec '
           install -d /usr/share/keyrings
           cp /repo/apt/rusty-teams-archive-keyring.gpg /usr/share/keyrings/
           printf "Types: deb\nURIs: file:///repo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/rusty-teams-archive-keyring.gpg\n" \
             > /etc/apt/sources.list.d/rusty-teams.sources
-          apt-get update -qq && apt-get install -y -qq rusty-teams=1.0
+          apt-get update -qq
+          apt-get install -y -qq rusty-teams=1.0
           test "$(teams)" = 1.0
           apt-get install -y -qq rusty-teams
           test "$(teams)" = 1.1' ;;
       fedora:*)
         # Packages are unsigned; the signed metadata is the trust root.
+        # shellcheck disable=SC2016 # $(teams) and $out expand in the container shell
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" -v "$TMP/repo-wrong:/repo-wrong:ro" "$image" sh -ec '
           printf "[rusty-teams]\nname=Rusty Teams\nbaseurl=file:///repo/rpm/x86_64\nenabled=1\ngpgcheck=0\nrepo_gpgcheck=1\ngpgkey=file:///repo/rpm/rusty-teams-archive-key.asc\n" \
             > /etc/yum.repos.d/rusty-teams.repo
-          dnf install -y -q rusty-teams-1.0 && test "$(teams)" = 1.0
-          dnf upgrade -y -q rusty-teams && test "$(teams)" = 1.1
-          sed -i "s|file:///repo/|file:///repo-wrong/|" /etc/yum.repos.d/rusty-teams.repo
-          if dnf makecache -q --refresh; then echo "dnf accepted wrong-key metadata" >&2; exit 1; fi' ;;
+          dnf install -y -q rusty-teams-1.0
+          test "$(teams)" = 1.0
+          dnf upgrade -y -q rusty-teams
+          test "$(teams)" = 1.1
+          # Only the repository moves to the wrong-key copy; the trusted key stays.
+          sed -i "s|baseurl=file:///repo/|baseurl=file:///repo-wrong/|" /etc/yum.repos.d/rusty-teams.repo
+          if out="$(dnf makecache --refresh 2>&1)"; then
+            echo "dnf accepted wrong-key metadata" >&2; exit 1
+          fi
+          printf "%s\n" "$out" | grep -qi "signature\|gpg" || {
+            echo "dnf refused for an unexpected reason: $out" >&2; exit 1; }
+          sed -i "s|baseurl=file:///repo-wrong/|baseurl=file:///repo/|" /etc/yum.repos.d/rusty-teams.repo
+          dnf makecache -q --refresh' ;;
       opensuse/*)
+        # shellcheck disable=SC2016 # $(teams) and $out expand in the container shell
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" -v "$TMP/repo-wrong:/repo-wrong:ro" "$image" sh -ec '
           rpm --import /repo/rpm/rusty-teams-archive-key.asc
           zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
             file:///repo/rpm/x86_64 rusty-teams
           zypper --non-interactive --gpg-auto-import-keys refresh
-          zypper --non-interactive install rusty-teams=1.0 && test "$(teams)" = 1.0
-          zypper --non-interactive update rusty-teams && test "$(teams)" = 1.1
+          zypper --non-interactive install rusty-teams=1.0
+          test "$(teams)" = 1.0
+          zypper --non-interactive update rusty-teams
+          test "$(teams)" = 1.1
           zypper --non-interactive removerepo rusty-teams
           zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
             file:///repo-wrong/rpm/x86_64 rusty-teams
-          if zypper --non-interactive refresh; then echo "zypper accepted wrong-key metadata" >&2; exit 1; fi' ;;
+          if out="$(zypper --non-interactive refresh 2>&1)"; then
+            echo "zypper accepted wrong-key metadata" >&2; exit 1
+          fi
+          printf "%s\n" "$out" | grep -qi "signature\|gpg" || {
+            echo "zypper refused for an unexpected reason: $out" >&2; exit 1; }
+          zypper --non-interactive removerepo rusty-teams
+          zypper --non-interactive addrepo --gpgcheck --gpgcheck-allow-unsigned-package \
+            file:///repo/rpm/x86_64 rusty-teams
+          zypper --non-interactive refresh' ;;
       archlinux:*)
+        # shellcheck disable=SC2016 # expansions run in the container shell, not here
         "$ENGINE" run --rm -v "$TMP/repo:/repo:ro" -v "$TMP/repo-wrong:/repo-wrong:ro" \
           -v "$TMP/rusty-teams.pub.asc:/rusty-teams.pub.asc:ro" "$image" sh -ec '
           pacman-key --init >/dev/null
           pacman-key --add /rusty-teams.pub.asc
           pacman-key --lsign-key "$(gpg --with-colons --show-keys /rusty-teams.pub.asc | awk -F: "/^fpr/{print \$10; exit}")"
-          printf "[rusty-teams]\nSigLevel = Required DatabaseRequired\nServer = file:///repo/arch/x86_64\n" >> /etc/pacman.conf
+          # Packages are unsigned; the signed database is the trust root.
+          printf "[rusty-teams]\nSigLevel = PackageOptional DatabaseRequired\nServer = file:///repo/arch/x86_64\n" >> /etc/pacman.conf
           pacman -Sy --noconfirm >/dev/null
-          pacman -S --noconfirm "rusty-teams=1.0-1" >/dev/null && test "$(teams)" = 1.0
-          pacman -Syu --noconfirm >/dev/null && test "$(teams)" = 1.1
+          pacman -S --noconfirm "rusty-teams=1.0-1" >/dev/null
+          test "$(teams)" = 1.0
+          pacman -Syu --noconfirm >/dev/null
+          test "$(teams)" = 1.1
           sed -i "s|file:///repo/|file:///repo-wrong/|" /etc/pacman.conf
-          if pacman -Sy --noconfirm; then echo "pacman accepted wrong-key database" >&2; exit 1; fi' ;;
+          if out="$(pacman -Sy --noconfirm 2>&1)"; then
+            echo "pacman accepted wrong-key database" >&2; exit 1
+          fi
+          printf "%s\n" "$out" | grep -qi "signature\|gpg" || {
+            echo "pacman refused for an unexpected reason: $out" >&2; exit 1; }
+          sed -i "s|file:///repo-wrong/|file:///repo/|" /etc/pacman.conf
+          pacman -Sy --noconfirm >/dev/null' ;;
     esac
     echo "$image ok"
   done
@@ -256,10 +309,10 @@ fi
 
 # Re-running the writer keeps the same package set and metadata content (the Release
 # Date and signatures may differ byte for byte).
-before="$(cd "$TMP/repo" && find apt/pool rpm arch -type f 2>/dev/null -name 'rusty-teams-*' | sort
+before="$(cd "$TMP/repo" && find apt/pool rpm arch -type f -name 'rusty-teams-*' 2>/dev/null | sort
   [[ $HAVE_DEB = 0 ]] || sha256sum apt/dists/stable/main/binary-amd64/Packages)"
 "$HERE/make-repositories.sh" --input "$IN" --output "$TMP/repo" --key "$KEY" >/dev/null
-after="$(cd "$TMP/repo" && find apt/pool rpm arch -type f 2>/dev/null -name 'rusty-teams-*' | sort
+after="$(cd "$TMP/repo" && find apt/pool rpm arch -type f -name 'rusty-teams-*' 2>/dev/null | sort
   [[ $HAVE_DEB = 0 ]] || sha256sum apt/dists/stable/main/binary-amd64/Packages)"
 [[ "$before" == "$after" ]] || fail "re-running changed the package set or Packages index"
 echo "repositories-test: ok"
