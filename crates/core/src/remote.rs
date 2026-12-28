@@ -155,11 +155,18 @@ pub trait Remote {
     ) -> Result<Message>;
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String>;
+    /// The id of the chat message that was posted with `client_message_id`.
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>>;
     /// Readable by the members of `conversation_id`; returns the object id and its full size url.
     async fn upload_ams_image(
         &self,
@@ -1131,13 +1138,25 @@ impl Remote for Graph {
 
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        let id = client_message_id.map_or_else(chatsvc::new_client_message_id, str::to_owned);
         Ok(Messages::new(self.session())
-            .post_message(conversation, html, display_name, properties)
+            .post_message_as(&id, conversation, html, display_name, properties)
+            .await?)
+    }
+
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(chatsvc::ChatListing::new(self.session())
+            .find_posted(conversation_id, client_message_id)
             .await?)
     }
 

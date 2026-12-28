@@ -4,8 +4,8 @@ use super::super::composer::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
 use crate::outbox::{
-    Delivered, deliver, deliver_personal, new_outbox_id, outbox_record, outgoing_of,
-    refresh_personal_conversation,
+    Delivered, client_message_id, deliver, deliver_personal, new_outbox_id, outbox_record,
+    outgoing_of, refresh_personal_conversation,
 };
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
@@ -464,9 +464,11 @@ impl ConversationView {
         };
 
         let (app, conversation) = (self.app.clone(), conversation_id.clone());
+        let outbox_id = id.clone();
         let receiver = runtime::spawn(async move {
             deliver(
                 &engine,
+                &outbox_id,
                 &conversation_id,
                 target,
                 thread_root_id.as_deref(),
@@ -651,6 +653,10 @@ impl ConversationView {
                     }
                 }
             };
+            let extras = teams_core::MessageExtras {
+                client_message_id: client_message_id(&row_id),
+                ..outgoing.extras()
+            };
             // From here on the message is in the queue of its chat, like any other.
             if let Some(record) = outbox_record(
                 &row_id,
@@ -668,7 +674,7 @@ impl ConversationView {
                     &outgoing.html(),
                     None,
                     &outgoing.mentions,
-                    &outgoing.extras(),
+                    &extras,
                 )
                 .await;
             let sent = match sent {

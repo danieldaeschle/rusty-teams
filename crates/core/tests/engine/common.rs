@@ -852,8 +852,19 @@ impl Remote for Handle {
         Ok(message(9002, 502, html))
     }
 
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        self.record(format!("find posted {conversation_id} {client_message_id}"));
+        let known = client_message_id == "known" && !conversation_id.contains(";messageid=");
+        Ok(known.then(|| "77".to_owned()))
+    }
+
     async fn post_chatsvc_message(
         &self,
+        _client_message_id: Option<&str>,
         conversation: &chatsvc::ConversationRef,
         html: &str,
         display_name: &str,

@@ -320,12 +320,26 @@ impl<T: MessageTransport> Messages<T> {
         display_name: &str,
         properties: &Value,
     ) -> Result<String> {
+        let id = new_client_message_id();
+        self.post_message_as(&id, conversation, html, display_name, properties)
+            .await
+    }
+
+    /// `client_message_id` finds the message again when the answer got lost.
+    pub async fn post_message_as(
+        &self,
+        client_message_id: &str,
+        conversation: &ConversationRef,
+        html: &str,
+        display_name: &str,
+        properties: &Value,
+    ) -> Result<String> {
         let url = format!(
             "{}/{}/messages",
             self.base_url,
             encode(&conversation.conversation_id())
         );
-        let body = rich_text_body(html, display_name, properties);
+        let body = message_body(client_message_id, html, display_name, properties, None);
         let answer = self
             .transport
             .send(Request::with_body(Method::Post, &url, body))
@@ -496,21 +510,16 @@ pub(crate) fn message_body(
     body
 }
 
-fn rich_text_body(html: &str, display_name: &str, properties: &Value) -> Value {
-    message_body(
-        &new_client_message_id(),
-        html,
-        display_name,
-        properties,
-        None,
-    )
-}
-
 const CLIENT_MESSAGE_ID_LENGTH: usize = 19;
 
 /// Teams web: two random `uint32` as decimal strings, joined and cut to 19 characters.
 pub fn new_client_message_id() -> String {
-    let random = uuid::Uuid::new_v4().as_u128();
+    client_message_id(uuid::Uuid::new_v4())
+}
+
+/// Always the same for the same `id`, so a queued message keeps its own over every try.
+pub fn client_message_id(id: uuid::Uuid) -> String {
+    let random = id.as_u128();
     let first = (random >> 96) as u32;
     let second = (random >> 64) as u32;
     let mut id = format!("{first}{second}");

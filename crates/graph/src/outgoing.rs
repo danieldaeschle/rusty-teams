@@ -105,6 +105,8 @@ pub struct MessageExtras {
     pub links_json: Option<String>,
     /// A reply in a thread that goes to the chat as well.
     pub share_in_main: bool,
+    /// The chat service keeps it with the message, see `Remote::find_posted`.
+    pub client_message_id: Option<String>,
 }
 
 impl MessageExtras {
@@ -387,6 +389,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let body = message_body("<p>hi</p>", &[], &extras);
         assert_eq!(
@@ -417,6 +420,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let html = "a <img src=\"../hostedContents/3/$value\"> <img src=\"https://giphy.com/x.gif\"> <img src=\"../hostedContents/1/$value\">";
         assert_eq!(hosted_image_order(html, &extras), vec![2, 0, 1]);
@@ -433,6 +437,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let body = message_body("a <img src=\"../hostedContents/2/$value\"> b", &[], &extras);
         assert_eq!(
@@ -456,6 +461,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let original_image = "<img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\">";
         let body = message_body(&format!("<p>new</p>{original_image}"), &[], &extras);
@@ -484,6 +490,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let body = message_body("<p>new</p>", &[], &extras);
         assert_eq!(
@@ -508,6 +515,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            client_message_id: None,
         };
         let body = message_body("", &[], &extras);
         assert_eq!(

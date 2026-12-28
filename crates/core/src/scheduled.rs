@@ -228,7 +228,15 @@ impl<R: Remote> SyncEngine<R> {
         if !self.posted_scheduled.lock().unwrap().contains(&draft.id) {
             let name = self.display_name().await?;
             self.remote
-                .post_chatsvc_message(&conversation, &draft.html, &name, &draft.properties)
+                .post_chatsvc_message(
+                    Some(&draft.client_message_id)
+                        .filter(|id| !id.is_empty())
+                        .map(String::as_str),
+                    &conversation,
+                    &draft.html,
+                    &name,
+                    &draft.properties,
+                )
                 .await?;
             (self.posted_scheduled.lock().unwrap()).insert(draft.id.clone());
         }
