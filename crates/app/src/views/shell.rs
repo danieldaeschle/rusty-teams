@@ -675,6 +675,7 @@ impl AppShell {
                 }
                 if matches!(event, AppEvent::Selection) {
                     this.drop_outdated_open_request(cx);
+                    this.drop_message_of_left_chat(cx);
                     this.save_view_soon(cx);
                     this.reopen_restored_thread(window, cx);
                     // After the thread of the last run is queued to reopen: one place, with it.
@@ -1374,6 +1375,13 @@ impl AppShell {
                 state.open_message(selection, message_id, cx)
             });
         }
+    }
+
+    /// The user opened another chat: coming back to this one later is no wish for the message.
+    fn drop_message_of_left_chat(&mut self, cx: &App) {
+        let selection = &self.state.read(cx).selection;
+        self.message_to_open
+            .take_if(|(waiting, _)| selection.as_ref() != Some(waiting));
     }
 
     /// The user left this org: opening the message now would bring its window back.

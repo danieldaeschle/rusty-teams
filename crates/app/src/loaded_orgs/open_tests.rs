@@ -855,6 +855,7 @@ fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
     for (meanwhile, jumped) in [
         ("waits", 1),
         ("other chat", 0),
+        ("there and back", 0),
         ("new chat", 0),
         ("home", 0),
     ] {
@@ -865,12 +866,17 @@ fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
         assert_eq!(open(&message_id, cx), 0);
         let jumps = count_jumps(&running.guest, cx);
         running.guest.update(cx, |state, cx| match meanwhile {
-            "other chat" => state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx),
+            "other chat" | "there and back" => {
+                state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx)
+            }
             "new chat" => state.start_new_chat(cx),
             "home" => state.switch_org(&org("home", "Contoso", false), cx),
             _ => {}
         });
         cx.run_until_parked();
+        if meanwhile == "there and back" {
+            select(&running.guest, GUEST_CHAT, cx);
+        }
         running.guest.update(cx, |state, cx| {
             state.engine = Some(test_engine(state.store.clone()));
             cx.emit(AppEvent::Status);
