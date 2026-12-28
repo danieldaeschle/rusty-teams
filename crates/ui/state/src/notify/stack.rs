@@ -406,6 +406,29 @@ impl ToastStack {
         });
     }
 
+    /// Removes failed recovery cards for the same target and text once a retry succeeds.
+    pub fn clear_failed_replies_matching(
+        &mut self,
+        keep_id: u64,
+        conversation_id: &str,
+        message_id: Option<&str>,
+        text: &str,
+    ) -> Vec<u64> {
+        let mut removed = Vec::new();
+        self.toasts.retain(|card| {
+            let matches = card.id != keep_id
+                && card.reply == ReplyState::Failed
+                && card.conversation_id == conversation_id
+                && card.reply_text == text
+                && message_id.is_none_or(|id| card.message_id == id);
+            if matches {
+                removed.push(card.id);
+            }
+            !matches
+        });
+        removed
+    }
+
     fn push_card(&mut self, incoming: &Incoming, now: Instant) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;

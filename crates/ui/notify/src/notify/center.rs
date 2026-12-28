@@ -3021,20 +3021,32 @@ impl NotificationCenter {
         let conversation_id = toast.conversation_id.clone();
         let message_id = toast.message_id.clone();
         let answered_message_id = message_id.clone();
+        let sent_text = text.clone();
         let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         let submitted = toast.clone();
         let source = self.toast_state(id);
+        let draft_source = source.clone();
         self.send_reply(
             &source,
             (conversation_id, message_id, is_channel),
             text,
             move |center, sent, cx| {
                 if sent {
-                    center.finish_reply_for(id, attempt, answered_message_id, cx);
-                } else {
+                    center.finish_reply_for(id, attempt, answered_message_id, sent_text, cx);
+                } else if center.draws_own_cards() {
                     center.stack.keep_unsent_reply(submitted, Instant::now());
                     center.sync_windows(cx);
                     cx.notify();
+                } else {
+                    center.save_unsent_reply_as_draft(
+                        &draft_source,
+                        &submitted.conversation_id,
+                        is_channel.then_some(submitted.message_id.as_str()),
+                        &submitted.reply_text,
+                        cx,
+                    );
+                    center.open_conversation(&submitted.conversation_id, submitted.message_id, cx);
+                    center.show_unsent_text(&submitted.reply_text, cx);
                 }
             },
             cx,
@@ -3106,8 +3118,12 @@ impl NotificationCenter {
         let Some(toast) = self.stack.get(id) else {
             return;
         };
-        let (attempt, message_id) = (toast.reply_attempt, toast.message_id.clone());
-        self.finish_reply_for(id, attempt, message_id, cx);
+        let (attempt, message_id, text) = (
+            toast.reply_attempt,
+            toast.message_id.clone(),
+            toast.reply_text.clone(),
+        );
+        self.finish_reply_for(id, attempt, message_id, text, cx);
     }
 
     fn finish_reply_for(
@@ -3115,6 +3131,7 @@ impl NotificationCenter {
         id: u64,
         attempt: u64,
         answered_message_id: String,
+        sent_text: String,
         cx: &mut Context<Self>,
     ) {
         let Some(toast) = self.stack.get_mut(id) else {
@@ -3127,6 +3144,18 @@ impl NotificationCenter {
         }
         toast.reply = ReplyState::Sent;
         let conversation_id = toast.conversation_id.clone();
+        let cleared = self.stack.clear_failed_replies_matching(
+            id,
+            &conversation_id,
+            is_channel.then_some(answered_message_id.as_str()),
+            &sent_text,
+        );
+        for cleared_id in &cleared {
+            self.close_window(*cleared_id, cx);
+        }
+        if !cleared.is_empty() {
+            self.sync_windows(cx);
+        }
         cx.notify();
         let source = self.toast_state(id);
         cx.spawn(async move |this, cx| {
@@ -3343,7 +3372,7 @@ impl NotificationCenter {
     }
 
     /// Shows the message as the app's own card, with the text ready to send again. Without the
-    /// message the chat opens and the unsent text is shown in a notice.
+    /// message the text is saved as a draft, the chat opens, and a notice is shown.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn keep_unsent_reply(
         &mut self,
@@ -3352,6 +3381,16 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         let Some(message) = &target.message else {
+            if !(target.org.is_some() && target.source.is_none()) {
+                let source = self.target_state(&target);
+                self.save_unsent_reply_as_draft(
+                    &source,
+                    &target.conversation_id,
+                    target.is_channel.then_some(target.message_id.as_str()),
+                    &text,
+                    cx,
+                );
+            }
             self.open_target(target, cx);
             self.show_unsent_text(&text, cx);
             return;
@@ -3365,8 +3404,55 @@ impl NotificationCenter {
         self.sync_windows(cx);
     }
 
+    /// Saves an unsent reply as a conversation or thread draft so it survives after the notice fades.
+    fn save_unsent_reply_as_draft(
+        &self,
+        source: &Entity<AppState>,
+        conversation_id: &str,
+        channel_message_id: Option<&str>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if conversation_id.is_empty() || text.trim().is_empty() {
+            return;
+        }
+        let key = match channel_message_id.filter(|id| !id.is_empty()) {
+            Some(message_id) => format!("{conversation_id};messageid={message_id}"),
+            None => conversation_id.to_owned(),
+        };
+        source.update(cx, |state, cx| {
+            let existing = state
+                .store
+                .draft(&key)
+                .ok()
+                .flatten()
+                .and_then(|record| crate::stored_outgoing::decode(&record.payload, &record.images))
+                .filter(|existing| !existing.draft.is_blank());
+            let outgoing = match existing {
+                Some(existing) => {
+                    let combined = format!("{}\n{text}", existing.draft.text());
+                    Outgoing::from_markdown(&combined)
+                }
+                None => Outgoing::from_markdown(text),
+            };
+            let Some(stored) = crate::stored_outgoing::encode(&outgoing) else {
+                return;
+            };
+            let record = store::DraftRecord {
+                conversation_id: key,
+                payload: stored.payload,
+                preview: crate::local_previews::draft_preview(&outgoing),
+                images: stored.images,
+                updated_at: Utc::now(),
+            };
+            if state.store.save_draft(&record).is_ok() {
+                state.refresh_local_previews(cx);
+                cx.emit(AppEvent::StoredDrafts);
+            }
+        });
+    }
+
     /// The alert's message is gone, so the text can only be shown.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn show_unsent_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
         let notice = format!("{} {text}", tr("conversation.notice.send_failed"));
@@ -4349,6 +4435,61 @@ mod tests {
                 notice.is_some_and(|text| text.contains("Keep this reply")),
                 "notice should preserve unsent reply text, got {notice:?}"
             );
+            // Even after the notice expires or is cleared, the draft keeps the reply text.
+            app.update(cx, |state, _| state.notice = None);
+            let saved = app
+                .read(cx)
+                .store
+                .draft("chat-1")
+                .unwrap()
+                .expect("unsent reply should be saved as a draft");
+            let decoded = crate::stored_outgoing::decode(&saved.payload, &saved.images)
+                .expect("saved draft should decode");
+            assert_eq!(decoded.draft.text(), "Keep this reply");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_later_retry_success_clears_matching_failed_recovery_card_but_keeps_other_text(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                let now = Instant::now();
+                let id = push_post_in(center, "ch", "m1");
+                let card = center.stack.get_mut(id).unwrap();
+                card.open_reply(now);
+                card.reply_attempt = 1;
+                card.reply_text = "Same".into();
+                let attempt_one = card.clone();
+
+                card.reply_attempt = 2;
+                card.reply_text = "Other".into();
+                let other_attempt = card.clone();
+
+                card.reply_attempt = 3;
+                card.reply_text = "Same".into();
+
+                // Both earlier attempts fail while attempt 3 is still pending.
+                center.stack.keep_unsent_reply(attempt_one, now);
+                center.stack.keep_unsent_reply(other_attempt, now);
+                assert_eq!(center.stack.visible().len(), 3);
+
+                // Attempt 3 succeeds: clears the matching "Same" recovery card, keeps "Other".
+                center.finish_reply_for(id, 3, "m1".into(), "Same".into(), cx);
+                assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Sent);
+                let failed: Vec<_> = center
+                    .stack
+                    .visible()
+                    .iter()
+                    .filter(|card| card.reply == ReplyState::Failed)
+                    .map(|card| card.reply_text.as_str())
+                    .collect();
+                assert_eq!(failed, ["Other"]);
+            });
         });
     }
 
@@ -4371,7 +4512,7 @@ mod tests {
             let attempt = card.reply_attempt;
             center.close_reply(id, cx);
             assert_eq!(push_post_in(center, "a", "second"), id);
-            center.finish_reply_for(id, attempt, "first".into(), cx);
+            center.finish_reply_for(id, attempt, "first".into(), "Yes".into(), cx);
             id
         });
         window.executor().advance_clock(super::SENT_DURATION);
