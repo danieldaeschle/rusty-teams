@@ -977,8 +977,8 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// Adds the teams Graph associates with the user that are not in `listed` yet, with their
-    /// shared channels. `false` when not all of them could be read.
+    /// Adds the shared channels of the teams Graph associates with the user that are not in
+    /// `listed` yet. `false` when not all of them could be read.
     async fn add_associated_teams(
         &self,
         joined: &[String],
@@ -995,11 +995,7 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         let left = self.left_team_ids();
-        teams.retain(|team| {
-            !joined.contains(&team.id)
-                && !left.contains_key(&team.id)
-                && !listed.iter().any(|known| known.id == team.id)
-        });
+        teams.retain(|team| !joined.contains(&team.id) && !left.contains_key(&team.id));
         if teams.is_empty() {
             return true;
         }
@@ -1030,7 +1026,13 @@ impl<R: Remote> SyncEngine<R> {
                     membership_type: "shared".to_owned(),
                 })
                 .collect();
-            if !channels.is_empty() {
+            if let Some(known) = listed.iter_mut().find(|known| known.id == team.id) {
+                for channel in channels {
+                    if !known.channels.iter().any(|listed| listed.id == channel.id) {
+                        known.channels.push(channel);
+                    }
+                }
+            } else if !channels.is_empty() {
                 listed.push(chatsvc::ListedTeam {
                     id: team.id,
                     name: team.display_name,

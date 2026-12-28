@@ -1481,6 +1481,32 @@ async fn a_host_team_only_graph_knows_is_listed_with_its_shared_channel() {
 }
 
 #[tokio::test]
+async fn graph_adds_the_shared_channel_that_teams_left_out() {
+    let fake = Arc::new(Fake::default());
+    fake.associated.lock().unwrap().push(Team {
+        id: "group-host".to_owned(),
+        display_name: "Partner team".to_owned(),
+    });
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.id = "group-host".to_owned();
+    shared.channel_only = true;
+    shared.channels.remove(0);
+    folders.listing = vec![shared];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+
+    engine.refresh_sidebar_full().await.unwrap();
+    let sidebar = engine.sidebar().unwrap();
+    let mut channels: Vec<&str> = (sidebar.teams.iter())
+        .filter(|team| team.team.id == "group-host")
+        .flat_map(|team| &team.channels)
+        .map(|channel| channel.name.as_str())
+        .collect();
+    channels.sort_unstable();
+    assert_eq!(channels, ["Design", "Hosted"]);
+}
+
+#[tokio::test]
 async fn a_channel_also_shared_with_a_joined_team_shows_under_both_teams() {
     let fake = Arc::new(Fake::default());
     for (teams, id, name) in [
