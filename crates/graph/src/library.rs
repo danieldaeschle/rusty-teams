@@ -507,7 +507,12 @@ impl Graph {
         Ok(entries)
     }
 
-    pub async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
+    pub async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         let answer = self
             .session()
             .request(
@@ -517,7 +522,8 @@ impl Graph {
                 Some(json!({
                     "name": name,
                     "folder": {},
-                    "@microsoft.graph.conflictBehavior": "rename",
+                    "@microsoft.graph.conflictBehavior":
+                        if rename_on_conflict { "rename" } else { "fail" },
                 })),
             )
             .await?;

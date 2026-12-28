@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  upload_folder: "Папка"
+  folder_incomplete: "Папку %{name} передано не повністю, бракує елементів: %{count}"
+  folder_left_out: "Посилання, порожні файли та файли понад 250 МБ пропускаються"
+  folder_too_many_files: "Файлів у папці більше ніж %{count}"
+  same_for_all: "Зробити так само з усіма іншими файлами"
   folder_color: "Колір папки"
   color_yellow: "Жовтий"
   color_red: "Червоний"

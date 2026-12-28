@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  upload_folder: "Cartella"
+  folder_incomplete: "%{name} non è completa, elementi mancanti: %{count}"
+  folder_left_out: "I collegamenti, i file vuoti e i file oltre 250 MB vengono esclusi"
+  folder_too_many_files: "La cartella contiene più di %{count} file"
+  same_for_all: "Fai lo stesso per tutti gli altri file"
   folder_color: "Colore della cartella"
   color_yellow: "Giallo"
   color_red: "Rosso"

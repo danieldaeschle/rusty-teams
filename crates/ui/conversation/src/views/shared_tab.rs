@@ -77,7 +77,8 @@ pub enum SharedCommand {
     CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
-    Upload,
+    UploadFiles,
+    UploadFolder,
     OpenSharePoint,
     OpenItem(usize),
     JumpToPost(usize),
@@ -182,6 +183,31 @@ fn switch(scope: SharedScope, run: &SharedRun) -> Div {
             SharedCommand::Scope(SharedScope::Messages),
             run,
         ))
+}
+
+fn upload_button(run: &SharedRun) -> impl IntoElement {
+    let run = run.clone();
+    Button::new("library-upload")
+        .ghost()
+        .compact()
+        .icon(IconName::Upload)
+        .label(tr("common.upload"))
+        .tab_stop(true)
+        .dropdown_menu(move |popup, _, _| {
+            let item = |label, command| {
+                let run = run.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| run(command, window, cx))
+            };
+            popup
+                .item(item(
+                    tr("shared_tab.filter_files"),
+                    SharedCommand::UploadFiles,
+                ))
+                .item(item(
+                    tr("shared_tab.upload_folder"),
+                    SharedCommand::UploadFolder,
+                ))
+        })
 }
 
 fn tool_button(
@@ -1002,15 +1028,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     run,
                 ))
             })
-            .when(view.can_write, |bar| {
-                bar.child(tool_button(
-                    "library-upload",
-                    tr("common.upload"),
-                    IconName::Upload,
-                    SharedCommand::Upload,
-                    run,
-                ))
-            })
+            .when(view.can_write, |bar| bar.child(upload_button(run)))
             .when_some(view.bulk_delete_operation, |bar, operation| {
                 bar.child(tool_button(
                     "library-cancel-bulk-delete-running",

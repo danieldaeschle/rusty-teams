@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  upload_folder: "資料夾"
+  folder_incomplete: "%{name} 不完整，缺少的項目數：%{count}"
+  folder_left_out: "連結、空白檔案和超過 250 MB 的檔案會略過"
+  folder_too_many_files: "資料夾中的檔案超過 %{count} 個"
+  same_for_all: "對所有其他檔案執行相同動作"
   folder_color: "資料夾色彩"
   color_yellow: "黃色"
   color_red: "紅色"

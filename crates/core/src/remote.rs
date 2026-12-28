@@ -362,7 +362,12 @@ pub trait Remote {
         Err(FolderDownloadApiError::Unsupported)
     }
 
-    async fn create_folder(&self, _parent: &DriveFolder, _name: &str) -> Result<DriveEntry> {
+    async fn create_folder(
+        &self,
+        _parent: &DriveFolder,
+        _name: &str,
+        _rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
         Err(Error::Unsupported("creating a folder"))
     }
 
@@ -1549,8 +1554,13 @@ impl Remote for Graph {
             .map_err(FolderDownloadApiError::Operation)
     }
 
-    async fn create_folder(&self, parent: &DriveFolder, name: &str) -> Result<DriveEntry> {
-        Ok(Graph::create_folder(self, parent, name).await?)
+    async fn create_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+        rename_on_conflict: bool,
+    ) -> Result<DriveEntry> {
+        Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
     }
 
     async fn find_folder_item(

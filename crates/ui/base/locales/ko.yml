@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  upload_folder: "폴더"
+  folder_incomplete: "%{name} 폴더가 완전하지 않습니다. 누락된 항목: %{count}"
+  folder_left_out: "링크, 빈 파일, 250MB를 초과하는 파일은 제외됩니다"
+  folder_too_many_files: "폴더에 파일이 %{count}개보다 많습니다"
+  same_for_all: "다른 모든 파일에도 똑같이 적용"
   folder_color: "폴더 색"
   color_yellow: "노란색"
   color_red: "빨간색"

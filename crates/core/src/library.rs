@@ -189,8 +189,11 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         parent: &DriveFolder,
         name: &str,
+        rename_on_conflict: bool,
     ) -> Result<DriveEntry> {
-        self.remote.create_folder(parent, name).await
+        self.remote
+            .create_folder(parent, name, rename_on_conflict)
+            .await
     }
 
     pub async fn find_library_item(

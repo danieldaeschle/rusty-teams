@@ -3141,7 +3141,7 @@ fn read_opened(
 
 /// The same path `std::fs::canonicalize` gives, but of this handle, not of a path looked up again.
 #[cfg(windows)]
-fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+pub fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;
     use std::os::windows::io::AsRawHandle as _;
     use windows::Win32::Foundation::HANDLE;
@@ -3166,13 +3166,13 @@ fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+pub fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
     use std::os::fd::AsRawFd as _;
     std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
 #[cfg(target_os = "macos")]
-fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+pub fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::ffi::OsStringExt as _;
 
@@ -3190,7 +3190,7 @@ fn opened_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn opened_path(_: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+pub fn opened_path(_: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 

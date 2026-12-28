@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  upload_folder: "مجلد"
+  folder_incomplete: "المجلد %{name} غير مكتمل، العناصر الناقصة: %{count}"
+  folder_left_out: "يتم تخطي الارتباطات والملفات الفارغة والملفات التي تزيد عن 250 ميغابايت"
+  folder_too_many_files: "يحتوي المجلد على أكثر من %{count} ملف"
+  same_for_all: "تطبيق الأمر نفسه على كل الملفات الأخرى"
   folder_color: "لون المجلد"
   color_yellow: "أصفر"
   color_red: "أحمر"

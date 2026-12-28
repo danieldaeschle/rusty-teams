@@ -1005,6 +1005,11 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  upload_folder: "Carpeta"
+  folder_incomplete: "%{name} no está completa, faltan elementos: %{count}"
+  folder_left_out: "Se omiten los vínculos, los archivos vacíos y los de más de 250 MB"
+  folder_too_many_files: "La carpeta tiene más de %{count} archivos"
+  same_for_all: "Hacer lo mismo con todos los demás archivos"
   folder_color: "Color de carpeta"
   color_yellow: "Amarillo"
   color_red: "Rojo"

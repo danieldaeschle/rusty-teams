@@ -3137,6 +3137,11 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  upload_folder: "Thư mục"
+  folder_incomplete: "%{name} chưa đầy đủ, số mục còn thiếu: %{count}"
+  folder_left_out: "Liên kết, tệp trống và tệp trên 250 MB sẽ bị bỏ qua"
+  folder_too_many_files: "Thư mục có hơn %{count} tệp"
+  same_for_all: "Làm tương tự với tất cả các tệp khác"
   folder_color: "Màu thư mục"
   color_yellow: "Vàng"
   color_red: "Đỏ"

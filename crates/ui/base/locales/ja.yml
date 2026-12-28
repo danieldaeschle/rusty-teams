@@ -2760,6 +2760,11 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  upload_folder: "フォルダー"
+  folder_incomplete: "%{name} は完全ではありません。不足している項目: %{count}"
+  folder_left_out: "リンク、空のファイル、250 MB を超えるファイルは除外されます"
+  folder_too_many_files: "フォルダーのファイル数が %{count} を超えています"
+  same_for_all: "他のすべてのファイルにも同じ操作を行う"
   folder_color: "フォルダーの色"
   color_yellow: "黄"
   color_red: "赤"
