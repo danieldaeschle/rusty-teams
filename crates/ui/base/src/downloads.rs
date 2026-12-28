@@ -384,6 +384,9 @@ pub fn safe_file_name(name: &str) -> String {
         FALLBACK_FILE_NAME.to_owned()
     } else if is_reserved_windows_name(trimmed) {
         format!("_{trimmed}")
+    } else if let Some(rest) = trimmed.strip_prefix('.') {
+        // The sender names the file: a hidden one can be a shell's or program's settings.
+        format!("_{rest}")
     } else {
         trimmed.to_owned()
     }
@@ -505,23 +508,17 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
 }
 
 pub fn pick_downloads_directory(download: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
-    download.or(home).unwrap_or_else(std::env::temp_dir)
-}
-
-// Linux without ~/.config/user-dirs.dirs reports no download dir, though ~/Downloads exists.
-fn home_downloads(home: &Path) -> Option<PathBuf> {
-    Some(home.join("Downloads")).filter(|folder| folder.is_dir())
+    download
+        .or_else(|| home.map(|home| home.join("Downloads")))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn downloads_directory() -> PathBuf {
     let directories = directories::UserDirs::new();
     pick_downloads_directory(
-        directories.as_ref().and_then(|directories| {
-            directories
-                .download_dir()
-                .map(Path::to_path_buf)
-                .or_else(|| home_downloads(directories.home_dir()))
-        }),
+        directories
+            .as_ref()
+            .and_then(|directories| directories.download_dir().map(Path::to_path_buf)),
         directories
             .as_ref()
             .map(|directories| directories.home_dir().to_path_buf()),
@@ -1283,7 +1280,7 @@ mod tests {
         assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (1).pdf");
         std::fs::write(directory.path().join("plan (1).pdf"), b"").unwrap();
         assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (2).pdf");
-        assert_eq!(free_name(directory.path(), "../x.pdf"), ".._x.pdf");
+        assert_eq!(free_name(directory.path(), "../x.pdf"), "_._x.pdf");
     }
 
     #[test]
@@ -1333,23 +1330,16 @@ mod tests {
 
     #[test]
     fn file_names_lose_path_parts_and_reserved_characters() {
-        assert_eq!(safe_file_name("../a/b.pdf"), ".._a_b.pdf");
+        assert_eq!(safe_file_name("../a/b.pdf"), "_._a_b.pdf");
         assert_eq!(safe_file_name("q: 1?.txt"), "q_ 1_.txt");
         assert_eq!(safe_file_name("  "), "file");
         assert_eq!(safe_file_name("..."), "file");
+        assert_eq!(safe_file_name(".zshenv"), "_zshenv");
+        assert_eq!(safe_file_name("\u{200b} .zshenv"), "_zshenv");
     }
 
     #[test]
-    fn home_downloads_needs_an_existing_folder() {
-        let directory = tempfile::tempdir().unwrap();
-        let home = directory.path();
-        assert_eq!(home_downloads(home), None);
-        std::fs::create_dir(home.join("Downloads")).unwrap();
-        assert_eq!(home_downloads(home), Some(home.join("Downloads")));
-    }
-
-    #[test]
-    fn downloads_directory_falls_back_to_home_then_temp() {
+    fn downloads_directory_falls_back_to_a_folder_in_home_then_temp() {
         let download = Some(PathBuf::from("/dl"));
         let home = Some(PathBuf::from("/home/me"));
         assert_eq!(
@@ -1358,7 +1348,7 @@ mod tests {
         );
         assert_eq!(
             pick_downloads_directory(None, home),
-            PathBuf::from("/home/me")
+            PathBuf::from("/home/me/Downloads")
         );
         assert_eq!(pick_downloads_directory(None, None), std::env::temp_dir());
     }

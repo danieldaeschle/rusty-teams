@@ -302,6 +302,8 @@ mod tests {
             timer: ToastTimer::new(Instant::now(), mention),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
+            reply_origin: None,
             answering: None,
             hovered: false,
             time: String::new(),

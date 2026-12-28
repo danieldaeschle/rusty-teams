@@ -214,14 +214,17 @@ impl Store {
         Ok(host.flatten())
     }
 
-    pub fn incoming_channels(&self, team_id: &str) -> Result<Vec<ChannelRecord>> {
+    /// The channels of other teams listed under the team, each with the team that owns it. A
+    /// channel whose row is under another team has that one's id.
+    pub fn incoming_channels(&self, team_id: &str) -> Result<Vec<(ChannelRecord, String)>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {CHANNEL_COLUMNS} FROM channels
-             WHERE team_id = ?1 AND host_team_id IS NOT NULL"
+            "SELECT {CHANNEL_COLUMNS}, COALESCE(host_team_id, team_id) FROM channels
+             WHERE team_id = ?1 AND host_team_id IS NOT NULL
+                OR id IN (SELECT channel_id FROM channel_shares WHERE team_id = ?1)"
         ))?;
         let channels = statement
-            .query_map([team_id], channel_from_row)?
+            .query_map([team_id], |row| Ok((channel_from_row(row)?, row.get(6)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(channels)
     }
