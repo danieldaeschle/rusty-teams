@@ -1,4 +1,7 @@
 use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::{CODE_HEADER_MARK, CodeLanguage, code_language};
 
@@ -25,13 +28,7 @@ pub fn detect_code_language(raw: &str) -> Option<&'static CodeLanguage> {
 
     let mut best: Option<(&'static str, u32)> = None;
     for &(id, rules) in LANGUAGE_RULES {
-        let score: u32 = rules
-            .iter()
-            .filter(|&&(needle, case_sensitive, _)| {
-                has_word(if case_sensitive { sample } else { &lower }, needle)
-            })
-            .map(|&(_, _, weight)| weight)
-            .sum();
+        let score = rules_score(rules, sample, &lower);
         if score >= MIN_SCORE && best.is_none_or(|(_, top)| score > top) {
             best = Some((id, score));
         }
@@ -44,7 +41,26 @@ pub fn detect_code_language(raw: &str) -> Option<&'static CodeLanguage> {
         score_css(sample, &lower).map(|s| (css_or_scss(sample), s)),
     );
 
-    best.and_then(|(id, _)| code_language(id))
+    best.map(|(id, _)| id)
+        .or_else(|| detect_shape(sample, &lower))
+        .and_then(code_language)
+}
+
+fn rules_score(rules: &[Rule], sample: &str, lower: &str) -> u32 {
+    rules
+        .iter()
+        .filter(|&&(needle, case_sensitive, _)| {
+            has_word(if case_sensitive { sample } else { lower }, needle)
+        })
+        .map(|&(_, _, weight)| weight)
+        .sum()
+}
+
+fn word_score(id: &str, sample: &str, lower: &str) -> u32 {
+    LANGUAGE_RULES
+        .iter()
+        .find(|(language, _)| *language == id)
+        .map_or(0, |(_, rules)| rules_score(rules, sample, lower))
 }
 
 /// A needle that starts with a letter counts only at the start of a word, one with `^` only at
@@ -59,6 +75,101 @@ fn has_word(code: &str, needle: &str) -> bool {
     let starts_word = needle.starts_with(word);
     code.match_indices(needle)
         .any(|(at, _)| !starts_word || !code[..at].ends_with(word))
+}
+
+/// For a block with too few words to go by, such as a single command.
+fn detect_shape(sample: &str, lower: &str) -> Option<&'static str> {
+    // Markup has sentences inside.
+    let code = match sample.starts_with('<') {
+        true => Cow::Borrowed(sample),
+        false => Cow::Owned(without_sentences(sample)),
+    };
+    let mut best: Option<(&'static str, u32)> = None;
+    for (id, shapes) in COMPILED_SHAPES.iter() {
+        let shapes = shapes.iter().filter(|(shape, _)| shape.is_match(&code));
+        let score: u32 = shapes.map(|(_, weight)| weight).sum();
+        if score > 0 {
+            best = pick_higher(best, Some((*id, score + word_score(id, sample, lower))));
+        }
+    }
+    match best {
+        Some(("css", _)) => Some(css_or_scss(sample)),
+        Some((id, _)) => Some(id),
+        None => is_xml_element(sample).then_some("xml"),
+    }
+}
+
+/// Leaves out the lines that read like a sentence: "docker logs are in /var/log/docker".
+fn without_sentences(code: &str) -> String {
+    let lines: Vec<&str> = code.lines().filter(|line| !is_sentence(line)).collect();
+    lines.join("\n")
+}
+
+fn is_sentence(line: &str) -> bool {
+    let mut quote = None;
+    let mut before = ' ';
+    let unquoted: String = line
+        .chars()
+        .filter(|&c| {
+            let apostrophe = c == '\'' && before.is_alphanumeric();
+            before = c;
+            match quote {
+                Some(open) => {
+                    if c == open {
+                        quote = None;
+                    }
+                    false
+                }
+                None if matches!(c, '"' | '\'' | '`') && !apostrophe => {
+                    quote = Some(c);
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
+    let punctuation = |c: char| matches!(c, ',' | '.' | '?' | '!' | ':');
+    let mut words = unquoted.split_whitespace();
+    let ends_like_one = words.clone().count() > 3
+        && line.trim_end_matches(['.', '?', '!']).len() < line.len()
+        && line
+            .trim_end_matches(['.', '?', '!'])
+            .ends_with(char::is_alphabetic);
+    ends_like_one
+        || words.any(|word| {
+            let word = word.trim_matches(punctuation);
+            word == "I"
+                || word.ends_with("n't")
+                || SENTENCE_WORDS.contains(&word.to_lowercase().as_str())
+        })
+}
+
+/// Words that a command, a query or a statement does not have outside of its strings: English,
+/// then a few frequent ones of German and Polish.
+#[rustfmt::skip]
+const SENTENCE_WORDS: &[&str] = &[
+    "again", "are", "broke", "broken", "does", "fail", "failed", "fails", "gives", "hangs", "has", "is",
+    "me", "must", "my", "not", "please", "returns", "says", "see", "shows", "since", "takes", "the",
+    "to", "today", "tomorrow", "tonight", "was", "we", "were", "worked", "works", "yesterday", "you", "your",
+    "bei", "geht", "nicht", "schlägt", "wird",
+    "działa", "nie", "się",
+];
+
+/// One element with others in it, from the first character to the last:
+/// `<note><to>Ann</to></note>`. A lone `<joke>ha</joke>` is a manner of writing.
+fn is_xml_element(trimmed: &str) -> bool {
+    let name_end = |c: char| c == '>' || c.is_whitespace();
+    let Some((name, _)) = trimmed
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once(name_end))
+    else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_alphabetic())
+        && trimmed
+            .strip_suffix('>')
+            .and_then(|rest| rest.strip_suffix(name))
+            .is_some_and(|rest| rest.ends_with("</") && rest.matches("</").count() > 1)
 }
 
 fn sample_prefix(text: &str, max_bytes: usize) -> &str {
@@ -246,6 +357,176 @@ fn css_or_scss(trimmed: &str) -> &'static str {
         "css"
     }
 }
+
+/// What one short line gives away by its shape, as `(pattern, weight)`. Sentences use the same
+/// words ("docker is broken again"), so a pattern asks for what follows them in code. The first
+/// language wins a tie.
+const SHAPES: &[(&str, &[(&str, u32)])] = &[
+    (
+        "sql",
+        &[
+            (
+                r"(?i)^\s*select\s+(distinct\s+)?(\*|\w+\([^)]*\))\s+from\s+\w",
+                4,
+            ),
+            (
+                r"(?m)^\s*(select|SELECT)\s+[\w.]+(\s*,\s*[\w.]+)+\s+(from|FROM)\s+[\w.]+\s*(;|$|(?i:where|limit|join)\b)",
+                4,
+            ),
+            (
+                r"(?m)^\s*(update|UPDATE)\s+[\w.]+\s+(set|SET)\s+[\w.]+\s*=",
+                4,
+            ),
+        ],
+    ),
+    (
+        "python",
+        &[
+            (
+                r"(?m)^\s*(async\s+)?def\s+\w+\(.*\)\s*(->\s*[^:]+)?:\s*(#.*|[^=\n]*)$",
+                4,
+            ),
+            (r"(?m)^\s*with\s+[\w.]+\(.*\)\s+as\s+\w+:\s*(#.*)?$", 5),
+            (
+                r"(?m)^from\s+[\w.]+\s+import\s+(\*|\(|\w+(\s+as\s+\w+)?(\s*,\s*\w+(\s+as\s+\w+)?)*\s*$)",
+                4,
+            ),
+            (r"(?m)^import\s+[\w.]+\s+as\s+\w+\s*$", 4),
+            (r"(?m)^import\s+[\w.]+\s*$", 1),
+            (r"(?m)^\s*for\s+\w+(\s*,\s*\w+)*\s+in\s+.+:\s*$", 2),
+            (r"(?m)^\s*try:\s*\n(.*\n)*?\s*(except|finally)\b.*:\s*$", 5),
+        ],
+    ),
+    (
+        "rust",
+        &[(r"\bfn\s+\w+(<[^>]*>)?\([^)]*\)\s*(->\s*[^{;]+)?\{", 5)],
+    ),
+    (
+        "typescript",
+        &[
+            (
+                r"(?m)^\s*((export|default|async)\s+)*function\s*\w*\(\s*\w+\??:\s*\w",
+                8,
+            ),
+            (
+                r"(?m)^\s*(export\s+)?(const|let|var)\s+\w+\s*:\s*(string|number|boolean|any|unknown)(\[\])?\s*(=|;|$)",
+                3,
+            ),
+        ],
+    ),
+    (
+        "jsx",
+        &[
+            (r"<\w+[^>]*\s(className=|\w+=\{)", 10),
+            (r"(?m)^\s*return\s*\(\s*<[A-Za-z>]", 6),
+        ],
+    ),
+    (
+        "powershell",
+        &[(
+            r"(?m)(^|\|)\s*(\$\w+\s*=\s*)?(Add|Clear|Convert(From|To)?|Copy|Export|ForEach|Format|Get|Import|Install|Invoke|Measure|Move|New|Out|Remove|Rename|Restart|Select|Set|Sort|Start|Stop|Test|Where|Write)-[A-Z][a-z]\w+\s*(\s-[A-Z]|\s\$|\{|\|\s*((Add|Clear|ConvertFrom|ConvertTo|Export|ForEach|Format|Group|Measure|Out|Remove|Restart|Select|Set|Sort|Start|Stop|Where|Write)-[A-Z]|%|\?))",
+            4,
+        )],
+    ),
+    (
+        "php",
+        &[
+            (r"\bfunction\s+\w+\s*\([^)]*\$\w", 8),
+            (
+                r"\b(public|private|protected)\s+(static\s+)?function\s+\w+\s*\(",
+                5,
+            ),
+            (r"\bforeach\s*\(\s*\$[^)]*\sas\s+\$", 6),
+            (r"\$[A-Za-z_]\w*->\w", 6),
+            (r"(?m)^\s*\$[A-Za-z_]\w*\s*=[^=].*;\s*$", 4),
+        ],
+    ),
+    (
+        "javascript",
+        &[
+            (r"(?m)\bfunction\s*\w*\s*\([\w\s,{}=]*\)\s*\{\s*($|.*\})", 4),
+            (
+                r"(?m)^\s*(return\s+|((const|let|var)\s+)?[\w.]+\s*=\s*)?(document|window|JSON|Object)\.\w+\(.*[;{(,)]\s*$",
+                4,
+            ),
+            (r"\b(const|let|var)\s.*=\s*(await\s+import|require)\(", 4),
+            (
+                r"\.(then|catch|map|filter|forEach|reduce|find|some|every|addEventListener)\((\s*[^\s,()]+,)?\s*(async\s+)?(\w+|\([\w\s,{}]*\))\s*=>",
+                4,
+            ),
+        ],
+    ),
+    (
+        "csharp",
+        &[(
+            r"\b(public|private|protected|internal)\s+[\w<>?\[\]]+\s+\w+\s*\{\s*get;",
+            4,
+        )],
+    ),
+    (
+        "java",
+        &[(r"(?m)^import\s+(static\s+)?javax?\.[\w.*]+;", 4)],
+    ),
+    (
+        "c",
+        &[(
+            r"(?m)^\s*#include\s*<(assert|ctype|errno|math|pthread|signal|stdbool|stdint|stdio|stdlib|string|time|unistd)\.h>",
+            4,
+        )],
+    ),
+    (
+        "bash",
+        &[
+            (
+                r"(?m)(^(\$\s+)?|&&\s*)(git\s+(add|branch|checkout|clone|commit|diff|fetch|init|log|merge|pull|push|rebase|reset|stash|status|switch)|docker\s+(build|compose\s+\w+|exec|images|logs|ps|pull|push|run|stop)|(npm|yarn|pnpm|composer|bundle)\s+(ci|i|install|run|start|test|update)|cargo\s+(add|build|check|clippy|fmt|run|test)|(pip3?|brew)\s+install|(apt|apt-get|dnf)\s+(install|update|upgrade)|kubectl\s+(apply|delete|describe|exec|get|logs)|systemctl\s+(restart|start|status|stop))(\s*$|[ \t]*(&&|\||;)|([ \t]+\S+)*[ \t]+(-{1,2}\w|\.(\s|$)|\S*[/@=:]\S))",
+                4,
+            ),
+            (
+                r"(?m)^(\$\s+)?(npm\s+(i|install)|pip3?\s+install|(brew|apt|apt-get|dnf)\s+install|cargo\s+add)([ \t]+[\w@][\w@/.:=^~-]*)+\s*$",
+                4,
+            ),
+            (
+                r"(?m)^(\$\s+)?((git\s+(checkout|switch)|npm\s+run)\s+[\w@][\w/.:-]*|git\s+push\s+\w+\s+[\w/.-]+)\s*$",
+                4,
+            ),
+            (
+                r"(?m)^(\$\s+)?(cat|cd|chmod|chown|cp|curl|find|grep|ls|mkdir|mv|rm|rsync|scp|ssh|tail|tar|wget)\s+(-{1,2}\w|~|\.{0,2}/|https?://)",
+                4,
+            ),
+            (
+                r"(?m)^\s*((for\s+\w+\s+in|while|until)\s.*;\s*do|(if|elif)\s.*;\s*then)\s*$",
+                4,
+            ),
+        ],
+    ),
+    (
+        "html",
+        &[(
+            r"(?is)^<(a|article|b|body|button|div|em|footer|form|h[1-6]|head|header|html|i|img|input|label|li|main|nav|ol|p|script|section|select|span|strong|style|table|td|th|title|tr|ul)\b.*(</(a|article|b|body|button|div|em|footer|form|h[1-6]|head|header|html|i|img|input|label|li|main|nav|ol|p|script|section|select|span|strong|style|table|td|th|title|tr|ul)>|/>)",
+            4,
+        )],
+    ),
+    (
+        "css",
+        &[(
+            r"(?m)^\s*([.#*:&\[][^\n{};=]*|(a|article|b|body|button|div|em|footer|form|h[1-6]|head|header|html|i|img|input|label|li|main|nav|ol|p|script|section|select|span|strong|style|table|td|th|title|tr|ul)\b[^\n{};=]*)\{\s*(align-[\w-]+|background(-\w+)?|border(-[\w-]+)?|bottom|color|cursor|display|flex(-\w+)?|font(-\w+)?|gap|grid(-[\w-]+)?|height|justify-[\w-]+|left|margin(-\w+)?|max-\w+|min-\w+|opacity|overflow(-\w+)?|padding(-\w+)?|position|right|text-[\w-]+|top|transform|transition|width|z-index)\s*:[^;{}]+[;}]",
+            4,
+        )],
+    ),
+];
+
+type Shapes = Vec<(Regex, u32)>;
+
+static COMPILED_SHAPES: LazyLock<Vec<(&str, Shapes)>> = LazyLock::new(|| {
+    let compile = |&(shape, weight): &(&str, u32)| {
+        let shape = Regex::new(shape).expect("a valid shape");
+        (shape, weight)
+    };
+    SHAPES
+        .iter()
+        .map(|&(language, shapes)| (language, shapes.iter().map(compile).collect()))
+        .collect()
+});
 
 /// `(needle, case_sensitive, weight)`
 type Rule = (&'static str, bool, u32);
@@ -578,6 +859,122 @@ mod tests {
             detected_id("<!DOCTYPE html>\n<html><body><p>Hello</p></body></html>"),
             Some("html")
         );
+    }
+
+    #[test]
+    fn a_single_command_query_or_statement_is_enough() {
+        for (code, language) in [
+            ("select * from table", "sql"),
+            ("select id, name from users", "sql"),
+            ("update users set name = 'a' where id = 1", "sql"),
+            ("def f(x):\n    return x", "python"),
+            (
+                "import os\nfor f in os.listdir('.'):\n    print(f)",
+                "python",
+            ),
+            ("with open('a') as f:\n    data = f.read()", "python"),
+            ("import numpy as np", "python"),
+            ("fn add(a: i32, b: i32) -> i32 { a + b }", "rust"),
+            ("function add(a, b) {\n  return a + b;\n}", "javascript"),
+            ("document.querySelector('#a').remove();", "javascript"),
+            ("const fs = require('fs');", "javascript"),
+            ("fetch('/api').then(r => r.json())", "javascript"),
+            ("function add(a: number) {\n  return a;\n}", "typescript"),
+            (
+                "const [a, setA] = useState(0);\nreturn (<div className=\"x\">{a}</div>);",
+                "jsx",
+            ),
+            ("$user->name = 'x';", "php"),
+            ("$users = User::where('active', true)->get();", "php"),
+            (
+                "public function index()\n{\n    return $this->repo->all();\n}",
+                "php",
+            ),
+            ("foreach ($items as $item) {\n    echo $item;\n}", "php"),
+            ("<ul>\n  <li>One</li>\n</ul>", "html"),
+            ("<note><to>Ann</to></note>", "xml"),
+            (".a { color: red; }", "css"),
+            ("#include <string.h>\nint length(char *s);", "c"),
+            ("docker compose up -d", "bash"),
+            ("git pull && npm install", "bash"),
+            ("curl -s https://example.com | jq .", "bash"),
+            ("cd /var/www\nls -la", "bash"),
+            ("for f in *.txt; do\n  echo \"$f\"\ndone", "bash"),
+            ("Get-Process | Stop-Process", "powershell"),
+            (
+                "function getName(User $user) {\n    return $user->name;\n}",
+                "php",
+            ),
+            ("$main: #333;\n.a { color: $main; }", "scss"),
+            ("npm install react react-dom", "bash"),
+            ("$p = Get-Process -Name code;", "powershell"),
+            ("Get-Service | Where-Object Status", "powershell"),
+            ("git push origin main", "bash"),
+            ("try:\n    run()\nexcept ValueError:\n    pass", "python"),
+            ("Remove-Item -Recurse build", "powershell"),
+        ] {
+            assert_eq!(detected_id(code), Some(language), "{code}");
+        }
+    }
+
+    #[test]
+    fn the_shape_of_one_line_does_not_overrule_the_words_of_a_block() {
+        for (code, language) in [
+            (
+                "services:\n  web:\n    command: >\n      npm install --production",
+                "yaml",
+            ),
+            (
+                "#include <iostream>\n#include <math.h>\nint main() { return 0; }",
+                "cpp",
+            ),
+            (
+                "const el: number = document.getElementById('x').offsetWidth;",
+                "typescript",
+            ),
+            ("@echo off\ngit pull\nnpm install", "dos"),
+        ] {
+            assert_eq!(detected_id(code), Some(language), "{code}");
+        }
+    }
+
+    #[test]
+    fn sentences_with_the_words_of_code_stay_plain() {
+        for prose in [
+            "git is a tool we use from time to time",
+            "docker is broken again",
+            "git push fails for me since today",
+            "npm install does not work here",
+            "cd is the old format",
+            "Select red, blue from the menu",
+            "Update the plan and set a date",
+            "Test-Driven development is on the agenda",
+            "for example:\nthe first floor",
+            "The class starts at 9, import the list before:",
+            "I < 3 you > all",
+            "docker build failed on ci/main again",
+            "docker logs are in /var/log/docker",
+            "npm install fails",
+            "curl -v doesn't work for me",
+            "git push -f isn't allowed on this repo",
+            "npm install schlägt fehl",
+            "docker compose up -d nie startuje",
+            "docker build times\nweb 4/7\napi 2/7",
+            "Start-Date | End-Date | Owner",
+            "Name | Check-In | Check-Out",
+            "Get-Together",
+            "JSON.parse() throws for me",
+            "TypeError: x\n    at Object.render(/app/a.js:10:5)",
+            "cost went from $10->12 today",
+            "The mayor has a public function tonight",
+            "Select * from the dropdown",
+            "from Germany import costs are higher",
+            "if missing:\nimport data",
+            "the </div> is missing",
+            "<joke>ha</joke>",
+        ] {
+            assert_eq!(detected_id(prose), None, "{prose}");
+        }
     }
 
     #[test]
