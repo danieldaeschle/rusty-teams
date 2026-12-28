@@ -262,7 +262,7 @@ pub(crate) mod frames {
         TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
         open_with_text_for_test,
     };
-    use crate::views::thread_post::{THREAD_FOOTER_TAG, THREAD_REPLIED_IN_TAG};
+    use crate::views::thread_post::{THREAD_FOOTER_TAG, THREAD_NEW_TAG, THREAD_REPLIED_IN_TAG};
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -1904,6 +1904,16 @@ pub(crate) mod frames {
                 NARROW,
             );
             ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            show(
+                &mut visual,
+                Selection::Chat("demo-chat-atlas".to_owned()),
+                NARROW,
+            );
+            // The chat opens at its first unread message, below the message with the thread.
+            visual.simulate_resize(size(px(NARROW), px(1600.)));
+            let new = ends_inside(&mut visual, THREAD_NEW_TAG, locale);
+            let footer = ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            assert!(new.right() <= footer.right(), "{locale}: cut off");
             show(&mut visual, chat.clone(), NARROW);
             for tag in [DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG] {
                 ends_inside(&mut visual, tag, locale);
