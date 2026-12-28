@@ -6,7 +6,6 @@ use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::calendar::Date;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::date_picker::DatePicker;
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
@@ -77,7 +76,7 @@ struct MeetingForm {
     start: Entity<TimeFieldState>,
     end_date: Entity<DatePickerState>,
     /// The date the end was last moved along with.
-    followed_date: Option<NaiveDate>,
+    followed_date: NaiveDate,
     end: Entity<TimeFieldState>,
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
@@ -210,7 +209,7 @@ impl MeetingForm {
             date,
             start,
             end_date,
-            followed_date: Some(start_moment.date()),
+            followed_date: start_moment.date(),
             end,
             room,
             details,
@@ -239,22 +238,23 @@ impl MeetingForm {
         form
     }
 
-    /// Another date moves the whole meeting, so it keeps the number of days it runs over.
+    /// Another date moves the whole meeting, so it keeps the number of days it runs over. An end
+    /// that was picked before its start stays, unless it still is too early.
     fn move_end_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let date = self.date.read(cx).date().start();
-        if date.is_none() || date == self.followed_date {
+        let Some(date) = self.date.read(cx).date().start() else {
+            return;
+        };
+        let from = std::mem::replace(&mut self.followed_date, date);
+        if from == date {
             return;
         }
-        let moved = date.zip(self.followed_date).map(|(to, from)| to - from);
-        self.followed_date = date;
-        let end_date = self.end_date.read(cx).date().start();
-        let end_date = moved
-            .zip(end_date)
-            .and_then(|(moved, end_date)| end_date.checked_add_signed(moved))
-            .or(date);
-        self.end_date.update(cx, |field, cx| {
-            field.set_date(Date::Single(end_date), window, cx)
-        });
+        let end_date = self.end_date.read(cx).date().start().unwrap_or(from);
+        let end_date = match end_date < from {
+            true => end_date.max(date),
+            false => date + (end_date - from),
+        };
+        self.end_date
+            .update(cx, |field, cx| field.set_date(end_date, window, cx));
     }
 
     /// When the typed times say that the meeting starts and ends, `None` without a date.
@@ -1486,6 +1486,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_end_date_picked_first_waits_for_the_start(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let (date, until) = form.read_with(&visual, |form, _| {
+            (form.date.clone(), form.end_date.clone())
+        });
+        pick(&until, day(21), &mut visual);
+        pick(&date, day(20), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(21));
+        pick(&until, day(10), &mut visual);
+        pick(&date, day(12), &mut visual);
+        assert_eq!(end_date(&form, &visual), day(12));
+    }
+
+    #[gpui_kit::test]
     fn the_rooms_are_checked_until_the_last_day(cx: &mut TestAppContext) {
         let (mut visual, form) = open(cx);
         let until = form.read_with(&visual, |form, _| form.end_date.clone());
@@ -1536,6 +1550,18 @@ mod tests {
         assert_eq!(
             drag(-2.5, &mut visual),
             ("2026-12-23 19:00:00".into(), "2026-12-23 22:00:00".into())
+        );
+        pick(&until, day(24), &mut visual);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                let hour = |hour| chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+                (form.start).update(cx, |field, cx| field.set_time(hour(22), window, cx));
+                (form.end).update(cx, |field, cx| field.set_time(hour(1), window, cx));
+            })
+        });
+        assert_eq!(
+            drag(-1., &mut visual),
+            ("2026-12-23 21:00:00".into(), "2026-12-24 00:00:00".into())
         );
     }
 

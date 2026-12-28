@@ -413,9 +413,17 @@ mod tests {
             response: ResponseType::Accepted,
             ..own_occurrence("theirs", 14)
         };
-        let (_app, calendar) = loaded(&[mine.clone(), theirs.clone()], Mode::default(), cx);
+        let days_long = CalendarEvent {
+            object_id: "days-long".into(),
+            end: mine.end + chrono::Duration::days(2),
+            ..mine.clone()
+        };
+        let events = [mine.clone(), theirs.clone(), days_long.clone()];
+        let (_app, calendar) = loaded(&events, Mode::default(), cx);
         calendar.read_with(cx, |state, _| {
             assert!(state.can_move_event(&mine));
+            assert!(crate::call::can_edit(&days_long));
+            assert!(!state.can_move_event(&days_long), "the grid has one day");
             assert!(!state.can_move_event(&theirs));
             // A colleague's calendar is not in the user's own list.
             assert!(!state.can_move_event(&own_occurrence("colleague", 14)));

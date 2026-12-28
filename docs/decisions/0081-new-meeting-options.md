@@ -14,7 +14,7 @@ The event form of the Teams web client has a reminder menu with "15 minutes befo
 
 - The reminder starts with "15 minutes before" checked, as in the Teams form, and is always sent. The menu has only the choices of Teams.
 - "Add optional attendee", the wording of the Teams scheduler, opens a second people field below the first. Somebody in both fields is invited once, as required.
-- An all-day event covers one day and is sent as midnights in the mailbox time zone, never converted from the computer's zone.
+- An all-day event is sent as midnights in the mailbox time zone, never converted from the computer's zone.
 - "All day" changes Show as from Busy to Free, as Teams does. Something the user picked stays, and switching "All day" off goes back to Busy. We have no source for these two.
 - Google and CalDAV get what they know: all day, optional people, private and the reminder. They have no Outlook categories, so the form offers categories only when an Outlook calendar gets the event.
 

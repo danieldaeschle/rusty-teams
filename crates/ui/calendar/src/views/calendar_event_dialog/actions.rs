@@ -585,7 +585,44 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 mod tests {
     use chatsvc::{CalendarEvent, EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_people, printed_rows, reminder_choices};
+    use super::{REMINDER_MINUTES, copied_people, duplicate_copy, printed_rows, reminder_choices};
+
+    #[test]
+    fn a_copy_runs_over_the_same_days() {
+        let at = |day, hour| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            crate::call::utc_of(
+                &chrono::Local,
+                date,
+                chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap(),
+            )
+            .unwrap()
+        };
+        let night = CalendarEvent {
+            start: at(14, 22),
+            end: at(15, 1),
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&night, None);
+        assert_eq!(copy.start.to_string(), "2026-12-14 22:00:00");
+        assert_eq!(copy.end.to_string(), "2026-12-15 01:00:00");
+        let midnight = |day| {
+            at(day, 0)
+                .with_timezone(&chrono::Local)
+                .naive_local()
+                .and_utc()
+        };
+        let offsite = CalendarEvent {
+            start: midnight(14),
+            end: midnight(17),
+            all_day: true,
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&offsite, None);
+        assert!(copy.all_day);
+        let days = [copy.start, copy.end].map(|moment| moment.date().to_string());
+        assert_eq!(days, ["2026-12-14", "2026-12-16"]);
+    }
 
     #[test]
     fn a_copy_invites_everyone_but_the_user() {

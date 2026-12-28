@@ -54,8 +54,12 @@ pub const SCHEDULER_NEXT_TAG: &str = "scheduler/next-suggestion";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drag {
-    /// The grabbed place in the block, in minutes after its start.
-    Move(i64),
+    /// `grab` is the grabbed place in the block, in minutes after its start. `overnight` is
+    /// whether the block ran over midnight then: such a block may do so again on its way.
+    Move {
+        grab: i64,
+        overnight: bool,
+    },
     Start,
     End,
 }
@@ -81,23 +85,28 @@ impl Block {
     /// What a mouse at `minute` grabs. Beside the block, the block comes to the mouse.
     fn grabbed(self, minute: i64) -> Drag {
         let edge = (HANDLE / HOUR_WIDTH * 60.).ceil() as i64;
-        if (minute - self.end).abs() <= edge {
+        let overnight = self.end > DAY_MINUTES;
+        // The end of an overnight block is not drawn, so there is nothing to grab.
+        if !overnight && (minute - self.end).abs() <= edge {
             Drag::End
         } else if (minute - self.start).abs() <= edge {
             Drag::Start
         } else if (self.start..self.end).contains(&minute) {
-            Drag::Move(minute - self.start)
+            Drag::Move {
+                grab: minute - self.start,
+                overnight,
+            }
         } else {
-            Drag::Move(0)
+            Drag::Move { grab: 0, overnight }
         }
     }
 
     fn dragged(self, drag: Drag, minute: i64) -> Block {
         match drag {
-            Drag::Move(grab) => {
+            Drag::Move { grab, overnight } => {
                 let length = self.length();
                 // A block of one day stays on it.
-                let latest = match self.end > DAY_MINUTES {
+                let latest = match overnight {
                     true => DAY_MINUTES - SNAP_MINUTES,
                     false => DAY_MINUTES - length,
                 };
@@ -160,6 +169,8 @@ pub struct Scheduler {
     zone: Option<TimeZoneChoice>,
     lanes: Vec<Lane>,
     loaded_for: Option<(Moments, Vec<LaneOwner>)>,
+    /// Until when the `lanes` say who is busy.
+    lanes_until: Option<DateTime<Utc>>,
     /// Only the own day, beside the form.
     as_day: bool,
     /// The meeting being edited. It must not make its own time look taken.
@@ -201,6 +212,7 @@ impl Scheduler {
             zone,
             lanes: Vec::new(),
             loaded_for: None,
+            lanes_until: None,
             as_day: true,
             edited: None,
             drag: None,
@@ -290,8 +302,8 @@ impl Scheduler {
 
     /// The meeting, when it is known who is busy until its end.
     fn checked_meeting(&self, cx: &App) -> Option<Moments> {
-        let ((_, loaded_until), _) = self.loaded_for.as_ref()?;
-        self.meeting(cx).filter(|(_, end)| end <= loaded_until)
+        let until = self.lanes_until?;
+        self.meeting(cx).filter(|(_, end)| *end <= until)
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -304,10 +316,11 @@ impl Scheduler {
         if self.loaded_for.as_ref() == Some(&wanted) {
             return;
         }
+        // The first day is the one that is drawn, so its entries stay while the end moves.
         self.lanes.retain(|lane| {
             self.loaded_for
                 .as_ref()
-                .is_some_and(|(loaded, _)| *loaded == days)
+                .is_some_and(|(loaded, _)| loaded.0 == days.0)
                 && self.owners.contains(&lane.owner)
         });
         self.loaded_for = Some(wanted.clone());
@@ -327,6 +340,7 @@ impl Scheduler {
                         }
                     }
                     this.lanes = lanes;
+                    this.lanes_until = Some(days.1);
                     cx.notify();
                 }
             })
@@ -368,16 +382,16 @@ impl Scheduler {
         }
     }
 
-    /// Writes the edges of `block` that are not where the form has them already: a form can say
-    /// 24:00 as the midnight of the next day too.
+    /// Leaves the end alone where the form says it already: 24:00 is 23:59 or the midnight of the
+    /// next day there.
     fn set_block(&mut self, block: Block, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.block(cx);
-        if block.start != shown.start {
-            self.when.start.update(cx, |field, cx| {
-                field.set_time(time_at(block.start), window, cx)
-            });
-        }
-        if block.end != shown.end {
+        self.when.start.update(cx, |field, cx| {
+            field.set_time(time_at(block.start), window, cx)
+        });
+        let typed_end = self.typed(cx).end;
+        let said =
+            typed_end == block.end || (block.end == DAY_MINUTES && typed_end == DAY_MINUTES - 1);
+        if !said {
             self.set_end(block.end, window, cx);
         }
         cx.emit(TimeChanged);
@@ -385,11 +399,20 @@ impl Scheduler {
     }
 
     fn set_end(&mut self, end: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let (nights, minute) = match end <= DAY_MINUTES {
+        let date = self.when.date.read(cx).date().start();
+        let overnight = date.is_some_and(|date| self.nights(date, cx) > 0)
+            || matches!(
+                self.drag,
+                Some(Drag::Move {
+                    overnight: true,
+                    ..
+                })
+            );
+        // A block of one day stays on it, see `time_at`.
+        let (nights, minute) = match end < DAY_MINUTES || (end == DAY_MINUTES && !overnight) {
             true => (0, end),
             false => (end.div_euclid(DAY_MINUTES), end.rem_euclid(DAY_MINUTES)),
         };
-        let date = self.when.date.read(cx).date().start();
         let end_date = date.and_then(|date| date.checked_add_signed(Duration::days(nights)));
         if end_date != self.when.end_date.read(cx).date().start() {
             self.when.end_date.update(cx, |field, cx| {
@@ -484,18 +507,11 @@ impl Scheduler {
                     }
                 }))
         };
-        h_flex()
+        // A meeting that is longer than a working day has no suggestions, whoever is free.
+        let fits_a_day = self.length(cx) <= (WORK_HOURS.1 - WORK_HOURS.0) * 60;
+        let suggestions = h_flex()
             .gap(px(8.))
             .items_end()
-            .child(labeled(
-                &tr("calls.meeting.start"),
-                date_and_time(&self.when.date, Some(&self.when.start)),
-            ))
-            .child(labeled(
-                &tr("calls.meeting.end"),
-                date_and_time(&self.when.end_date, Some(&self.when.end)),
-            ))
-            .child(div().flex_1())
             .child(arrow(
                 "scheduler-previous",
                 IconName::ChevronLeft,
@@ -524,7 +540,21 @@ impl Scheduler {
                         "calls.meeting.suggestion_next",
                         after.copied(),
                     )),
-            )
+            );
+        h_flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .items_end()
+            .child(labeled(
+                &tr("calls.meeting.start"),
+                date_and_time(&self.when.date, Some(&self.when.start)),
+            ))
+            .child(labeled(
+                &tr("calls.meeting.end"),
+                date_and_time(&self.when.end_date, Some(&self.when.end)),
+            ))
+            .child(div().flex_1())
+            .when(fits_a_day, |row| row.child(suggestions))
     }
 
     fn names(&self, rows: &[Row], window: Option<Moments>) -> Div {
@@ -628,7 +658,7 @@ impl Scheduler {
         let end_label = match block.end > DAY_MINUTES {
             true => {
                 let end_date = date + Duration::days(block.end.div_euclid(DAY_MINUTES));
-                let day = crate::format::weekday_date_year_label(end_date);
+                let day = crate::format::weekday_date_label(end_date);
                 format!("{day} {}", label(block.end.rem_euclid(DAY_MINUTES)))
             }
             false => label(block.end),
@@ -961,6 +991,13 @@ mod tests {
     use crate::call::schedule::Invitee;
     use crate::call::utc_of;
 
+    fn moved_by(grab: i64) -> Drag {
+        Drag::Move {
+            grab,
+            overnight: false,
+        }
+    }
+
     const NOON: Block = Block {
         start: 720,
         end: 750,
@@ -970,9 +1007,9 @@ mod tests {
     fn the_block_is_moved_or_resized_by_the_place_it_is_grabbed_at() {
         assert_eq!(NOON.grabbed(720), Drag::Start);
         assert_eq!(NOON.grabbed(750), Drag::End);
-        assert_eq!(NOON.grabbed(735), Drag::Move(15));
-        assert_eq!(NOON.grabbed(600), Drag::Move(0));
-        let moved = NOON.dragged(Drag::Move(15), 801);
+        assert_eq!(NOON.grabbed(735), moved_by(15));
+        assert_eq!(NOON.grabbed(600), moved_by(0));
+        let moved = NOON.dragged(moved_by(15), 801);
         assert_eq!((moved.start, moved.end), (780, 810));
         let longer = NOON.dragged(Drag::End, 803);
         assert_eq!((longer.start, longer.end), (720, 810));
@@ -980,15 +1017,15 @@ mod tests {
 
     #[test]
     fn the_block_stays_on_its_day_and_keeps_a_length() {
-        let late = NOON.dragged(Drag::Move(0), 5000);
+        let late = NOON.dragged(moved_by(0), 5000);
         assert_eq!((late.start, late.end), (DAY_MINUTES - 30, DAY_MINUTES));
-        let early = NOON.dragged(Drag::Move(0), -90);
+        let early = NOON.dragged(moved_by(0), -90);
         assert_eq!((early.start, early.end), (0, 30));
         let cut_short = Block {
             start: DAY_MINUTES - 10,
             end: DAY_MINUTES,
         };
-        let moved = cut_short.dragged(Drag::Move(0), 540);
+        let moved = cut_short.dragged(moved_by(0), 540);
         assert_eq!((moved.start, moved.end), (540, 555));
         assert_eq!(NOON.dragged(Drag::Start, 900).start, 735);
         assert_eq!(NOON.dragged(Drag::End, 100).end, 735);
@@ -1000,9 +1037,21 @@ mod tests {
             start: 1320,
             end: DAY_MINUTES + 120,
         };
-        let late = night.dragged(Drag::Move(0), 5000);
+        let drag = night.grabbed(1330);
+        let grabbed = Drag::Move {
+            grab: 10,
+            overnight: true,
+        };
+        assert_eq!(drag, grabbed);
+        let late = night.dragged(drag, 5000);
         assert_eq!((late.start, late.end), (1425, 1425 + 240));
-        let early = night.dragged(Drag::Move(0), 600);
+        let early = night.dragged(drag, 610);
+        assert_eq!(early.dragged(drag, 1330), night, "and back");
+        let shortly_after = Block {
+            end: DAY_MINUTES + 5,
+            ..night
+        };
+        assert_ne!(shortly_after.grabbed(DAY_MINUTES - 1), Drag::End);
         assert_eq!((early.start, early.end), (600, 840));
         assert_eq!(night.dragged(Drag::Start, 5000).start, 1425);
     }
@@ -1133,6 +1182,25 @@ mod tests {
         assert_eq!(loaded_days(-1, &mut visual), (24, false));
         // Too long to ask for, so nobody is shown as free.
         assert!(!loaded_days(90, &mut visual).1);
+    }
+
+    #[gpui_kit::test]
+    fn a_suggestion_keeps_the_length_of_a_short_meeting(cx: &mut TestAppContext) {
+        let date = NaiveDate::from_ymd_opt(2037, 3, 9).unwrap();
+        let (mut visual, scheduler) = open(zone("Europe/Berlin"), date, cx);
+        let at = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        visual.update(|window, cx| {
+            scheduler.update(cx, |scheduler, cx| {
+                let when = &scheduler.when;
+                (when.start).update(cx, |field, cx| field.set_time(at(9, 25), window, cx));
+                (when.end).update(cx, |field, cx| field.set_time(at(9, 35), window, cx));
+                // The block is drawn until 9:40, where the suggested time ends.
+                scheduler.take_suggestion(9 * 60 + 30, window, cx);
+                let time = |field: &Entity<TimeFieldState>| field.read(cx).time();
+                let when = &scheduler.when;
+                assert_eq!((time(&when.start), time(&when.end)), (at(9, 30), at(9, 40)));
+            })
+        });
     }
 
     #[gpui_kit::test]
