@@ -33,6 +33,9 @@ const OTHER_GROUP: i64 = 1;
 const PEOPLE_GROUP: i64 = 2;
 /// `GroupType` of a group the user made.
 const CUSTOM_GROUP: i64 = 3;
+/// `GroupType` of the team of the own manager. Teams web has a second one, for the own reports,
+/// whose number was not seen: every higher one counts.
+const ORG_TEAM_GROUP: i64 = 4;
 
 /// The ticked list is one value: two changes at once would drop one of them.
 /// Holds the new id of every entry a colour change replaced: a change made meanwhile still
@@ -121,6 +124,10 @@ pub struct PeopleGroup {
     /// when nobody is in it.
     #[serde(default)]
     pub outlook_other: bool,
+    /// "Team: ..." from the org chart: a manager with their reports. Outlook fills it, so people
+    /// are only ticked there.
+    #[serde(default)]
+    pub org_team: bool,
     /// Calendars in the group which are not a person's, and which this list leaves out.
     pub others: usize,
     pub order: String,
@@ -149,6 +156,12 @@ impl PeopleList {
             .filter(move |person| person.group == group)
     }
 
+    pub fn in_org_team(&self, guid: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|group| group.org_team && group.guid == guid)
+    }
+
     /// Whether a person can move one step inside the group.
     pub fn can_step_person(&self, id: &str, up: bool) -> bool {
         self.person_step(id, up).is_some()
@@ -164,6 +177,9 @@ impl PeopleList {
         up: bool,
     ) -> Option<(Option<&PersonCalendar>, Option<&PersonCalendar>)> {
         let group = &self.people.iter().find(|person| person.id == id)?.group;
+        if self.in_org_team(group) {
+            return None;
+        }
         let members: Vec<&PersonCalendar> = self.members(group).collect();
         let index = members.iter().position(|person| person.id == id)?;
         let (previous, next) = step(members.len(), index, up)?;
@@ -176,6 +192,9 @@ impl PeopleList {
         up: bool,
     ) -> Option<(Option<&PeopleGroup>, Option<&PeopleGroup>)> {
         let index = self.groups.iter().position(|group| group.guid == guid)?;
+        if self.groups[index].org_team {
+            return None;
+        }
         let (previous, next) = step(self.groups.len(), index, up)?;
         Some((
             previous.map(|at| &self.groups[at]),
@@ -232,7 +251,8 @@ impl PeopleList {
     fn drop_empty_other(&mut self) {
         let people = &self.people;
         self.groups.retain(|group| {
-            !group.outlook_other || people.iter().any(|person| person.group == group.guid)
+            let kept_empty = !group.outlook_other && !group.org_team;
+            kept_empty || people.iter().any(|person| person.group == group.guid)
         });
     }
 
@@ -293,16 +313,21 @@ fn moves(now: &[String], wanted: &[String]) -> Vec<Move> {
     }
 }
 
-/// "People's calendars", the user's own groups and "Other calendars" with their people, in the
+/// "People's calendars", the user's own groups, the teams of the org chart and "Other calendars"
+/// with their people, in the
 /// list's order. An entry whose owner no longer exists is left out. The calendars in "Other
 /// calendars" that are not a person's are read through Graph, with the user's own.
 pub fn parse_people(body: &Value) -> Option<PeopleList> {
     let mut list = PeopleList::default();
     for group in body.get("CalendarGroups")?.as_array()? {
         let kind = group.get("GroupType").and_then(Value::as_i64);
-        if !matches!(kind, Some(PEOPLE_GROUP | CUSTOM_GROUP | OTHER_GROUP)) {
+        if !matches!(
+            kind,
+            Some(PEOPLE_GROUP | CUSTOM_GROUP | OTHER_GROUP | ORG_TEAM_GROUP..)
+        ) {
             continue;
         }
+        let org_team = kind >= Some(ORG_TEAM_GROUP);
         let guid = text(group, "GroupId").unwrap_or_default();
         let entries = group.get("Calendars").and_then(Value::as_array);
         let entries = entries.map(Vec::as_slice).unwrap_or_default();
@@ -319,6 +344,7 @@ pub fn parse_people(body: &Value) -> Option<PeopleList> {
             name: text(group, "GroupName").unwrap_or_default(),
             custom: kind == Some(CUSTOM_GROUP),
             outlook_other: kind == Some(OTHER_GROUP),
+            org_team,
             others: entries.len() - people.len(),
             order: text(group, "DisplayOrder").unwrap_or_default(),
             guid,
@@ -347,7 +373,9 @@ fn parse_person(entry: &Value, group: &str) -> Option<PersonCalendar> {
     if !text(entry, "__type")?.starts_with("LinkedCalendarEntry:") {
         return None;
     }
-    if entry.get("IsOwnerEmailAddressInvalid") == Some(&Value::Bool(true)) {
+    if entry.get("IsOwnerEmailAddressInvalid") == Some(&Value::Bool(true))
+        || entry.get("IsGroupMailboxCalendar") == Some(&Value::Bool(true))
+    {
         return None;
     }
     let email = text(entry, "OwnerEmailAddress")?;
@@ -593,7 +621,7 @@ async fn read_selected(session: &Session) -> Result<Vec<String>> {
 /// `GroupId` of "People's calendars", where a new entry goes.
 fn people_group_id(list: &PeopleList) -> Option<&str> {
     let mut groups = list.groups.iter();
-    let group = groups.find(|group| !group.custom && !group.outlook_other)?;
+    let group = groups.find(|group| !group.custom && !group.outlook_other && !group.org_team)?;
     Some(&group.guid)
 }
 
@@ -912,11 +940,11 @@ pub async fn add_people_calendars(session: &Session, people: &[(String, String)]
     failed.map_or(Ok(()), Err)
 }
 
-/// Somebody can be in "Other calendars" too: the entry elsewhere wins.
+/// Somebody can be in "Other calendars" or an org team too: the entry elsewhere wins.
 fn entry_of(list: &PeopleList, email: &str) -> Option<String> {
     let in_other = |person: &&PersonCalendar| {
         let mut groups = list.groups.iter();
-        groups.any(|group| group.outlook_other && group.guid == person.group)
+        groups.any(|group| (group.outlook_other || group.org_team) && group.guid == person.group)
     };
     let people = list.people.iter();
     people
@@ -1018,6 +1046,32 @@ mod tests {
         assert_eq!(people[0].color, Some(0xfde300));
         assert_eq!(people[1].color, None);
         assert_eq!(parse_people(&json!({"error": "x"})), None);
+    }
+
+    #[test]
+    fn the_teams_of_the_org_chart_are_listed_with_the_name_outlook_gives_them() {
+        let mut mailbox = entry("mailbox", "20", 0);
+        mailbox["IsGroupMailboxCalendar"] = json!(true);
+        let body = json!({"CalendarGroups": [
+            {"GroupType": 0, "GroupId": "mine", "DisplayOrder": "3F", "Calendars": [entry("own", "7F", 0)]},
+            {"GroupType": 4, "GroupId": "org", "GroupName": "Team: Lea", "DisplayOrder": "5F",
+             "Calendars": [entry("lea", "10", 0), entry("mara", "30", 0), mailbox]},
+            {"GroupType": 5, "GroupId": "empty", "GroupName": "Team: Me", "DisplayOrder": "6F", "Calendars": []},
+            {"GroupType": 2, "GroupId": "people", "DisplayOrder": "BF",
+             "Calendars": [entry("jonas", "10", 0), entry("priya", "20", 0)]},
+        ]});
+        let mut list = parse_people(&body).unwrap();
+        assert_eq!(ids(&list), ["lea", "mara", "jonas", "priya"]);
+        assert_eq!(list.groups.len(), 2, "a team without people has no heading");
+        assert!(list.groups[0].org_team && !list.groups[0].custom);
+        assert_eq!(list.groups[0].name, "Team: Lea");
+        assert_eq!(people_group_id(&list), Some("people"));
+        assert!(!list.can_step_person("lea", false));
+        assert!(!list.can_step_group("org", false));
+        assert!(list.can_step_person("jonas", false));
+        list.people[3].email = list.people[1].email.clone();
+        let email = list.people[1].email.clone();
+        assert_eq!(entry_of(&list, &email).as_deref(), Some("priya"));
     }
 
     #[test]

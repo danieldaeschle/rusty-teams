@@ -305,8 +305,8 @@ pub(crate) mod frames {
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
-        CALENDAR_PANE_TAG, MINI_MONTH_TAG, OTHER_PEOPLE_GROUP_TAG, PEOPLE_FAILED_TAG,
-        PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, ORG_TEAM_GROUP_TAG, OTHER_PEOPLE_GROUP_TAG,
+        PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -6116,6 +6116,9 @@ pub(crate) mod frames {
         let other = visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).expect("other");
         assert!(people.bottom() <= other.top(), "{people:?} over {other:?}");
         assert!(other.left() >= pane.left() && other.right() <= pane.right());
+        let team = visual.debug_bounds(ORG_TEAM_GROUP_TAG).expect("team");
+        assert!(other.bottom() <= team.top(), "{other:?} over {team:?}");
+        assert!(team.left() >= pane.left() && team.right() <= pane.right());
 
         visual.update(|_, cx| {
             let app = cx.global::<AppHandle>().0.clone();

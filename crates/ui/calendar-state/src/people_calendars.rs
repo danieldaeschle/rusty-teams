@@ -929,6 +929,7 @@ fn save_people(store: &store::Store, people: &PeopleList) {
 
 const DEMO_PEOPLE: &str = "demo-people";
 const DEMO_OTHER: &str = "demo-other";
+const DEMO_TEAM: &str = "demo-team";
 
 fn demo_list() -> PeopleList {
     PeopleList {
@@ -940,6 +941,12 @@ fn demo_list() -> PeopleList {
             PeopleGroup {
                 guid: DEMO_OTHER.to_owned(),
                 outlook_other: true,
+                ..PeopleGroup::default()
+            },
+            PeopleGroup {
+                guid: DEMO_TEAM.to_owned(),
+                name: "Team: Lea Schneider".to_owned(),
+                org_team: true,
                 ..PeopleGroup::default()
             },
         ],
@@ -954,6 +961,8 @@ fn demo_people() -> Vec<PersonCalendar> {
         ("priya", "Priya Nair", None, DEMO_PEOPLE),
         ("lena", "Lena Brandt", None, DEMO_PEOPLE),
         ("sofia", "Sofia Marin", None, DEMO_OTHER),
+        ("lea", "Lea Schneider", None, DEMO_TEAM),
+        ("tobias", "Tobias Klein", None, DEMO_TEAM),
     ]
     .into_iter()
     .map(|(id, name, color, group)| PersonCalendar {
