@@ -199,10 +199,9 @@ impl LoadedOrgs {
         cx: &mut Context<Self>,
     ) {
         match event {
-            AppEvent::Org(OrgRequest::Show {
-                org,
-                open_conversation,
-            }) => self.show(org, open_conversation.clone(), false, cx),
+            AppEvent::Org(OrgRequest::Show { org, open }) => {
+                self.show(org, open.clone(), false, cx)
+            }
             AppEvent::Org(OrgRequest::Open(target)) => self.open(target, cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
             AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),
@@ -234,7 +233,7 @@ impl LoadedOrgs {
     fn show(
         &mut self,
         org: &Org,
-        open_conversation: Option<String>,
+        open: Option<OpenTarget>,
         restarted: bool,
         cx: &mut Context<Self>,
     ) {
@@ -261,8 +260,8 @@ impl LoadedOrgs {
         };
         // A chat of a guest org that is no longer listed (a notification from before) is not
         // looked up in the home org.
-        let open_conversation = open_conversation.filter(|_| !org.guest || target != self.home);
-        self.show_state(target, open_conversation.map(OpenTarget::Conversation), cx);
+        let open = open.filter(|_| !org.guest || target != self.home);
+        self.show_state(target, open, cx);
     }
 
     /// A target no loaded org knows waits in the shown one.
@@ -653,7 +652,10 @@ impl MainRoot {
     /// A chat asked for in an org the user left must not open there unseen.
     fn drop_open_requests_behind(&self, cx: &mut Context<Self>) {
         for (_, shell) in self.shells.iter().filter(|(_, shell)| *shell != self.shown) {
-            shell.update(cx, |shell, _| shell.drop_open_request());
+            shell.update(cx, |shell, _| {
+                shell.drop_open_request();
+                shell.drop_message_to_open();
+            });
         }
     }
 
@@ -778,7 +780,7 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
             assert!(home.read(cx).org_needs_sign_in(&guest));
-            home.update(cx, |state, cx| state.switch_org(&guest, None, cx));
+            home.update(cx, |state, cx| state.switch_org(&guest, cx));
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -1050,7 +1052,7 @@ mod tests {
             assert!(notice.text.contains("Fabrikam"), "{}", notice.text);
             home.update(cx, |state, cx| {
                 state.dismiss_notice(cx);
-                state.switch_org(&guest, None, cx);
+                state.switch_org(&guest, cx);
             });
         });
         cx.run_until_parked();
