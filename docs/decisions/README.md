@@ -1,6 +1,6 @@
 # Decisions
 
-Short notes for choices that are easy to re-argue once more people (and agents) touch the repo. `ROADMAP.md` says what we are building. `GUARDRAILS.md` says where we must match Teams. A decision record says why we picked one reasonable path over another.
+Short notes for choices that are easy to re-argue once more people (and agents) touch the repo. The GitHub issues say what we are building. `GUARDRAILS.md` says where we must match Teams. A decision record says why we picked one reasonable path over another.
 
 Write one when a future contributor would otherwise have to guess. Skip one for a bugfix, a refactor, or anything `GUARDRAILS.md` already settles.
 
