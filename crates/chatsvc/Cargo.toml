@@ -14,6 +14,8 @@ base64.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
+# "client-proxy-system" also gives every reqwest client the proxy of Windows and macOS.
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "client-proxy-system", "tokio"] }
 futures-util.workspace = true
 percent-encoding.workspace = true
 quick-xml = "0.43"
@@ -29,6 +31,7 @@ sha2 = "0.10"
 thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+tower-service = "0.3"
 url.workspace = true
 uuid.workspace = true
 
