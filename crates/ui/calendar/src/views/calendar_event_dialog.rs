@@ -1380,13 +1380,23 @@ pub(super) fn known_details(
     app: &Entity<AppState>,
     cx: &App,
 ) -> CalendarEvent {
-    calendar
-        .read(cx)
-        .calendar_week
-        .events
-        .iter()
-        .chain(app.read(cx).calendar_events.iter())
-        .filter(|known| known.object_id == event.object_id)
+    let grid = &calendar.read(cx).calendar_week.events;
+    let agenda = &app.read(cx).calendar_events;
+    most_detailed(event, grid.iter().chain(agenda)).clone()
+}
+
+/// Two connected calendars can hold an event of the same id, each with its own time and text.
+fn most_detailed<'a>(
+    event: &'a CalendarEvent,
+    known: impl Iterator<Item = &'a CalendarEvent>,
+) -> &'a CalendarEvent {
+    known
+        .filter(|known| {
+            known.object_id == event.object_id
+                && known.source == event.source
+                && known.account_id == event.account_id
+                && known.calendar_id == event.calendar_id
+        })
         .reduce(|best, candidate| {
             if event_detail_score(candidate) > event_detail_score(best) {
                 candidate
@@ -1395,7 +1405,6 @@ pub(super) fn known_details(
             }
         })
         .unwrap_or(event)
-        .clone()
 }
 
 fn event_detail_score(event: &CalendarEvent) -> u8 {
@@ -1787,12 +1796,27 @@ mod tests {
     use chatsvc::{AttendeeResponseCounts, CalendarEvent, EventAttendee, ResponseType};
     use chrono::{Local, NaiveDate, NaiveTime, TimeZone as _, Utc};
 
-    use super::{accepted_count, attendee_names, data_url_source, hover_lines};
+    use super::{accepted_count, attendee_names, data_url_source, hover_lines, most_detailed};
 
     #[test]
     fn a_picture_on_a_server_is_never_loaded_from_there() {
         assert!(data_url_source("https://sender.example/pixel.png").is_none());
         assert!(data_url_source("http://10.0.0.1/admin").is_none());
+    }
+
+    #[test]
+    fn details_come_from_the_same_calendar_only() {
+        let copy = |calendar: &str, text: Option<&str>| CalendarEvent {
+            object_id: "event".into(),
+            calendar_id: Some(calendar.into()),
+            body_html: text.map(str::to_owned),
+            ..Default::default()
+        };
+        let shown = copy("work", None);
+        let private = copy("private", Some("private"));
+        assert_eq!(most_detailed(&shown, [&private].into_iter()), &shown);
+        let full = copy("work", Some("work"));
+        assert_eq!(most_detailed(&shown, [&private, &full].into_iter()), &full);
     }
 
     fn person(name: &str, response: ResponseType) -> EventAttendee {
