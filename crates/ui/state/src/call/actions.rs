@@ -1145,6 +1145,7 @@ impl AppState {
             call.people_open = false;
             call.meeting_info_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
@@ -1232,6 +1233,7 @@ impl AppState {
         self.save_call_side_panel_width();
         self.call = None;
         self.transcript_panel = None;
+        self.breakout_panel = None;
         if back_to_held && let Some(held) = self.held_call.take() {
             self.restore_held_call(held, cx);
         }
@@ -1649,6 +1651,7 @@ impl AppState {
         if call.chat_open {
             call.transcript_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
             call.people_open = false;
             call.meeting_info_open = false;
         }
@@ -1791,6 +1794,7 @@ impl AppState {
             call.people_open = false;
             call.transcript_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -2603,6 +2607,7 @@ impl AppState {
                             }
                             state.save_call_side_panel_width();
                             state.transcript_panel = None;
+                            state.breakout_panel = None;
                             state.stop_system_mic();
                         }
                         state.begin_call(handle, model, conversation_id, cx);

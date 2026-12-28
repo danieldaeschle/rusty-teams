@@ -15,6 +15,7 @@ use teams_core::RecordingPolicy;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::background::BackgroundPick;
+use super::breakout_board::BreakoutBoard;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
@@ -422,6 +423,7 @@ pub struct CallModel {
     pub whiteboard: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
+    pub breakout_board: BreakoutBoard,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
     reaction_serial: u64,
@@ -505,6 +507,7 @@ impl CallModel {
             whiteboard: None,
             meeting_timer: None,
             breakout: None,
+            breakout_board: BreakoutBoard::default(),
             main_meeting: None,
             reactions: Vec::new(),
             reaction_serial: 0,
@@ -725,6 +728,8 @@ impl CallModel {
                 self.meeting_timer = timer.is_active().then_some(timer);
             }
             CallUpdate::Capability(capability) => self.capability = capability,
+            CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
+            CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)

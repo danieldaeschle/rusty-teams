@@ -340,6 +340,110 @@
           "addParticipantFailure": "<string>"
         }
       }
+    },
+    "create breakout rooms": {
+      "source": "`createBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "breakoutRoomConfigurations": {
+          "roomCount": 1
+        },
+        "preconfiguration": [
+          {
+            "name": "<string>",
+            "participants": [
+              {
+                "mri": "<string>",
+                "upn": "<string>",
+                "objectId": "<string>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "add a breakout room": {
+      "source": "`addBreakoutRoom` of the breakout room service in 669515",
+      "body": {
+        "name": "<string>",
+        "participants": "<array>"
+      }
+    },
+    "change breakout rooms": {
+      "source": "`updateBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            },
+            "roomName": "<string>",
+            "participants": [
+              {
+                "mri": "<string>",
+                "upn": "<string>",
+                "objectId": "<string>"
+              }
+            ],
+            "settings": {
+              "restrictChatAccess": true
+            }
+          }
+        ]
+      }
+    },
+    "open breakout rooms": {
+      "source": "`openBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            }
+          }
+        ],
+        "useNewTimerFlow": true
+      }
+    },
+    "close breakout rooms": {
+      "source": "`closeBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            }
+          }
+        ]
+      }
+    },
+    "announce to breakout rooms": {
+      "source": "`sendBreakoutRoomAnnouncement` of the breakout room service in 669515",
+      "body": {
+        "roomThreadIds": [
+          "<string>"
+        ],
+        "message": "<string>"
+      }
+    },
+    "save the breakout room settings": {
+      "source": "`updateBreakoutRoomSettings` of the breakout room service in 669515",
+      "body": {
+        "allowUsersToSelectBreakoutRoom": false,
+        "roomDuration": "<string>",
+        "extensionData": {
+          "allowJoinBackToMainMeeting": "<string>",
+          "allowMoveParticipantsAutomatically": "<string>"
+        }
+      }
     }
   }
 }

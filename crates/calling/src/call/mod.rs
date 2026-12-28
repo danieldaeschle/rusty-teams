@@ -69,6 +69,7 @@ use crate::audio::{SAMPLE_RATE, rms, tone_ratio, write_wav};
 use crate::audio_io::{AudioMode, AudioSetup};
 use crate::background::{BackgroundChoice, BackgroundPicture};
 use crate::breakout::{self, RoomWatcher};
+use crate::breakout_rooms;
 use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
 use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,

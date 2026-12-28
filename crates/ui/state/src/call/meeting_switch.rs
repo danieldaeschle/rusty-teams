@@ -243,6 +243,7 @@ impl AppState {
         call.meeting_info_open = false;
         call.join_info_copied_at = None;
         self.transcript_panel = None;
+        self.breakout_panel = None;
         call.share_menu_open = false;
         call.share_stage.popped = false;
         self.held_call = Some(call);
