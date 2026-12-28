@@ -19,6 +19,7 @@ use app_ui_kit::layout::ROW_PADDING;
 
 pub const THREAD_MARKS_TAG: &str = "thread-post/marks";
 pub const THREAD_FOOTER_TAG: &str = "thread-post/footer";
+pub const THREAD_NEW_TAG: &str = "thread-post/new";
 pub const THREAD_REPLIED_IN_TAG: &str = "thread-post/replied-in";
 
 const FOOTER_AVATAR: f32 = 20.;
@@ -226,6 +227,19 @@ fn footer(
                 .text_color(theme::accent_text())
                 .child(summary.count_label.clone()),
         )
+        .when(summary.is_new, |button| {
+            button.child(
+                div()
+                    .debug_selector(|| THREAD_NEW_TAG.into())
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(theme::mention_background(false))
+                    .text_color(theme::accent_text())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("message_row.new")),
+            )
+        })
         .children(summary.last_reply_label.clone().map(|label| {
             div()
                 .min_w_0()

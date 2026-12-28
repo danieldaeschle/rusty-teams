@@ -124,5 +124,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0113](0113-camera-background-on-the-gpu-on-windows.md) | The camera background is composed on the GPU on Windows too |
 | [0114](0114-macos-stereo-recording-buffer.md) | macOS recording tells the converter the true size of its buffer |
 | [0115](0115-keep-sleepy-graphics-cards-awake.md) | On Windows the app keeps a graphics card awake that wakes up slowly |
+| [0118](0118-more-bits-for-the-voice-on-a-good-connection.md) | The voice gets 64 kbit/s while the connection is good, 48 otherwise |
+| [0119](0119-documents-in-the-main-window.md) | Office files and PDFs open in SharePoint's page inside the main window |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

@@ -1040,6 +1040,17 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
     row.author.clone()
 }
 
+fn group_day(row: &MessageRow) -> Option<Div> {
+    let day = row.group_day.clone().filter(|_| !row.series.has_prev)?;
+    Some(
+        div()
+            .flex_none()
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted())
+            .child(day),
+    )
+}
+
 fn left_row(
     row: &MessageRow,
     index: usize,
@@ -1074,16 +1085,21 @@ fn left_row(
         .items_start();
     if first {
         column = column.child(
-            h_flex().gap(px(8.)).items_baseline().pl(px(2.)).child(
-                opens_profile(
-                    div().id(ElementId::Name(format!("author-{index}").into())),
-                    profile_user,
+            h_flex()
+                .gap(px(8.))
+                .items_baseline()
+                .pl(px(2.))
+                .child(
+                    opens_profile(
+                        div().id(ElementId::Name(format!("author-{index}").into())),
+                        profile_user,
+                    )
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_soft())
+                    .child(author.clone()),
                 )
-                .text_size(theme::text_small())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text_soft())
-                .child(author.clone()),
-            ),
+                .children(group_day(row)),
         );
     }
     column = column.children(under_author);
@@ -1143,6 +1159,7 @@ fn own_row(
     let reaction_proposal = extras.reaction_proposal.take();
     let under_author = extras.under_author.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
+    column = column.children(group_day(row));
     column = column.children(under_author);
     let (max_width, table_layouts) =
         bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
@@ -1414,6 +1431,7 @@ mod density_tests {
             series: Series::default(),
             time: "09:00".to_owned(),
             day_header: None,
+            group_day: None,
             blocks: Vec::new(),
             mentions_me: false,
             jumbo: None,
